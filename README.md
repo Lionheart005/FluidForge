@@ -36,6 +36,8 @@ I'm happy about any ideas, feedback, and interest!
 
 ---
 
+> **Technical Report (PDF):** For the full technical write-up — including the complete `TwoTierRing` optimization evaluation, physics benchmark verification against literature, and optimizer comparisons — see the **[FluidForge Technical Report (English, PDF)](docs/FluidForge_Report_EN.pdf)**.
+
 ## Example: 3D Distributor Ring (`TwoTierRing`)
 
 ### Problem Setup
