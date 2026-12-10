@@ -1,9 +1,16 @@
-# FluidForge — Automated CFD Shape Optimization
+# FluidForge — Computational Engineering & Automated CFD Shape Optimization
 
 ## Preface
 
-Inspired by various ideas across the internet and in publications — not least by LEAP 71 — I really wanted to explore what an optimization framework could look like that generates and optimizes complex shapes purely through code, completely independent of bulky CAD programs and cumbersome GUI menus.
-What mattered most to me was keeping the optimization pipeline free from proprietary third-party black boxes so it can scale to arbitrary complexity. There are no artificial limits on the number of parameters, the objective function, model complexity, runtime, or choice of algorithm. Looking ahead, the long-term vision is to hook up a neural network / LLM that writes the C# geometry code for PicoGK itself, while taking over the evaluation of $n$-dimensional optimization problems that are far too complex for deterministic brute-force methods.
+Inspired by various ideas across the internet and in publications — not least by LEAP 71 and their algorithmically engineered rocket engine — I really wanted to explore what an optimization framework could look like that generates and optimizes complex shapes purely through code. Behind this lies a different approach to engineering design: complex parts are no longer drawn point by point in Computer-Aided Design (CAD), but described algorithmically; their parameters can be varied systematically and optimized automatically against physical simulations such as CFD and FEM.
+
+For me, a student of biomimetics (the technical abstraction of biological principles), combining organic forms with modern additive manufacturing opens up new possibilities. 3D printing removes many of the geometric restrictions of conventional manufacturing, yet without the right digital tools this design freedom is difficult to use in practice.
+
+In FluidForge, you start by only outlining a problem. To create a part, you describe what is allowed to take shape and what the part needs to achieve, leaving the path there to the algorithm. That in itself holds a biomimetic idea: nature's forms are not sketched out on paper either, but have adapted to their respective niche across countless variations.
+From the first parametric description to the printable model, every step is interchangeable and adaptable. The framework can be extended freely with custom algorithms and other solvers.
+There are no artificial limits on the number of parameters, the objective function, model complexity, runtime, or choice of algorithm. Looking ahead, the long-term vision is to hook up a neural network / LLM that writes the C# geometry code for PicoGK itself, in combination with a physics-informed neural network (PINN).
+
+FluidForge is an open platform, especially for small teams and researchers, to quickly turn their own ideas into physically verified parts. Potential fields of application span from aerospace and maritime engineering to medical technology and beyond ... you name it.
 
 Of course, a lot of this was built with the help of AI — I'm not a software developer by trade, and that's why I'm very open to feedback and constructive criticism.
 
@@ -29,11 +36,124 @@ I'm happy about any ideas, feedback, and interest!
 
 ---
 
-## Technical Overview
+## Example: 3D Distributor Ring (`TwoTierRing`)
 
-FluidForge is a code-first optimization framework that couples parametric C# geometry generation (3D voxel modeling via PicoGK, implicit/lattice pipe & duct generation via `LEAP71_ShapeKernel`, and analytical 2D contours via `Planar2D`), automated meshing (`Gmsh`, `snappyHexMesh`, `cfMesh`), and CFD flow solving (`SU2` and `OpenFOAM` for `Internal3D` / `PipeBend90` and optional `External3D`) with online Bayesian optimization (`Bayes`), an inverse-distance-weighted baseline (`IdwBaseline`), hybrid Python optimizers (`BoTorch` `qLogEI`/`qNEHVI`, `pymoo` `NSGA-II`), and Two-Stage Multi-Fidelity screening (`TwoStageFilter`).
+### Problem Setup
 
-Every project lives in its own folder under `src/projects/<Name>/` with clean JSON configuration files, curated physics presets, and JSON Schema autocomplete for VS Code.
+A fluid is to be distributed from a single central inlet to 20 outlets arranged in a ring — ten pointing vertically downward and ten horizontally outward. The center of the ring must remain clear, and several cylindrical and rib-shaped obstacles cut through the build space (for example, a cooling unit wrapped around an axle impeded by cables and struts). The goal is to convey the fluid to all 20 outlets as evenly as possible and with as little pressure drop as possible.
+
+<p align="center">
+  <img src="docs/images/twotierring_problem.jpg" alt="TwoTierRing problem setup" width="440" /><br />
+  <em>Problem setup: inlet (blue), 20 outlets (green), keep-out cylinder and obstacles (orange/yellow).</em>
+</p>
+
+### Generated Geometries
+
+Using FluidForge's built-in vascular routing engine, the optimizer explores the parameterized design space — varying branching behavior, channel tapering, bend radii, and obstacle routing — to generate organic 3D channel networks directly around the keep-out space:
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/images/twotierring_candidate_a.jpg" alt="Generated organic channel geometry — Candidate A" /><br />
+      <sub><b>Candidate A</b> (<code>G2V8</code>)</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/twotierring_candidate_b.jpg" alt="Generated organic channel geometry — Candidate B" /><br />
+      <sub><b>Candidate B</b> (<code>G1V6</code>)</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/twotierring_candidate_c.jpg" alt="Generated organic channel geometry — Candidate C" /><br />
+      <sub><b>Candidate C</b> (<code>G7V7</code>, selected)</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><em>Organic fluid-channel trees generated during the optimization run (without surrounding solid body).</em></p>
+
+### From Fluid Channels to Printable Part
+
+Once the best channel geometry is found, PicoGK builds the complete solid part directly around it: walls are wrapped around every branch and blended smoothly at junctions, 3D-printing support struts are co-generated under overhanging channels, and mounting holes stay cleanly clear via the keep-out volume. Thanks to self-supporting channel cross-sections, the exported `.stl` prints without internal support structures:
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/twotierring_part_render.jpg" alt="Rendered complete part of Candidate C" /><br />
+      <sub>Rendered complete part with inlet, base flange, integrated support struts, and outlet nozzles</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/twotierring_part_printed.jpg" alt="3D-printed PLA model of Candidate C" /><br />
+      <sub>Additively manufactured PLA model (10.5 cm ring diameter)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Architecture & Software Overview
+
+FluidForge serves primarily as an orchestrator and interface between the individual components, while also shipping with tools of its own. The software is built in a modular and testable way, implemented mainly in C#, and cleanly separates problem definition, geometry generation, numerical evaluation, and optimization strategy.
+
+Each optimization step passes through a closed loop of parameter proposal, geometry generation, meshing, simulation, and evaluation, driven by transparent JSON configuration files (with VS Code JSON Schema autocomplete). Every project lives in its own folder under `src/projects/<Name>/`, so new projects, custom algorithms, geometry kernels, solvers, or optimizers can be plugged in without touching the rest of the workflow.
+
+<p align="center">
+  <img src="docs/images/architecture.png" alt="FluidForge modular software architecture and optimization loop" width="820" /><br />
+  <em>Modular software architecture and closed optimization loop of FluidForge.</em>
+</p>
+
+### Geometry Kernels
+
+Three distinct approaches are available for geometry generation, depending on the problem class:
+
+- **3D Voxel Kernel (`PicoGK` & `LEAP71_ShapeKernel`):** For complex three-dimensional bodies, FluidForge builds on the open-source, voxel-based geometry kernel PicoGK by LEAP 71 (paired with `LEAP71_ShapeKernel` for implicit pipes and ducts). The implicit representation enables robust Boolean operations and organic transitions without the topological failure modes typical of classical Boundary Representation (B-Rep) models.
+- **2D Vector Kernel (`Planar2D`):** For planar problems such as airfoil optimizations, a dedicated analytical vector-based 2D kernel built on Clipper2 is integrated.
+- **Vascular Routing Engine (`Kernels.Vascular`):** A custom-developed routing engine that generates branched three-dimensional channel networks between arbitrary inlets and outlets through complex obstacle spaces while respecting geometric constraints for support-free internal 3D printing.
+
+### Solvers & Meshing
+
+FluidForge does not bundle its own flow solvers, instead interfacing with established open-source codes through automated adapters:
+
+- **OpenFOAM** paired with `snappyHexMesh` (and `cfMesh`) — primary solver for `Internal3D` / Vascular 3D and optional `External3D`
+- **SU2** paired with **Gmsh** (2D/3D) — primary solver for `External2D` and `External3D`
+
+Future expansion toward FEM solvers is already accounted for in the architecture.
+
+### Optimization Methods
+
+For exploring the parameter space, FluidForge offers both built-in C# algorithms and a hybrid Python bridge:
+
+- **Bayesian Optimization (`Bayes`, built-in):** Native C# Gaussian-process surrogate method for sample-efficient optimization of computationally expensive objectives.
+- **IDW Optimization (`IdwBaseline`, built-in):** Fast response-surface method based on Inverse Distance Weighting serving as a lightweight baseline.
+- **Python Bridge (`BoTorch` & `pymoo`):** Hybrid integration via JSON ask/tell protocol with `BoTorch` (`qLogEI` / `qLogNEHVI`) and `pymoo` (`NSGA-II`) for single- and multi-objective Pareto optimization.
+
+### Additional Features
+
+- **Automatic Mesh Calibration:** Before the main optimization run begins, progressively coarsened meshes are compared against a fine reference. As long as the deviation stays below a defined threshold and remains consistent across refinement levels, the optimizer runs on the coarser mesh to save compute time without compromising candidate comparability.
+- **Two-Stage Multi-Fidelity Screening (`TwoStageFilter`):** Screens candidates cheaply before committing full fine-mesh CFD compute.
+- **Champion Validation:** The best designs discovered are re-evaluated at the end on a finer mesh or under slight parameter perturbations to filter out numerical artifacts and apparent lucky hits.
+
+---
+
+## Physics & Workflow Presets
+
+Instead of tuning dozens of solver and meshing knobs manually, `simulation.json` can select a curated Layer 1.5 preset (`Domain:FlowRegime:Accuracy`, e.g. `External3D:Turbulent:StandardRans`; all current presets are `Turbulent`, steady, incompressible and isothermal):
+
+> **The presets are still experimental.** Only the highest level (`VerificationFine`) was checked for plausibility against literature. What each preset is valid for: [validity table](docs/physics-presets.md#21-validity).
+
+| Domain \ Accuracy | `FastConcept` | `StandardRans` | `VerificationFine` |
+|---|---|---|---|
+| `External2D` | 2D manual 1.5x mesh, $y^+ \approx 1.5$, 200c farfield | 2D auto-calibrated (5%), $y^+ \approx 1.0$, 500c farfield | 2D manual 0.5x mesh, $y^+ \approx 0.8$, 10k SU2 iters |
+| `External3D` | 3D manual 1.5x mesh, prism $y^+ \approx 2.0$, fast budget (OpenFOAM: blockwise convergence, 30% trailing avg) | 3D auto-calibrated (5%), prism $y^+ \approx 1.5$, Top-3 verify (OpenFOAM: blockwise convergence, 30% trailing avg) | 3D manual 0.8x mesh, prism $y^+ \approx 1.0$, DetailBox on (OpenFOAM: wall functions, $y^+ \approx 30$, 30% trailing avg) |
+| `Internal3D` | OpenFOAM auto-sized ($D_h$, 10 cells/$D_h$), auto layers, $y^+ \approx 50$, blockwise convergence, 30% trailing avg | OpenFOAM auto-calibrated (5%, 20 cells/$D_h$), auto layers, $y^+ \approx 50$, blockwise convergence, 30% trailing avg | OpenFOAM 32 cells/$D_h$, auto layers, $y^+ \approx 30$, 2nd-order turb., blockwise convergence, 30% trailing avg |
+
+> **Literature agreement of `VerificationFine` (2026-11):** NACA 0012 $C_D$ +1.0 % (0°) / +2.1 % (10°), straight pipe friction +1.5 %, DARPA SUBOFF drag +1.3 % (OpenFOAM) / -1.5 % (SU2), and 5-outlet `BenchmarkManifold` flow-distribution validation. Higher accuracy on smooth bodies is possible with wall-resolved OpenFOAM layers, see [Wall-resolved option](docs/physics-presets.md#23-wall-resolved-openfoam-layers-expert-option-not-a-preset).
+
+Inspect presets and effective values anytime via CLI:
+```powershell
+dotnet run --project src\FluidForge -- --dump-preset
+dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:StandardRans
+```
+
+---
 
 ## 5-Minute Quickstart
 
@@ -65,26 +185,6 @@ Every project lives in its own folder under `src/projects/<Name>/` with clean JS
    .\scripts\sim.ps1 fetch  -Project MyComponent
    ```
 
-## Physics & Workflow Presets
-
-Instead of tuning dozens of solver and meshing knobs manually, `simulation.json` can select a curated Layer 1.5 preset (`Domain:FlowRegime:Accuracy`, e.g. `External3D:Turbulent:StandardRans`; all current presets are `Turbulent`, steady, incompressible and isothermal):
-
-> **The presets are still experimental.** Only the highest level (`VerificationFine`) was checked for plausibility against literature. What each preset is valid for: [validity table](docs/physics-presets.md#21-validity).
-
-| Domain \ Accuracy | `FastConcept` | `StandardRans` | `VerificationFine` |
-|---|---|---|---|
-| `External2D` | 2D manual 1.5x mesh, $y^+ \approx 1.5$, 200c farfield | 2D auto-calibrated (5%), $y^+ \approx 1.0$, 500c farfield | 2D manual 0.5x mesh, $y^+ \approx 0.8$, 10k SU2 iters |
-| `External3D` | 3D manual 1.5x mesh, prism $y^+ \approx 2.0$, fast budget (OpenFOAM: blockwise convergence, 30% trailing avg) | 3D auto-calibrated (5%), prism $y^+ \approx 1.5$, Top-3 verify (OpenFOAM: blockwise convergence, 30% trailing avg) | 3D manual 0.8x mesh, prism $y^+ \approx 1.0$, DetailBox on (OpenFOAM: wall functions, $y^+ \approx 30$, 30% trailing avg) |
-| `Internal3D` | OpenFOAM auto-sized ($D_h$, 10 cells/$D_h$), auto layers, $y^+ \approx 50$, blockwise convergence, 30% trailing avg | OpenFOAM auto-calibrated (5%, 20 cells/$D_h$), auto layers, $y^+ \approx 50$, blockwise convergence, 30% trailing avg | OpenFOAM 32 cells/$D_h$, auto layers, $y^+ \approx 30$, 2nd-order turb., blockwise convergence, 30% trailing avg |
-
-> **Literature agreement of `VerificationFine` (2026-11):** NACA 0012 $C_D$ +1.0 % (0°) / +2.1 % (10°), straight pipe friction +1.5 %, DARPA SUBOFF drag +1.3 % (OpenFOAM) / -1.5 % (SU2), and 5-outlet `BenchmarkManifold` flow-distribution validation. Higher accuracy on smooth bodies is possible with wall-resolved OpenFOAM layers, see [Wall-resolved option](docs/physics-presets.md#23-wall-resolved-openfoam-layers-expert-option-not-a-preset).
-
-Inspect presets and effective values anytime via CLI:
-```powershell
-dotnet run --project src\FluidForge -- --dump-preset
-dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:StandardRans
-```
-
 ## Documentation (`docs/` & Guides)
 
 - **[Creating a New Project (`docs/creating-a-project.md`)](docs/creating-a-project.md)** — 2D/3D quickstart, `project.json` Single Source of Truth, geometry, fitness, and local checks.
@@ -100,9 +200,19 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Standa
 - **[Local Override Escape Hatch (`config/README.md`)](config/README.md)** — Machine-specific `*.local.json` rules.
 - **[Third-Party Notices (`THIRD_PARTY_NOTICES.md`)](THIRD_PARTY_NOTICES.md)** — PicoGK, LEAP 71 ShapeKernel, Clipper2, SU2, OpenFOAM, Gmsh, MPICH, BoTorch, and pymoo licenses.
 
+## Limitations & Current Scope
+
+FluidForge is in an early, actively evolving stage with several known limitations:
+
+- **Compute time:** Full 3D CFD optimizations remain computationally demanding. Tiered presets and automatic mesh calibration ease the burden, but do not replace an adequate compute budget.
+- **Physical scope:** Currently supports steady-state, incompressible, isothermal flow simulations. Thermal coupling, transient effects, and production-ready FEM integration are not yet implemented.
+- **Extreme geometries:** Near the boundaries of large search spaces, geometrically invalid or hard-to-mesh variants can still arise and must be caught cleanly.
+- **Problem formulation:** An optimizer always finds whatever the objective function and constraints reward — carefully defining boundary conditions and restrictions remains essential engineering work.
+
 ## Roadmap & Contributing
 
-Contributions, bug reports, and ideas are welcome!
+Contributions, bug reports, critique, and ideas are warmly welcome — not only from software engineering, but equally from **fluid mechanics**, **numerical optimization**, **additive manufacturing**, and **algorithmic geometry generation**!
+
 - **[Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)** — Local build/test commands, Core Integrity Rule, coding conventions, and PR checklist.
 - **[Planning & Roadmap (`.plans/README.md`)](.plans/README.md)** — Active milestones ([`.plans/ROADMAP.md`](.plans/ROADMAP.md)) and prioritized backlog ([`.plans/FUTURE_IMPROVEMENTS.md`](.plans/FUTURE_IMPROVEMENTS.md)).
 
