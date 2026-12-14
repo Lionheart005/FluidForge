@@ -1,7 +1,8 @@
 # Detailed Implementation Plan: OpenFOAM Meshing, Convergence, Metrics & Lifecycle-Aware Storage Janitor
 
 > **Scope:** Implements [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) Items **3.1**, **3.2**, **3.3**, **3.4**, and **4.1**, plus a **Lifecycle-Aware Workflow Janitor** that incrementally compacts or prunes heavy solver artifacts for dominated/rejected variants while preserving full reproducibility metadata (`results.csv`, `run-journal.jsonl`, `effective-config.json`, `source_snapshot/`) and **strictly protecting artifacts still needed by later stages or downstream workflow steps (e.g., FEM / SIMP)**.  
-> **Milestone Position:** Wave 1 (Items 3.1–3.4 can proceed directly, with 3.1 ideally following Item 1.1's junction seam fix) + Wave 2 integration (Item 4.1 + Janitor designed upfront to be multi-stage and multi-step aware).
+> **Milestone Position:** Wave 1 (Items 3.1–3.4 can proceed directly, with 3.1 ideally following Item 1.1's junction seam fix) + Wave 2 integration (Item 4.1 + Janitor designed upfront to be multi-stage and multi-step aware).  
+> **Implementation Status:** **All code, schemas, docs & local unit tests implemented & green** (`76f8880`, `6283b26`, `db05a43`; `1374/1374` local tests). **Live Linux OpenFOAM server benchmarks (3.1 A/B sweep, 3.4 5× repeatability, 4.1 E2E compaction) are UNTESTED / pending** — `BIC_12` was shut down in the university lab; postponed until evening when a free Linux PC is available (see [`wave1_execution_status.md`](wave1_execution_status.md)).
 
 ---
 
@@ -29,14 +30,10 @@ Inspection of [`src/FluidForge/Solvers/OpenFoam/OpenFoamCaseGenerator.cs`](../sr
    - Before escalating `MinFirstLayerToSurfaceCellRatio` globally (which drives up $y^+_{P95}$), evaluate a finer retry ladder (e.g., `{ 0.06f, 0.10f, 0.18f, 0.25f }`) and record `OpenFoam_LayerRetryStage` in `LastMeshMetrics` for transparent diagnostics.
 
 ### 1.3 Work Packages & Files
-- [ ] **3.1.A — Baseline Failure Capture (Linux Server):** Select 5–8 challenging `TwoTierRing` / narrow-channel geometries that previously scored 78–84.5% layer coverage or $y^+_{P95} > 90$ (re-generated reproducibly from known DNA vectors via `--eval-once` on the Linux server).
-- [ ] **3.1.B — Parameterized `addLayersControls`:** Add clean config fields to [`OpenFoamOptions.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamOptions.cs) and emit them in [`OpenFoamCaseGenerator.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamCaseGenerator.cs) (lines 1757–1784).
-- [ ] **3.1.C — Controlled Server A/B Sweep:** Run the 5–8 benchmark geometries across candidate `addLayersControls` profiles (including `featureAngle=120`, `slipFeatureAngle=30`, `nRelaxedIter=20`, `gapLevelIncrement`), measuring:
-  - Layer coverage % (target: all geometries $\ge 88\%$ without hitting fallback),
-  - $y^+_{P95}$ and $y^+_{\text{med}}$ (target: $y^+_{P95} \le 75$ on `VerificationFine` target $y^+ = 30$),
-  - Total cell count increase (target: $\le +15\%$),
-  - `checkMesh` max non-orthogonality $\le 65^\circ$ and max skewness $\le 4.0$.
-- [ ] **3.1.D — Rollout, Tests & Docs:** Update `Internal3D` preset defaults (`SimulationPresets.cs`) if A/B wins cleanly, add unit tests for generated `snappyHexMeshDict`, regenerate `schemas/openfoam.schema.json`, and update [`docs/config-reference.md`](../docs/config-reference.md).
+- [ ] **3.1.A — Baseline Failure Capture (UNTESTED on Linux server — postponed until evening):** Select 5–8 challenging `TwoTierRing` / narrow-channel geometries on a free lab Linux host (`BIC_*`).
+- [x] **3.1.B — Parameterized `addLayersControls` & Retry Ladder:** Added 7 layer control properties to `OpenFoamOptions.cs`, emitted in `OpenFoamCaseGenerator.cs`, added finer retry ladder `{0.06, 0.10, 0.18, 0.25}` + `OpenFoam_LayerRetryStage` in `OpenFoamSnappyMesher.cs`, regenerated `schemas/openfoam.schema.json`, updated `docs/config-reference.md`, and added `OpenFoamMeshingControlsTests.cs`. *(Commit `6283b26`)*
+- [ ] **3.1.C — Controlled Server A/B Sweep (UNTESTED on Linux server — postponed until evening):** Run the 5–8 benchmark geometries across candidate `addLayersControls` profiles and evaluate layer coverage ($\ge 88\%$), $y^+_{P95} \le 75$, cell count ($\le +15\%$), and `checkMesh` gates.
+- [ ] **3.1.D — Preset Default Rollout (pending 3.1.C server results):** Update `Internal3D` preset defaults in `SimulationPresets.cs` only after server A/B validation wins cleanly.
 
 ---
 
@@ -66,11 +63,9 @@ In [`src/FluidForge/Solvers/OpenFoam/OpenFoamConvergenceJudge.cs`](../src/FluidF
    - When `isUnsteadyStationary` is accepted, recompute the reported trailing-window metrics over the integer-period-aligned or extended window (e.g., $\lfloor N_{\text{cycles}} \rfloor \cdot \hat{T}$ samples) to eliminate phase-truncation bias!
 
 ### 2.3 Work Packages & Files
-- [ ] **3.2.A — Period Estimator:** Implement `EstimateDominantPeriod` in [`ConvergenceStatistics.cs`](../src/FluidForge/Core/Pipeline/ConvergenceStatistics.cs) with unit tests on pure sine, noisy sine, multi-harmonic, damped transient, and flat series.
-- [ ] **3.2.B — Judge & Solver Wiring:** Add `MinUnsteadyIterations` and `MinUnsteadyPeriods` to [`OpenFoamOptions.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamOptions.cs), enforce the guard in [`OpenFoamConvergenceJudge.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamConvergenceJudge.cs), and ensure [`OpenFoamSimpleSolver.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamSimpleSolver.cs) continues chunked blocks cleanly when waiting for unsteady periods.
-- [ ] **3.2.C — Tests & Docs:**
-  - Add synthetic oscillation tests (`period = 280` iterations): assert `Judge` refuses early stop at `t = 1000`, continues to `t = 2000+`, accepts once $\ge 2.5$ periods are covered, and reports an unbiased `TailMean` within $< 0.5\%$ of true cycle mean.
-  - Regenerate `schemas/openfoam.schema.json` and update [`docs/config-reference.md`](../docs/config-reference.md).
+- [x] **3.2.A — Period Estimator:** Implemented `EstimateDominantPeriod` in `ConvergenceStatistics.cs` (with post-zero-crossing ACF guard + mean-crossing fallback). *(Commit `76f8880`)*
+- [x] **3.2.B — Judge & Solver Wiring:** Added `MinUnsteadyIterations` & `MinUnsteadyPeriods` to `OpenFoamOptions.cs`, enforced guard + `PeriodAlignedMetrics` in `OpenFoamConvergenceJudge.cs`, wired into `OpenFoamSimpleSolver.cs`. *(Commit `76f8880`)*
+- [x] **3.2.C — Tests & Docs:** Added `OpenFoamMetricsAndUnsteadyTests.cs`, regenerated `schemas/openfoam.schema.json`, updated `docs/config-reference.md`. *(Commit `76f8880`)*
 
 ---
 
@@ -90,8 +85,8 @@ In [`src/FluidForge/Solvers/OpenFoam/OpenFoamPostProcessor.cs`](../src/FluidForg
 2. Add a small absolute tolerance default for `FlowDistributionCv` in `MetricTolerance.DefaultAbsolute` (matching `FlowImbalance`, e.g., `0.25f` percentage points).
 
 ### 3.3 Work Packages & Files
-- [ ] **3.3.A — Post-Processor Metric & Series:** Add `FlowDistributionCv` computation and time series in [`OpenFoamPostProcessor.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamPostProcessor.cs) and default tolerance in [`MetricTolerance.cs`](../src/FluidForge/Core/Pipeline/MetricTolerance.cs).
-- [ ] **3.3.B — Unit Tests & Docs:** Add exact analytical unit tests (uniform split → `0%`, 2-outlet 60/40 split → `20%`, 20-outlet single outlier vs. smooth tilt showing lower outlier sensitivity of `Cv` vs. `FlowImbalance`), update [`docs/config-reference.md`](../docs/config-reference.md).
+- [x] **3.3.A — Post-Processor Metric & Series:** Added `FlowDistributionCv` computation and chronological time series in `OpenFoamPostProcessor.cs` and default tolerance `0.25f` in `MetricTolerance.cs`. *(Commit `76f8880`)*
+- [x] **3.3.B — Unit Tests & Docs:** Added analytical unit tests in `OpenFoamMetricsAndUnsteadyTests.cs` and updated `docs/config-reference.md`. *(Commit `76f8880`)*
 
 ---
 
@@ -113,8 +108,9 @@ In [`OpenFoamCaseGenerator.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamCaseG
    - Document the measured trade-off in [`docs/config-reference.md`](../docs/config-reference.md) and keep the fastest deterministic option easy to toggle for tight A/B studies (or default if overhead is negligible).
 
 ### 4.3 Work Packages & Files
-- [ ] **3.4.A — Decomposition Factorizer & Options:** Add `DecompositionMethod` and `SerialSnappyMeshing` to [`OpenFoamOptions.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamOptions.cs), implement automatic aspect-ratio-aware `(nx, ny, nz)` factorization for `hierarchical`/`simple` in [`OpenFoamCaseGenerator.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamCaseGenerator.cs), and wire `SerialSnappyMeshing` in [`OpenFoamSnappyMesher.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamSnappyMesher.cs).
-- [ ] **3.4.B — Unit Tests, Server Repeatability Study & Docs:** Add unit tests for `decomposeParDict` generation across prime/composite core counts (`1, 4, 6, 8, 12, 16`), run the 5× server repeatability benchmark, regenerate `schemas/openfoam.schema.json`, and document findings.
+- [x] **3.4.A — Decomposition Factorizer & Options:** Added `DecompositionMethod` & `SerialSnappyMeshing` to `OpenFoamOptions.cs`, implemented aspect-ratio-aware `FactorizeSubdomains` in `OpenFoamCaseGenerator.cs`, wired `SerialSnappyMeshing` in `OpenFoamSnappyMesher.cs`. *(Commit `6283b26`)*
+- [x] **3.4.B (Local) — Unit Tests, Schema & Docs:** Added `OpenFoamMeshingControlsTests.cs`, regenerated `schemas/openfoam.schema.json`, updated `docs/config-reference.md`. *(Commit `6283b26`)*
+- [ ] **3.4.B (Server) — 5× Repeatability Study (UNTESTED on Linux server — postponed until evening):** Run 5× `scotch` vs. `hierarchical` vs. `SerialSnappyMeshing` benchmark on a free lab Linux host (`BIC_*`).
 
 ---
 
@@ -165,26 +161,14 @@ To guarantee the Janitor **never** deletes a mesh, STL, or field file that is st
 *(All defaults remain non-destructive `"Off"` / `"All"` when `Storage` is omitted so existing behavior is 100% unchanged!)*
 
 ### 5.4 Work Packages & Files
-- [ ] **4.1.A — Core Interfaces & Policy Model (`Core/Storage/`):**
-  - Create `StorageConfig` (nested on [`SimulationConfig.cs`](../src/FluidForge/Core/Models/SimulationConfig.cs)), `ISolverArtifactCompactor` (optional interface implemented by solvers/meshers such as `OpenFoamSimpleSolver` or a dedicated `OpenFoamArtifactCompactor`), and `ArtifactJanitor` + `IArtifactPinRegistry` in `src/FluidForge/Core/Pipeline/ArtifactJanitor.cs`.
-  - Keep `Core/` 100% solver-agnostic: solvers register their owned heavy directories/files in `ModelRecord.Artifacts` (with standard tags or via `IHeavyArtifactProvider`), and `ArtifactJanitor` computes the live protected set (Pareto + Top-K + pinned downstream candidates + failed-variant error logs).
-- [ ] **4.1.B — OpenFOAM Compactor (`Solvers/OpenFoam/OpenFoamArtifactCompactor.cs`):**
-  - Implement `DeleteProcessors` (verifies reconstructed latest time exists before deleting `processor*` and older time directories) and `CompactVtkArchive` (runs `foamToVTK -latestTime` or compressed archive, verifies archive readability/non-zero size, then removes raw case directories safely).
-  - Refactor [`OpenFoamSimpleSolver.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamSimpleSolver.cs) to register its `caseDir` as a compactable artifact rather than hardcoding deletion inside `Solve`.
-- [ ] **4.1.C — WorkflowController & CLI Integration:**
-  - Call post-variant compaction and `EachIteration` / `PostWorkflow` Janitor passes inside [`WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs), logging freed disk space (`[JANITOR] Pruned 4 dominated variant(s), reclaimed 4.8 GB; retained 5 Pareto/Top-K + all CSV/journal/STL files`).
-  - Add `--compact` / `--prune [--dry-run]` CLI command in `src/FluidForge/Cli/`.
-- [ ] **4.1.D — Tests & Docs:**
-  - Unit tests (`ArtifactJanitorTests.cs`) with synthetic temp directories verifying:
-    1. `DeleteProcessors` aborts deletion if reconstructed time directory is missing (safety check!).
-    2. `CompactVtkArchive` aborts deletion if archive verification fails.
-    3. `ParetoAndTopK` strictly protects Pareto-optimal variants (both 2D and 3D objectives), Top-K, and any explicitly pinned downstream candidate, while deleting dominated heavy folders and NEVER touching `results.csv`, `run-journal.jsonl`, `effective-config.json`, `error_logs/`, or STLs.
-    4. Mid-variant multi-stage safety: Stage 1 artifacts are never touched before Stage 2 finishes.
-  - Regenerate `schemas/simulation.schema.json` and update [`docs/config-reference.md`](../docs/config-reference.md).
+- [x] **4.1.A — Core Interfaces & Policy Model:** Added `StorageConfig` in `SimulationConfig.cs` and solver-agnostic `ArtifactJanitor.cs` (`ISolverArtifactCompactor`, `IArtifactPinRegistry`, `ArtifactPinRegistry`). *(Commit `db05a43`)*
+- [x] **4.1.B — OpenFOAM Compactor:** Implemented `OpenFoamArtifactCompactor.cs` (`DeleteProcessors` with `latestReconstructedTime >= latestProcessorTime` guard, `CompactVtkArchive` with ZIP verification before delete) and wired into `OpenFoamSimpleSolver.cs`. *(Commit `db05a43`)*
+- [x] **4.1.C — WorkflowController & CLI Integration:** Wired post-all-`SolverStage[]` compaction barrier and `EachIteration`/`PostWorkflow` janitor hooks in `WorkflowController.cs`, plus `--compact`, `--prune`, `--dry-run` in `CliArguments.cs`, `InfoCommands.cs`, `Program.cs`. *(Commit `db05a43`)*
+- [x] **4.1.D — Tests & Docs:** Added `ArtifactJanitorTests.cs` (6 tests), regenerated `schemas/simulation.schema.json`, updated `docs/config-reference.md`. *(Commit `db05a43`)*
 
 ---
 
 ## 6. Verification Checklist
-- [ ] `dotnet build FluidForge.sln` and unit tests (`Category!=Integration&Category!=AtlasV5`) pass cleanly.
-- [ ] `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` pass.
-- [ ] Linux server benchmarks verify Items 3.1 (layer coverage $\ge 85\%$ & tighter $y^+_{P95}$) and 3.4 (quantified/eliminated parallel cell-count variance), plus a real end-to-end `DeleteProcessors` + `EachIteration` Janitor run measuring reclaimed disk space.
+- [x] `dotnet build FluidForge.sln` and local unit tests (`1374/1374`) pass cleanly.
+- [x] `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` pass.
+- [ ] **Linux server benchmarks (UNTESTED — postponed until evening):** Verify Items 3.1 (layer coverage $\ge 85\%$ & tighter $y^+_{P95}$), 3.4 (quantified/eliminated parallel cell-count variance), and live 4.1 `DeleteProcessors` + `EachIteration` Janitor run on a free lab Linux host (`BIC_*`).

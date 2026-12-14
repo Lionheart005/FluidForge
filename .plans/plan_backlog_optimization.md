@@ -1,7 +1,8 @@
 # Detailed Implementation Plan: Optimization & Surrogate Modeling Improvements
 
 > **Scope:** Implements [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) Items **2.1**, **2.2**, and **2.3**: configurable BoTorch initialization & budget warnings, failure-aware BoTorch surrogate modeling, and native multi-objective acquisition (**ParEGO** with randomized augmented Chebyshev scalarization, plus clean extension hook for exact 2D-EHVI) in the built-in zero-dependency C# Bayesian optimizer.  
-> **Milestone Position:** Wave 1 (Post-Release Hardening) — purely C# and Python (`opt-py`), fully verifiable locally via unit tests and `Category=PythonOpt` tests without requiring Linux CFD solvers.
+> **Milestone Position:** Wave 1 (Post-Release Hardening) — purely C# and Python (`opt-py`), verifiable via unit tests and `Category=PythonOpt` tests without requiring Linux CFD solvers.  
+> **Implementation Status:** **Implemented & C#-verified** (`5886750`, `28f85fa`; `py_compile` OK, `BayesMultiObjectiveTests` & `BoTorchHardeningTests` C# unit tests green). **Real `opt-py` / BoTorch (`Category=PythonOpt`) tests are UNTESTED / pending** — local Windows lacks `botorch` and `BIC_12` was shut down in the university lab; postponed until evening when a free Linux PC with `opt-py` is available (see [`wave1_execution_status.md`](wave1_execution_status.md)).
 
 ---
 
@@ -34,11 +35,9 @@
    - While in init phase, log concise progress: `[EXTERNAL-OPT] Initialization phase: valid=k/minInit (total history=h, failed=f).`
 
 ### 1.3 Work Packages & Files
-- [ ] **2.1.A — C# Config & Protocol:** Add `ExternalOptimizerConfig.InitialSamples`, wire into `ExternalOptimizerRequest`, `ExternalProcessOptimizer.Preflight`, `WorkflowController.ResolveDefaultMinInitialValidVariants`, and add phase-transition logging.
-- [ ] **2.1.B — Python Worker:** Update [`scripts/optimizers/botorch_worker.py`](../scripts/optimizers/botorch_worker.py) to honor `minInitialSamples` and emit `phase` / `min_init` diagnostics.
-- [ ] **2.1.C — Schema, Docs & Tests:**
-  - Regenerate `schemas/simulation.schema.json` and document `ExternalOptimizer.InitialSamples` in [`docs/config-reference.md`](../docs/config-reference.md) (verified by `PresetAndSchemaTests` and `HandbookCoverageTests`).
-  - Add unit tests verifying startup budget warnings, custom `InitialSamples` forwarding, `AutoStop` alignment, and phase-transition logging (plus a `Category=PythonOpt` test verifying `botorch_worker.py` switches to surrogate search right at custom `minInitialSamples`).
+- [x] **2.1.A — C# Config & Protocol:** Added `ExternalOptimizerConfig.InitialSamples`, wired into `ExternalOptimizerRequest`, `ExternalProcessOptimizer.Preflight`, `WorkflowController.ResolveDefaultMinInitialValidVariants`, and phase-transition logging. *(Commit `5886750`)*
+- [x] **2.1.B — Python Worker:** Updated [`scripts/optimizers/botorch_worker.py`](../scripts/optimizers/botorch_worker.py) to honor `minInitialSamples` and emit `phase` / `min_init` diagnostics. *(Commit `5886750`; `py_compile` OK, live `opt-py` run pending)*
+- [x] **2.1.C — Schema, Docs & C# Unit Tests:** Regenerated `schemas/simulation.schema.json`, updated [`docs/config-reference.md`](../docs/config-reference.md), and added C# + `[PythonOptFact]` tests in `tests/FluidForge.Tests/BoTorchHardeningTests.cs`. *(Commit `5886750`; `Category=PythonOpt` execution on Linux server pending)*
 
 ---
 
@@ -84,11 +83,9 @@ The core challenge is **avoiding permanent blacklisting of promising regions aft
    - **Diagnostics:** Report `"failure_gp": "active (n_struct=..., n_trans=...)"` and predicted success probability `predictedViability` per candidate in `ExternalCandidate` / response diagnostics.
 
 ### 2.3 Work Packages & Files
-- [ ] **2.2.A — Failure Classification in C#:** Add `FailureReason` on `ModelRecord`, populate it in [`WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs), [`OpenFoamSnappyMesher.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamSnappyMesher.cs), [`OpenFoamSimpleSolver.cs`](../src/FluidForge/Solvers/OpenFoam/OpenFoamSimpleSolver.cs), and `Su2Solver.cs`; classify into `Structural` vs. `Transient` in [`ExternalProcessOptimizer.cs`](../src/FluidForge/Core/Algorithms/ExternalProcessOptimizer.cs).
-- [ ] **2.2.B — Failure GP in `botorch_worker.py`:** Implement heteroscedastic (`train_Yvar`) failure constraint GP, activation guard, integration into `ModelListGP` for `qLogNEI` / `qLogNEHVI` / `FeasibilityProbabilityACQ`, and diagnostic reporting.
-- [ ] **2.2.C — Tests & Benchmarks:**
-  - Synthetic 2D test (`Category=PythonOpt`): objective peaks near a deterministic mesh-failure corner ($x_1 > 0.75, x_2 > 0.75$ always fails) vs. a single isolated transient failure in the true optimum region. Assert that (a) proposals steer away from the deterministic crash corner, and (b) a single transient failure does **not** permanently blacklist the optimum.
-  - C# unit tests for `FailureClass` serialization and backward compatibility when `FailureAwareSurrogate = false`.
+- [x] **2.2.A — Failure Classification in C#:** Added `FailureReason` on `ModelRecord`, populated it in `WorkflowController`, `ChampionValidator`, `OpenFoamSimpleSolver`, and `Su2Solver`; classified `Structural` vs. `Transient` in `ExternalProcessOptimizer`. *(Commit `5886750`)*
+- [x] **2.2.B — Failure GP in `botorch_worker.py`:** Implemented heteroscedastic (`train_Yvar`, no `Standardize`) failure constraint GP (including `d+1` multi-fidelity path and `qLogEI` guard), activation guard, `ModelListGP` integration, and `predictedViability` reporting. *(Commit `5886750`; `py_compile` OK, live `opt-py` run pending)*
+- [ ] **2.2.C — Live `PythonOpt` Verification (UNTESTED on Linux server — postponed until evening):** C# unit tests pass (`5886750`), `[PythonOptFact]` synthetic 2D crash-corner vs. transient-failure test is written in `BoTorchHardeningTests.cs` and awaits execution on a lab Linux host with `opt-py`.
 
 ---
 
@@ -127,17 +124,14 @@ Why **ParEGO** fits FluidForge's built-in C# Bayes perfectly:
    - Ensure `ExternalProcessOptimizer.ActivateFallback(...)` seamlessly hands off multi-objective history to C# `Bayes` in ParEGO mode when Python/`BoTorch` is unavailable or times out!
 
 ### 3.3 Work Packages & Files
-- [ ] **2.3.A — Multi-Objective Ensemble Support:** Extend [`SurrogateModelEnsemble.cs`](../src/FluidForge/Core/Algorithms/SurrogateModelEnsemble.cs) to fit per-objective GPs with dynamic `[0, 1]` min-max normalization and expose `ObjectiveSlots` on `FittedEnsemble`.
-- [ ] **2.3.B — ParEGO Acquisition & Batch Weight Stratification:** Implement `ScoreParEgo(...)` and batch weight generator in [`AcquisitionOptimizer.cs`](../src/FluidForge/Core/Algorithms/AcquisitionOptimizer.cs), integrating existing constraint PoF, crash repulsion, trust region, and Kriging Believer.
-- [ ] **2.3.C — Wiring, Config & Fallback Parity:** Add `BayesConfig.MultiObjectiveAcquisition` (`"Auto" | "ParEGO" | "Scalar"`), update [`BayesOptimizationAlgorithm.cs`](../src/FluidForge/Core/Algorithms/BayesOptimizationAlgorithm.cs) and [`BayesDiagnosticsReporter.cs`](../src/FluidForge/Core/Algorithms/BayesDiagnosticsReporter.cs), and verify `ExternalProcessOptimizer` fallback preserves Pareto search.
-- [ ] **2.3.D — Synthetic Pareto Benchmarks & Unit Tests:**
-  - Add ZDT1 / Branin-Currin 2-objective and 3-objective deterministic tests in `tests/FluidForge.Tests/BayesMultiObjectiveTests.cs`.
-  - Assert that ParEGO achieves substantially higher Pareto hypervolume and wider non-dominated front spread than `"Scalar"` mode at the same 30–50 evaluation budget, respects pre/post constraints, and is 100% deterministic for fixed seed (resume-safe).
-  - Regenerate `schemas/simulation.schema.json` and update [`docs/config-reference.md`](../docs/config-reference.md).
+- [x] **2.3.A — Multi-Objective Ensemble Support:** Extended `SurrogateModelEnsemble.cs` with `ObjectiveSlots`, Nadir-Utopia normalization, and Pareto-preserving `SelectTrainingIndices`. *(Commit `28f85fa`)*
+- [x] **2.3.B — ParEGO Acquisition & Batch Weight Stratification:** Implemented `ScoreParEgo`, batch weight stratification, MORBO-lite per-slot trust region, and `BelieveParEgo` in `AcquisitionOptimizer.cs`. *(Commit `28f85fa`)*
+- [x] **2.3.C — Wiring, Config & Fallback Parity:** Added `BayesConfig.MultiObjectiveAcquisition`, updated `BayesOptimizationAlgorithm.cs` & `BayesDiagnosticsReporter.cs`, verified `ExternalProcessOptimizer` fallback parity. *(Commit `28f85fa`)*
+- [x] **2.3.D — Synthetic Pareto Benchmarks & Unit Tests:** Added `tests/FluidForge.Tests/BayesMultiObjectiveTests.cs` (ZDT1 HV `1.2201` vs. Scalar `1.1168`, 3-Obj, constrained, determinism, fallback), regenerated `schemas/simulation.schema.json`, updated `docs/config-reference.md`. *(Commit `28f85fa`)*
 
 ---
 
 ## 4. Verification Checklist
-- [ ] `dotnet build FluidForge.sln` & `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"` pass.
-- [ ] `dotnet test FluidForge.sln --filter "Category=PythonOpt"` passes (verifying 2.1 & 2.2 against real `botorch_worker.py`).
-- [ ] `PresetAndSchemaTests` and `HandbookCoverageTests` pass after updating JSON schemas and `docs/config-reference.md`.
+- [x] `dotnet build FluidForge.sln` & local unit tests (`1374/1374`) pass.
+- [ ] `dotnet test FluidForge.sln --filter "Category=PythonOpt"` — **UNTESTED** (requires `opt-py` on Linux server; postponed until evening).
+- [x] `PresetAndSchemaTests` and `HandbookCoverageTests` pass after updating JSON schemas and `docs/config-reference.md`.

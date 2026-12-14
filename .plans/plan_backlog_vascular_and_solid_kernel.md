@@ -1,7 +1,8 @@
 # Detailed Implementation Plan: Vascular Geometry, 1D Hydraulic Calibration & Reusable Solid-Part Kernel
 
 > **Scope:** Implements [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) Items **1.1** and **1.2**, and adds a reusable **PicoGK Printable-Solid Kernel (`Kernels/PicoGk/SolidPart/`)** so projects can assemble self-supporting, 3D-printable solid housings, functional features, and downstream FEM/SIMP zones via clean kernel presets instead of re-implementing hundreds of lines of voxel logic per project.  
-> **Milestone Position:** Wave 1 (Post-Release Hardening & Geometry Foundations) — Item **1.1** should be completed before OpenFOAM boundary-layer tuning ([`plan_backlog_openfoam_and_storage.md`](plan_backlog_openfoam_and_storage.md), Item 3.1), and the Solid-Part Kernel feeds directly into the Modular Pipeline ([`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md)) and FEM / Topology Optimization ([`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md)).
+> **Milestone Position:** Wave 1 (Post-Release Hardening & Geometry Foundations) — Item **1.1** should be completed before OpenFOAM boundary-layer tuning ([`plan_backlog_openfoam_and_storage.md`](plan_backlog_openfoam_and_storage.md), Item 3.1), and the Solid-Part Kernel feeds directly into the Modular Pipeline ([`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md)) and FEM / Topology Optimization ([`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md)).  
+> **Implementation Status:** **Implemented & locally verified** (`9d3cf2a`, `836d9e0`, `9cdc654`; unit & PicoGK tests green). **Linux server CFD validation (Item 1.2.A OpenFOAM reference cross-check) is UNTESTED / pending** — `BIC_12` was shut down in the university lab during student use; server runs are postponed until evening when a free Linux host is available (see [`wave1_execution_status.md`](wave1_execution_status.md)).
 
 ---
 
@@ -30,9 +31,9 @@ Eliminate flat end-cap step discontinuities at junction nodes without enlarging 
    - Add an internal/optional option on `VascularVoxelBuildOptions`: `bool EnableTaperedJunctionCaps = true` (default `true`; allows exact A/B comparison in unit tests against the legacy flat-cap behavior without touching `simulation.json`).
 
 ### 1.3 Work Packages & Files
-- [ ] **1.1.A — Helper Extraction:** Add `AppendJunctionHemisphereCap(...)` in [`VascularVoxelBuilder.cs`](../src/FluidForge/Kernels/PicoGk/InternalFlow/VascularVoxelBuilder.cs) and wire it into both `BuildEdgeSweepData` and `BuildLocalStubSweepData` (only at `VascularNodeKind.Junction` endpoints).
-- [ ] **1.1.B — Shell Wall-Containment Verification:** Verify `BuildShellVoxels` minus `BuildFluidVoxels` maintains minimum wall thickness everywhere around acute thick junctions (no 1-voxel wall breaches across the existing fuzz seeds).
-- [ ] **1.1.C — Geometric Smoothness & Regression Tests:** Add unit/kernel tests in [`tests/FluidForge.Tests/VascularKernelTests.cs`](../tests/FluidForge.Tests/VascularKernelTests.cs) (and PicoGK-enabled geometry tests where applicable):
+- [x] **1.1.A — Helper Extraction:** Add `AppendJunctionHemisphereCap(...)` in [`VascularVoxelBuilder.cs`](../src/FluidForge/Kernels/PicoGk/InternalFlow/VascularVoxelBuilder.cs) and wire it into both `BuildEdgeSweepData` and `BuildLocalStubSweepData` (only at `VascularNodeKind.Junction` endpoints). *(Commit `9d3cf2a`)*
+- [x] **1.1.B — Shell Wall-Containment Verification:** Verify `BuildShellVoxels` minus `BuildFluidVoxels` maintains minimum wall thickness everywhere around acute thick junctions (exact normal-offset shell cap; `leak=0.0000mm³`, `minWallBreach=0.0000mm³`). *(Commit `9d3cf2a`)*
+- [x] **1.1.C — Geometric Smoothness & Regression Tests:** Added `tests/FluidForge.Tests/VascularJunctionSeamTests.cs` (30°/45°/60°, Circular & SmoothTeardrop45; FULL sharp>35° dropped to `0.00%`). *(Commit `9d3cf2a`)*
   - Synthetic thick-branch acute Y-junction ($30^\circ$, $45^\circ$, $60^\circ$, branch radii 6–10 mm, asymmetric Murray radii):
     1. Mesh is watertight (zero open boundary edges, single connected fluid component).
     2. Local dihedral-angle / surface-normal step metric near `node.Position` drops significantly compared to `EnableTaperedJunctionCaps = false`.
@@ -74,10 +75,10 @@ In [`src/FluidForge/Kernels/Vascular/VascularHydraulics1D.cs`](../src/FluidForge
    - Add an optional breakdown struct `VascularLossBreakdown(FrictionPa, BendPa, JunctionPa, ExitDynamicPa)` on `VascularHydraulicResult` so future diagnostics (and LLM agents in Phase 6) can see *why* a tree has high pressure drop.
 
 ### 2.3 Work Packages & Files
-- [ ] **1.2.A — Reference Dataset Assembly:** Collect OpenFOAM `VerificationFine` reference values (`PressureDrop`, `PressureDropStatic`, `FlowDistributionCv`) for Straight Pipe, `PipeBend90`, `BenchmarkManifold` (5-outlet), and 3–5 `TwoTierRing` candidates (from existing Technical Report / server results, or run a fresh 5-case Linux reference batch via `scripts/sim.ps1`). Store reference numbers in a lightweight unit-test fixture (`tests/FluidForge.Tests/VascularHydraulicsCalibrationTests.cs`).
-- [ ] **1.2.B — Exit Dynamic Head Separation & Loss Breakdown:** Refactor `SolveCore` in [`VascularHydraulics1D.cs`](../src/FluidForge/Kernels/Vascular/VascularHydraulics1D.cs) to preserve `p_stat = 0` flow-splitting physics while computing exact mass-flux-weighted `TotalPressureDropPa` ($p_{\text{tot,in}} - p_{\text{tot,out}}$) and `LossBreakdown`.
-- [ ] **1.2.C — Friction, Bend & Junction Loss Calibration:** Implement discretization-invariant smooth bend loss, smooth laminar-turbulent transition, and calibrate `JunctionLossScale` / `BendLossScale` against the multi-geometry reference set.
-- [ ] **1.2.D — Pre-Balancing Regression Check:** Verify `VascularHydraulics1D.ApplyPreBalancing` maintains or improves outlet flow-balance `Cv` on the standard ring/manifold unit tests in [`VascularKernelTests.cs`](../tests/FluidForge.Tests/VascularKernelTests.cs).
+- [ ] **1.2.A — Reference Dataset Assembly (UNTESTED on Linux server — postponed until evening):** Collect OpenFOAM `VerificationFine` reference values (`PressureDrop`, `PressureDropStatic`, `FlowDistributionCv`) for Straight Pipe, `PipeBend90`, `BenchmarkManifold` (5-outlet), and 3–5 `TwoTierRing` candidates on a free lab Linux host (`BIC_*`) and cross-check against `VascularHydraulicsCalibrationTests.cs`.
+- [x] **1.2.B — Exit Dynamic Head Separation & Loss Breakdown:** Refactored `SolveCore` in [`VascularHydraulics1D.cs`](../src/FluidForge/Kernels/Vascular/VascularHydraulics1D.cs) to preserve `p_stat = 0` flow-splitting physics while computing exact mass-flux-weighted `TotalPressureDropPa` ($p_{\text{tot,in}} - p_{\text{tot,out}}$), `StaticToTotalPressureDropPa`, and `LossBreakdown`. *(Commit `836d9e0`)*
+- [x] **1.2.C — Friction, Bend & Junction Loss Calibration (analytical/literature calibration done; live OpenFOAM cross-check pending):** Implemented discretization-invariant windowed bend loss (`0.00–0.04%` spread), smooth laminar-turbulent transition (`0.000%` laminar, `0.33%` vs. Colebrook-White), and `JunctionLossScale = 0.5f` + `BendLossScale = 1.0f`. *(Commit `836d9e0`)*
+- [x] **1.2.D — Pre-Balancing Regression Check:** Verified `VascularHydraulics1D.ApplyPreBalancing` (`Cv: 0.0536 -> 0.0103`, `ChannelReynoldsTests` & `VascularKernelTests` green). *(Commit `836d9e0`)*
 
 ---
 
@@ -131,17 +132,16 @@ Putting this into a clean, domain-neutral kernel library (`src/FluidForge/Kernel
    - Provides a ready-to-use `VascularPartPreset` AND a `TransformStep` adapter (`VascularToSolidTransformer : IVariantTransformer` — connects directly into Level 2 of [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md)!).
 
 ### 3.4 Work Packages & Files
-- [ ] **SK.1 — Feature & Floating-Start Modules:** Create `FunctionalFeatureOps.cs`, `SelfSupportingStructureGenerator.cs`, and `FloatingStartDetector.cs` under `src/FluidForge/Kernels/PicoGk/SolidPart/`.
-- [ ] **SK.2 — Declarative `SolidPartSpec`, `PrintableSolidBuilder` & `VascularPartPreset`:** Implement the composable builder supporting both *Direct Printable Part* mode (with automatic arches/pillars) and *Topology-Optimization Prep* mode (emitting `DesignSpace` + `NonDesignMask` + `BoundaryZoneSpec[]`).
-- [ ] **SK.3 — Showcase Validation (Refactor `TwoTierRingSolidBuilder`):** Refactor [`src/projects/TwoTierRing/TwoTierRingSolidBuilder.cs`](../src/projects/TwoTierRing/TwoTierRingSolidBuilder.cs) to use `PrintableSolidBuilder` / `VascularPartPreset` — shrinking project-specific code dramatically while verifying equivalent watertightness, volume, zero floating starts, and intact fluid channels.
-- [ ] **SK.4 — Tests & Documentation:**
-  - Add unit/kernel tests (`SolidPartKernelTests.cs`) verifying feature boolean ops, floating-start detection on a synthetic overhanging beam, `NonDesignMask` containment of `fluid + wall`, and `ArchitectureBoundaryTests` compliance.
-  - Document the kernel preset in [`src/FluidForge/Kernels/PicoGk/README.md`](../src/FluidForge/Kernels/PicoGk/README.md) and [`docs/vascular-routing.md`](../docs/vascular-routing.md).
+- [x] **SK.1 — Feature & Floating-Start Modules:** Created `FunctionalFeatureOps.cs`, `SelfSupportingStructureGenerator.cs`, and plateau-BFS `FloatingStartDetector.cs` under `src/FluidForge/Kernels/PicoGk/SolidPart/`. *(Commit `9cdc654`)*
+- [x] **SK.2 — Declarative `SolidPartSpec`, `PrintableSolidBuilder` & `VascularPartPreset`:** Implemented `Core/Models/BoundaryZoneSpec.cs` + `SolidPartSpec.cs`, `PrintableSolidBuilder.cs`, and `VascularPartPreset.cs` supporting `DirectPrintable` and `TopologyOptPrep` modes. *(Commit `9cdc654`)*
+- [x] **SK.3 — Showcase Validation (Refactor `TwoTierRingSolidBuilder`):** Refactored [`src/projects/TwoTierRing/TwoTierRingSolidBuilder.cs`](../src/projects/TwoTierRing/TwoTierRingSolidBuilder.cs) from 378 to 182 lines; watertight STL (`185,889.6 mm³`), 1 component, `unanchored=0`. *(Commit `9cdc654`)*
+- [x] **SK.4 — Tests & Documentation:** Added `tests/FluidForge.Tests/SolidPartKernelTests.cs`, verified `TwoTierRingSolidTests` & `ArchitectureBoundaryTests`, and updated [`src/FluidForge/Kernels/PicoGk/README.md`](../src/FluidForge/Kernels/PicoGk/README.md) & [`docs/vascular-routing.md`](../docs/vascular-routing.md). *(Commit `9cdc654`)*
 
 ---
 
 ## 4. Verification Checklist
-- [ ] `dotnet build FluidForge.sln` succeeds cleanly.
-- [ ] `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"` passes including all new junction-seam, 1D-hydraulic calibration, and solid-part kernel tests.
-- [ ] `ArchitectureBoundaryTests` confirms `Core/` remains 100% independent of `PicoGK` and `SolidPart`.
-- [ ] `TwoTierRing` smoke test and solid export produce a clean, watertight, zero-floating-start printable STL.
+- [x] `dotnet build FluidForge.sln` succeeds cleanly.
+- [x] Local unit & PicoGK suites pass (`1374/1374` non-PicoGK + `VascularJunctionSeamTests`, `VascularShellGuaranteeTests`, `SolidPartKernelTests`, `TwoTierRingSolidTests`).
+- [x] `ArchitectureBoundaryTests` confirms `Core/` remains 100% independent of `PicoGK` and `SolidPart`.
+- [x] `TwoTierRing` solid export produces a clean, watertight, zero-floating-start printable STL.
+- [ ] **Linux server OpenFOAM cross-check (Item 1.2.A)** — untested; postponed until evening when a lab Linux PC is available.

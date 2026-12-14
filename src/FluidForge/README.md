@@ -25,21 +25,22 @@ FluidForge/
 │   │   │                                                          OpenFoamProjectDefinition (3D OpenFOAM)
 │   │   ├── Core/                      FluidForge.Core             Pure domain core
 │   │   │   ├── Interfaces/            Central interface contracts (geometry, mesher, solver, objectives, constraints)
-│   │   │   ├── Models/                ModelRecord, GeometryResult, SimulationContext, SolverStage, OptimizationOutcome
+│   │   │   ├── Models/                ModelRecord, GeometryResult, SimulationContext, SolverStage, OptimizationOutcome, BoundaryZoneSpec
 │   │   │   ├── Configuration/         JsonConfigLoader, SimulationPresets, ConfigSchema, ProjectRegistry, ProjectPaths
-│   │   │   ├── Pipeline/              WorkflowController, ChampionValidator, MeshCalibrationService,
+│   │   │   ├── Pipeline/              WorkflowController, ChampionValidator, MeshCalibrationService, ArtifactJanitor,
 │   │   │   │                          ChampionVerification, MultiFidelitySelector, RunJournal, RunInfoWriter
-│   │   │   ├── Algorithms/            BayesOptimizationAlgorithm, IdwBaselineAlgorithm, ExternalProcessOptimizer, Factory
+│   │   │   ├── Algorithms/            BayesOptimizationAlgorithm (incl. ParEGO), IdwBaselineAlgorithm, ExternalProcessOptimizer, Factory
 │   │   │   ├── Optimization/          ExternalOptimizerProtocol (JSON Ask/Tell v1.0), ParetoFrontCalculator
 │   │   │   └── Utilities/             RubberBandScaler, StlSmoother, StlWriter, MultiPatchMeshPartitioner,
 │   │   │                              MeshMetrics, ExecutableResolver
-│   │   ├── Kernels/PicoGk/            FluidForge.Kernels.PicoGk   PicoGkKernel, PicoGkMeshMetrics, InternalFlow/ (ShapeKernel)
+│   │   ├── Kernels/PicoGk/            FluidForge.Kernels.PicoGk   PicoGkKernel, PicoGkMeshMetrics, InternalFlow/, SolidPart/
 │   │   ├── Kernels/Planar2D/          FluidForge.Kernels.Planar2D Shape2D, Lattice2D
+│   │   ├── Kernels/Vascular/          FluidForge.Kernels.Vascular VascularEngine, VascularHydraulics1D, VascularTopologyGraph
 │   │   ├── Solvers/Common/            FluidForge.Solvers.Common   BoundaryLayerCalculator (shared y+ / BL sizing)
 │   │   ├── Solvers/Su2/               FluidForge.Solvers.Su2      GmshCfdMesher, Gmsh2DMesher,
 │   │   │                                                          Su2Solver, Su2HistoryAnalyzer, Su2SurfaceAnalyzer
 │   │   └── Solvers/OpenFoam/          FluidForge.Solvers.OpenFoam OpenFoamSnappyMesher, OpenFoamSimpleSolver,
-│   │                                                              OpenFoamCaseGenerator, OpenFoamConvergenceJudge
+│   │                                                              OpenFoamCaseGenerator, OpenFoamConvergenceJudge, OpenFoamArtifactCompactor
 │   └── projects/                      All component projects (one folder = one project name)
 │       ├── _Template3D/               FluidForge.Projects.MyProject         (3D external template, SU2)
 │       ├── _Template2D/               FluidForge.Projects.MyProject2D       (2D external template, SU2)
@@ -50,7 +51,7 @@ FluidForge/
 ├── schemas/                           Draft 2020-12 JSON Schemas for VS Code autocomplete
 ├── docs/                              Modular English user documentation
 ├── scripts/                           PowerShell, Bash & Python scripts (deploy, server, plots, BoTorch/pymoo workers)
-├── tests/FluidForge.Tests/            980+ unit, architecture & real integration tests
+├── tests/FluidForge.Tests/            1370+ unit, architecture, PicoGK & real integration tests
 ├── config/                            Escape hatch for machine-specific *.local.json
 └── results/                           Per-project simulation results (results/<Project>/)
 ```

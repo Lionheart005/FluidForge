@@ -106,7 +106,7 @@ Each optimization step passes through a closed loop of parameter proposal, geome
 
 Three distinct approaches are available for geometry generation, depending on the problem class:
 
-- **3D Voxel Kernel (`PicoGK` & `LEAP71_ShapeKernel`):** For complex three-dimensional bodies, FluidForge builds on the open-source, voxel-based geometry kernel PicoGK by LEAP 71 (paired with `LEAP71_ShapeKernel` for implicit pipes and ducts). The implicit representation enables robust Boolean operations and organic transitions without the topological failure modes typical of classical Boundary Representation (B-Rep) models.
+- **3D Voxel Kernel (`PicoGK`, `LEAP71_ShapeKernel` & `SolidPart`):** For complex three-dimensional bodies, FluidForge builds on the open-source, voxel-based geometry kernel PicoGK by LEAP 71 (paired with `LEAP71_ShapeKernel` for implicit pipes and ducts). The reusable `Kernels.PicoGk.SolidPart` module adds declarative printable housings, self-supporting 45° arches/pillars, plateau-aware floating-start repair, and `TopologyOptPrep` non-design/boundary-zone export (`BoundaryZoneSpec`).
 - **2D Vector Kernel (`Planar2D`):** For planar problems such as airfoil optimizations, a dedicated analytical vector-based 2D kernel built on Clipper2 is integrated.
 - **Vascular Routing Engine (`Kernels.Vascular`):** A custom-developed routing engine that generates branched three-dimensional channel networks between arbitrary inlets and outlets through complex obstacle spaces while respecting geometric constraints for support-free internal 3D printing.
 
@@ -123,15 +123,16 @@ Future expansion toward FEM solvers is already accounted for in the architecture
 
 For exploring the parameter space, FluidForge offers both built-in C# algorithms and a hybrid Python bridge:
 
-- **Bayesian Optimization (`Bayes`, built-in):** Native C# Gaussian-process surrogate method for sample-efficient optimization of computationally expensive objectives.
+- **Bayesian Optimization (`Bayes`, built-in):** Native zero-dependency C# Gaussian-process surrogate method supporting both single-objective EI and native multi-objective **ParEGO** Pareto acquisition (`MultiObjectiveAcquisition`).
 - **IDW Optimization (`IdwBaseline`, built-in):** Fast response-surface method based on Inverse Distance Weighting serving as a lightweight baseline.
-- **Python Bridge (`BoTorch` & `pymoo`):** Hybrid integration via JSON ask/tell protocol with `BoTorch` (`qLogEI` / `qLogNEHVI`) and `pymoo` (`NSGA-II`) for single- and multi-objective Pareto optimization.
+- **Python Bridge (`BoTorch` & `pymoo`):** Hybrid integration via JSON ask/tell protocol with `BoTorch` (`qLogEI` / `qLogNEHVI`, configurable initialization & failure-aware heteroscedastic GP — *Linux `opt-py` server verification pending*) and `pymoo` (`NSGA-II`) for single- and multi-objective Pareto optimization.
 
 ### Additional Features
 
 - **Automatic Mesh Calibration:** Before the main optimization run begins, progressively coarsened meshes are compared against a fine reference. As long as the deviation stays below a defined threshold and remains consistent across refinement levels, the optimizer runs on the coarser mesh to save compute time without compromising candidate comparability.
 - **Two-Stage Multi-Fidelity Screening (`TwoStageFilter`):** Screens candidates cheaply before committing full fine-mesh CFD compute.
 - **Champion Validation:** The best designs discovered are re-evaluated at the end on a finer mesh or under slight parameter perturbations to filter out numerical artifacts and apparent lucky hits.
+- **Lossless Storage Compaction & Workflow Janitor (`Storage` / `--compact` / `--prune`):** Opt-in post-evaluation OpenFOAM compaction (`DeleteProcessors`, verified `CompactVtkArchive`) and lifecycle-aware pruning of dominated heavy solver directories while preserving all CSV/journal/config reproducibility metadata, STLs, and Pareto/Top-K winners (*locally unit-tested; live Linux OpenFOAM server validation pending*).
 
 ---
 

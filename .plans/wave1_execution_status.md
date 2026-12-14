@@ -1,7 +1,7 @@
 # Wave 1 (Post-Release Hardening & Reusable Solid-Part Kernel) — Umsetzungs- & Übergabeplan
 
-> **Status:** Code-Umsetzung, lokale Unit-/Architektur-/Schema-/Handbook-/PicoGK-Verifikation und Dual-Approval (Supervisor ⇄ Peer Reviewer `gemini-4-neon-medium`) für **alle Wave-1-Arbeitspakete abgeschlossen** (8 atomare, einzeln per `git revert` rückgängig machbare Commits auf `main`: `9d3cf2a..db05a43`).  
-> **Offen für Linux-Server (`BIC_12`):** Live-Benchmarks auf `BIC_12` (OpenFOAM v2506 + `opt-py`), da `BIC_12` (`192.168.122.121:22`) nach dem initialen Toolchain-Check ab 13:35 Uhr nicht mehr erreichbar war (TCP Connect Timeout).
+> **Status:** Code-Umsetzung, lokale Unit-/Architektur-/Schema-/Handbook-/PicoGK-Verifikation (`1374/1374` + PicoGK-Suites) und Dual-Approval (Supervisor ⇄ Peer Reviewer `gemini-4-neon-medium`) für **alle Wave-1-Arbeitspakete abgeschlossen** (8 atomare, einzeln per `git revert` rückgängig machbare Commits auf `main`: `9d3cf2a..db05a43`).  
+> **Linux-Server-Tests (UNGETESTET — verschoben auf heute Abend):** Die Live-Tests auf dem Hochschul-Server (OpenFOAM v2506 + Conda `opt-py`/BoTorch) stehen noch aus, da `BIC_12` (`192.168.122.121`) während der laufenden Nutzung des Computerraums durch andere Studierende ausgeschaltet bzw. in ein anderes Betriebssystem gebootet wurde (Ping-Sweep über `192.168.122.0/24` zeigte 39 erreichbare Hosts inkl. `BIC_4/5/7/8/11` — lokale VPN-/Netzwerkverbindung ist intakt). Heute Abend wird ein freier Linux-Rechner im Raum gewählt und die Server-Testbatterie nachgeholt.
 
 ---
 
@@ -53,7 +53,7 @@ Alle Entscheidungen wurden vor Implementierung im Pre-Decision-Review sowie nach
 - [x] `76f8880` — **Items 3.2 & 3.3**: `FlowDistributionCv` + `UnsteadyStationary` multi-period guard (`OpenFoamPostProcessor.cs`, `MetricTolerance.cs`, `ConvergenceStatistics.cs`, `OpenFoamOptions.cs`, `OpenFoamConvergenceJudge.cs`, `OpenFoamSimpleSolver.cs`, `schemas/openfoam.schema.json`, `docs/config-reference.md`, `OpenFoamMetricsAndUnsteadyTests.cs`).
 - [x] `6283b26` — **Items 3.4 & 3.1**: Deterministic decomposition / `SerialSnappyMeshing` + parameterized `addLayersControls` & retry ladder (`OpenFoamOptions.cs`, `OpenFoamCaseGenerator.cs`, `OpenFoamSnappyMesher.cs`, `schemas/openfoam.schema.json`, `docs/config-reference.md`, `OpenFoamMeshingControlsTests.cs`).
 - [x] `db05a43` — **Item 4.1**: Lossless compaction, lifecycle-aware workflow janitor & `--compact`/`--prune [--dry-run]` CLI (`SimulationConfig.cs`, `ArtifactJanitor.cs`, `OpenFoamArtifactCompactor.cs`, `OpenFoamSimpleSolver.cs`, `WorkflowController.cs`, `CliArguments.cs`, `InfoCommands.cs`, `Program.cs`, `schemas/simulation.schema.json`, `docs/config-reference.md`, `ArtifactJanitorTests.cs`).
-- [ ] **Server-Validierung auf `BIC_12`** (offen, sobald SSH zu `192.168.122.121` wieder erreichbar ist — siehe Abschnitt 5).
+- [ ] **Linux-Server-Validierung (UNGETESTET — geplant für heute Abend):** Ausstehend, sobald heute Abend ein freier Linux-PC im Hochschul-Computerraum (`BIC_12` oder alternativer freier `BIC_*`-Host) verfügbar ist — siehe Abschnitt 5.
 
 ---
 
@@ -61,12 +61,12 @@ Alle Entscheidungen wurden vor Implementierung im Pre-Decision-Review sowie nach
 - **Voxel-Gitter-Plateau in `FloatingStartDetector`:** Bei `0.8 mm` Voxelauflösung bildet die Unterseite eines horizontalen/abgerundeten Balkens ein flaches Plateau mit identischem Z, sodass striktes `minNeighbour > p.Z + 1e-4f` versagte. Gelöst durch O(V+E) Plateau-BFS über gleich-hohe Nachbarn (`SolidPartKernelTests`: `before=1 -> after=0`, `TwoTierRing`: `unanchored=0`).
 - **PicoGK Multi-Session-Lock auf `PicoGK.log`:** Mehrere PicoGK-Testklassen innerhalb desselben `testhost`-Prozesses können unter Windows mit `PicoGK.log`-File-Locks kollidieren, wenn `Library.Go` mehrfach gestartet wird. Deshalb PicoGK-Testklassen (`VascularJunctionSeamTests`, `SolidPartKernelTests`, `TwoTierRingSolidTests`, `VascularShellGuaranteeTests`) einzeln filtern oder per dediziertem Lauf verifizieren.
 - **`ChannelReynoldsTests` nach 1D-Kalibrierung:** Durch die kalibrierte 1D-Hydraulik balanciert `ApplyPreBalancing` die 20 Auslässe des `TwoTierRing` gleichmäßiger (`min Re = 18147` näher am idealen Uniform-Re `20000`), weshalb die obere Assertion-Schranke von `15000` auf `20500` angepasst wurde.
-- **`BIC_12`-Konnektivität:** Beim ersten Check war `BIC_12` erreichbar (`Bionik-E2-12`, 20 Cores, OpenFOAM v2506 `/usr/lib/openfoam/openfoam2506`, `.dotnet/dotnet`, Conda `opt-py`, `~/software/PicoGK`, 97 GB frei), danach riss TCP Port 22 (`192.168.122.121`) mit Timeout ab (vermutlich VPN-/Netzwerkunterbrechung).
+- **`BIC_12`-Ausfall im Hochschul-Computerraum:** Beim initialen Toolchain-Check um 13:33 Uhr war `BIC_12` erreichbar (`Bionik-E2-12`, 20 Cores, OpenFOAM v2506 `/usr/lib/openfoam/openfoam2506`, `.dotnet/dotnet`, Conda `opt-py`, `~/software/PicoGK`, 97 GB frei). Ab ca. 13:35 Uhr war `192.168.122.121` weder per ICMP noch per SSH erreichbar (Computerraum durch andere Studierende genutzt; Rechner ausgeschaltet / Linux geschlossen). Ein Ping-Sweep über `192.168.122.0/24` bestätigte 39 erreichbare Hosts (u. a. `BIC_4/5/7/8/11`), sodass die eigene Verbindung in Ordnung ist. Server-Tests werden heute Abend auf einem freien Linux-PC nachgeholt.
 
 ---
 
-## 5. Ausstehende Arbeitsschritte & Nächste Schritte (Handover für Folge-Agenten)
-Sobald `BIC_12` per SSH wieder erreichbar ist (`ssh BIC_12 hostname`):
+## 5. Ausstehende Arbeitsschritte & Nächste Schritte (Handover für heute Abend / Folge-Agenten)
+Sobald heute Abend ein freier Linux-PC im Hochschul-Computerraum erreichbar ist (ersetze `BIC_12` ggf. durch den freien Host-Alias, z. B. `BIC_11` / `BIC_8`):
 
 1. **Deployment in isoliertes Testverzeichnis auf `BIC_12`:**
    ```powershell

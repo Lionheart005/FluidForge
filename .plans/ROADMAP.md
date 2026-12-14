@@ -39,10 +39,11 @@
            TwoTierRing showcase, technical report & repository cleanup
                                         |
                                         v
-  [Open] Wave 1 — Post-Release Hardening & Reusable Solid-Part Kernel
-         -> plan_backlog_vascular_and_solid_kernel.md  (1.1 Seam fix, 1.2 1D dP, SolidPart Kernel)
-         -> plan_backlog_optimization.md               (2.1 BoTorch init, 2.2 Failure GP, 2.3 C# ParEGO)
-         -> plan_backlog_openfoam_and_storage.md       (3.1–3.4 OpenFOAM, 4.1 Compaction & Janitor)
+  [Implemented — Server Tests Pending] Wave 1 — Post-Release Hardening & Reusable Solid-Part Kernel
+         -> wave1_execution_status.md                  (8 atomic commits 9d3cf2a..db05a43; 1374/1374 local tests)
+         -> plan_backlog_vascular_and_solid_kernel.md  (1.1 Seam fix, 1.2 1D dP, SolidPart Kernel — local OK, server 1D check pending)
+         -> plan_backlog_optimization.md               (2.1 BoTorch init, 2.2 Failure GP, 2.3 C# ParEGO — local OK, PythonOpt server test pending)
+         -> plan_backlog_openfoam_and_storage.md       (3.1–3.4 OpenFOAM, 4.1 Compaction & Janitor — local OK, OpenFOAM server benchmarks pending)
                                         |
                                         v
   [Open] Phase 4.7 — Modular Two-Level Workflow & Multi-Stage Pipeline
@@ -59,18 +60,16 @@
          - End-to-End Validation: Scenario A (Fluid -> Top-3 -> Solid -> SIMP -> FEM)
            & Scenario B (Coupled CFD+FEM with gate + FEM-first -> CFD-second)
                                         |
-        +-------------------------------+-------------------------------+
-        | (Parallel / Orthogonal)                                       |
-        v                                                               v
-  [Open] Phase 4.6 — Physarum Vascular Networks         [Open] Phase 6 — Containers & LLM Code Evolution
-         -> phase4_6_vascular_physarum.md                      -> phase5_docker_container.md (Docker/Apptainer)
-         - Path B cyclic/anastomosis synthesizer               -> phase5_llm_code_evolution.md (Outer LLM Harness)
-                                                                        |
-                                                                        v
-                                                        [Parked — Post-Phase 6] Optional Read-Only Studio UI
-                                                        - Local browser inspection window (live status, plots,
-                                                          winner 3D renders, optional LLM prompt console)
-                                                        - Strictly decoupled from the code/CLI backend
+                                        v
+  [Open] Phase 6 — Containers & LLM Code Evolution
+         -> phase5_docker_container.md   (Docker / Apptainer toolchain)
+         -> phase5_llm_code_evolution.md (Outer LLM Harness)
+                                        |
+                                        v
+  [Parked — Post-Phase 6] Optional Read-Only Studio UI
+         - Local browser inspection window (live status, plots,
+           winner 3D renders, optional LLM prompt console)
+         - Strictly decoupled from the code/CLI backend
 ```
 
 ---
@@ -80,10 +79,10 @@
 | Milestone | Plan Document | Status | Best Starting Point |
 | :--- | :--- | :--- | :--- |
 | **Backlog Overview** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Open | Curated index of all post-release improvements with links to detailed specs |
-| **Wave 1 — Vascular & Solid-Part Kernel** | [`plan_backlog_vascular_and_solid_kernel.md`](plan_backlog_vascular_and_solid_kernel.md) | Detailed Plan Ready | `VascularVoxelBuilder.cs`, `VascularHydraulics1D.cs`, `Kernels/PicoGk/SolidPart/` |
-| **Wave 1 — Optimization & Surrogates** | [`plan_backlog_optimization.md`](plan_backlog_optimization.md) | Detailed Plan Ready | `scripts/optimizers/botorch_worker.py`, `BayesOptimizationAlgorithm.cs` |
-| **Wave 1 — OpenFOAM & Workflow Janitor** | [`plan_backlog_openfoam_and_storage.md`](plan_backlog_openfoam_and_storage.md) | Detailed Plan Ready | `OpenFoamCaseGenerator.cs`, `OpenFoamConvergenceJudge.cs`, `WorkflowController.cs` |
-| **Phase 4.6 — Physarum Vascular Networks** | [`phase4_6_vascular_physarum.md`](phase4_6_vascular_physarum.md) | Open (Parallel) | `src/FluidForge/Kernels/Vascular/IVascularTopologySynthesizer.cs` |
+| **Wave 1 — Execution & Handover Status** | [`wave1_execution_status.md`](wave1_execution_status.md) | Implemented (Server Tests Pending) | 8 atomic commits (`9d3cf2a..db05a43`), Reviewer-approved; Linux server tests postponed until evening |
+| **Wave 1 — Vascular & Solid-Part Kernel** | [`plan_backlog_vascular_and_solid_kernel.md`](plan_backlog_vascular_and_solid_kernel.md) | Implemented (Server Untested) | `VascularVoxelBuilder.cs`, `VascularHydraulics1D.cs`, `Kernels/PicoGk/SolidPart/` |
+| **Wave 1 — Optimization & Surrogates** | [`plan_backlog_optimization.md`](plan_backlog_optimization.md) | Implemented (Server Untested) | `scripts/optimizers/botorch_worker.py`, `BayesOptimizationAlgorithm.cs` |
+| **Wave 1 — OpenFOAM & Workflow Janitor** | [`plan_backlog_openfoam_and_storage.md`](plan_backlog_openfoam_and_storage.md) | Implemented (Server Untested) | `OpenFoamCaseGenerator.cs`, `OpenFoamConvergenceJudge.cs`, `ArtifactJanitor.cs` |
 | **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | Detailed Plan Ready | `Core/Models/SolverStage.cs`, `Core/Pipeline/WorkflowController.cs`, `Core/Workflow/` |
 | **Phase 5 — FEM & AM Topology Opt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | Detailed Plan Ready | `Solvers/Fem/`, `scripts/topology/voxel_simp_langelaar.py` |
 | **Phase 6 — Docker / Apptainer Toolchain** | [`phase5_docker_container.md`](phase5_docker_container.md) | Open (Post-Phase 5) | `src/FluidForge/setup_server.sh`, `scripts/optimizers/environment_opt.yml` |
