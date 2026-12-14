@@ -4,6 +4,10 @@ using System.Numerics;
 
 namespace FluidForge.Kernels.Vascular;
 
+/// <summary>Flow-weighted hydraulic pressure-loss breakdown in Pa.</summary>
+public readonly record struct VascularLossBreakdown(
+    float FrictionPa, float BendPa, float JunctionPa, float ExitDynamicPa);
+
 /// <summary>1D hydraulic network evaluation summary for trees, multi-inlet, and cyclic vascular graphs.</summary>
 public readonly record struct VascularHydraulicResult(
     float TotalPressureDropPa, float FlowImbalanceCv, float[] OutletFlowsM3s,
@@ -11,12 +15,19 @@ public readonly record struct VascularHydraulicResult(
 {
     /// <summary>Length-averaged Reynolds number of every channel (graph edge order).</summary>
     public float[] EdgeReynolds { get; init; } = Array.Empty<float>();
+
+    /// <summary>Total-inlet to static-outlet pressure drop (p_tot,in - p_stat,out) in Pa.</summary>
+    public float StaticToTotalPressureDropPa { get; init; }
+
+    /// <summary>Flow-weighted hydraulic loss decomposition in Pa.</summary>
+    public VascularLossBreakdown LossBreakdown { get; init; }
 }
 
 /// <summary>Fluid properties and boundary flow specification for 1D vascular hydraulic evaluation.</summary>
 public sealed record VascularFluidProperties(
     float DensityKgM3 = 998.0f, float DynamicViscosityPaS = 0.001002f,
-    float TotalVolumeFlowM3s = 1.6666667e-4f, float JunctionLossScale = 1.0f)
+    float TotalVolumeFlowM3s = 1.6666667e-4f, float JunctionLossScale = 0.5f,
+    float BendLossScale = 1.0f)
 {
     public static VascularFluidProperties WaterDefault { get; } = new();
 }
@@ -166,6 +177,7 @@ public static class VascularHydraulics1D
 
         double rho = Math.Max(1.0, fluid.DensityKgM3), mu = Math.Max(1e-7, fluid.DynamicViscosityPaS);
         double qTotal = Math.Max(1e-12, fluid.TotalVolumeFlowM3s), jScale = Math.Max(0.0, fluid.JunctionLossScale);
+        double bScale = Math.Max(0.0, fluid.BendLossScale);
         var nodeIndexById = new Dictionary<int, int>(nodeCount);
         var unknownIdx = new int[nodeCount];
         var inlets = new List<int>(); var outlets = new List<int>();
@@ -192,11 +204,11 @@ public static class VascularHydraulics1D
         for (int i = 0; i < nodeCount; i++) incident[i] = new List<int>(4);
         for (int e = 0; e < edgeCount; e++)
         {
-            edgeData[e] = BuildEdgeData(graph.Edges[e], graph.Nodes, nodeIndexById, factorTable, mu, useEffectiveLength);
+            edgeData[e] = BuildEdgeData(graph.Edges[e], graph.Nodes, nodeIndexById, factorTable, mu, bScale, useEffectiveLength);
             incident[edgeData[e].U].Add(e); incident[edgeData[e].V].Add(e);
         }
 
-        double[] qEdge = new double[edgeCount], gEdge = new double[edgeCount], rJunc = new double[edgeCount], pNode = new double[nodeCount];
+        double[] qEdge = new double[edgeCount], gEdge = new double[edgeCount], rFric = new double[edgeCount], rBend = new double[edgeCount], rJunc = new double[edgeCount], pNode = new double[nodeCount];
         double qScale = Math.Max(1e-12, 1e-4 * qTotal);
         bool converged = false; int iterations = 0;
         for (int iter = 1; iter <= MaxPicardIterations; iter++)
@@ -208,7 +220,9 @@ public static class VascularHydraulics1D
                 // The outlets discharge at zero static pressure, so the dynamic pressure at the outlet plane is a loss of the driving total pressure.
                 double rExit = iter > 1 && graph.Nodes[edgeData[e].V].Kind == VascularNodeKind.Outlet
                     ? 0.5 * rho * Math.Abs(qEdge[e]) / (edgeData[e].EndArea * edgeData[e].EndArea) : 0.0;
-                gEdge[e] = 1.0 / Math.Max(1e-18, EvaluateEdgeResistance(edgeData[e], iter == 1 ? 0.0 : qEdge[e], rho, mu) + rJunc[e] + rExit);
+                (double rf, double rb) = EvaluateEdgeResistanceComponents(edgeData[e], iter == 1 ? 0.0 : qEdge[e], rho, mu);
+                rFric[e] = rf; rBend[e] = rb;
+                gEdge[e] = 1.0 / Math.Max(1e-18, rf + rb + rJunc[e] + rExit);
             }
 
             double[] pUnk = SolveNodalSystem(numUnknowns, unknownIdx, edgeData, gEdge, rhs);
@@ -229,20 +243,35 @@ public static class VascularHydraulics1D
         }
 
         var edgeDrops = new float[edgeCount]; var exactQ = new double[edgeCount]; var edgeRe = new float[edgeCount];
+        double fricPower = 0.0, bendPower = 0.0, juncPower = 0.0;
         for (int e = 0; e < edgeCount; e++)
         {
             double dp = pNode[edgeData[e].U] - pNode[edgeData[e].V]; exactQ[e] = gEdge[e] * dp; edgeDrops[e] = (float)Math.Abs(dp);
             edgeRe[e] = (float)MeanReynolds(edgeData[e], exactQ[e], rho, mu);
+            double q2 = exactQ[e] * exactQ[e];
+            fricPower += q2 * rFric[e]; bendPower += q2 * rBend[e]; juncPower += q2 * rJunc[e];
         }
 
         double weightedInP = 0.0, meanNorm = 0.0;
         foreach (int idx in inlets) weightedInP += rhs[unknownIdx[idx]] * pNode[idx];
         var outletFlows = new float[outlets.Count]; var normFlows = new double[outlets.Count];
+        double exitDynNum = 0.0, exitDynDen = 0.0;
         for (int k = 0; k < outlets.Count; k++)
         {
-            int oIdx = outlets[k]; double qOut = 0.0;
-            foreach (int e in incident[oIdx]) qOut += edgeData[e].V == oIdx ? exactQ[e] : -exactQ[e];
+            int oIdx = outlets[k]; double qOut = 0.0, areaOut = 0.0;
+            foreach (int e in incident[oIdx])
+            {
+                bool intoOutlet = edgeData[e].V == oIdx;
+                qOut += intoOutlet ? exactQ[e] : -exactQ[e];
+                areaOut += intoOutlet ? edgeData[e].EndArea : edgeData[e].StartArea;
+            }
             outletFlows[k] = (float)qOut;
+            if (qOut > 0.0 && areaOut > 1e-18)
+            {
+                double vOut = qOut / areaOut;
+                exitDynNum += qOut * 0.5 * rho * vOut * vOut;
+                exitDynDen += qOut;
+            }
             normFlows[k] = qOut / (graph.Nodes[oIdx].FlowWeight > 1e-6f ? graph.Nodes[oIdx].FlowWeight : 1.0);
             meanNorm += normFlows[k];
         }
@@ -254,7 +283,22 @@ public static class VascularHydraulics1D
             for (int k = 0; k < outlets.Count; k++) { double d = normFlows[k] - meanNorm; sumSq += d * d; }
             cv = (float)(Math.Sqrt(sumSq / outlets.Count) / Math.Abs(meanNorm));
         }
-        return new VascularHydraulicResult((float)(weightedInP / qTotal), cv, outletFlows, edgeDrops, iterations, converged) { EdgeReynolds = edgeRe };
+
+        double staticToTotalPa = weightedInP / qTotal;
+        double exitDynamicHeadPa = exitDynDen > 1e-18 ? exitDynNum / exitDynDen : 0.0;
+        double totalPressureDropPa = Math.Max(0.0, staticToTotalPa - exitDynamicHeadPa);
+        var breakdown = new VascularLossBreakdown(
+            (float)(fricPower / qTotal),
+            (float)(bendPower / qTotal),
+            (float)(juncPower / qTotal),
+            (float)exitDynamicHeadPa);
+
+        return new VascularHydraulicResult((float)totalPressureDropPa, cv, outletFlows, edgeDrops, iterations, converged)
+        {
+            EdgeReynolds = edgeRe,
+            StaticToTotalPressureDropPa = (float)staticToTotalPa,
+            LossBreakdown = breakdown
+        };
     }
 
     private static double MeanReynolds(EdgeData e, double q, double rho, double mu)
@@ -266,7 +310,7 @@ public static class VascularHydraulics1D
 
     private static EdgeData BuildEdgeData(
         VascularGraphEdge edge, IReadOnlyList<VascularGraphNode> nodes, Dictionary<int, int> nodeIndexById,
-        SectionFactorTable factorTable, double mu, bool useEffectiveLength)
+        SectionFactorTable factorTable, double mu, double bendLossScale, bool useEffectiveLength)
     {
         int u = nodeIndexById[edge.StartNodeId], v = nodeIndexById[edge.EndNodeId];
         IReadOnlyList<Vector3> pts = edge.Points; IReadOnlyList<float> radii = edge.RadiiMm;
@@ -298,30 +342,94 @@ public static class VascularHydraulics1D
             double area = Math.PI * r * r, dh = 2.0 * r, ds = Math.Max(1e-3, edge.TargetLengthMm) * MmToM, rLam = 32.0 * mu * ds / (area * dh * dh);
             segs.Add(new EdgeSeg(ds, area, dh, rLam)); tans.Add(Vector3.UnitX); sumAreaLen = area * ds; sumLen = ds; totalRLam = rLam;
         }
-        double bendZeta = 0.0;
-        for (int k = 1; k < segs.Count; k++)
-        {
-            double dTheta = Math.Acos(Math.Clamp((double)Vector3.Dot(tans[k - 1], tans[k]), -1.0, 1.0));
-            if (dTheta <= 1e-5) continue;
-            double rcOverDh = Math.Clamp((0.5 * (segs[k - 1].Ds + segs[k].Ds) / dTheta) / Math.Max(1e-6, 0.5 * (segs[k - 1].Dh + segs[k].Dh)), 0.35, 25.0);
-            bendZeta += (dTheta / (0.5 * Math.PI)) * (rcOverDh < 1.0 ? 0.21 / (rcOverDh * rcOverDh) : 0.21 / Math.Sqrt(rcOverDh));
-        }
+        double bendZeta = bendLossScale > 0.0 ? ComputeWindowedBendZeta(segs, tans, bendLossScale) : 0.0;
         return new EdgeData(u, v, tans[0], tans[^1], sumAreaLen / Math.Max(1e-12, sumLen), segs[0].Area, segs[^1].Area, bendZeta, totalRLam, segs.ToArray());
     }
 
-    private static double EvaluateEdgeResistance(EdgeData e, double q, double rho, double mu)
+    /// <summary>
+    /// Computes discretization-independent secondary-flow bend loss (Idelchik/Miller) by smoothing curvature
+    /// over an arc-length window W = max(1.0 * Dh, ds) and integrating dZeta = (dTheta / (pi/2)) * zeta_90(Rc/Dh).
+    /// </summary>
+    private static double ComputeWindowedBendZeta(List<EdgeSeg> segs, List<Vector3> tans, double bendLossScale)
+    {
+        int m = segs.Count;
+        if (m < 2) return 0.0;
+        var sMid = new double[m];
+        double acc = 0.0;
+        for (int k = 0; k < m; k++) { sMid[k] = acc + 0.5 * segs[k].Ds; acc += segs[k].Ds; }
+        double sFirst = sMid[0], sLast = sMid[m - 1];
+        if (sLast - sFirst <= 1e-9) return 0.0;
+
+        double bendZeta = 0.0;
+        for (int k = 0; k < m; k++)
+        {
+            double halfW = 0.5 * Math.Max(segs[k].Dh, segs[k].Ds);
+            double sMinus = Math.Clamp(sMid[k] - halfW, sFirst, sLast);
+            double sPlus = Math.Clamp(sMid[k] + halfW, sFirst, sLast);
+            double dsWindow = sPlus - sMinus;
+            if (dsWindow <= 1e-9) continue;
+
+            Vector3 tMinus = SampleTangentAtArcLength(sMinus, sMid, tans);
+            Vector3 tPlus = SampleTangentAtArcLength(sPlus, sMid, tans);
+            double dThetaW = Math.Acos(Math.Clamp((double)Vector3.Dot(tMinus, tPlus), -1.0, 1.0));
+            if (dThetaW <= 1e-6) continue;
+
+            double kappa = dThetaW / dsWindow;
+            double dh = Math.Max(1e-6, segs[k].Dh);
+            if (kappa * dh <= 1e-5) continue;
+
+            double rcOverDh = Math.Clamp(1.0 / (kappa * dh), 0.5, 50.0);
+            double dThetaSeg = kappa * segs[k].Ds;
+            double zeta90 = rcOverDh < 1.0 ? 0.21 / Math.Pow(rcOverDh, 1.5) : 0.21 / Math.Sqrt(rcOverDh);
+            bendZeta += bendLossScale * (dThetaSeg / (0.5 * Math.PI)) * zeta90;
+        }
+        return bendZeta;
+    }
+
+    private static Vector3 SampleTangentAtArcLength(double s, double[] sMid, List<Vector3> tans)
+    {
+        int n = sMid.Length;
+        if (s <= sMid[0]) return tans[0];
+        if (s >= sMid[n - 1]) return tans[n - 1];
+        int lo = 0, hi = n - 1;
+        while (hi - lo > 1)
+        {
+            int mid = (lo + hi) >> 1;
+            if (sMid[mid] <= s) lo = mid; else hi = mid;
+        }
+        double span = sMid[hi] - sMid[lo];
+        float alpha = span > 1e-12 ? (float)((s - sMid[lo]) / span) : 0f;
+        Vector3 interp = Vector3.Lerp(tans[lo], tans[hi], alpha);
+        float lenSq = interp.LengthSquared();
+        return lenSq > 1e-12f ? interp / MathF.Sqrt(lenSq) : tans[lo];
+    }
+
+    private static double EvaluateSmoothPipeFrictionFactor(double re)
+    {
+        double reSafe = Math.Max(re, 1e-6);
+        if (reSafe <= 1800.0) return 64.0 / reSafe;
+        double invSqrtFTurb = 1.8 * Math.Log10(reSafe / 6.9);
+        double fTurb = 1.0 / (invSqrtFTurb * invSqrtFTurb);
+        if (reSafe >= 3200.0) return fTurb;
+        double fLam = 64.0 / reSafe;
+        double u = (reSafe - 1800.0) / 1400.0;
+        double t = u * u * (3.0 - 2.0 * u);
+        return fLam + t * (fTurb - fLam);
+    }
+
+    private static (double RFric, double RBend) EvaluateEdgeResistanceComponents(EdgeData e, double q, double rho, double mu)
     {
         double qAbs = Math.Abs(q);
-        if (qAbs <= 1e-15) return e.TotalRLam;
+        if (qAbs <= 1e-15) return (e.TotalRLam, 0.0);
         double rFric = 0.0;
         for (int k = 0; k < e.Segs.Length; k++)
         {
             EdgeSeg s = e.Segs[k]; double v = qAbs / s.Area, re = rho * v * s.Dh / mu;
-            double f = re > 1e-6 ? Math.Max(64.0 / re, 0.3164 * Math.Pow(re, -0.25)) : 64.0;
-            rFric += Math.Max(s.RLam, f * (s.Ds / s.Dh) * 0.5 * rho * v / s.Area);
+            double f = EvaluateSmoothPipeFrictionFactor(re);
+            rFric += f * (s.Ds / s.Dh) * 0.5 * rho * v / s.Area;
         }
         double rBend = e.BendZeta > 0.0 ? e.BendZeta * 0.5 * rho * qAbs / (e.MeanArea * e.MeanArea) : 0.0;
-        return Math.Max(e.TotalRLam, rFric + rBend);
+        return (rFric, rBend);
     }
 
     /// <summary>

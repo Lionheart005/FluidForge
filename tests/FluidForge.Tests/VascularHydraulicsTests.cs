@@ -227,15 +227,15 @@ namespace FluidForge.Tests
             Assert.True(res75.TotalPressureDropPa > res25.TotalPressureDropPa,
                 $"75 deg exit should have higher dP than 25 deg: {res75.TotalPressureDropPa} vs {res25.TotalPressureDropPa}");
 
-            VascularHydraulicResult resScale05 = VascularHydraulics1D.Evaluate(
-                tree75, problem, VascularFluidProperties.WaterDefault with { JunctionLossScale = 0.5f });
+            VascularHydraulicResult resScale025 = VascularHydraulics1D.Evaluate(
+                tree75, problem, VascularFluidProperties.WaterDefault with { JunctionLossScale = 0.25f });
             VascularHydraulicResult resScale20 = VascularHydraulics1D.Evaluate(
                 tree75, problem, VascularFluidProperties.WaterDefault with { JunctionLossScale = 2.0f });
 
-            Assert.True(resScale05.Converged && resScale20.Converged);
+            Assert.True(resScale025.Converged && resScale20.Converged);
             Assert.True(resScale20.TotalPressureDropPa > res75.TotalPressureDropPa &&
-                        res75.TotalPressureDropPa > resScale05.TotalPressureDropPa,
-                $"Expected monotonic dP with JunctionLossScale: 0.5x={resScale05.TotalPressureDropPa}, 1.0x={res75.TotalPressureDropPa}, 2.0x={resScale20.TotalPressureDropPa}");
+                        res75.TotalPressureDropPa > resScale025.TotalPressureDropPa,
+                $"Expected monotonic dP with JunctionLossScale: 0.25x={resScale025.TotalPressureDropPa}, 0.5x={res75.TotalPressureDropPa}, 2.0x={resScale20.TotalPressureDropPa}");
         }
 
         [Fact]

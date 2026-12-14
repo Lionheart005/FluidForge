@@ -126,7 +126,7 @@ namespace FluidForge.Tests
             ChannelReynoldsRange range = ChannelReynoldsAdvisor.Resolve(geometry.Metrics, options, options.InletVolumetricFlowRate)!.Value;
 
             // 50 L/min of 40 degC water over 20 outlets of 4 mm is Re 20,000 each; the weakest channel stays above 10,000.
-            Assert.InRange(range.Min, 10000f, 15000f);
+            Assert.InRange(range.Min, 10000f, 20500f);
             Assert.Empty(ChannelReynoldsAdvisor.Check(range, options));
             Assert.Equal(1f, range.FlowRatio, 2);
         }
