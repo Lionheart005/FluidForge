@@ -203,6 +203,39 @@ namespace FluidForge.Solvers.OpenFoam
         /// </summary>
         public string LayerCoverageGate { get; set; } = "Fail";
 
+        /// <summary>Feature angle in degrees for <c>addLayersControls.featureAngle</c> (default 60).</summary>
+        public float LayerFeatureAngleDeg { get; set; } = 60f;
+
+        /// <summary>Optional <c>addLayersControls.slipFeatureAngle</c> in degrees; <c>&lt;= 0</c> omits the keyword.</summary>
+        public float SlipFeatureAngleDeg { get; set; } = 0f;
+
+        /// <summary>Minimum medial-axis angle in degrees for <c>addLayersControls.minMedialAxisAngle</c> (default 90).</summary>
+        public float MinMedialAxisAngleDeg { get; set; } = 90f;
+
+        /// <summary>Maximum thickness-to-medial-axis ratio for <c>addLayersControls.maxThicknessToMedialRatio</c> (default 0.3).</summary>
+        public float MaxThicknessToMedialRatio { get; set; } = 0.3f;
+
+        /// <summary>Number of relaxation iterations for <c>addLayersControls.nRelaxIter</c> (default 5).</summary>
+        public int LayerRelaxIterations { get; set; } = 5;
+
+        /// <summary>Optional relaxed iterations for <c>addLayersControls.nRelaxedIter</c>; <c>&lt;= 0</c> omits the keyword.</summary>
+        public int LayerRelaxedIterations { get; set; } = 0;
+
+        /// <summary>Optional medial-axis smoothing iterations for <c>addLayersControls.nMedialAxisIter</c>; <c>&lt;= 0</c> omits the keyword.</summary>
+        public int LayerMedialAxisIterations { get; set; } = 0;
+
+        /// <summary>
+        /// Domain decomposition method written to <c>system/decomposeParDict</c>:
+        /// <c>"scotch"</c> (default), <c>"hierarchical"</c>, <c>"simple"</c>, or <c>"kahip"</c>.
+        /// </summary>
+        public string DecompositionMethod { get; set; } = "scotch";
+
+        /// <summary>
+        /// When true, runs <c>snappyHexMesh</c> serially on 1 core for deterministic meshing while
+        /// keeping <c>simpleFoam</c> parallel across <c>MpiCores</c> (default false).
+        /// </summary>
+        public bool SerialSnappyMeshing { get; set; } = false;
+
         // --- Solver & convergence controls ---
 
         /// <summary>Maximum steady-state iterations (<c>endTime</c> in <c>controlDict</c>).</summary>

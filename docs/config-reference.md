@@ -372,6 +372,15 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `MinLayerCoveragePercent` | `float` | `50.0` | Hard gate on minimum wall boundary-layer coverage percentage when `AddLayers = true`. |
 | `MinFirstLayerToSurfaceCellRatio` | `float` | `0.0333` (1/30) | Smallest allowed `firstLayerThickness / surfaceCellSize` for physics-sized layers (`TargetYPlus`, `BoundaryLayerLayers: 0`). A thinner first layer makes snappyHexMesh collapse the layers over large areas, so the **effective y+ is raised** until the ratio is met (log: `TargetYPlus raised from X to Y for snappy robustness`), and layer count and expansion are re-planned (total thickness ~ one surface cell, expansion <= 1.3, 3..12 layers). The effective value is published as `EffectiveTargetYPlus`. `0` disables the limit. |
 | `LayerCoverageGate` | `string` | `"Fail"` | Gate on the wall layer coverage parsed from the snappyHexMesh layer table (`AddLayers = true`): `Off` (only `MinLayerCoveragePercent` applies), `Warn` (warn below 95 %), `Fail` (below 85 % the mesh stage fails with reason code `LayerCoverage`, below 95 % a warning is logged). |
+| `LayerFeatureAngleDeg` | `float` | `60` | Feature angle in degrees written to `addLayersControls.featureAngle`. |
+| `SlipFeatureAngleDeg` | `float` | `0` | Optional `addLayersControls.slipFeatureAngle` in degrees (`<= 0` omits the keyword). |
+| `MinMedialAxisAngleDeg` | `float` | `90` | Minimum medial-axis angle in degrees written to `addLayersControls.minMedialAxisAngle`. |
+| `MaxThicknessToMedialRatio` | `float` | `0.3` | Maximum layer-thickness-to-medial-axis ratio written to `addLayersControls.maxThicknessToMedialRatio`. |
+| `LayerRelaxIterations` | `int` | `5` | Number of mesh relaxation iterations written to `addLayersControls.nRelaxIter`. |
+| `LayerRelaxedIterations` | `int` | `0` | Optional `addLayersControls.nRelaxedIter` count (`<= 0` omits the keyword). |
+| `LayerMedialAxisIterations` | `int` | `0` | Optional `addLayersControls.nMedialAxisIter` smoothing iterations (`<= 0` omits the keyword). |
+| `DecompositionMethod` | `string` | `"scotch"` | Domain decomposition method written to `system/decomposeParDict` (`"scotch"`, `"hierarchical"`, `"simple"`, `"kahip"`). |
+| `SerialSnappyMeshing` | `bool` | `false` | Runs `snappyHexMesh` serially on 1 core for deterministic meshing while keeping `simpleFoam` parallel across `MpiCores`. |
 
 ### Solver, Convergence & Execution
 | Key | Type | Default | Description |

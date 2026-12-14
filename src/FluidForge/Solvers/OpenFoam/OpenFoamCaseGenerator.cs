@@ -1278,7 +1278,7 @@ namespace FluidForge.Solvers.OpenFoam
             WriteSurfaceFeatureExtractDict(caseDir, options);
             WriteSnappyHexMeshDict(caseDir, options, isExternal, symAxis, scaledPatches, inletName, outletPrefix, wallName, locationInMesh, bodyMin, bodyMax, diagM, mpiCores, plan);
             WriteCfMeshDict(caseDir, options, wallName, plan);
-            WriteDecomposeParDict(caseDir, options, mpiCores);
+            WriteDecomposeParDict(caseDir, options, mpiCores, bodyMax - bodyMin);
         }
 
         private static void WriteControlDict(
@@ -1771,14 +1771,20 @@ namespace FluidForge.Solvers.OpenFoam
                 sb.AppendLine($"    firstLayerThickness {F(plan.FirstLayerThicknessM)};");
             sb.AppendLine($"    minThickness    {F(plan.MinLayerThicknessM)};");
             sb.AppendLine("    nGrow           0;");
-            sb.AppendLine("    featureAngle    60;");
-            sb.AppendLine("    nRelaxIter      5;");
+            sb.AppendLine($"    featureAngle    {F(options.LayerFeatureAngleDeg)};");
+            if (options.SlipFeatureAngleDeg > 0f)
+                sb.AppendLine($"    slipFeatureAngle {F(options.SlipFeatureAngleDeg)};");
+            sb.AppendLine($"    nRelaxIter      {Math.Max(1, options.LayerRelaxIterations)};");
+            if (options.LayerRelaxedIterations > 0)
+                sb.AppendLine($"    nRelaxedIter    {options.LayerRelaxedIterations};");
+            if (options.LayerMedialAxisIterations > 0)
+                sb.AppendLine($"    nMedialAxisIter {options.LayerMedialAxisIterations};");
             sb.AppendLine("    nSmoothSurfaceNormals 1;");
             sb.AppendLine("    nSmoothNormals  3;");
             sb.AppendLine("    nSmoothThickness 10;");
             sb.AppendLine("    maxFaceThicknessRatio 0.5;");
-            sb.AppendLine("    maxThicknessToMedialRatio 0.3;");
-            sb.AppendLine("    minMedialAxisAngle 90;");
+            sb.AppendLine($"    maxThicknessToMedialRatio {F(options.MaxThicknessToMedialRatio)};");
+            sb.AppendLine($"    minMedialAxisAngle {F(options.MinMedialAxisAngleDeg)};");
             sb.AppendLine("    nBufferCellsNoExtrude 0;");
             sb.AppendLine("    nLayerIter      50;");
             sb.AppendLine("}");
@@ -1840,13 +1846,76 @@ namespace FluidForge.Solvers.OpenFoam
             WriteDictionaryWithOverrides(caseDir, "system/meshDict", sb.ToString(), options);
         }
 
-        private static void WriteDecomposeParDict(string caseDir, OpenFoamOptions options, int mpiCores)
+        internal static (int Nx, int Ny, int Nz) FactorizeSubdomains(int mpiCores, Vector3 domainSize)
         {
+            int n = Math.Max(1, mpiCores);
+            if (n == 1) return (1, 1, 1);
+
+            double lx = domainSize.X > 1e-9f && float.IsFinite(domainSize.X) ? domainSize.X : 1.0;
+            double ly = domainSize.Y > 1e-9f && float.IsFinite(domainSize.Y) ? domainSize.Y : 1.0;
+            double lz = domainSize.Z > 1e-9f && float.IsFinite(domainSize.Z) ? domainSize.Z : 1.0;
+
+            int bestNx = n, bestNy = 1, bestNz = 1;
+            double bestCost = double.PositiveInfinity;
+
+            for (int nx = 1; nx <= n; nx++)
+            {
+                if (n % nx != 0) continue;
+                int rem = n / nx;
+                for (int ny = 1; ny <= rem; ny++)
+                {
+                    if (rem % ny != 0) continue;
+                    int nz = rem / ny;
+                    double cost = (nx / lx) + (ny / ly) + (nz / lz);
+                    if (cost < bestCost - 1e-12 || (Math.Abs(cost - bestCost) <= 1e-12 && (nx > bestNx || (nx == bestNx && ny > bestNy))))
+                    {
+                        bestCost = cost;
+                        bestNx = nx;
+                        bestNy = ny;
+                        bestNz = nz;
+                    }
+                }
+            }
+
+            return (bestNx, bestNy, bestNz);
+        }
+
+        private static string ResolveDecompositionMethod(string? configured)
+        {
+            string trimmed = (configured ?? "scotch").Trim().ToLowerInvariant();
+            if (trimmed is "scotch" or "hierarchical" or "simple" or "kahip")
+                return trimmed;
+
+            SimulationLog.Warning(
+                $"[OpenFOAM] Unknown DecompositionMethod '{configured}'; falling back to 'scotch'. "
+                + "Valid values: scotch, hierarchical, simple, kahip.");
+            return "scotch";
+        }
+
+        internal static void WriteDecomposeParDict(string caseDir, OpenFoamOptions options, int mpiCores, Vector3 domainSize = default)
+        {
+            int cores = Math.Max(1, mpiCores);
+            string method = ResolveDecompositionMethod(options.DecompositionMethod);
+
             var sb = new StringBuilder();
             AppendFoamHeader(sb, "dictionary", "system", "decomposeParDict");
-            sb.AppendLine($"numberOfSubdomains {Math.Max(1, mpiCores)};");
+            sb.AppendLine($"numberOfSubdomains {cores};");
             sb.AppendLine();
-            sb.AppendLine("method          scotch;");
+            sb.AppendLine($"method          {method};");
+
+            if (method is "hierarchical" or "simple")
+            {
+                (int nx, int ny, int nz) = FactorizeSubdomains(cores, domainSize);
+                sb.AppendLine();
+                sb.AppendLine($"{method}Coeffs");
+                sb.AppendLine("{");
+                sb.AppendLine($"    n               ({nx} {ny} {nz});");
+                sb.AppendLine("    delta           0.001;");
+                if (method == "hierarchical")
+                    sb.AppendLine("    order           xyz;");
+                sb.AppendLine("}");
+            }
+
             AppendFoamFooter(sb);
 
             WriteDictionaryWithOverrides(caseDir, "system/decomposeParDict", sb.ToString(), options);

@@ -63,6 +63,10 @@
       "type": "string",
       "default": ""
     },
+    "DecompositionMethod": {
+      "type": "string",
+      "default": "scotch"
+    },
     "Density": {
       "type": "number",
       "default": 998.2
@@ -141,6 +145,22 @@
       "type": "string",
       "default": "Fail"
     },
+    "LayerFeatureAngleDeg": {
+      "type": "number",
+      "default": 60
+    },
+    "LayerMedialAxisIterations": {
+      "type": "integer",
+      "default": 0
+    },
+    "LayerRelaxIterations": {
+      "type": "integer",
+      "default": 5
+    },
+    "LayerRelaxedIterations": {
+      "type": "integer",
+      "default": 0
+    },
     "MaxConvergenceRestarts": {
       "type": "integer",
       "default": 3
@@ -165,6 +185,10 @@
       "type": "number",
       "default": 4
     },
+    "MaxThicknessToMedialRatio": {
+      "type": "number",
+      "default": 0.3
+    },
     "MesherBackend": {
       "type": "string",
       "default": "SnappyHexMesh"
@@ -180,6 +204,10 @@
     "MinLayerThickness": {
       "type": "number",
       "default": 0.1
+    },
+    "MinMedialAxisAngleDeg": {
+      "type": "number",
+      "default": 90
     },
     "MinUnsteadyIterations": {
       "type": "integer",
@@ -242,6 +270,14 @@
     "SecondOrderTurbulence": {
       "type": "boolean",
       "default": false
+    },
+    "SerialSnappyMeshing": {
+      "type": "boolean",
+      "default": false
+    },
+    "SlipFeatureAngleDeg": {
+      "type": "number",
+      "default": 0
     },
     "Solver": {
       "type": "string",

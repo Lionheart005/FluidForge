@@ -62,9 +62,11 @@ namespace FluidForge.Solvers.OpenFoam
             bool useCfMesh = backend.Equals("CfMesh", StringComparison.OrdinalIgnoreCase);
 
             int mpiCores = Math.Max(1, request.Config.MpiCores);
+            int snappyCores = _options.SerialSnappyMeshing ? 1 : mpiCores;
             string snappyLog = string.Empty;
             bool usedFallback = false;
             int boundaryLayerStage = 1; // 1 = Stage A (standard layers), 2 = Stage B (thinned/retried layers), 3 = Stage C (fallback mesh)
+            int layerRetryStage = 0;
 
             if (useCfMesh)
             {
@@ -74,7 +76,7 @@ namespace FluidForge.Solvers.OpenFoam
             {
                 try
                 {
-                    snappyLog = RunSnappyHexMesh(caseDir, mpiCores);
+                    snappyLog = RunSnappyHexMesh(caseDir, snappyCores);
                 }
                 catch (MeshGenerationException) when (_options.FallbackToCfMesh)
                 {
@@ -92,8 +94,9 @@ namespace FluidForge.Solvers.OpenFoam
             // losing the variant. The coverage gate itself is unchanged.
             if (!useCfMesh && !usedFallback && FailedOnlyOnLayerCoverage(gate) && _options.TargetYPlus > 0f)
             {
-                foreach (float ratio in CoverageRetryRatios)
+                for (int rIdx = 0; rIdx < CoverageRetryRatios.Length; rIdx++)
                 {
+                    float ratio = CoverageRetryRatios[rIdx];
                     OpenFoamMeshPlan? plan = caseInfo.MeshPlan;
                     if (plan == null || plan.UseRelativeLayerSizes ||
                         plan.FirstLayerThicknessM >= ratio * plan.TargetSurfaceCellSizeM * 0.9995f)
@@ -107,9 +110,10 @@ namespace FluidForge.Solvers.OpenFoam
                     retryOptions.MinFirstLayerToSurfaceCellRatio = ratio;
                     CleanPreviousMeshArtifacts(caseDir);
                     caseInfo = OpenFoamCaseGenerator.Generate(caseDir, request, retryOptions);
-                    snappyLog = RunSnappyHexMesh(caseDir, mpiCores);
+                    snappyLog = RunSnappyHexMesh(caseDir, snappyCores);
                     (report, gate) = RunAndValidateCheckMesh(caseDir, snappyLog);
                     boundaryLayerStage = 2;
+                    layerRetryStage = rIdx + 1;
                     if (!FailedOnlyOnLayerCoverage(gate)) break;
                 }
             }
@@ -124,7 +128,7 @@ namespace FluidForge.Solvers.OpenFoam
                     CleanPreviousMeshArtifacts(caseDir);
                     caseInfo = OpenFoamCaseGenerator.Generate(
                         caseDir, request with { RefinementFactor = request.RefinementFactor * scale }, _options);
-                    snappyLog = RunSnappyHexMesh(caseDir, mpiCores);
+                    snappyLog = RunSnappyHexMesh(caseDir, snappyCores);
                     (report, gate) = RunAndValidateCheckMesh(caseDir, snappyLog);
                     boundaryLayerStage = 1;
                     if (gate.Passed) break;
@@ -151,7 +155,7 @@ namespace FluidForge.Solvers.OpenFoam
                 throw reasonCode != null ? new MeshGenerationException(failure, reasonCode) : new MeshGenerationException(failure);
             }
 
-            PopulateMetrics(report, usedFallback, caseInfo.MeshPlan, boundaryLayerStage);
+            PopulateMetrics(report, usedFallback, caseInfo.MeshPlan, boundaryLayerStage, layerRetryStage);
             File.WriteAllText(Path.Combine(caseDir, "case.foam"), string.Empty);
 
             SimulationLog.Detail(
@@ -166,7 +170,7 @@ namespace FluidForge.Solvers.OpenFoam
         }
 
         /// <summary>First-layer : surface-cell limits tried when the wall layer coverage fails the gate.</summary>
-        internal static readonly float[] CoverageRetryRatios = { 0.1f, 0.25f };
+        internal static readonly float[] CoverageRetryRatios = { 0.06f, 0.10f, 0.18f, 0.25f };
 
         /// <summary>Mesh factor multipliers tried when a quality check other than the layer coverage fails.</summary>
         internal static readonly float[] QualityRetryFactors = { 0.97f, 1.03f };
@@ -284,7 +288,7 @@ namespace FluidForge.Solvers.OpenFoam
             return (report, gate);
         }
 
-        private void PopulateMetrics(OpenFoamMeshQualityReport report, bool usedFallback, OpenFoamMeshPlan? meshPlan, int boundaryLayerStage)
+        private void PopulateMetrics(OpenFoamMeshQualityReport report, bool usedFallback, OpenFoamMeshPlan? meshPlan, int boundaryLayerStage, int layerRetryStage = 0)
         {
             _lastMetrics["MeshCells"] = report.Cells;
             _lastMetrics["MeshCells_Hexa"] = report.Hexahedra;
@@ -292,6 +296,7 @@ namespace FluidForge.Solvers.OpenFoam
             _lastMetrics["MeshCells_Tet"] = report.Tetrahedra;
             _lastMetrics["MeshCells_Poly"] = report.Polyhedra;
             _lastMetrics["BoundaryLayerStage"] = usedFallback ? 3f : (float)boundaryLayerStage;
+            _lastMetrics["OpenFoam_LayerRetryStage"] = layerRetryStage;
 
             if (float.IsFinite(report.MaxNonOrthogonality))
                 _lastMetrics["MeshNonOrthoMax"] = report.MaxNonOrthogonality;
