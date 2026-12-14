@@ -1,6 +1,6 @@
-# Phase 5: Optional Containerized Toolchain (Docker / Apptainer)
+# Phase 6: Optional Containerized Toolchain (Docker / Apptainer)
 
-> **Status:** Planned (Phase 5 optional extension; not yet implemented).  
+> **Status:** Planned (Phase 6 optional extension — scheduled alongside LLM Code Evolution after Phase 5 FEM & Topology Optimization so `calculix` / `pyamg` can be bundled cleanly into the image; filename preserved for stable links).  
 > **Positioning:** An optional deployment path for external users, Linux workstations, HPC clusters running Apptainer/Singularity, and local Windows (Docker Desktop / WSL2) or macOS testing. The existing native rootless setup ([`src/FluidForge/setup_server.sh`](../src/FluidForge/setup_server.sh)) remains a first-class, permanently supported alternative.
 
 ---

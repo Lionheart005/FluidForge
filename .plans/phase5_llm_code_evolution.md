@@ -1,7 +1,7 @@
-# Phase 5 (Vision & Architecture Concept): LLM-Driven Topology & Code Evolution
+# Phase 6 (Vision & Architecture Concept): LLM-Driven Topology & Code Evolution
 
-> **Status:** High-level architectural concept — to be detailed further based on post-release community feedback.  
-> **Architectural readiness:** The core verification primitives (CLI commands, `--smoke-test`, Ask/Tell optimizer protocol, structured diagnostics, and configuration fingerprinting) are already built into FluidForge so Phase 5 can attach cleanly without rewriting the core engine.
+> **Status:** High-level architectural concept — scheduled as **Phase 6** (after Phase 4.7 Modular Workflow Pipeline and Phase 5 Structural FEM & Overhang-Free Topology Optimization so the full multi-physics foundation is complete before attaching the outer LLM frame; filename preserved for stable links).  
+> **Architectural readiness:** The core verification primitives (CLI commands, `--smoke-test`, `--check`, Ask/Tell optimizer protocol, structured diagnostics, `CandidateCollection` workflow manifests, and configuration fingerprinting) allow Phase 6 to attach cleanly as an outer harness without rewriting the core engine.
 
 ---
 
