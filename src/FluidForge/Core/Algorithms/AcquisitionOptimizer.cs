@@ -551,5 +551,328 @@ namespace FluidForge.Core
             double clamped = Math.Min(believed, cap);
             if (clamped > fit.BestTransformed) fit.BestTransformed = clamped;
         }
+
+        // ---------------------------------------------------------------------
+        // Multi-Objective Acquisition (ParEGO + MORBO-lite per-slot TrustRegion)
+        // ---------------------------------------------------------------------
+
+        private const double ParEgoRho = 0.05;
+
+        public double[][] GenerateBatchWeights(int batchSize, int numObjectives)
+        {
+            int q = Math.Max(1, batchSize);
+            int m = Math.Max(2, numObjectives);
+            var weights = new double[q][];
+
+            if (m == 2)
+            {
+                for (int b = 0; b < q; b++)
+                {
+                    double baseW = q == 1 ? _random.NextDouble() : (double)b / (q - 1);
+                    double jitter = (_random.NextDouble() - 0.5) * (0.12 / q);
+                    double w0 = Math.Clamp(0.02 + 0.96 * baseW + jitter, 0.02, 0.98);
+                    weights[b] = new[] { w0, 1.0 - w0 };
+                }
+                return weights;
+            }
+
+            // M >= 3: anchor near corners when q >= M for wide front coverage, Dirichlet(1,...,1) for remaining slots.
+            for (int b = 0; b < q; b++)
+            {
+                var w = new double[m];
+                if (q >= m && b < m)
+                {
+                    double mainW = 0.85;
+                    double otherW = (1.0 - mainW) / (m - 1);
+                    for (int k = 0; k < m; k++) w[k] = k == b ? mainW : otherW;
+                }
+                else
+                {
+                    double sum = 0.0;
+                    for (int k = 0; k < m; k++)
+                    {
+                        double e = -Math.Log(Math.Max(1e-12, _random.NextDouble()));
+                        w[k] = e;
+                        sum += e;
+                    }
+                    for (int k = 0; k < m; k++) w[k] /= sum;
+                }
+                weights[b] = w;
+            }
+
+            return weights;
+        }
+
+        internal static double AugmentedChebyshev(double[] yNorm, double[] w, double[] pMin, double[] pSpan)
+        {
+            double maxRegret = double.NegativeInfinity;
+            double sumRegret = 0.0;
+            for (int m = 0; m < w.Length; m++)
+            {
+                double u = (yNorm[m] - pMin[m]) / pSpan[m];
+                double r = w[m] * (1.0 - u);
+                if (r > maxRegret) maxRegret = r;
+                sumRegret += r;
+            }
+            return -(maxRegret + ParEgoRho * sumRegret);
+        }
+
+        public (double[] Lo, double[] Hi) PrepareSlotTrustBounds(FittedEnsemble fit, double[] w, int d)
+        {
+            double[] lo = new double[d];
+            double[] hi = Enumerable.Repeat(1.0, d).ToArray();
+            if (_trust == null || fit.ParetoPoints.Length < 3)
+                return (lo, hi);
+
+            int bestIdx = 0;
+            double bestUtil = AugmentedChebyshev(fit.ParetoNormalizedObjectives[0], w, fit.ParetoMin, fit.ParetoSpan);
+            for (int i = 1; i < fit.ParetoPoints.Length; i++)
+            {
+                double util = AugmentedChebyshev(fit.ParetoNormalizedObjectives[i], w, fit.ParetoMin, fit.ParetoSpan);
+                if (util > bestUtil)
+                {
+                    bestUtil = util;
+                    bestIdx = i;
+                }
+            }
+
+            return TrustBox(fit.ParetoPoints[bestIdx], _trust.Length, fit.Relevance);
+        }
+
+        private double[][] BuildParEgoPool(FittedEnsemble fit, SurrogateTrainingSet training, double[] lo, double[] hi, int size)
+        {
+            int d = lo.Length;
+            var pool = new double[size][];
+            double[][] anchors = fit.ParetoPoints.Length > 0
+                ? fit.ParetoPoints
+                : (training.FeasibleInputs.Count > 0 ? training.FeasibleInputs.ToArray() : training.Inputs.ToArray());
+            bool hasAnchors = anchors.Length > 0;
+            int uniform = hasAnchors ? size / 2 : size;
+
+            double[][] sobol = SobolSequence.GenerateShifted(uniform, d, _random);
+            for (int i = 0; i < uniform; i++)
+            {
+                var p = new double[d];
+                for (int k = 0; k < d; k++) p[k] = lo[k] + sobol[i][k] * (hi[k] - lo[k]);
+                pool[i] = p;
+            }
+
+            if (hasAnchors)
+            {
+                for (int i = uniform; i < size; i++)
+                {
+                    double[] anchor = anchors[(i - uniform) % anchors.Length];
+                    var p = new double[d];
+                    for (int k = 0; k < d; k++)
+                        p[k] = Math.Clamp(anchor[k] + 0.1 * NormalDistribution.Sample(_random), lo[k], hi[k]);
+                    pool[i] = p;
+                }
+            }
+
+            return pool;
+        }
+
+        public double[]? PickByParEgo(
+            FittedEnsemble fit,
+            SurrogateTrainingSet training,
+            double[] w,
+            List<double[]> known,
+            List<double[]> chosen,
+            int d)
+        {
+            var (lo, hi) = PrepareSlotTrustBounds(fit, w, d);
+            double[][] pool = BuildParEgoPool(fit, training, lo, hi, _tuning.CandidatePool);
+
+            double yBestW = double.NegativeInfinity;
+            if (fit.HasFeasibleIncumbent && fit.FeasibleNormalizedObjectives.Length > 0)
+            {
+                foreach (double[] yNorm in fit.FeasibleNormalizedObjectives)
+                {
+                    double util = AugmentedChebyshev(yNorm, w, fit.ParetoMin, fit.ParetoSpan);
+                    if (util > yBestW) yBestW = util;
+                }
+            }
+
+            // Stage 1: 16-sample MC screening across full pool
+            var (eiScreen, predScreen, repScreen, pFeasScreen) = ScoreParEgo(fit, pool, w, yBestW, ScreenSamples);
+            var order = Enumerable.Range(0, pool.Length).OrderByDescending(i => eiScreen[i]).ThenBy(i => i).ToList();
+
+            // Stage 2: 128-sample MC refinement on top survivors
+            var survivors = order.Take(ScreenSurvivors).Select(i => pool[i]).ToList();
+            var (eiFull, _, _, _) = ScoreParEgo(fit, survivors, w, yBestW, FullSamples);
+            var candidates = new List<double[]>(survivors);
+            var scores = new List<double>(eiFull);
+
+            // Stage 3: local coordinate/random search on top starts
+            RefineParEgoLocally(fit, candidates, scores, w, yBestW, lo, hi);
+
+            double bestScore = scores.Count > 0 ? scores.Max() : 0.0;
+            if (!(bestScore > fit.MeaningfulImprovement))
+            {
+                FallbackSelections++;
+                bool hasConstraints = fit.ConstraintSlots.Count > 0;
+                var shortlist = Enumerable.Range(0, pool.Length)
+                    .Where(i => repScreen[i] > MinRepulsionFactor
+                                && double.IsFinite(predScreen[i])
+                                && (!hasConstraints || !fit.HasFeasibleIncumbent || pFeasScreen[i] >= 0.25))
+                    .OrderByDescending(i => predScreen[i]).ThenBy(i => i).ToList();
+
+                if (shortlist.Count == 0)
+                    shortlist = Enumerable.Range(0, pool.Length)
+                        .OrderByDescending(i => hasConstraints ? pFeasScreen[i] : predScreen[i])
+                        .ThenByDescending(i => predScreen[i]).ThenBy(i => i).ToList();
+
+                return shortlist.Select(i => pool[i]).FirstOrDefault(p => !IsTooClose(p, known) && !IsTooClose(p, chosen));
+            }
+
+            var ranking = Enumerable.Range(0, candidates.Count).OrderByDescending(i => scores[i]).ThenBy(i => i);
+            return ranking.Select(i => candidates[i]).FirstOrDefault(p => !IsTooClose(p, known) && !IsTooClose(p, chosen));
+        }
+
+        private void RefineParEgoLocally(
+            FittedEnsemble fit,
+            List<double[]> candidates,
+            List<double> scores,
+            double[] w,
+            double yBestW,
+            double[] lo,
+            double[] hi)
+        {
+            var top = Enumerable.Range(0, candidates.Count)
+                .OrderByDescending(i => scores[i]).ThenBy(i => i)
+                .Take(LocalStarts).ToList();
+
+            foreach (int start in top)
+            {
+                double[] x = (double[])candidates[start].Clone();
+                double score = scores[start];
+                double sigma = 0.05;
+
+                for (int step = 0; step < LocalSteps; step++)
+                {
+                    var trial = new double[x.Length];
+                    for (int k = 0; k < x.Length; k++)
+                        trial[k] = Math.Clamp(x[k] + sigma * (hi[k] - lo[k]) * NormalDistribution.Sample(_random), lo[k], hi[k]);
+
+                    double trialScore = ScoreParEgo(fit, new[] { trial }, w, yBestW, FullSamples).Ei[0];
+                    if (trialScore > score) { x = trial; score = trialScore; }
+                    else sigma *= 0.5;
+                }
+
+                candidates.Add(x);
+                scores.Add(score);
+            }
+        }
+
+        private (double[] Ei, double[] Pred, double[] Rep, double[] PFeasible) ScoreParEgo(
+            FittedEnsemble fit,
+            IReadOnlyList<double[]> points,
+            double[] w,
+            double yBestW,
+            int samples)
+        {
+            int n = points.Count, m = fit.ObjectiveSlots.Count, c = fit.ConstraintSlots.Count;
+            var mean = new double[m][];
+            var sd = new double[m][];
+            for (int j = 0; j < m; j++) { mean[j] = new double[n]; sd[j] = new double[n]; }
+
+            var cMean = new double[c][];
+            var cVar = new double[c][];
+            for (int k = 0; k < c; k++) { cMean[k] = new double[n]; cVar[k] = new double[n]; }
+
+            void Predict(int i)
+            {
+                for (int j = 0; j < m; j++)
+                {
+                    var (mu, varVal) = fit.ObjectiveSlots[j].Model.Predict(points[i]);
+                    mean[j][i] = mu;
+                    sd[j][i] = Math.Sqrt(Math.Max(varVal, 0.0));
+                }
+                for (int k = 0; k < c; k++)
+                    (cMean[k][i], cVar[k][i]) = fit.ConstraintSlots[k].Model.Predict(points[i]);
+            }
+
+            if (n >= 64) Parallel.For(0, n, Predict);
+            else for (int i = 0; i < n; i++) Predict(i);
+
+            var ei = new double[n];
+            var pred = new double[n];
+            var rep = new double[n];
+            var pFeas = new double[n];
+            int used = Math.Min(samples, fit.Z.Length);
+
+            for (int i = 0; i < n; i++)
+            {
+                double pFeasible = 1.0;
+                for (int k = 0; k < c; k++)
+                {
+                    double obsNoise = fit.ConstraintSlots[k].Model.ObservationNoiseVariance;
+                    double cSd = Math.Sqrt(Math.Max(cVar[k][i] + obsNoise, 0.0));
+                    double cMu = cMean[k][i];
+                    double pk = cSd < 1e-12 ? (cMu >= 0.0 ? 1.0 : 0.0) : NormalDistribution.Cdf(cMu / cSd);
+                    pFeasible *= pk;
+                }
+                pFeas[i] = pFeasible;
+
+                if (c > 0 && !fit.HasFeasibleIncumbent)
+                {
+                    ei[i] = pFeasible;
+                    pred[i] = pFeasible;
+                }
+                else
+                {
+                    // Predicted mean scalarized utility (Pareto Nadir-Utopia Augmented Tchebycheff)
+                    double maxMeanR = double.NegativeInfinity, sumMeanR = 0.0;
+                    for (int j = 0; j < m; j++)
+                    {
+                        double u = (mean[j][i] - fit.ParetoMin[j]) / fit.ParetoSpan[j];
+                        double r = w[j] * (1.0 - u);
+                        if (r > maxMeanR) maxMeanR = r;
+                        sumMeanR += r;
+                    }
+                    pred[i] = -(maxMeanR + ParEgoRho * sumMeanR);
+
+                    double impSum = 0.0;
+                    for (int s = 0; s < used; s++)
+                    {
+                        double maxS = double.NegativeInfinity, sumS = 0.0;
+                        for (int j = 0; j < m; j++)
+                        {
+                            double ySample = mean[j][i] + sd[j][i] * fit.Z[s][j];
+                            double u = (ySample - fit.ParetoMin[j]) / fit.ParetoSpan[j];
+                            double r = w[j] * (1.0 - u);
+                            if (r > maxS) maxS = r;
+                            sumS += r;
+                        }
+                        double util = -(maxS + ParEgoRho * sumS);
+                        double imp = util - yBestW;
+                        if (imp > 0.0) impSum += imp;
+                    }
+                    ei[i] = used > 0 ? impSum / used : 0.0;
+                    if (c > 0) ei[i] *= pFeasible;
+                }
+
+                double repulsion = Repulsion(fit, points[i]);
+                rep[i] = repulsion;
+                ei[i] *= repulsion;
+            }
+
+            return (ei, pred, rep, pFeas);
+        }
+
+        /// <summary>Kriging Believer for ParEGO: updates every objective and constraint GP with its predicted posterior mean.</summary>
+        public void BelieveParEgo(FittedEnsemble fit, double[] x)
+        {
+            foreach (ConstraintSlot cSlot in fit.ConstraintSlots)
+            {
+                double cMean = cSlot.Model.Predict(x).Mean;
+                cSlot.Model.AddPseudoObservation(x, cMean);
+            }
+            foreach (ObjectiveSlot oSlot in fit.ObjectiveSlots)
+            {
+                double oMean = oSlot.Model.Predict(x).Mean;
+                oSlot.Model.AddPseudoObservation(x, oMean);
+            }
+        }
     }
 }

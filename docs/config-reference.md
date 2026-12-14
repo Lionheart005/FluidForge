@@ -91,6 +91,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 |---|---|---|---|
 | `SurrogateTarget` | `string` | `"Auto"` | `"Auto"`, `"Fitness"`, or `"Metrics"`. `"Auto"` uses `"Metrics"` when `RequiredMetrics` is non-empty. |
 | `InitialSamples` | `int` | `0` | Initial DoE sample count (`0` = automatic `max(VariantsPerIteration, 2 * d + 2)`). |
+| `MultiObjectiveAcquisition` | `string` | `"Auto"` | Multi-objective acquisition strategy: `"Auto"` (uses native `ParEGO` when `>= 2` objectives are declared), `"ParEGO"`, or `"Scalar"` (legacy scalarized fitness EI). |
 
 #### 1.3a `ExternalOptimizer` (`ExternalOptimizerConfig`)
 | Key | Type | Default | Description |

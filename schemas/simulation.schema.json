@@ -45,6 +45,10 @@
           "type": "integer",
           "default": 0
         },
+        "MultiObjectiveAcquisition": {
+          "type": "string",
+          "default": "Auto"
+        },
         "SurrogateTarget": {
           "type": "string",
           "default": "Auto"

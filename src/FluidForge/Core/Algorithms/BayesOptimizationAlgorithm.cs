@@ -107,6 +107,9 @@ namespace FluidForge.Core
         /// <summary>Effective mode after resolving "Auto" and any fallback.</summary>
         public SurrogateTargetMode ActiveMode => _ensemble.ActiveMode;
 
+        /// <summary>True when native multi-objective ParEGO acquisition was active on the last surrogate fit.</summary>
+        public bool IsMultiObjectiveActive { get; private set; }
+
         /// <summary>Whether the trust region is active.</summary>
         public bool TrustRegionActive => _acquisition.TrustRegionActive;
 
@@ -174,6 +177,9 @@ namespace FluidForge.Core
             if (!In(config.SurrogateTarget, "Auto", "Fitness", "Metrics"))
                 throw new InvalidOperationException(
                     $"{OutputConventions.ConfigTag} Bayes.SurrogateTarget '{config.SurrogateTarget}' is unknown. Valid values are 'Auto', 'Fitness', and 'Metrics'.");
+            if (!In(config.MultiObjectiveAcquisition, "Auto", "ParEGO", "Scalar"))
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ConfigTag} Bayes.MultiObjectiveAcquisition '{config.MultiObjectiveAcquisition}' is unknown. Valid values are 'Auto', 'ParEGO', and 'Scalar'.");
             if (config.InitialSamples < 0)
                 throw new InvalidOperationException($"{OutputConventions.ConfigTag} Bayes.InitialSamples must not be negative (0 = automatic).");
         }
@@ -230,7 +236,18 @@ namespace FluidForge.Core
                 BayesDiagnosticsReporter.AttachPrediction(record, _issued);
             }
 
-            return WorkflowController.SelectBestRecord(records) ?? records.First();
+            ModelRecord best = WorkflowController.SelectBestRecord(records) ?? records.First();
+
+            if (_fitness is IObjectiveEvaluator && (context.History.Any(r => r.Objectives.Count >= 2) || records.Any(r => r.Objectives.Count >= 2)))
+            {
+                var combined = new List<ModelRecord>(context.History.Count + records.Count);
+                var seen = new HashSet<ModelRecord>(ReferenceEqualityComparer.Instance);
+                foreach (ModelRecord r in context.History) if (seen.Add(r)) combined.Add(r);
+                foreach (ModelRecord r in records) if (seen.Add(r)) combined.Add(r);
+                ParetoFrontCalculator.ExportParetoSummary(context.WorkingDirectory, combined, copyStls: true);
+            }
+
+            return best;
         }
 
         public void PrepareNextIteration(SimulationContext context, List<ModelRecord> currentRecords, ModelRecord bestRecord)
@@ -302,7 +319,7 @@ namespace FluidForge.Core
                 ? training.FeasibleRecords.Max(r => r.Fitness)
                 : (training.Records.Count > 0 ? training.Records.Max(r => r.Fitness) : null);
             string modeLabel = modelUsed
-                ? (usable >= d + 2 ? ActiveMode.ToString() : "ConstraintOnly")
+                ? (usable >= d + 2 ? (IsMultiObjectiveActive ? "ParEGO" : ActiveMode.ToString()) : "ConstraintOnly")
                 : "DoE";
             _reporter.AppendHistoryRow(
                 context, _space, iterationNumber, modeLabel,
@@ -318,8 +335,12 @@ namespace FluidForge.Core
             ParameterSpace space = _space!;
             int d = space.Dimension;
             int variants = Math.Max(1, context.Config.VariantsPerIteration);
+            BayesConfig config = _configOverride ?? context.Config.Bayes ?? new BayesConfig();
 
-            if (!constraintOnly && ActiveMode == SurrogateTargetMode.Metrics) _ensemble.VerifyMetricsMode(training);
+            bool useParEgo = !constraintOnly && _ensemble.CanUseMultiObjective(training, config.MultiObjectiveAcquisition);
+            IsMultiObjectiveActive = useParEgo;
+
+            if (!constraintOnly && !useParEgo && ActiveMode == SurrogateTargetMode.Metrics) _ensemble.VerifyMetricsMode(training);
             _acquisition.UpdateTrustRegionCounters(training);
 
             double[] bestPoint;
@@ -331,6 +352,16 @@ namespace FluidForge.Core
                 bestPoint = training.AllConstraintInputs[0];
                 trainedCount = training.AllConstraintRecords.Count;
                 fit = _ensemble.FitConstraintOnly(training, d);
+            }
+            else if (useParEgo)
+            {
+                bestPoint = training.FeasibleInputs.Count > 0
+                    ? training.FeasibleInputs[BestIndex(training.FeasibleRecords)]
+                    : training.Inputs[BestIndex(training.Records)];
+                double[] capCenter = _acquisition.TrustCenter ?? bestPoint;
+                List<int> selected = _ensemble.SelectTrainingIndices(training, capCenter, protectPareto: true);
+                trainedCount = selected.Count;
+                fit = _ensemble.FitMultiObjectiveModels(training, selected, d);
             }
             else
             {
@@ -352,6 +383,37 @@ namespace FluidForge.Core
             _ensemble.FitSuccessModel(training, fit);
             fit.RepulsionRadius = 0.05 * Math.Sqrt(d);
 
+            var chosen = fit.Chosen;
+            var known = training.Inputs.Concat(training.PreConstraintPoints).ToList();
+
+            if (useParEgo)
+            {
+                fit.Z = SobolSequence.GenerateNormalSamples(SurrogateModelEnsemble.FullSamples, fit.ObjectiveSlots.Count, _random);
+                double[][] batchWeights = _acquisition.GenerateBatchWeights(count, fit.ObjectiveSlots.Count);
+
+                for (int slot = 0; slot < count; slot++)
+                {
+                    double[]? x = _acquisition.PickByParEgo(fit, training, batchWeights[slot], known, chosen, d);
+                    bool fromFallback = x == null;
+                    x ??= LatinHypercube.Sample(1, d, _random)[0];
+
+                    BayesProposal proposal = MakeProposal(x, fromModel: !fromFallback, explorer: false);
+                    proposal.Median = proposal.Low = proposal.High = double.NaN;
+                    output.Add(proposal);
+                    chosen.Add(x);
+                    _acquisition.BelieveParEgo(fit, x);
+                }
+
+                _reporter.LogSummary(fit, trainedCount, space);
+                if (context.History.Any(r => r.Objectives.Count >= 2))
+                {
+                    ParetoSummary summary = ParetoFrontCalculator.ExportParetoSummary(context.WorkingDirectory, context.History, copyStls: true);
+                    string hvStr = summary.Hypervolume.HasValue ? $", HV={summary.Hypervolume.Value:G5}" : "";
+                    Console.WriteLine($"{OutputConventions.BayesTag} ParEGO Pareto front: {summary.ParetoCount} non-dominated point(s){hvStr}.");
+                }
+                return new BayesDiagnostics { TrainingPoints = trainedCount, Relevance = fit.Relevance };
+            }
+
             // Common random numbers for Monte Carlo integration via Sobol-QMC, generated once per iteration.
             if (fit.Slots.Count > 0 && ActiveMode == SurrogateTargetMode.Metrics)
             {
@@ -362,8 +424,6 @@ namespace FluidForge.Core
             var (lo, hi) = _acquisition.PrepareTrustBounds(fit, training, space, bestPoint);
             double[][] pool = _acquisition.BuildPool(training, lo, hi, _tuning.CandidatePool);
 
-            var chosen = fit.Chosen;
-            var known = training.Inputs.Concat(training.PreConstraintPoints).ToList();
             for (int slot = 0; slot < count; slot++)
             {
                 bool explorer = variants >= ExplorerMinimumVariants && slot == count - 1;

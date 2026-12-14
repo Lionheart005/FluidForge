@@ -222,6 +222,9 @@ namespace FluidForge.Core
         /// <summary>Number of initial DoE samples. 0 = automatic: max(VariantsPerIteration, 2 × free parameters + 2).</summary>
         public int InitialSamples { get; set; } = 0;
 
+        /// <summary>Multi-objective acquisition strategy: <c>"Auto"</c> (ParEGO when &gt;= 2 objectives), <c>"ParEGO"</c>, or <c>"Scalar"</c>.</summary>
+        public string MultiObjectiveAcquisition { get; set; } = "Auto";
+
     }
 
     /// <summary>

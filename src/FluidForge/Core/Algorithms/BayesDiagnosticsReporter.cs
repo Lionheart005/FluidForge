@@ -162,6 +162,24 @@ namespace FluidForge.Core
 
         public void LogSummary(FittedEnsemble fit, int trainingPoints, ParameterSpace space)
         {
+            if (fit.IsMultiObjective)
+            {
+                Console.WriteLine(
+                    $"{OutputConventions.BayesTag} ParEGO surrogate trained on {trainingPoints} evaluations "
+                    + $"({fit.ObjectiveSlots.Count} objectives, Pareto front = {fit.ParetoPoints.Length} point(s)).");
+                foreach (ObjectiveSlot oSlot in fit.ObjectiveSlots)
+                {
+                    IReadOnlyList<double>? relevance = oSlot.Model.ParameterRelevance;
+                    if (relevance == null || relevance.Count != space.Dimension) continue;
+                    var ranked = Enumerable.Range(0, space.Dimension)
+                        .OrderByDescending(i => relevance[i]).ThenBy(i => i).ToList();
+                    var parts = ranked.Take(8).Select(i => $"{space.FreeNames[i]} {Bar(relevance[i])}").ToList();
+                    if (ranked.Count > 8) parts.Add("…");
+                    Console.WriteLine($"{OutputConventions.BayesTag}   Obj[{oSlot.Name}]: {string.Join("  ", parts)}");
+                }
+                return;
+            }
+
             Console.WriteLine($"{OutputConventions.BayesTag} Surrogate trained on {trainingPoints} evaluations (mode {_ensemble.ActiveMode}).");
 
             foreach (SurrogateSlot slot in fit.Slots)

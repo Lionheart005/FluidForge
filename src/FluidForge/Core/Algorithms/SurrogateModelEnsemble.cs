@@ -22,10 +22,30 @@ namespace FluidForge.Core
         public bool IsPreSolve;
     }
 
+    internal sealed class ObjectiveSlot
+    {
+        public string Name = "";
+        public OptimizationDirection Direction;
+        public ISurrogateModel Model = null!;
+        public double MinObserved;
+        public double MaxObserved;
+        public double Span;
+
+        public double Orient(double rawValue) => Direction == OptimizationDirection.Minimize ? -rawValue : rawValue;
+        public double Normalize(double orientedValue) => Span < 1e-12 ? 0.5 : (orientedValue - MinObserved) / Span;
+    }
+
     internal sealed class FittedEnsemble
     {
         public List<SurrogateSlot> Slots = new();
+        public List<ObjectiveSlot> ObjectiveSlots = new();
         public List<ConstraintSlot> ConstraintSlots = new();
+        public bool IsMultiObjective => ObjectiveSlots.Count >= 2;
+        public double[][] FeasibleNormalizedObjectives = Array.Empty<double[]>();
+        public double[][] ParetoPoints = Array.Empty<double[]>();
+        public double[][] ParetoNormalizedObjectives = Array.Empty<double[]>();
+        public double[] ParetoMin = Array.Empty<double>();
+        public double[] ParetoSpan = Array.Empty<double>();
         public bool HasFeasibleIncumbent = true;
         public bool FitnessLog;
         public double BestTransformed;
@@ -93,20 +113,38 @@ namespace FluidForge.Core
 
         /// <summary>
         /// When more usable evaluations exist than <c>MaxTrainingPoints</c>, keeps the top 10%
-        /// by fitness and those closest to the center (weighted by relevance).
+        /// by fitness (or current Pareto-front points in multi-objective mode) and those closest to the center.
         /// </summary>
-        public List<int> SelectTrainingIndices(SurrogateTrainingSet training, double[] center)
+        public List<int> SelectTrainingIndices(SurrogateTrainingSet training, double[] center, bool protectPareto = false)
         {
             int n = training.Records.Count;
             int cap = _tuning.MaxTrainingPoints;
             if (n <= cap) return Enumerable.Range(0, n).ToList();
 
             int keepBest = Math.Max(1, (int)Math.Ceiling(0.1 * cap));
-            var byFitness = Enumerable.Range(0, n)
-                .OrderByDescending(i => training.Records[i].Fitness)
-                .ThenBy(i => i)
-                .ToList();
-            var chosen = new HashSet<int>(byFitness.Take(keepBest));
+            var chosen = new HashSet<int>();
+
+            if (protectPareto)
+            {
+                bool[] paretoMask = ParetoFrontCalculator.ComputeParetoMask(training.Records);
+                int maxPareto = Math.Max(keepBest, cap / 2);
+                for (int i = 0; i < n && chosen.Count < maxPareto; i++)
+                {
+                    if (paretoMask[i]) chosen.Add(i);
+                }
+            }
+
+            if (chosen.Count < keepBest)
+            {
+                var byFitness = Enumerable.Range(0, n)
+                    .OrderByDescending(i => training.Records[i].Fitness)
+                    .ThenBy(i => i);
+                foreach (int i in byFitness)
+                {
+                    chosen.Add(i);
+                    if (chosen.Count >= keepBest) break;
+                }
+            }
 
             double[] weights = _lastRelevance != null && _lastRelevance.Length == center.Length
                 ? _lastRelevance
@@ -120,6 +158,218 @@ namespace FluidForge.Core
             foreach (int i in byDistance) chosen.Add(i);
 
             return chosen.OrderBy(i => i).ToList();
+        }
+
+        public bool CanUseMultiObjective(SurrogateTrainingSet training, string? multiObjectiveAcquisition)
+        {
+            if (string.Equals((multiObjectiveAcquisition ?? "Auto").Trim(), "Scalar", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (_fitness is not IObjectiveEvaluator)
+                return false;
+            if (training.Records.Count < 3)
+                return false;
+
+            List<(string Name, OptimizationDirection Direction)> specs = ExtractObjectiveSpecs(training.Records);
+            if (specs.Count < 2)
+                return false;
+
+            int completeRows = 0;
+            foreach (ModelRecord record in training.Records)
+            {
+                if (TryExtractOrientedObjectives(record, specs, out _))
+                    completeRows++;
+            }
+
+            return completeRows >= 3;
+        }
+
+        public FittedEnsemble FitMultiObjectiveModels(SurrogateTrainingSet training, List<int> selected, int dimension)
+        {
+            var fit = new FittedEnsemble();
+            bool hasConstraints = training.AllConstraintRecords.Count > 0;
+            List<(string Name, OptimizationDirection Direction)> specs = ExtractObjectiveSpecs(training.Records);
+            if (specs.Count < 2)
+                throw new SurrogateFitException("Multi-objective ParEGO requires at least 2 consistent objectives.");
+
+            int objCount = specs.Count;
+            foreach (var (name, direction) in specs)
+            {
+                var rows = new List<int>(selected.Count);
+                var rawValues = new List<double>(selected.Count);
+                var orientedValues = new List<double>(selected.Count);
+
+                foreach (int idx in selected)
+                {
+                    ModelRecord r = training.Records[idx];
+                    ObjectiveValue? match = FindObjective(r, name);
+                    if (match != null && float.IsFinite(match.Value))
+                    {
+                        double raw = match.Value;
+                        double oriented = direction == OptimizationDirection.Minimize ? -raw : raw;
+                        rows.Add(idx);
+                        rawValues.Add(raw);
+                        orientedValues.Add(oriented);
+                    }
+                }
+
+                if (rows.Count < 3)
+                    throw new SurrogateFitException($"Objective '{name}' has only {rows.Count} valid value(s) (at least 3 required).");
+
+                double minObs = orientedValues.Min();
+                double maxObs = orientedValues.Max();
+                double span = maxObs - minObs;
+
+                var slot = new ObjectiveSlot
+                {
+                    Name = name,
+                    Direction = direction,
+                    Model = ModelFor($"__Obj_{name}"),
+                    MinObserved = minObs,
+                    MaxObserved = maxObs,
+                    Span = span
+                };
+
+                var normOutputs = orientedValues.Select(slot.Normalize).ToList();
+                var noise = new List<double>(rows.Count);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    ModelRecord r = training.Records[rows[i]];
+                    if (span >= 1e-12 && MetricUncertainty.TryGet(r, name, out double u))
+                        noise.Add(Math.Pow(u * Math.Abs(rawValues[i]) / span, 2));
+                    else
+                        noise.Add(0.0);
+                }
+
+                slot.Model.Fit(rows.Select(i => training.Inputs[i]).ToList(), normOutputs, noise.Any(v => v > 0) ? noise : null);
+                fit.ObjectiveSlots.Add(slot);
+            }
+
+            IReadOnlyList<ModelRecord> feasRecords = hasConstraints ? training.FeasibleRecords : training.Records;
+            IReadOnlyList<double[]> feasInputs = hasConstraints ? training.FeasibleInputs : training.Inputs;
+            var feasNormList = new List<double[]>(feasRecords.Count);
+            var feasValidRecords = new List<ModelRecord>(feasRecords.Count);
+            var feasValidInputs = new List<double[]>(feasRecords.Count);
+
+            for (int i = 0; i < feasRecords.Count; i++)
+            {
+                if (TryExtractOrientedObjectives(feasRecords[i], specs, out double[] oriented))
+                {
+                    var norm = new double[objCount];
+                    for (int m = 0; m < objCount; m++)
+                        norm[m] = fit.ObjectiveSlots[m].Normalize(oriented[m]);
+                    feasNormList.Add(norm);
+                    feasValidRecords.Add(feasRecords[i]);
+                    feasValidInputs.Add(feasInputs[i]);
+                }
+            }
+
+            fit.FeasibleNormalizedObjectives = feasNormList.ToArray();
+            fit.HasFeasibleIncumbent = !hasConstraints || fit.FeasibleNormalizedObjectives.Length > 0;
+            fit.PlausibleGap = 0.5;
+            fit.MeaningfulImprovement = fit.HasFeasibleIncumbent ? 1e-4 : 0.0;
+
+            if (feasValidRecords.Count > 0)
+            {
+                bool[] pMask = ParetoFrontCalculator.ComputeParetoMask(feasValidRecords);
+                var pPts = new List<double[]>();
+                var pNorms = new List<double[]>();
+                for (int i = 0; i < feasValidRecords.Count; i++)
+                {
+                    if (pMask[i])
+                    {
+                        pPts.Add(feasValidInputs[i]);
+                        pNorms.Add(feasNormList[i]);
+                    }
+                }
+                fit.ParetoPoints = pPts.ToArray();
+                fit.ParetoNormalizedObjectives = pNorms.ToArray();
+            }
+
+            // Compute Nadir-Utopia box on the Pareto front so Chebyshev weights are invariant to bad DoE outliers.
+            fit.ParetoMin = new double[objCount];
+            fit.ParetoSpan = Enumerable.Repeat(1.0, objCount).ToArray();
+            if (fit.ParetoNormalizedObjectives.Length >= 2)
+            {
+                for (int m = 0; m < objCount; m++)
+                {
+                    double lo = fit.ParetoNormalizedObjectives.Min(p => p[m]);
+                    double hi = fit.ParetoNormalizedObjectives.Max(p => p[m]);
+                    if (hi - lo > 1e-6)
+                    {
+                        fit.ParetoMin[m] = lo;
+                        fit.ParetoSpan[m] = hi - lo;
+                    }
+                }
+            }
+
+            if (hasConstraints)
+                FitConstraintModels(training, fit);
+
+            fit.Relevance = CombineMultiObjectiveRelevance(fit, dimension);
+            _lastRelevance = fit.Relevance;
+            return fit;
+        }
+
+        private static List<(string Name, OptimizationDirection Direction)> ExtractObjectiveSpecs(IReadOnlyList<ModelRecord> records)
+        {
+            var specs = new List<(string, OptimizationDirection)>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ModelRecord r in records)
+            {
+                if (r.Objectives.Count < 2) continue;
+                foreach (ObjectiveValue o in r.Objectives)
+                {
+                    if (!string.IsNullOrWhiteSpace(o.Name) && seen.Add(o.Name))
+                        specs.Add((o.Name, o.Direction));
+                }
+                if (specs.Count >= 2) break;
+            }
+            return specs;
+        }
+
+        private static ObjectiveValue? FindObjective(ModelRecord record, string name)
+        {
+            foreach (ObjectiveValue o in record.Objectives)
+                if (string.Equals(o.Name, name, StringComparison.Ordinal)) return o;
+            return null;
+        }
+
+        private static bool TryExtractOrientedObjectives(
+            ModelRecord record,
+            List<(string Name, OptimizationDirection Direction)> specs,
+            out double[] oriented)
+        {
+            oriented = new double[specs.Count];
+            for (int m = 0; m < specs.Count; m++)
+            {
+                ObjectiveValue? o = FindObjective(record, specs[m].Name);
+                if (o == null || !float.IsFinite(o.Value)) return false;
+                oriented[m] = specs[m].Direction == OptimizationDirection.Minimize ? -o.Value : o.Value;
+            }
+            return true;
+        }
+
+        private static double[] CombineMultiObjectiveRelevance(FittedEnsemble fit, int dimension)
+        {
+            var sums = new double[dimension];
+            int models = 0;
+            foreach (ObjectiveSlot slot in fit.ObjectiveSlots)
+            {
+                IReadOnlyList<double>? rel = slot.Model.ParameterRelevance;
+                for (int i = 0; i < dimension; i++)
+                    sums[i] += rel != null && rel.Count == dimension ? rel[i] : 1.0;
+                models++;
+            }
+            foreach (ConstraintSlot slot in fit.ConstraintSlots)
+            {
+                IReadOnlyList<double>? rel = slot.Model.ParameterRelevance;
+                for (int i = 0; i < dimension; i++)
+                    sums[i] += rel != null && rel.Count == dimension ? rel[i] : 1.0;
+                models++;
+            }
+            if (models == 0) return Enumerable.Repeat(1.0, dimension).ToArray();
+            for (int i = 0; i < dimension; i++) sums[i] /= models;
+            return sums;
         }
 
         private static double WeightedDistance(double[] a, double[] b, double[] weights)
