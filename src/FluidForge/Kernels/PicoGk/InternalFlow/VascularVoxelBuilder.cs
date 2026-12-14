@@ -15,7 +15,8 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
         float MaxRingSpacingMm = 0.65f,
         bool EnableSmoothJunctionBlends = true,
         float FinalSmoothMm = 0.25f,
-        bool IncludeWallOffset = false)
+        bool IncludeWallOffset = false,
+        bool EnableTaperedJunctionCaps = true)
     {
         public static VascularVoxelBuildOptions FluidDefault { get; } = new(IncludeWallOffset: false);
         public static VascularVoxelBuildOptions ShellDefault { get; } = new(IncludeWallOffset: true, FinalSmoothMm: 0.0f);
@@ -112,12 +113,16 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                     BuildEdgeSweepData(
                         edge,
                         nodesById,
+                        incidentEdgesByNode,
                         problem,
                         options.PortOverhangMm,
                         options.MaxRingSpacingMm,
+                        options.IncludeWallOffset,
+                        options.EnableTaperedJunctionCaps,
                         out List<Vector3> pts,
                         out List<float> radii,
-                        out List<float> fades);
+                        out List<float> fades,
+                        out List<float> wallOffsets);
 
                     if (pts.Count < 2)
                         continue;
@@ -126,10 +131,10 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                         pts,
                         radii,
                         fades,
+                        wallOffsets,
                         options.PolarSteps,
                         options.MaxRingSpacingMm,
-                        problem,
-                        options.IncludeWallOffset);
+                        problem);
                     voxTotal.BoolAdd(edgeVox);
                 }
 
@@ -176,6 +181,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                             incident,
                             graph.Edges,
                             nodesById,
+                            incidentEdgesByNode,
                             problem,
                             options);
                     }
@@ -211,10 +217,11 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
             IReadOnlyList<VascularGraphEdge> incidentEdges,
             IReadOnlyList<VascularGraphEdge> allEdges,
             IReadOnlyDictionary<int, VascularGraphNode> nodesById,
+            IReadOnlyDictionary<int, List<VascularGraphEdge>> incidentEdgesByNode,
             VascularProblemSpec problem,
             VascularVoxelBuildOptions options)
         {
-            using Voxels? local = BuildLocalJunctionBlend(node, incidentEdges, allEdges, nodesById, problem, options);
+            using Voxels? local = BuildLocalJunctionBlend(node, incidentEdges, allEdges, nodesById, incidentEdgesByNode, problem, options);
             if (options.IncludeWallOffset)
             {
                 float rFluidMin = float.PositiveInfinity;
@@ -224,7 +231,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                     if (r > 0f && float.IsFinite(r)) rFluidMin = MathF.Min(rFluidMin, r);
                 }
                 using Voxels? fluidLocal = float.IsFinite(rFluidMin)
-                    ? BuildLocalJunctionBlend(node, incidentEdges, allEdges, nodesById, problem, options with { IncludeWallOffset = false })
+                    ? BuildLocalJunctionBlend(node, incidentEdges, allEdges, nodesById, incidentEdgesByNode, problem, options with { IncludeWallOffset = false })
                     : null;
                 if (fluidLocal != null)
                 {
@@ -242,6 +249,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
             IReadOnlyList<VascularGraphEdge> incidentEdges,
             IReadOnlyList<VascularGraphEdge> allEdges,
             IReadOnlyDictionary<int, VascularGraphNode> nodesById,
+            IReadOnlyDictionary<int, List<VascularGraphEdge>> incidentEdgesByNode,
             VascularProblemSpec problem,
             VascularVoxelBuildOptions options)
         {
@@ -316,12 +324,16 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                     atStart,
                     stubLen,
                     nodesById,
+                    incidentEdgesByNode,
                     problem,
                     options.PortOverhangMm,
                     options.MaxRingSpacingMm,
+                    options.IncludeWallOffset,
+                    options.EnableTaperedJunctionCaps,
                     out List<Vector3> stubPts,
                     out List<float> stubRadii,
-                    out List<float> stubFades);
+                    out List<float> stubFades,
+                    out List<float> stubWallOffsets);
 
                 if (stubPts.Count < 2)
                     continue;
@@ -330,10 +342,10 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                     stubPts,
                     stubRadii,
                     stubFades,
+                    stubWallOffsets,
                     options.PolarSteps,
                     options.MaxRingSpacingMm,
-                    problem,
-                    options.IncludeWallOffset);
+                    problem);
                 voxLocal.BoolAdd(stubVox);
             }
 
@@ -526,60 +538,289 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
         private static void BuildEdgeSweepData(
             VascularGraphEdge edge,
             IReadOnlyDictionary<int, VascularGraphNode> nodesById,
+            IReadOnlyDictionary<int, List<VascularGraphEdge>> incidentEdgesByNode,
             VascularProblemSpec problem,
             float portOverhangMm,
             float maxRingSpacingMm,
+            bool includeWallOffset,
+            bool enableTaperedJunctionCaps,
             out List<Vector3> points,
             out List<float> radii,
-            out List<float> fades)
+            out List<float> fades,
+            out List<float> wallOffsets)
         {
             int n = edge.Points.Count;
             int overhangSteps = portOverhangMm > 0f
                 ? Math.Max(2, (int)MathF.Ceiling(portOverhangMm / MathF.Max(0.2f, maxRingSpacingMm)))
                 : 0;
 
-            points = new List<Vector3>(n + 2 * overhangSteps);
-            radii = new List<float>(n + 2 * overhangSteps);
-            fades = new List<float>(n + 2 * overhangSteps);
+            int capCapacity = enableTaperedJunctionCaps ? 20 : 0;
+            int capacity = n + 2 * overhangSteps + capCapacity;
+            points = new List<Vector3>(capacity);
+            radii = new List<float>(capacity);
+            fades = new List<float>(capacity);
+            wallOffsets = new List<float>(capacity);
 
-            // Prepend circular overhang if StartNode is an Inlet/Outlet port
-            if (overhangSteps > 0 &&
-                nodesById.TryGetValue(edge.StartNodeId, out VascularGraphNode? startNode) &&
-                TryGetPortOutwardDirection(startNode, problem, out Vector3 startOutward))
+            if (n < 2)
+                return;
+
+            // Prepend circular overhang if StartNode is an Inlet/Outlet port,
+            // OR prepend tapered hemispherical cap if StartNode is a Junction.
+            if (nodesById.TryGetValue(edge.StartNodeId, out VascularGraphNode? startNode))
             {
-                Vector3 p0 = edge.Points[0];
-                float r0 = GetSampleRadius(edge, 0);
-                for (int k = overhangSteps; k >= 1; k--)
+                if (overhangSteps > 0 && TryGetPortOutwardDirection(startNode, problem, out Vector3 startOutward))
                 {
-                    float dist = portOverhangMm * (k / (float)overhangSteps);
-                    points.Add(p0 + dist * startOutward);
-                    radii.Add(r0);
-                    fades.Add(0f);
+                    Vector3 p0 = edge.Points[0];
+                    float r0 = GetSampleRadius(edge, 0);
+                    float w0 = includeWallOffset ? problem.EvaluateWallThickness(r0) : 0f;
+                    for (int k = overhangSteps; k >= 1; k--)
+                    {
+                        float dist = portOverhangMm * (k / (float)overhangSteps);
+                        points.Add(p0 + dist * startOutward);
+                        radii.Add(r0);
+                        fades.Add(0f);
+                        wallOffsets.Add(w0);
+                    }
+                }
+                else if (enableTaperedJunctionCaps &&
+                         startNode.Kind == VascularNodeKind.Junction &&
+                         incidentEdgesByNode.TryGetValue(startNode.Id, out List<VascularGraphEdge>? startIncident))
+                {
+                    PrependJunctionHemisphereCap(
+                        edge,
+                        atStart: true,
+                        startNode,
+                        startIncident,
+                        problem,
+                        includeWallOffset,
+                        points,
+                        radii,
+                        fades,
+                        wallOffsets);
                 }
             }
 
             for (int i = 0; i < n; i++)
             {
+                float r = GetSampleRadius(edge, i);
                 points.Add(edge.Points[i]);
-                radii.Add(GetSampleRadius(edge, i));
+                radii.Add(r);
                 fades.Add(GetSampleFade(edge, i));
+                wallOffsets.Add(includeWallOffset ? problem.EvaluateWallThickness(r) : 0f);
             }
 
-            // Append circular overhang if EndNode is an Inlet/Outlet port
-            if (overhangSteps > 0 &&
-                nodesById.TryGetValue(edge.EndNodeId, out VascularGraphNode? endNode) &&
-                TryGetPortOutwardDirection(endNode, problem, out Vector3 endOutward))
+            // Append circular overhang if EndNode is an Inlet/Outlet port,
+            // OR append tapered hemispherical cap if EndNode is a Junction.
+            if (nodesById.TryGetValue(edge.EndNodeId, out VascularGraphNode? endNode))
             {
-                Vector3 pEnd = edge.Points[n - 1];
-                float rEnd = GetSampleRadius(edge, n - 1);
-                for (int k = 1; k <= overhangSteps; k++)
+                if (overhangSteps > 0 && TryGetPortOutwardDirection(endNode, problem, out Vector3 endOutward))
                 {
-                    float dist = portOverhangMm * (k / (float)overhangSteps);
-                    points.Add(pEnd + dist * endOutward);
-                    radii.Add(rEnd);
-                    fades.Add(0f);
+                    Vector3 pEnd = edge.Points[n - 1];
+                    float rEnd = GetSampleRadius(edge, n - 1);
+                    float wEnd = includeWallOffset ? problem.EvaluateWallThickness(rEnd) : 0f;
+                    for (int k = 1; k <= overhangSteps; k++)
+                    {
+                        float dist = portOverhangMm * (k / (float)overhangSteps);
+                        points.Add(pEnd + dist * endOutward);
+                        radii.Add(rEnd);
+                        fades.Add(0f);
+                        wallOffsets.Add(wEnd);
+                    }
+                }
+                else if (enableTaperedJunctionCaps &&
+                         endNode.Kind == VascularNodeKind.Junction &&
+                         incidentEdgesByNode.TryGetValue(endNode.Id, out List<VascularGraphEdge>? endIncident))
+                {
+                    AppendJunctionHemisphereCap(
+                        edge,
+                        atStart: false,
+                        endNode,
+                        endIncident,
+                        problem,
+                        includeWallOffset,
+                        points,
+                        radii,
+                        fades,
+                        wallOffsets);
                 }
             }
+        }
+
+        private static void PrependJunctionHemisphereCap(
+            VascularGraphEdge edge,
+            bool atStart,
+            VascularGraphNode node,
+            IReadOnlyList<VascularGraphEdge> incidentEdges,
+            VascularProblemSpec problem,
+            bool includeWallOffset,
+            List<Vector3> points,
+            List<float> radii,
+            List<float> fades,
+            List<float> wallOffsets)
+        {
+            AddJunctionHemisphereCapRings(
+                edge,
+                atStart,
+                prependOrder: true,
+                node,
+                incidentEdges,
+                problem,
+                includeWallOffset,
+                points,
+                radii,
+                fades,
+                wallOffsets);
+        }
+
+        private static void AppendJunctionHemisphereCap(
+            VascularGraphEdge edge,
+            bool atStart,
+            VascularGraphNode node,
+            IReadOnlyList<VascularGraphEdge> incidentEdges,
+            VascularProblemSpec problem,
+            bool includeWallOffset,
+            List<Vector3> points,
+            List<float> radii,
+            List<float> fades,
+            List<float> wallOffsets)
+        {
+            AddJunctionHemisphereCapRings(
+                edge,
+                atStart,
+                prependOrder: false,
+                node,
+                incidentEdges,
+                problem,
+                includeWallOffset,
+                points,
+                radii,
+                fades,
+                wallOffsets);
+        }
+
+        private static void AddJunctionHemisphereCapRings(
+            VascularGraphEdge edge,
+            bool atStart,
+            bool prependOrder,
+            VascularGraphNode node,
+            IReadOnlyList<VascularGraphEdge> incidentEdges,
+            VascularProblemSpec problem,
+            bool includeWallOffset,
+            List<Vector3> points,
+            List<float> radii,
+            List<float> fades,
+            List<float> wallOffsets)
+        {
+            if (node.Kind != VascularNodeKind.Junction || incidentEdges.Count == 0)
+                return;
+
+            if (!TryComputeCapDirection(edge, atStart, out Vector3 capDir))
+                return;
+
+            float edgeLenMm = ComputePolylineArcLength(edge.Points);
+            float rCoreFluid = ComputeInscribedSeamCoreRadius(node, incidentEdges, problem, includeWallOffset: false);
+            int endIdx = atStart ? 0 : edge.Points.Count - 1;
+            Vector3 pEnd = edge.Points[endIdx];
+            float rEnd = GetSampleRadius(edge, endIdx);
+            float endFade = GetSampleFade(edge, endIdx);
+
+            float lf = MathF.Min(0.65f * rEnd, MathF.Min(0.85f * rCoreFluid, 0.35f * edgeLenMm));
+            if (lf <= 1e-3f || rEnd <= 1e-3f)
+                return;
+
+            // Use 8 angular steps (11.25 deg) so the exact normal-offset shell curve has negligible chord sag
+            // when linearly subdivided downstream.
+            const int capSteps = 8;
+            float wall = includeWallOffset ? problem.EvaluateWallThickness(rEnd) : 0f;
+
+            int kStart = prependOrder ? capSteps : 1;
+            int kEnd = prependOrder ? 1 : capSteps;
+            int kStep = prependOrder ? -1 : 1;
+
+            for (int k = kStart; prependOrder ? k >= kEnd : k <= kEnd; k += kStep)
+            {
+                float theta = (MathF.PI * 0.5f) * (k / (float)capSteps);
+                float sinTheta = MathF.Sin(theta);
+                float cosTheta = MathF.Cos(theta);
+                float fade = endFade * (1f - sinTheta);
+
+                if (!includeWallOffset)
+                {
+                    float s = lf * sinTheta;
+                    float rFluid = MathF.Max(0.05f * rEnd, rEnd * cosTheta);
+                    points.Add(pEnd + s * capDir);
+                    radii.Add(rFluid);
+                    fades.Add(fade);
+                    wallOffsets.Add(0f);
+                }
+                else
+                {
+                    // Exact parallel normal offset of the fluid quarter-ellipse (s_f = L_f sin(theta), r_f = r_end cos(theta))
+                    float ns = rEnd * sinTheta;
+                    float nr = lf * cosTheta;
+                    float nLen = MathF.Sqrt(ns * ns + nr * nr);
+                    float nHatS = nLen > 1e-8f ? ns / nLen : sinTheta;
+                    float nHatR = nLen > 1e-8f ? nr / nLen : cosTheta;
+
+                    float s = lf * sinTheta + wall * nHatS;
+                    float rFluid = MathF.Max(0.02f * rEnd, rEnd * cosTheta);
+                    float rShell = MathF.Max(0.05f * (rEnd + wall), rEnd * cosTheta + wall * nHatR);
+                    float wallOff = MathF.Max(0f, rShell - rFluid);
+
+                    points.Add(pEnd + s * capDir);
+                    radii.Add(rFluid);
+                    fades.Add(fade);
+                    wallOffsets.Add(wallOff);
+                }
+            }
+        }
+
+        private static bool TryComputeCapDirection(VascularGraphEdge edge, bool atStart, out Vector3 capDir)
+        {
+            int n = edge.Points.Count;
+            if (n < 2)
+            {
+                capDir = Vector3.Zero;
+                return false;
+            }
+
+            if (atStart)
+            {
+                Vector3 p0 = edge.Points[0];
+                for (int i = 1; i < n; i++)
+                {
+                    Vector3 diff = p0 - edge.Points[i];
+                    if (diff.LengthSquared() > 1e-10f)
+                    {
+                        capDir = Vector3.Normalize(diff);
+                        return true;
+                    }
+                }
+            }
+            else
+            {
+                Vector3 pEnd = edge.Points[n - 1];
+                for (int i = n - 2; i >= 0; i--)
+                {
+                    Vector3 diff = pEnd - edge.Points[i];
+                    if (diff.LengthSquared() > 1e-10f)
+                    {
+                        capDir = Vector3.Normalize(diff);
+                        return true;
+                    }
+                }
+            }
+
+            capDir = Vector3.Zero;
+            return false;
+        }
+
+        private static float ComputePolylineArcLength(IReadOnlyList<Vector3> points)
+        {
+            float len = 0f;
+            for (int i = 1; i < points.Count; i++)
+                len += Vector3.Distance(points[i - 1], points[i]);
+            return len;
         }
 
         private static void BuildLocalStubSweepData(
@@ -587,33 +828,63 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
             bool atStart,
             float maxArcLengthMm,
             IReadOnlyDictionary<int, VascularGraphNode> nodesById,
+            IReadOnlyDictionary<int, List<VascularGraphEdge>> incidentEdgesByNode,
             VascularProblemSpec problem,
             float portOverhangMm,
             float maxRingSpacingMm,
+            bool includeWallOffset,
+            bool enableTaperedJunctionCaps,
             out List<Vector3> stubPoints,
             out List<float> stubRadii,
-            out List<float> stubFades)
+            out List<float> stubFades,
+            out List<float> stubWallOffsets)
         {
-            // Build full edge data (including port overhang at the far end if applicable)
+            // Build full edge data WITHOUT junction caps (port overhang at the far end is still included if applicable).
+            // Because junction nodes never get overhangs, index 0 is the junction when atStart == true,
+            // and index ^1 is the junction when atStart == false.
             BuildEdgeSweepData(
                 edge,
                 nodesById,
+                incidentEdgesByNode,
                 problem,
                 portOverhangMm,
                 maxRingSpacingMm,
+                includeWallOffset,
+                enableTaperedJunctionCaps: false,
                 out List<Vector3> fullPts,
                 out List<float> fullRadii,
-                out List<float> fullFades);
+                out List<float> fullFades,
+                out List<float> fullWallOffsets);
 
-            // Because junction nodes never get overhangs, index 0 is the junction when atStart == true,
-            // and index ^1 is the junction when atStart == false.
             int count = fullPts.Count;
-            stubPoints = new List<Vector3>(count);
-            stubRadii = new List<float>(count);
-            stubFades = new List<float>(count);
+            int capCapacity = enableTaperedJunctionCaps ? 10 : 0;
+            stubPoints = new List<Vector3>(count + capCapacity);
+            stubRadii = new List<float>(count + capCapacity);
+            stubFades = new List<float>(count + capCapacity);
+            stubWallOffsets = new List<float>(count + capCapacity);
 
             if (count < 2)
                 return;
+
+            // Prepend tapered hemispherical cap ONLY at the local junction end (never at the far end of the stub).
+            int localNodeId = atStart ? edge.StartNodeId : edge.EndNodeId;
+            if (enableTaperedJunctionCaps &&
+                nodesById.TryGetValue(localNodeId, out VascularGraphNode? localNode) &&
+                localNode.Kind == VascularNodeKind.Junction &&
+                incidentEdgesByNode.TryGetValue(localNode.Id, out List<VascularGraphEdge>? localIncident))
+            {
+                PrependJunctionHemisphereCap(
+                    edge,
+                    atStart,
+                    localNode,
+                    localIncident,
+                    problem,
+                    includeWallOffset,
+                    stubPoints,
+                    stubRadii,
+                    stubFades,
+                    stubWallOffsets);
+            }
 
             int idx0 = atStart ? 0 : count - 1;
             int step = atStart ? 1 : -1;
@@ -621,7 +892,9 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
             stubPoints.Add(fullPts[idx0]);
             stubRadii.Add(fullRadii[idx0]);
             stubFades.Add(fullFades[idx0]);
+            stubWallOffsets.Add(fullWallOffsets[idx0]);
 
+            // Arc length is measured from node.Position (idx0), NOT from the cap tip.
             float accumLen = 0f;
             int prevIdx = idx0;
 
@@ -644,6 +917,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                     stubPoints.Add(Vector3.Lerp(pPrev, pCur, frac));
                     stubRadii.Add(fullRadii[prevIdx] + frac * (fullRadii[curIdx] - fullRadii[prevIdx]));
                     stubFades.Add(fullFades[prevIdx] + frac * (fullFades[curIdx] - fullFades[prevIdx]));
+                    stubWallOffsets.Add(fullWallOffsets[prevIdx] + frac * (fullWallOffsets[curIdx] - fullWallOffsets[prevIdx]));
                     break;
                 }
 
@@ -651,6 +925,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                 stubPoints.Add(pCur);
                 stubRadii.Add(fullRadii[curIdx]);
                 stubFades.Add(fullFades[curIdx]);
+                stubWallOffsets.Add(fullWallOffsets[curIdx]);
                 prevIdx = curIdx;
             }
         }
@@ -659,19 +934,21 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
             IReadOnlyList<Vector3> rawPoints,
             IReadOnlyList<float> rawFluidRadii,
             IReadOnlyList<float> rawCircularFades,
+            IReadOnlyList<float> rawWallOffsets,
             int polarSteps,
             float maxRingSpacingMm,
-            VascularProblemSpec problem,
-            bool includeWallOffset)
+            VascularProblemSpec problem)
         {
             SubdivideSweepDataIfNeeded(
                 rawPoints,
                 rawFluidRadii,
                 rawCircularFades,
+                rawWallOffsets,
                 maxRingSpacingMm,
                 out List<Vector3> points,
                 out List<float> fluidRadii,
-                out List<float> circularFades);
+                out List<float> circularFades,
+                out List<float> wallOffsets);
 
             int ringCount = points.Count;
             if (ringCount < 2)
@@ -745,7 +1022,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                 Vector3 bVec = binormals[i];
                 float rFluid = fluidRadii[i];
                 float endFade = circularFades[i];
-                float wallOffset = includeWallOffset ? problem.EvaluateWallThickness(rFluid) : 0f;
+                float wallOffset = wallOffsets[i];
                 int rowOffset = i * polarSteps;
 
                 for (int j = 0; j < polarSteps; j++)
@@ -795,14 +1072,17 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
             IReadOnlyList<Vector3> rawPoints,
             IReadOnlyList<float> rawRadii,
             IReadOnlyList<float> rawFades,
+            IReadOnlyList<float> rawWallOffsets,
             float maxStepMm,
             out List<Vector3> outPoints,
             out List<float> outRadii,
-            out List<float> outFades)
+            out List<float> outFades,
+            out List<float> outWallOffsets)
         {
             outPoints = new List<Vector3>(rawPoints.Count);
             outRadii = new List<float>(rawPoints.Count);
             outFades = new List<float>(rawPoints.Count);
+            outWallOffsets = new List<float>(rawPoints.Count);
 
             if (rawPoints.Count == 0)
                 return;
@@ -810,6 +1090,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
             outPoints.Add(rawPoints[0]);
             outRadii.Add(rawRadii[0]);
             outFades.Add(rawFades[0]);
+            outWallOffsets.Add(rawWallOffsets[0]);
 
             for (int i = 1; i < rawPoints.Count; i++)
             {
@@ -823,12 +1104,15 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                 float r1 = rawRadii[i];
                 float f0 = outFades[^1];
                 float f1 = rawFades[i];
+                float w0 = outWallOffsets[^1];
+                float w1 = rawWallOffsets[i];
 
                 if (segLen <= maxStepMm)
                 {
                     outPoints.Add(p1);
                     outRadii.Add(r1);
                     outFades.Add(f1);
+                    outWallOffsets.Add(w1);
                 }
                 else
                 {
@@ -839,6 +1123,7 @@ namespace FluidForge.Kernels.PicoGk.InternalFlow
                         outPoints.Add(Vector3.Lerp(p0, p1, t));
                         outRadii.Add(r0 + t * (r1 - r0));
                         outFades.Add(f0 + t * (f1 - f0));
+                        outWallOffsets.Add(w0 + t * (w1 - w0));
                     }
                 }
             }
