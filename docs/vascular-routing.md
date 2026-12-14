@@ -107,6 +107,22 @@ warning when they do not fit the preset (`docs/physics-presets.md`, section 2.1)
   feasibility 93–99 % on the reference parts (plan `phase4_3a_vascular_v5_general_3d_engine.md`, sections 9.9–9.10).
 - The printable shell always contains fluid + wall (also at junction blends); mesh dust below 1 mm³ is removed.
 - Tested limits: port tilt up to 45°, up to 24 outlets; many outlets (≥ 17) in small build spaces reach 88–93 %.
-- The 1D pressure drop is a ranking model, not an absolute prediction — use the CFD result for decisions. It includes the
-  exit loss of every outlet and a junction loss of ½ρ|v_in − v_out|² at each branch (`VascularHydraulics1D`); on the
-  two-tier ring its flow shares correlate with CFD at about 0.7 to 0.9, its pressure drop is about 2 times too high.
+- The 1D pressure drop (`VascularHydraulics1D`) reports the calibrated total-to-total pressure drop (`TotalPressureDropPa`),
+  alongside `StaticToTotalPressureDropPa` and `LossBreakdown` (`FrictionPa`, `BendPa`, `JunctionPa`, `ExitDynamicPa`), with
+  a smooth laminar–turbulent transition, discretization-independent windowed bend loss, and `JunctionLossScale = 0.5f`
+  for smooth filleted bifurcations. Still use CFD for final design decisions.
+
+## Printable Solid & Topology-Optimization Preparation (`Kernels/PicoGk/SolidPart`)
+
+To turn a `VascularTopologyGraph` into a complete manufacturable part or FEA/topology-optimization input without duplicating
+voxel boilerplate in every project, compose `PrintableSolidBuilder` / `VascularPartPreset` (`FluidForge.Kernels.PicoGk.SolidPart`):
+
+- **`DirectPrintable`:** Builds the fluid + shell volumes, attaches declarative features (`RingFlangeFeature`, `BoltDomeFeature`,
+  `BoltHoleFeature`, `ORingGrooveFeature`, `PortNozzleFeature`, `HexBossFeature`, `PlanarCutFeature`, `InletBoreFeature`, etc.),
+  generates 45° self-supporting arches, pillars, and conduit-bridging roofs (`SelfSupportingStructureGenerator`), applies organic
+  voxel closing/smoothing, iteratively repairs unsupported local Z-minima (`FloatingStartDetector`), and subtracts the fluid
+  volume last so internal passages stay strictly open.
+- **`TopologyOptPrep`:** Skips manual supports, exports the protected Non-Design STL (shell + functional interfaces minus fluid)
+  and optional Design-Envelope STL, and emits solver-agnostic `BoundaryZoneSpec` records (`FluidForge.Core`) for downstream
+  structural analysis or topology optimization.
+

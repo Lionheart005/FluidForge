@@ -161,3 +161,12 @@ float frontalArea = (boundingBox.vecMax.Y - boundingBox.vecMin.Y)
    - `MetricScaling.None` ($\times 1$) for dimensionless ratios or angles.
 3. **Observe minimum wall thickness & startup voxel checks:**  
    At a voxel size of `BaseVoxelResolution = 0.5` mm, structural members and wing edges in PicoGK working coordinates should be at least ~`1.0` to `1.5` mm thick (at least 2–3 voxels) so thin skins do not tear during voxelization. `VoxelResolutionAdvisor` checks at startup that the real-space voxel is no coarser than 80% of the surface target cell size; with `"AutoVoxelResolution": true`, the framework automatically refines the effective voxel size at startup (without changing the `--resume` fingerprint).
+
+---
+
+## 6. Printable Solid & Topology-Optimization Kernel (`Kernels/PicoGk/SolidPart`)
+
+For turning vascular fluid networks (`VascularTopologyGraph`) into complete printable parts or FEA/topology-optimization inputs, use the general [`SolidPart`](SolidPart/) kernel (`PrintableSolidBuilder`, `VascularPartPreset`, `FunctionalFeatureOps`, `SelfSupportingStructureGenerator`, `FloatingStartDetector`):
+
+- **`DirectPrintable` mode:** 7-stage pipeline combining shell voxels, declarative functional features (`RingFlangeFeature`, `BoltDomeFeature`, `BoltHoleFeature`, `ORingGrooveFeature`, `PortNozzleFeature`, `HexBossFeature`, etc.), 45° self-supporting arches/pillars with conduit bridging, organic closing/smoothing, iterative `FloatingStartDetector` repair, and final fluid subtraction.
+- **`TopologyOptPrep` mode:** Skips manual supports, exports a protected Non-Design STL (shell + functional interfaces with strictly open fluid channels) plus an optional Design-Envelope STL, and emits solver-agnostic [`BoundaryZoneSpec`](../../Core/Models/BoundaryZoneSpec.cs) descriptors (`Mount`, `CompressionSupport`, `FluidWall`, `NonDesign`).
