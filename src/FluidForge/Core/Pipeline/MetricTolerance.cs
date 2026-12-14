@@ -37,6 +37,7 @@ namespace FluidForge.Core
                 ["CMx"] = 1e-3f,
                 ["CMy"] = 1e-3f,
                 ["CMz"] = 1e-3f,
+                ["FlowDistributionCv"] = 0.25f,
             };
 
         /// <summary>

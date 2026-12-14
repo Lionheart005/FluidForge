@@ -37,7 +37,8 @@ namespace FluidForge.Solvers.OpenFoam
         float? MassBalanceErrorPercent,
         float? FlowImbalancePercent,
         float? InletSpeedMs,
-        bool HasNonFiniteValues);
+        bool HasNonFiniteValues,
+        float? FlowDistributionCvPercent = null);
 
     /// <summary>
     /// Reads OpenFOAM ESI <c>v2506</c> <c>postProcessing/</c> <c>.dat</c> files
@@ -68,13 +69,14 @@ namespace FluidForge.Solvers.OpenFoam
 
             float? massBalanceErr = null;
             float? flowImbalance = null;
+            float? flowDistributionCv = null;
             float? inletSpeed = null;
 
             if (Directory.Exists(postDir))
             {
                 EvaluateInternalFlow(
                     postDir, options, inletName, outletPrefix,
-                    metrics, series, ref massBalanceErr, ref flowImbalance, ref inletSpeed, ref hasNonFinite);
+                    metrics, series, ref massBalanceErr, ref flowImbalance, ref flowDistributionCv, ref inletSpeed, ref hasNonFinite);
 
                 EvaluateForceCoeffs(postDir, options, metrics, series, ref hasNonFinite);
             }
@@ -93,7 +95,8 @@ namespace FluidForge.Solvers.OpenFoam
                 massBalanceErr,
                 flowImbalance,
                 inletSpeed,
-                hasNonFinite);
+                hasNonFinite,
+                flowDistributionCv);
         }
 
         /// <summary>
@@ -131,6 +134,7 @@ namespace FluidForge.Solvers.OpenFoam
             Dictionary<string, IReadOnlyList<float>> series,
             ref float? massBalanceErr,
             ref float? flowImbalance,
+            ref float? flowDistributionCv,
             ref float? inletSpeed,
             ref bool hasNonFinite)
         {
@@ -362,11 +366,59 @@ namespace FluidForge.Solvers.OpenFoam
                     float imbFloat = double.IsFinite(imb) ? (float)imb : 0f;
                     metrics["FlowImbalance"] = imbFloat;
                     flowImbalance = imbFloat;
+
+                    double meanOut = outletFluxes.Average();
+                    double varOut = 0.0;
+                    foreach (double f in outletFluxes)
+                    {
+                        double d = f - meanOut;
+                        varOut += d * d;
+                    }
+                    double cv = 100.0 * Math.Sqrt(varOut / outletFluxes.Count) / Math.Max(Math.Abs(meanOut), 1e-12);
+                    float cvFloat = double.IsFinite(cv) ? (float)cv : 0f;
+                    metrics["FlowDistributionCv"] = cvFloat;
+                    flowDistributionCv = cvFloat;
+
+                    // Build chronological FlowDistributionCv time series over common outlet flux samples
+                    int minFluxCount = int.MaxValue;
+                    foreach (string outPatch in outletPatches)
+                        minFluxCount = Math.Min(minFluxCount, fluxSamplesByPatch[outPatch].Count);
+
+                    if (minFluxCount >= 2 && minFluxCount < int.MaxValue)
+                    {
+                        var cvSeries = new List<float>(minFluxCount);
+                        var sampleFluxes = new double[outletPatches.Count];
+                        for (int idx = 0; idx < minFluxCount; idx++)
+                        {
+                            double sumF = 0.0;
+                            for (int p = 0; p < outletPatches.Count; p++)
+                            {
+                                IReadOnlyList<PatchFluxSample> fs = fluxSamplesByPatch[outletPatches[p]];
+                                double val = fs[fs.Count - minFluxCount + idx].Flux;
+                                sampleFluxes[p] = val;
+                                sumF += val;
+                            }
+                            double mF = sumF / outletPatches.Count;
+                            double vF = 0.0;
+                            for (int p = 0; p < outletPatches.Count; p++)
+                            {
+                                double d = sampleFluxes[p] - mF;
+                                vF += d * d;
+                            }
+                            double cvSample = 100.0 * Math.Sqrt(vF / outletPatches.Count) / Math.Max(Math.Abs(mF), 1e-12);
+                            if (double.IsFinite(cvSample))
+                                cvSeries.Add((float)cvSample);
+                        }
+                        if (cvSeries.Count > 0)
+                            series["FlowDistributionCv"] = cvSeries;
+                    }
                 }
                 else
                 {
                     metrics["FlowImbalance"] = 0f;
                     flowImbalance = 0f;
+                    metrics["FlowDistributionCv"] = 0f;
+                    flowDistributionCv = 0f;
                 }
             }
         }

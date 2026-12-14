@@ -199,6 +199,7 @@ namespace FluidForge.Tests
                 DomainMode = "External3D",
                 AutoRestartOnDrift = true,
                 TrailingWindowIterations = 60,
+                MinUnsteadyIterations = 0,
                 ResultMetrics = new Dictionary<string, string> { ["Drag"] = "Drag" }
             };
             var solver = new OpenFoamSimpleSolver(opts, runnerMock.Object);

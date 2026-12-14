@@ -23,7 +23,8 @@ namespace FluidForge.Solvers.OpenFoam
         bool HasMonotonicDrift = false,
         bool SolverStoppedEarly = false,
         IReadOnlyDictionary<string, float>? MetricUncertainties = null,
-        IReadOnlyList<string>? DriftingMetrics = null);
+        IReadOnlyList<string>? DriftingMetrics = null,
+        IReadOnlyDictionary<string, float>? PeriodAlignedMetrics = null);
 
     /// <summary>
     /// Evaluates solver convergence from OpenFOAM solver logs and <see cref="OpenFoamPostProcessResult"/>
@@ -145,6 +146,7 @@ namespace FluidForge.Solvers.OpenFoam
             int window = Math.Max(4, options.TrailingWindowIterations);
             var metricUncertainties = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
             var driftingMetrics = new List<string>();
+            var judgedSeries = new List<(string TargetKey, IReadOnlyList<float> FullSeries, List<float> Tail, bool WasUnsteady)>();
 
             foreach ((string targetKey, string sourceKey) in metricsToJudge)
             {
@@ -224,11 +226,13 @@ namespace FluidForge.Solvers.OpenFoam
                     metricUncertainties[targetKey] = (float)(se / Math.Max(Math.Abs(tailMean), 1e-7));
                 }
 
+                bool thisUnsteady = false;
                 if (normalizedDrift > 1.0)
                 {
                     if (hasBatchStats && !trendSignificant)
                     {
                         anyUnsteadyStationary = true;
+                        thisUnsteady = true;
                     }
                     else
                     {
@@ -237,6 +241,8 @@ namespace FluidForge.Solvers.OpenFoam
                         driftingMetrics.Add(targetKey);
                     }
                 }
+
+                judgedSeries.Add((targetKey, values, tail, thisUnsteady));
             }
 
             bool missingConfiguredSeries = hasConfiguredMetrics &&
@@ -246,6 +252,71 @@ namespace FluidForge.Solvers.OpenFoam
                 driftOk = false;
 
             bool isUnsteadyStationary = !divergedOrNaN && !hasMonotonicDrift && anyUnsteadyStationary;
+
+            // Multi-period & minimum-iteration safeguard for UnsteadyStationary (Item 3.2)
+            bool unsteadyGuardBlocked = false;
+            string? unsteadyGuardSummary = null;
+            float maxDetectedPeriod = 0f;
+            int minUnsteadyTail = int.MaxValue;
+            var detectedPeriods = new Dictionary<string, (float Period, int Cycles)>(StringComparer.OrdinalIgnoreCase);
+
+            if (isUnsteadyStationary)
+            {
+                foreach (var entry in judgedSeries)
+                {
+                    float period = ConvergenceStatistics.EstimateDominantPeriod(entry.Tail, out int cycles);
+                    if (period <= 0f && entry.FullSeries.Count > entry.Tail.Count)
+                    {
+                        int wideCount = Math.Min(entry.FullSeries.Count, Math.Max(entry.Tail.Count, entry.FullSeries.Count / 2));
+                        var wideTail = new List<float>(wideCount);
+                        bool allFinite = true;
+                        for (int i = entry.FullSeries.Count - wideCount; i < entry.FullSeries.Count; i++)
+                        {
+                            float v = entry.FullSeries[i];
+                            if (!float.IsFinite(v)) { allFinite = false; break; }
+                            wideTail.Add(v);
+                        }
+                        if (allFinite && wideTail.Count >= 16)
+                        {
+                            period = ConvergenceStatistics.EstimateDominantPeriod(wideTail, out _);
+                            cycles = period > 0f ? (int)MathF.Floor(entry.Tail.Count / period) : 0;
+                        }
+                    }
+
+                    if (period > 0f)
+                        detectedPeriods[entry.TargetKey] = (period, cycles);
+
+                    if (entry.WasUnsteady)
+                    {
+                        if (period > maxDetectedPeriod) maxDetectedPeriod = period;
+                        if (entry.Tail.Count < minUnsteadyTail) minUnsteadyTail = entry.Tail.Count;
+                    }
+                }
+
+                if (minUnsteadyTail == int.MaxValue) minUnsteadyTail = 0;
+
+                // Enforce guard only while total EndTime budget is NOT yet exhausted
+                bool budgetExhausted = options.EndTime > 0 && iterations >= options.EndTime;
+                if (!budgetExhausted)
+                {
+                    bool tooFewIters = options.MinUnsteadyIterations > 0 && iterations < options.MinUnsteadyIterations;
+                    bool tooFewPeriods = maxDetectedPeriod > 0f
+                        && options.MinUnsteadyPeriods > 0f
+                        && minUnsteadyTail < options.MinUnsteadyPeriods * maxDetectedPeriod;
+                    int minTailFloor = Math.Min(400, Math.Max(16, iterations / 2));
+                    bool tooShortWindow = options.MinUnsteadyIterations > 0 && minUnsteadyTail < minTailFloor;
+
+                    if (tooFewIters || tooFewPeriods || tooShortWindow)
+                    {
+                        unsteadyGuardBlocked = true;
+                        string periodInfo = maxDetectedPeriod > 0f
+                            ? $", T~{maxDetectedPeriod.ToString("0.#", CultureInfo.InvariantCulture)}, tail={minUnsteadyTail} (< {options.MinUnsteadyPeriods.ToString("0.#", CultureInfo.InvariantCulture)} periods)"
+                            : $", tail={minUnsteadyTail}";
+                        unsteadyGuardSummary =
+                            $"Unsteady oscillation detected at t={iterations} (< MinUnsteadyIterations {options.MinUnsteadyIterations}{periodInfo}); continuing to extend averaging window.";
+                    }
+                }
+            }
 
             // Residual check: when residuals were logged, allow generous factor if solver stopped via residualControl or drift is stationary.
             bool residualsOk = true;
@@ -259,7 +330,36 @@ namespace FluidForge.Solvers.OpenFoam
                     residualsOk = false;
             }
 
-            bool converged = !divergedOrNaN && massBalanceOk && driftOk && residualsOk;
+            bool converged = !divergedOrNaN && massBalanceOk && driftOk && residualsOk && !unsteadyGuardBlocked;
+
+            // Integer-period-aligned mean to eliminate phase-truncation bias when UnsteadyStationary is accepted
+            Dictionary<string, float>? periodAlignedMetrics = null;
+            if (isUnsteadyStationary && converged && detectedPeriods.Count > 0)
+            {
+                periodAlignedMetrics = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in judgedSeries)
+                {
+                    if (!detectedPeriods.TryGetValue(entry.TargetKey, out var pc) || pc.Period <= 0f)
+                        continue;
+
+                    int totalCycles = (int)MathF.Floor(entry.Tail.Count / pc.Period);
+                    if (totalCycles < 1)
+                        continue;
+
+                    int alignedN = Math.Min(entry.Tail.Count, Math.Max(1, (int)MathF.Round(totalCycles * pc.Period)));
+                    double sum = 0.0;
+                    int validCount = 0;
+                    for (int i = entry.FullSeries.Count - alignedN; i < entry.FullSeries.Count; i++)
+                    {
+                        float v = entry.FullSeries[i];
+                        if (float.IsFinite(v)) { sum += v; validCount++; }
+                    }
+                    if (validCount > 0)
+                        periodAlignedMetrics[entry.TargetKey] = (float)(sum / validCount);
+                }
+                if (periodAlignedMetrics.Count == 0)
+                    periodAlignedMetrics = null;
+            }
 
             string summary = divergedOrNaN
                 ? "Solver diverged or produced non-finite values."
@@ -267,13 +367,17 @@ namespace FluidForge.Solvers.OpenFoam
                     ? $"Mass balance error {mbErr.ToString("0.00", CultureInfo.InvariantCulture)}% exceeds limit {options.MaxMassBalanceErrorPercent.ToString("0.00", CultureInfo.InvariantCulture)}%."
                     : missingConfiguredSeries
                         ? "None of the configured ResultMetrics series were found in postProcessing output."
-                        : !driftOk
-                            ? $"Trailing-window drift {(worstDrift * 100f).ToString("0.00", CultureInfo.InvariantCulture)}% exceeds limit {(rtol * 100f).ToString("0.00", CultureInfo.InvariantCulture)}%."
-                            : !residualsOk
-                                ? "Residuals did not reach target."
-                                : isUnsteadyStationary
-                                    ? "Converged (stationary oscillation, tail-window mean used)."
-                                    : "Converged.";
+                        : unsteadyGuardBlocked && unsteadyGuardSummary != null
+                            ? unsteadyGuardSummary
+                            : !driftOk
+                                ? $"Trailing-window drift {(worstDrift * 100f).ToString("0.00", CultureInfo.InvariantCulture)}% exceeds limit {(rtol * 100f).ToString("0.00", CultureInfo.InvariantCulture)}%."
+                                : !residualsOk
+                                    ? "Residuals did not reach target."
+                                    : isUnsteadyStationary
+                                        ? (periodAlignedMetrics != null
+                                            ? "Converged (stationary oscillation, integer-period-aligned mean used)."
+                                            : "Converged (stationary oscillation, tail-window mean used).")
+                                        : "Converged.";
 
             return new OpenFoamConvergenceVerdict(
                 converged,
@@ -288,7 +392,8 @@ namespace FluidForge.Solvers.OpenFoam
                 HasMonotonicDrift: hasMonotonicDrift,
                 SolverStoppedEarly: solverConvergedEarly,
                 MetricUncertainties: metricUncertainties,
-                DriftingMetrics: driftingMetrics);
+                DriftingMetrics: driftingMetrics,
+                PeriodAlignedMetrics: periodAlignedMetrics);
         }
 
         private static bool IsPressureDrop(string key)

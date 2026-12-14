@@ -92,5 +92,137 @@ namespace FluidForge.Core
             }
             return (float)(max - min);
         }
+
+        /// <summary>
+        /// Estimates the dominant oscillation period (in samples) of <paramref name="tail"/> using
+        /// linear detrending and normalized autocorrelation (requiring a local maximum R(tau) &gt; 0.25
+        /// strictly after the first zero-crossing or local trough, tau &gt;= 4, with mean-crossing fallback).
+        /// Returns <c>0f</c> and <paramref name="completeCycles"/> = 0 for flat, non-periodic, or short (&lt; 16) series.
+        /// </summary>
+        public static float EstimateDominantPeriod(IReadOnlyList<float> tail, out int completeCycles)
+        {
+            completeCycles = 0;
+            if (tail == null || tail.Count < 16)
+                return 0f;
+
+            int n = tail.Count;
+            double meanX = (n - 1) / 2.0;
+            double meanY = 0.0;
+            for (int i = 0; i < n; i++)
+            {
+                if (!float.IsFinite(tail[i])) return 0f;
+                meanY += tail[i];
+            }
+            meanY /= n;
+
+            double sxy = 0.0, sxx = 0.0;
+            for (int i = 0; i < n; i++)
+            {
+                double dx = i - meanX;
+                sxy += dx * (tail[i] - meanY);
+                sxx += dx * dx;
+            }
+            double slope = sxx > 0.0 ? sxy / sxx : 0.0;
+
+            var detrended = new double[n];
+            double varSum = 0.0;
+            for (int i = 0; i < n; i++)
+            {
+                double r = tail[i] - (meanY + slope * (i - meanX));
+                detrended[i] = r;
+                varSum += r * r;
+            }
+
+            if (varSum / n < 1e-18)
+                return 0f;
+
+            int maxLag = n / 2;
+            var acf = new double[maxLag + 1];
+            acf[0] = 1.0;
+            for (int lag = 1; lag <= maxLag; lag++)
+            {
+                double num = 0.0;
+                double denA = 0.0;
+                double denB = 0.0;
+                int limit = n - lag;
+                for (int i = 0; i < limit; i++)
+                {
+                    double a = detrended[i];
+                    double b = detrended[i + lag];
+                    num += a * b;
+                    denA += a * a;
+                    denB += b * b;
+                }
+                double denom = Math.Sqrt(denA * denB);
+                acf[lag] = denom > 1e-18 ? num / denom : 0.0;
+            }
+
+            // Strictly skip the descending zero-lag main lobe: require passing a zero-crossing (R <= 0)
+            // or a local trough before accepting a local maximum R(tau) > 0.25 at tau >= 4.
+            bool passedZeroOrTrough = false;
+            int bestLag = -1;
+            for (int lag = 1; lag < maxLag; lag++)
+            {
+                if (!passedZeroOrTrough)
+                {
+                    if (acf[lag] <= 0.0 || (acf[lag] <= acf[lag - 1] && acf[lag] < acf[lag + 1]))
+                        passedZeroOrTrough = true;
+                    continue;
+                }
+
+                if (lag >= 4 && acf[lag] > 0.25 && acf[lag] > acf[lag - 1] && acf[lag] >= acf[lag + 1])
+                {
+                    bestLag = lag;
+                    break;
+                }
+            }
+
+            double period = 0.0;
+            if (bestLag > 0)
+            {
+                period = bestLag;
+                // Parabolic sub-sample peak interpolation
+                if (bestLag > 1 && bestLag < maxLag)
+                {
+                    double y0 = acf[bestLag - 1], y1 = acf[bestLag], y2 = acf[bestLag + 1];
+                    double denom = y0 - 2.0 * y1 + y2;
+                    if (Math.Abs(denom) > 1e-12)
+                    {
+                        double delta = Math.Clamp(0.5 * (y0 - y2) / denom, -0.5, 0.5);
+                        period = bestLag + delta;
+                    }
+                }
+            }
+            else
+            {
+                // Fallback: upward zero-crossing spacing of the detrended signal
+                var crossings = new List<double>();
+                for (int i = 1; i < n; i++)
+                {
+                    if (detrended[i - 1] <= 0.0 && detrended[i] > 0.0)
+                    {
+                        double frac = -detrended[i - 1] / Math.Max(detrended[i] - detrended[i - 1], 1e-18);
+                        crossings.Add((i - 1) + frac);
+                    }
+                }
+
+                if (crossings.Count >= 3)
+                {
+                    var intervals = new double[crossings.Count - 1];
+                    for (int i = 0; i < intervals.Length; i++)
+                        intervals[i] = crossings[i + 1] - crossings[i];
+                    double meanP = intervals.Average();
+                    double stdP = Math.Sqrt(intervals.Sum(v => (v - meanP) * (v - meanP)) / intervals.Length);
+                    if (meanP >= 4.0 && stdP / Math.Max(meanP, 1e-12) < 0.5)
+                        period = meanP;
+                }
+            }
+
+            if (period <= 0.0 || !double.IsFinite(period))
+                return 0f;
+
+            completeCycles = (int)Math.Floor(n / period);
+            return (float)period;
+        }
     }
 }

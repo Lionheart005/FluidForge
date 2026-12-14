@@ -190,9 +190,11 @@ namespace FluidForge.Solvers.OpenFoam
 
                     string reason = !verdict.MassBalanceOk
                         ? $"mass balance {verdict.MassBalanceErrorPercent.ToString("0.00", CultureInfo.InvariantCulture)}%"
-                        : verdict.HasMonotonicDrift
-                            ? $"drift {(verdict.WorstRelativeDrift * 100f).ToString("0.00", CultureInfo.InvariantCulture)}%"
-                            : "unconverged";
+                        : verdict.IsUnsteadyStationary && !verdict.Converged
+                            ? "extending unsteady averaging window"
+                            : verdict.HasMonotonicDrift
+                                ? $"drift {(verdict.WorstRelativeDrift * 100f).ToString("0.00", CultureInfo.InvariantCulture)}%"
+                                : "unconverged";
                     SimulationLog.Detail(
                         $"OpenFOAM chunk check at t={latestTime2.ToString("G6", CultureInfo.InvariantCulture)} ({reason}) " +
                         $"-> continuing to endTime={currentEndTime.ToString(CultureInfo.InvariantCulture)}.");
@@ -272,12 +274,26 @@ namespace FluidForge.Solvers.OpenFoam
 
             if (verdict.IsUnsteadyStationary)
             {
+                bool usedPeriodAligned = false;
+                if (verdict.Converged && verdict.PeriodAlignedMetrics is { Count: > 0 })
+                {
+                    foreach (KeyValuePair<string, float> kvp in verdict.PeriodAlignedMetrics)
+                    {
+                        if (float.IsFinite(kvp.Value))
+                        {
+                            record.PassiveParameters[kvp.Key] = kvp.Value;
+                            usedPeriodAligned = true;
+                        }
+                    }
+                }
+
                 string uncSummary = verdict.MetricUncertainties is { Count: > 0 }
                     ? string.Join(", ", verdict.MetricUncertainties.Select(
                         kvp => $"{kvp.Key}: ±{(kvp.Value * 100f).ToString("0.00", CultureInfo.InvariantCulture)}%"))
                     : "n/a";
+                string avgMode = usedPeriodAligned ? "integer-period-aligned mean" : "TailMean over trailing window";
                 SimulationLog.Detail(
-                    $"OpenFOAM detected stationary oscillation (vortex shedding); using TailMean over trailing window (relative uncertainty: {uncSummary}).");
+                    $"OpenFOAM detected stationary oscillation (vortex shedding); using {avgMode} (relative uncertainty: {uncSummary}).");
             }
 
             if (post.YPlusP95.HasValue)

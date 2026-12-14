@@ -253,6 +253,18 @@ namespace FluidForge.Solvers.OpenFoam
         public float RelativeDriftTolerance { get; set; } = 0.005f;
 
         /// <summary>
+        /// Minimum solver iterations required before an <c>UnsteadyStationary</c> oscillation verdict
+        /// is accepted as converged (unless <see cref="EndTime"/> is reached). <c>0</c> disables this guard.
+        /// </summary>
+        public int MinUnsteadyIterations { get; set; } = 2000;
+
+        /// <summary>
+        /// Minimum number of complete dominant oscillation periods required inside the trailing averaging
+        /// window before an <c>UnsteadyStationary</c> verdict is accepted (unless <see cref="EndTime"/> is reached).
+        /// </summary>
+        public float MinUnsteadyPeriods { get; set; } = 2.5f;
+
+        /// <summary>
         /// Optional per-metric absolute drift floor overrides (see <see cref="MetricTolerance"/>).
         /// Empty = use <see cref="MetricTolerance.DefaultAbsolute"/>.
         /// </summary>

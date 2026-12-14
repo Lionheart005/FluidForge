@@ -230,6 +230,7 @@ namespace FluidForge.Tests
                 DomainMode = "External3D",
                 TrailingWindowIterations = 60,
                 ResidualTarget = 1e-4f,
+                MinUnsteadyIterations = 0,
                 ResultMetrics = new Dictionary<string, string> { ["Drag"] = "Drag" }
             };
 

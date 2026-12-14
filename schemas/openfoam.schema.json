@@ -181,6 +181,14 @@
       "type": "number",
       "default": 0.1
     },
+    "MinUnsteadyIterations": {
+      "type": "integer",
+      "default": 2000
+    },
+    "MinUnsteadyPeriods": {
+      "type": "number",
+      "default": 2.5
+    },
     "MpiRunPath": {
       "type": "string",
       "default": "/usr/bin/mpirun"
