@@ -302,7 +302,12 @@ namespace FluidForge.Solvers.OpenFoam
             // Hard mass-balance gate + divergence/convergence check
             if (!verdict.MassBalanceOk || verdict.DivergedOrNaN || (_options.TreatUnconvergedAsFailed && !verdict.Converged))
             {
-                MarkFailed(record, verdict.Summary);
+                string reasonCode = verdict.DivergedOrNaN
+                    ? "Diverged"
+                    : !verdict.MassBalanceOk
+                        ? "MassBalance"
+                        : "Unconverged";
+                MarkFailed(record, verdict.Summary, reasonCode);
                 return;
             }
 
@@ -452,12 +457,30 @@ namespace FluidForge.Solvers.OpenFoam
             File.WriteAllText(fvSolutionPath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
 
-        private static void MarkFailed(ModelRecord record, string reason)
+        private static void MarkFailed(ModelRecord record, string reason, string? reasonCode = null)
         {
             SimulationLog.Error($"OpenFOAM solver failed: {reason}");
             record.SimulationFailed = true;
             record.Feasible = false;
             record.FailedStage = EvaluationFailureStage.Solver;
+            if (string.IsNullOrWhiteSpace(record.FailureReason))
+            {
+                record.FailureReason = !string.IsNullOrWhiteSpace(reasonCode)
+                    ? reasonCode
+                    : InferFailureReasonCode(reason);
+            }
+        }
+
+        private static string InferFailureReasonCode(string reason)
+        {
+            if (string.IsNullOrWhiteSpace(reason)) return "SolverExit";
+            if (reason.Contains("diver", StringComparison.OrdinalIgnoreCase) || reason.Contains("nan", StringComparison.OrdinalIgnoreCase))
+                return "Diverged";
+            if (reason.Contains("mass", StringComparison.OrdinalIgnoreCase))
+                return "MassBalance";
+            if (reason.Contains("converg", StringComparison.OrdinalIgnoreCase) || reason.Contains("drift", StringComparison.OrdinalIgnoreCase))
+                return "Unconverged";
+            return "SolverExit";
         }
     }
 }

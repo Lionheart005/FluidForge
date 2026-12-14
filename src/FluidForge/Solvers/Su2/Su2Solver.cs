@@ -226,6 +226,8 @@ namespace FluidForge.Solvers.Su2
                     record.SimulationFailed = true;
                     record.FailedStage = EvaluationFailureStage.Solver;
                     record.Feasible = false;
+                    if (string.IsNullOrWhiteSpace(record.FailureReason))
+                        record.FailureReason = string.IsNullOrWhiteSpace(opRecord.FailureReason) ? "SolverExit" : opRecord.FailureReason;
                     return;
                 }
 
@@ -402,6 +404,8 @@ namespace FluidForge.Solvers.Su2
                         Su2ResultArchiver.ArchiveFailureArtifacts(workingDirectory, meshPath, record, historyPath, configPath, su2Output, archiveSuffix);
                         record.SimulationFailed = true;
                         record.FailedStage = EvaluationFailureStage.Solver;
+                        if (string.IsNullOrWhiteSpace(record.FailureReason))
+                            record.FailureReason = "SolverExit";
                         return;
                     }
 

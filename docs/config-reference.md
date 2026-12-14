@@ -101,6 +101,9 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `TimeoutSeconds` | `int` | `600` | Subprocess timeout in seconds per Ask call. |
 | `FallbackToBuiltInBayes` | `bool` | `true` | Falls back to built-in C# `Bayes` with a warning if Python/`opt-py` is unavailable or fails. |
 | `KeepExchangeFiles` | `bool` | `true` | Retains JSON request/response files under `analysis/external_opt/`. |
+| `InitialSamples` | `int` | `0` | Initial Sobol sample count before surrogate modeling starts (`0` = automatic `max(2 * d, 4)`). |
+| `FailureAwareSurrogate` | `bool` | `true` | Fits an auxiliary heteroscedastic GP classifier on failed vs. succeeded evaluations so BoTorch steers away from structural crash zones. |
+| `FailureNoiseTransient` | `float` | `0.25` | Observation noise variance assigned to transient solver failures (`Unconverged`, `MassBalance`, `Drift`) in the failure-aware GP (`> 0`). |
 
 #### 1.3b `MultiFidelity` (`MultiFidelityConfig`)
 | Key | Type | Default | Description |

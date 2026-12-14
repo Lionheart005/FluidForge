@@ -245,6 +245,8 @@ namespace FluidForge.Core
             SimulationLog.Detail(message);
             candidate.Fitness = DisqualifiedFitness;
             candidate.Disqualified = true;
+            if (string.IsNullOrWhiteSpace(candidate.FailureReason))
+                candidate.FailureReason = "BouncerDisqualified";
         }
 
         /// <summary>

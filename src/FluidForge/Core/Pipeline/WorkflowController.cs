@@ -635,6 +635,7 @@ namespace FluidForge.Core
                             record.PassiveParameters[ModelRecord.CellLimitExceededKey] = 1f;
                             record.SimulationFailed = true;
                             record.FailedStage = EvaluationFailureStage.Mesh;
+                            record.FailureReason = "CellLimitExceeded";
                             record.Feasible = false;
                             string limitLabel = isCalibrationLimit
                                 ? "Cell limit (calibration)"
@@ -663,14 +664,17 @@ namespace FluidForge.Core
 
                 // A meshing failure is not a solver divergence: Bayes should not avoid the entire
                 // shape region for it (boundary-layer cell count plan, FZ7).
-                if (ex is MeshGenerationException)
+                if (ex is MeshGenerationException meshEx)
                 {
                     record.PassiveParameters[ModelRecord.MeshFailedKey] = 1f;
                     record.FailedStage = EvaluationFailureStage.Mesh;
+                    record.FailureReason = string.IsNullOrWhiteSpace(meshEx.ReasonCode) ? "MeshFailed" : meshEx.ReasonCode;
                 }
                 else
                 {
                     record.FailedStage = EvaluationFailureStage.Solver;
+                    if (string.IsNullOrWhiteSpace(record.FailureReason))
+                        record.FailureReason = "SolverException";
                 }
             }
 
@@ -804,19 +808,26 @@ namespace FluidForge.Core
             }
         }
 
-        private int ResolveDefaultMinInitialValidVariants()
+        internal int ResolveDefaultMinInitialValidVariants()
         {
             string optName = _optimizer.Name ?? string.Empty;
-            bool isBayesOrBoTorch = _optimizer is BayesOptimizationAlgorithm
-                || optName.Contains("Bayes", StringComparison.OrdinalIgnoreCase)
+            bool isExternal = _optimizer is ExternalProcessOptimizer
                 || optName.Contains("BoTorch", StringComparison.OrdinalIgnoreCase);
+            bool isBayes = _optimizer is BayesOptimizationAlgorithm
+                || optName.Contains("Bayes", StringComparison.OrdinalIgnoreCase);
 
-            if (!isBayesOrBoTorch)
+            if (!isExternal && !isBayes)
                 return 0;
 
             int activeParamCount = _context.Project.ParameterBounds.Count(kv => kv.Value.Max > kv.Value.Min);
             if (activeParamCount == 0)
                 activeParamCount = _context.Project.BaseParameters.Count;
+
+            if (isExternal && _context.Config.ExternalOptimizer != null && _context.Config.ExternalOptimizer.InitialSamples > 0)
+                return _context.Config.ExternalOptimizer.InitialSamples;
+
+            if (isBayes && _context.Config.Bayes != null && _context.Config.Bayes.InitialSamples > 0)
+                return _context.Config.Bayes.InitialSamples;
 
             return Math.Max(2 * activeParamCount, 4);
         }

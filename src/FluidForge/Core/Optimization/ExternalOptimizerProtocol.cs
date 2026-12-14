@@ -66,6 +66,9 @@ namespace FluidForge.Core
         public int Iteration { get; set; }
         public int Variant { get; set; }
         public string Status { get; set; } = "Feasible";
+        public string FailedStage { get; set; } = "None";
+        public string FailureClass { get; set; } = "None";
+        public string FailureReason { get; set; } = string.Empty;
         public double Fidelity { get; set; } = 1.0;
         public string FidelityLevel { get; set; } = FidelityLevels.High;
         public double? Fitness { get; set; }
@@ -83,6 +86,9 @@ namespace FluidForge.Core
         public int Iteration { get; set; }
         public int BatchSize { get; set; } = 1;
         public int Seed { get; set; }
+        public int? MinInitialSamples { get; set; }
+        public bool FailureAwareSurrogate { get; set; } = true;
+        public double FailureNoiseTransient { get; set; } = 0.25;
         public bool MultiFidelity { get; set; }
         public double[] AvailableFidelities { get; set; } = new[] { 1.0 };
         public List<ExternalParameterSpec> Parameters { get; set; } = new();
@@ -99,6 +105,7 @@ namespace FluidForge.Core
         public Dictionary<string, double> PredictedObjectives { get; set; } = new(StringComparer.Ordinal);
         public Dictionary<string, double> PredictedStd { get; set; } = new(StringComparer.Ordinal);
         public double? PredictedFeasibilityProb { get; set; }
+        public double? PredictedViability { get; set; }
     }
 
     /// <summary>Response returned by an external optimizer worker.</summary>

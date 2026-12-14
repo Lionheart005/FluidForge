@@ -320,6 +320,8 @@ namespace FluidForge.Core
         private ParameterSpace? _space;
         private bool _initialized;
         private bool _usingFallback;
+        private bool _wasInInitPhase;
+        private bool _loggedSurrogateTransition;
         private BayesOptimizationAlgorithm? _fallback;
         private readonly Queue<Dictionary<string, float>> _batchQueue = new();
 
@@ -347,6 +349,54 @@ namespace FluidForge.Core
             LastResponse?.ArdImportances ?? (IReadOnlyDictionary<string, double>)new Dictionary<string, double>();
 
         public void Preflight(SimulationContext context) => EnsureInitialized(context);
+
+        public static int ResolveMinInitialSamples(ExternalOptimizerConfig? cfg, int dimension)
+        {
+            int configured = cfg?.InitialSamples ?? 0;
+            return configured > 0 ? configured : Math.Max(2 * Math.Max(1, dimension), 4);
+        }
+
+        public static (string FailedStage, string FailureClass) ClassifyFailure(ModelRecord record)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+
+            if (record.IsPreConstraintInfeasible)
+                return ("PreConstraint", "None");
+
+            if (!record.SimulationFailed && !record.Disqualified)
+                return ("None", "None");
+
+            string reason = record.FailureReason ?? string.Empty;
+
+            bool isMeshFlag = (record.PassiveParameters.TryGetValue(ModelRecord.MeshFailedKey, out float mf) && mf > 0f)
+                || (record.PassiveParameters.TryGetValue(ModelRecord.CellLimitExceededKey, out float cl) && cl > 0f)
+                || record.FailedStage == EvaluationFailureStage.Mesh
+                || reason.Contains("LayerCoverage", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("CellLimitExceeded", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("MeshQuality", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("MeshFailed", StringComparison.OrdinalIgnoreCase);
+
+            if (isMeshFlag)
+                return ("Mesh", "Structural");
+
+            if (record.Disqualified
+                || reason.Contains("BouncerDisqualified", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Diverged", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("NaN", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("SolverExit", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("Solver", "Structural");
+            }
+
+            if (reason.Contains("Unconverged", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("MassBalance", StringComparison.OrdinalIgnoreCase)
+                || reason.Contains("Drift", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("Solver", "Transient");
+            }
+
+            return ("Solver", "Structural");
+        }
 
         public Dictionary<string, float> GenerateParameters(SimulationContext context, int iteration, int variant, int maxVariants)
         {
@@ -441,6 +491,36 @@ namespace FluidForge.Core
             _initialized = true;
 
             ExternalOptimizerConfig cfg = context.Config.ExternalOptimizer ?? new ExternalOptimizerConfig();
+            if (cfg.InitialSamples < 0)
+            {
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ConfigTag} ExternalOptimizer.InitialSamples must be >= 0 (got {cfg.InitialSamples}).");
+            }
+            if (!float.IsFinite(cfg.FailureNoiseTransient) || cfg.FailureNoiseTransient <= 0f)
+            {
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ConfigTag} ExternalOptimizer.FailureNoiseTransient must be finite and > 0 (got {cfg.FailureNoiseTransient}).");
+            }
+
+            int minInit = ResolveMinInitialSamples(cfg, space.Dimension);
+            if (context.Config.MaxIterations > 0)
+            {
+                int totalBudget = context.Config.MaxIterations * Math.Max(1, context.Config.VariantsPerIteration);
+                if (totalBudget <= minInit)
+                {
+                    SimulationLog.Warning(
+                        $"[EXTERNAL-OPT] Total budget ({totalBudget} = {context.Config.MaxIterations}x{Math.Max(1, context.Config.VariantsPerIteration)}) "
+                        + $"<= MinInitialSamples ({minInit}): optimizer will spend the entire run in Sobol initialization and never reach surrogate-guided search. "
+                        + "Increase MaxIterations/VariantsPerIteration or lower ExternalOptimizer.InitialSamples.");
+                }
+                else if (totalBudget < (int)Math.Ceiling(minInit * 1.5))
+                {
+                    SimulationLog.Warning(
+                        $"[EXTERNAL-OPT] Tight optimization budget ({totalBudget} evaluations) relative to MinInitialSamples ({minInit}): "
+                        + $"only {totalBudget - minInit} evaluation(s) remain for surrogate-guided search after initialization.");
+                }
+            }
+
             if (!_transport.CheckAvailable(context, out string details))
             {
                 if (cfg.FallbackToBuiltInBayes)
@@ -484,7 +564,7 @@ namespace FluidForge.Core
                 }
 
                 LastResponse = response;
-                LogResponseDiagnostics(response);
+                LogResponseDiagnostics(response, request, context);
                 return true;
             }
             catch (Exception ex) when (cfg.FallbackToBuiltInBayes)
@@ -637,11 +717,16 @@ namespace FluidForge.Core
                         conDict[con.Name] = con.Violation;
                 }
 
+                var (failedStage, failureClass) = ClassifyFailure(record);
+
                 historyObs.Add(new ExternalObservation
                 {
                     Iteration = record.Iteration,
                     Variant = record.Variant,
                     Status = MapStatus(record),
+                    FailedStage = failedStage,
+                    FailureClass = failureClass,
+                    FailureReason = record.FailureReason ?? string.Empty,
                     Fidelity = fidelity,
                     FidelityLevel = fidelityLevel,
                     Fitness = float.IsFinite(record.Fitness) ? record.Fitness : null,
@@ -662,6 +747,8 @@ namespace FluidForge.Core
                                  || fidelities.Count > 1
                                  || twoStageEnabled;
 
+            int minInitSamples = ResolveMinInitialSamples(cfg, space.Dimension);
+
             return new ExternalOptimizerRequest
             {
                 ProtocolVersion = ExternalOptimizerProtocol.CurrentProtocolVersion,
@@ -670,6 +757,9 @@ namespace FluidForge.Core
                 Iteration = iteration,
                 BatchSize = batchSize,
                 Seed = _random.Next(1, int.MaxValue),
+                MinInitialSamples = minInitSamples,
+                FailureAwareSurrogate = cfg.FailureAwareSurrogate,
+                FailureNoiseTransient = cfg.FailureNoiseTransient,
                 MultiFidelity = multiFidelity,
                 AvailableFidelities = fidelities.ToArray(),
                 Parameters = parameters,
@@ -712,8 +802,40 @@ namespace FluidForge.Core
             return "Feasible";
         }
 
-        private static void LogResponseDiagnostics(ExternalOptimizerResponse response)
+        private void LogResponseDiagnostics(
+            ExternalOptimizerResponse response,
+            ExternalOptimizerRequest request,
+            SimulationContext context)
         {
+            Dictionary<string, string> diag = response.Diagnostics ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            string strategy = diag.TryGetValue("strategy", out string? s) && !string.IsNullOrWhiteSpace(s) ? s : string.Empty;
+            string phase = diag.TryGetValue("phase", out string? p) && !string.IsNullOrWhiteSpace(p)
+                ? p
+                : (string.Equals(strategy, "Sobol_ColdStart", StringComparison.OrdinalIgnoreCase) ? "init" : "surrogate");
+
+            int minInit = request.MinInitialSamples ?? ResolveMinInitialSamples(context.Config.ExternalOptimizer, _space!.Dimension);
+            int validCount = diag.TryGetValue("valid_objective_points", out string? vp) && int.TryParse(vp, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedValid)
+                ? parsedValid
+                : request.History.Count(h => string.Equals(h.Status, "Feasible", StringComparison.OrdinalIgnoreCase)
+                                             || string.Equals(h.Status, "InfeasiblePostSolve", StringComparison.OrdinalIgnoreCase));
+            int failedCount = request.History.Count(h => string.Equals(h.Status, "Failed", StringComparison.OrdinalIgnoreCase)
+                                                         || string.Equals(h.Status, "Disqualified", StringComparison.OrdinalIgnoreCase));
+
+            if (string.Equals(phase, "init", StringComparison.OrdinalIgnoreCase))
+            {
+                _wasInInitPhase = true;
+                Console.WriteLine(
+                    $"[EXTERNAL-OPT] Initialization phase: valid={validCount}/{minInit} (total history={request.History.Count}, failed={failedCount}).");
+            }
+            else if (!_loggedSurrogateTransition && (_wasInInitPhase || !string.IsNullOrWhiteSpace(strategy)))
+            {
+                _loggedSurrogateTransition = true;
+                _wasInInitPhase = false;
+                string stratLabel = string.IsNullOrWhiteSpace(strategy) ? "surrogate" : strategy;
+                Console.WriteLine(
+                    $"[EXTERNAL-OPT] Phase transition: Sobol initialization complete ({validCount} valid evaluations) -> switching to surrogate-guided search ({stratLabel}).");
+            }
+
             int paretoCount = response.ParetoMask?.Count(m => m) ?? 0;
             string hvStr = response.Hypervolume.HasValue
                 ? $", hypervolume={response.Hypervolume.Value.ToString("G5", CultureInfo.InvariantCulture)}"

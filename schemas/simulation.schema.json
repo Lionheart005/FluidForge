@@ -131,9 +131,21 @@
           "type": "string",
           "default": "Auto"
         },
+        "FailureAwareSurrogate": {
+          "type": "boolean",
+          "default": true
+        },
+        "FailureNoiseTransient": {
+          "type": "number",
+          "default": 0.25
+        },
         "FallbackToBuiltInBayes": {
           "type": "boolean",
           "default": true
+        },
+        "InitialSamples": {
+          "type": "integer",
+          "default": 0
         },
         "KeepExchangeFiles": {
           "type": "boolean",

@@ -242,6 +242,9 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     multi_fidelity = bool(_get(req, "multiFidelity", "MultiFidelity", False))
     avail_fids = [float(f) for f in (_get(req, "availableFidelities", "AvailableFidelities", [1.0]) or [1.0])]
     target_fidelity = max(avail_fids) if avail_fids else 1.0
+    req_min_init = _get(req, "minInitialSamples", "MinInitialSamples", None)
+    failure_aware = bool(_get(req, "failureAwareSurrogate", "FailureAwareSurrogate", True))
+    failure_noise_transient = max(1e-3, float(_get(req, "failureNoiseTransient", "FailureNoiseTransient", 0.25)))
 
     d = len(param_specs)
     if d == 0:
@@ -272,16 +275,37 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     con_Y_by_idx: List[List[float]] = [[] for _ in range(K)]
     con_fid_by_idx: List[List[float]] = [[] for _ in range(K)]
 
+    fail_X_list: List[List[float]] = []
+    fail_fid_list: List[float] = []
+    fail_Y_list: List[float] = []
+    fail_Yvar_list: List[float] = []
+    n_struct = 0
+    n_trans = 0
+    n_succ = 0
+
     for obs in history:
         status = str(_get(obs, "status", "Status", "Feasible"))
-        if status in ("Failed", "Disqualified"):
-            continue
         p_dict = _get(obs, "parameters", "Parameters", {}) or {}
         u = _to_unit(p_dict, param_specs)
         if u is None:
             continue
 
         fid = float(_get(obs, "fidelity", "Fidelity", 1.0))
+
+        if status in ("Failed", "Disqualified"):
+            fclass = str(_get(obs, "failureClass", "FailureClass", "Structural") or "Structural").strip().lower()
+            fail_X_list.append(u)
+            fail_fid_list.append(fid)
+            if fclass == "transient":
+                fail_Y_list.append(0.5)
+                fail_Yvar_list.append(failure_noise_transient)
+                n_trans += 1
+            else:
+                fail_Y_list.append(1.0)
+                fail_Yvar_list.append(0.02)
+                n_struct += 1
+            continue
+
         cons = _get(obs, "constraintViolations", "ConstraintViolations", {}) or {}
 
         # Constraint GPs learn on ALL non-crashed points with this constraint (including InfeasiblePreSolve!)
@@ -295,6 +319,12 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
 
         if status == "InfeasiblePreSolve":
             continue
+
+        fail_X_list.append(u)
+        fail_fid_list.append(fid)
+        fail_Y_list.append(-1.0)
+        fail_Yvar_list.append(0.02)
+        n_succ += 1
 
         objs = _get(obs, "objectives", "Objectives", {}) or {}
         if M == 0:
@@ -337,11 +367,13 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         obj_feasible_flags.append(is_feas)
 
     eff_M = max(1, M)
-    min_init = max(2 * d, 4)
+    min_init = int(req_min_init) if (req_min_init is not None and int(req_min_init) >= 1) else max(2 * d, 4)
     ard_importances: Dict[str, float] = {}
     diagnostics: Dict[str, str] = {
         "valid_objective_points": str(len(obj_X_list)),
         "feasible_points": str(sum(1 for f in obj_feasible_flags if f)),
+        "min_init": str(min_init),
+        "failure_gp": "inactive",
     }
 
     bounds = torch.stack([torch.zeros(d, dtype=torch.float64), torch.ones(d, dtype=torch.float64)])
@@ -349,12 +381,15 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     pred_objs_list: List[Dict[str, float]] = [{} for _ in range(batch_size)]
     pred_stds_list: List[Dict[str, float]] = [{} for _ in range(batch_size)]
     pred_feas_list: List[Optional[float]] = [None] * batch_size
+    pred_viab_list: List[Optional[float]] = [None] * batch_size
 
     # Cold start -> deterministic Sobol DoE
     if len(obj_X_list) < min_init:
+        diagnostics["phase"] = "init"
         diagnostics["strategy"] = "Sobol_ColdStart"
         X_cand = _sobol_candidates(d, batch_size, seed=seed, offset=len(history))
     else:
+        diagnostics["phase"] = "surrogate"
         train_X = torch.tensor(obj_X_list, dtype=torch.float64)
         train_Y = torch.tensor(obj_Y_list, dtype=torch.float64)
 
@@ -398,6 +433,26 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                 con_gps.append(_fit_gp(cX, cY))
                 active_con_indices.append(k_idx)
 
+        # Fit heteroscedastic failure-aware viability GP (NO Standardize: Y is already in [-1, +1] with boundary g <= 0)
+        viability_gp: Optional[SingleTaskGP] = None
+        fX_tensor: Optional[torch.Tensor] = None
+        fY_tensor: Optional[torch.Tensor] = None
+        fYvar_tensor: Optional[torch.Tensor] = None
+        if failure_aware and (n_struct + n_trans) >= 2 and n_succ >= 2 and len(fail_X_list) >= max(d + 1, 4):
+            try:
+                fX_tensor = torch.tensor(fail_X_list, dtype=torch.float64)
+                fY_tensor = torch.tensor(fail_Y_list, dtype=torch.float64).unsqueeze(-1)
+                fYvar_tensor = torch.tensor(fail_Yvar_list, dtype=torch.float64).unsqueeze(-1)
+                vgp = SingleTaskGP(fX_tensor, fY_tensor, train_Yvar=fYvar_tensor)
+                fit_gpytorch_mll(ExactMarginalLogLikelihood(vgp.likelihood, vgp))
+                viability_gp = vgp
+                diagnostics["failure_gp"] = f"active (n_struct={n_struct}, n_trans={n_trans}, n_succ={n_succ})"
+            except Exception as exc:
+                diagnostics["failure_gp"] = f"fallback_inactive ({type(exc).__name__})"
+                viability_gp = None
+
+        all_con_gps: List[SingleTaskGP] = list(con_gps) + ([viability_gp] if viability_gp is not None else [])
+
         sampler = SobolQMCNormalSampler(sample_shape=torch.Size([128]), seed=seed)
         num_restarts = 8
         raw_samples = 128
@@ -406,11 +461,11 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         if con_gps and not has_feasible:
             # Pure feasibility search when 0 feasible CFD evaluations exist yet
             diagnostics["strategy"] = "FeasibilitySearch"
-            feas_model = ModelListGP(*con_gps) if len(con_gps) > 1 else con_gps[0]
+            feas_model = ModelListGP(*all_con_gps) if len(all_con_gps) > 1 else all_con_gps[0]
             acq = FeasibilityProbabilityACQ(
                 model=feas_model,
                 sampler=sampler,
-                constraint_indices=list(range(len(con_gps))),
+                constraint_indices=list(range(len(all_con_gps))),
             )
             X_cand, _ = optimize_acqf(
                 acq_function=acq,
@@ -422,16 +477,16 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
             )
         elif eff_M == 1:
             # Single-objective constrained/unconstrained BO
-            if con_gps:
-                model = ModelListGP(obj_gps[0], *con_gps)
-                constraints = [lambda Z, idx=1 + i: Z[..., idx] for i in range(len(con_gps))]
+            if all_con_gps:
+                model = ModelListGP(obj_gps[0], *all_con_gps)
+                constraints = [lambda Z, idx=1 + i: Z[..., idx] for i in range(len(all_con_gps))]
                 objective = GenericMCObjective(lambda Z, X=None: Z[..., 0])
             else:
                 model = obj_gps[0]
                 constraints = None
                 objective = None
 
-            use_qlogei = acquisition.lower() == "qlogei" and not con_gps and not use_mf
+            use_qlogei = acquisition.lower() == "qlogei" and not con_gps and not use_mf and viability_gp is None
             if use_qlogei:
                 diagnostics["strategy"] = "qLogEI"
                 best_f = train_Y[:, 0].max()
@@ -452,7 +507,7 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                     ],
                     dim=1,
                 )
-                if con_gps:
+                if all_con_gps:
                     try:
                         con_gps_mf: List[SingleTaskGP] = []
                         for k_idx in active_con_indices:
@@ -474,6 +529,13 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                                     con_gps_mf.append(_fit_gp(cX_mf, cY))
                             else:
                                 con_gps_mf.append(_fit_gp(cX_mf, cY))
+
+                        if viability_gp is not None and fX_tensor is not None and fY_tensor is not None and fYvar_tensor is not None:
+                            fF_tensor = torch.tensor(fail_fid_list, dtype=torch.float64).unsqueeze(-1)
+                            fX_mf = torch.cat([fX_tensor, fF_tensor], dim=-1)
+                            vgp_mf = SingleTaskGP(fX_mf, fY_tensor, train_Yvar=fYvar_tensor)
+                            fit_gpytorch_mll(ExactMarginalLogLikelihood(vgp_mf.likelihood, vgp_mf))
+                            con_gps_mf.append(vgp_mf)
 
                         mf_model = ModelListGP(obj_gps[0], *con_gps_mf)
                         mf_objective = GenericMCObjective(lambda Z, X=None: Z[..., 0])
@@ -515,7 +577,7 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                         use_mf = False
                         diagnostics["strategy"] = "qLogNEI_Constrained_MFFallback"
                         acq = qLogNoisyExpectedImprovement(
-                            model=ModelListGP(hf_obj_gp, *con_gps),
+                            model=ModelListGP(hf_obj_gp, *all_con_gps),
                             X_baseline=hf_X,
                             sampler=sampler,
                             objective=objective,
@@ -571,9 +633,9 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                 )
         else:
             # Multi-objective constrained/unconstrained BO (qLogNEHVI)
-            if con_gps:
-                model = ModelListGP(*obj_gps, *con_gps)
-                constraints = [lambda Z, idx=eff_M + i: Z[..., idx] for i in range(len(con_gps))]
+            if all_con_gps:
+                model = ModelListGP(*obj_gps, *all_con_gps)
+                constraints = [lambda Z, idx=eff_M + i: Z[..., idx] for i in range(len(all_con_gps))]
                 objective = IdentityMCMultiOutputObjective(outcomes=list(range(eff_M)))
             else:
                 model = ModelListGP(*obj_gps)
@@ -646,11 +708,11 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                     pred_objs_list[b_idx][oname] = sign * float(mean[b_idx])
                     pred_stds_list[b_idx][oname] = float(std[b_idx])
 
+            normal = torch.distributions.Normal(
+                torch.tensor(0.0, dtype=torch.float64),
+                torch.tensor(1.0, dtype=torch.float64),
+            )
             if con_gps:
-                normal = torch.distributions.Normal(
-                    torch.tensor(0.0, dtype=torch.float64),
-                    torch.tensor(1.0, dtype=torch.float64),
-                )
                 probs = torch.ones(batch_size, dtype=torch.float64)
                 for cgp in con_gps:
                     cpost = cgp.posterior(X_cand)
@@ -659,6 +721,14 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                     probs = probs * normal.cdf(-cmean / cstd)
                 for b_idx in range(batch_size):
                     pred_feas_list[b_idx] = float(probs[b_idx].item())
+
+            if viability_gp is not None:
+                vpost = viability_gp.posterior(X_cand)
+                vmean = vpost.mean.squeeze(-1)
+                vstd = vpost.variance.clamp_min(1e-12).sqrt().squeeze(-1)
+                vprobs = normal.cdf(-vmean / vstd)
+                for b_idx in range(batch_size):
+                    pred_viab_list[b_idx] = float(vprobs[b_idx].item())
 
     candidates: List[Dict[str, Any]] = []
     X_np = X_cand.detach().cpu().numpy()
@@ -670,6 +740,7 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
                 "predictedObjectives": pred_objs_list[i],
                 "predictedStd": pred_stds_list[i],
                 "predictedFeasibilityProb": pred_feas_list[i],
+                "predictedViability": pred_viab_list[i],
             }
         )
 

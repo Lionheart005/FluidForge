@@ -104,6 +104,12 @@ namespace FluidForge.Core
         public EvaluationFailureStage FailedStage { get; set; } = EvaluationFailureStage.None;
 
         /// <summary>
+        /// Structured failure reason code (e.g. <c>LayerCoverage</c>, <c>Diverged</c>, <c>Unconverged</c>,
+        /// <c>MassBalance</c>, <c>BouncerDisqualified</c>, <c>SolverExit</c>) for failure-aware surrogate modeling.
+        /// </summary>
+        public string FailureReason { get; set; } = string.Empty;
+
+        /// <summary>
         /// Fidelity level at which this variant was evaluated (<c>Coarse</c>, <c>High</c>, or <c>Verification</c>).
         /// </summary>
         public string FidelityLevel { get; set; } = FidelityLevels.High;

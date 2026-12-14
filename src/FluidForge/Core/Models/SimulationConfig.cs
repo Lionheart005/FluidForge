@@ -246,6 +246,15 @@ namespace FluidForge.Core
 
         /// <summary>If true, preserves request/response JSON exchange files under <c>analysis/external_opt/</c>.</summary>
         public bool KeepExchangeFiles { get; set; } = true;
+
+        /// <summary>Number of initial Sobol samples before surrogate modeling starts. <c>0</c> = automatic (<c>max(2 * d, 4)</c>).</summary>
+        public int InitialSamples { get; set; } = 0;
+
+        /// <summary>If true, fits an auxiliary heteroscedastic GP classifier on failed vs. succeeded evaluations to steer away from crash zones.</summary>
+        public bool FailureAwareSurrogate { get; set; } = true;
+
+        /// <summary>Observation noise variance assigned to transient solver failures (e.g. Unconverged/MassBalance) in the failure-aware GP.</summary>
+        public float FailureNoiseTransient { get; set; } = 0.25f;
     }
 
     /// <summary>
