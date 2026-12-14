@@ -252,5 +252,39 @@ namespace FluidForge.Cli
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString() ?? string.Empty
         };
+
+        /// <summary>
+        /// Runs standalone lossless compaction (<c>--compact</c>) and/or lifecycle pruning (<c>--prune</c>)
+        /// on an existing results directory, optionally in non-destructive <c>--dry-run</c> mode.
+        /// </summary>
+        public static JanitorReport RunStorageMaintenance(string? targetDirectory, bool compactOnly, bool dryRun)
+        {
+            string dir = string.IsNullOrWhiteSpace(targetDirectory)
+                ? Path.Combine(Directory.GetCurrentDirectory(), "results")
+                : targetDirectory.Trim();
+
+            var storage = new StorageConfig
+            {
+                CompactionMode = "DeleteProcessors",
+                KeepHeavyArtifacts = "ParetoAndTopK",
+                KeepTopK = 5,
+                KeepAllStls = true,
+                VerifyArchiveBeforeDelete = true
+            };
+
+            var compactors = new ISolverArtifactCompactor[] { new OpenFoamArtifactCompactor() };
+            JanitorReport report = ArtifactJanitor.PruneDirectory(dir, storage, compactors, compactOnly, dryRun);
+
+            string modeLabel = compactOnly ? "compact" : "prune";
+            string dryLabel = dryRun ? " (DRY-RUN)" : "";
+            Console.WriteLine(
+                $"[JANITOR] {modeLabel}{dryLabel} on '{dir}': scanned={report.VariantsScanned}, " +
+                $"protected={report.VariantsProtected}, compacted={report.VariantsCompacted}, " +
+                $"pruned={report.VariantsPruned}, {(dryRun ? "would free" : "freed")}={report.BytesFreed / (1024.0 * 1024.0):F2} MB.");
+            foreach (string warning in report.Warnings)
+                SimulationLog.Warning($"[JANITOR] {warning}");
+
+            return report;
+        }
     }
 }

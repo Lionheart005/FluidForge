@@ -14,10 +14,11 @@ namespace FluidForge.Solvers.OpenFoam
     /// parses <c>postProcessing/</c> metrics, evaluates convergence and mass-balance gates,
     /// and writes all quantities into <see cref="ModelRecord.PassiveParameters"/>.
     /// </summary>
-    public sealed class OpenFoamSimpleSolver : ISimulationSolver
+    public sealed class OpenFoamSimpleSolver : ISimulationSolver, ISolverArtifactCompactor
     {
         private readonly OpenFoamOptions _options;
         private readonly IOpenFoamCommandRunner _runner;
+        private readonly OpenFoamArtifactCompactor _compactor = new();
 
         /// <param name="options">OpenFOAM options loaded from <c>solvers/openfoam.json</c>; defaults apply if null.</param>
         /// <param name="runner">Command runner (injectable for unit tests).</param>
@@ -29,6 +30,13 @@ namespace FluidForge.Solvers.OpenFoam
 
         /// <inheritdoc />
         public string Name => "OpenFOAM simpleFoam Solver";
+
+        /// <inheritdoc />
+        public string ArtifactKey => _compactor.ArtifactKey;
+
+        /// <inheritdoc />
+        public CompactionResult Compact(ModelRecord record, StorageConfig storage, bool dryRun = false)
+            => _compactor.Compact(record, storage, dryRun);
 
         public OpenFoamOptions Options => _options;
 
@@ -64,6 +72,7 @@ namespace FluidForge.Solvers.OpenFoam
             string caseDir = Directory.Exists(meshPath)
                 ? meshPath
                 : Path.GetDirectoryName(meshPath) ?? workingDirectory;
+            record.Artifacts[OpenFoamArtifactCompactor.OpenFoamCaseArtifactKey] = caseDir;
 
             record.Artifacts["OpenFoamCase"] = caseDir;
             Directory.CreateDirectory(caseDir);

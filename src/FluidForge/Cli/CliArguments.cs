@@ -24,6 +24,9 @@ namespace FluidForge.Cli
         public const string UnsteadyFlag = "--unsteady";
         public const string ResumeFlag = "--resume";
         public const string SmokeTestFlag = "--smoke-test";
+        public const string CompactFlag = "--compact";
+        public const string PruneFlag = "--prune";
+        public const string DryRunFlag = "--dry-run";
 
         public bool ListProjects { get; init; }
         public bool PrintConfig { get; init; }
@@ -38,6 +41,10 @@ namespace FluidForge.Cli
         public bool Unsteady { get; init; }
         public bool Resume { get; init; }
         public bool SmokeTest { get; init; }
+        public bool Compact { get; init; }
+        public bool Prune { get; init; }
+        public bool DryRun { get; init; }
+        public string? StorageTargetDirectory { get; init; }
         public string? RecheckVariant { get; init; }
         public int RecheckFiner { get; init; } = 1;
         public string[] Positional { get; init; } = Array.Empty<string>();
@@ -56,6 +63,9 @@ namespace FluidForge.Cli
             string? dumpPresetName = null;
             bool isExportSchemas = false;
             string exportSchemasDir = "schemas";
+            bool isCompact = false;
+            bool isPrune = false;
+            string? storageTargetDir = null;
             string? outDirectory = null;
             string? recheckVariant = null;
             int recheckFiner = 1;
@@ -131,6 +141,30 @@ namespace FluidForge.Cli
                 {
                     int.TryParse(a.Substring("--finer=".Length).Trim(), out recheckFiner);
                 }
+                else if (a.Equals(CompactFlag, StringComparison.OrdinalIgnoreCase))
+                {
+                    isCompact = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        storageTargetDir = args[++i].Trim();
+                }
+                else if (a.StartsWith(CompactFlag + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    isCompact = true;
+                    string dirVal = a.Substring((CompactFlag + "=").Length).Trim();
+                    if (!string.IsNullOrEmpty(dirVal)) storageTargetDir = dirVal;
+                }
+                else if (a.Equals(PruneFlag, StringComparison.OrdinalIgnoreCase))
+                {
+                    isPrune = true;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        storageTargetDir = args[++i].Trim();
+                }
+                else if (a.StartsWith(PruneFlag + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    isPrune = true;
+                    string dirVal = a.Substring((PruneFlag + "=").Length).Trim();
+                    if (!string.IsNullOrEmpty(dirVal)) storageTargetDir = dirVal;
+                }
                 else if (!a.StartsWith("--", StringComparison.Ordinal))
                 {
                     positionalList.Add(a);
@@ -152,6 +186,10 @@ namespace FluidForge.Cli
                 Unsteady = flags.Contains(UnsteadyFlag),
                 Resume = flags.Contains(ResumeFlag),
                 SmokeTest = flags.Contains(SmokeTestFlag),
+                Compact = isCompact,
+                Prune = isPrune,
+                DryRun = flags.Contains(DryRunFlag),
+                StorageTargetDirectory = storageTargetDir,
                 RecheckVariant = recheckVariant,
                 RecheckFiner = recheckFiner,
                 Positional = positionalList.ToArray()

@@ -325,6 +325,36 @@
       "type": "integer",
       "default": 0
     },
+    "Storage": {
+      "type": "object",
+      "properties": {
+        "CompactionMode": {
+          "type": "string",
+          "default": "Off"
+        },
+        "JanitorSchedule": {
+          "type": "string",
+          "default": "Off"
+        },
+        "KeepAllStls": {
+          "type": "boolean",
+          "default": true
+        },
+        "KeepHeavyArtifacts": {
+          "type": "string",
+          "default": "All"
+        },
+        "KeepTopK": {
+          "type": "integer",
+          "default": 5
+        },
+        "VerifyArchiveBeforeDelete": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
     "Su2MaxIterations": {
       "type": "integer",
       "default": 3000

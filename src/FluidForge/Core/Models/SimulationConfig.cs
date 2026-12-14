@@ -95,6 +95,9 @@ namespace FluidForge.Core
         /// Normal variants and bouncer checks (variant 99) use the settings above.
         /// </summary>
         public ControlRunConfig ControlRuns { get; set; } = new();
+
+        /// <summary>Built-in lossless artifact compaction and lifecycle-aware workflow janitor settings.</summary>
+        public StorageConfig Storage { get; set; } = new();
         public int MpiCores { get; set; } = 12;
         public int GmshCores { get; set; } = 12;
 
@@ -258,6 +261,31 @@ namespace FluidForge.Core
 
         /// <summary>Observation noise variance assigned to transient solver failures (e.g. Unconverged/MassBalance) in the failure-aware GP.</summary>
         public float FailureNoiseTransient { get; set; } = 0.25f;
+    }
+
+    /// <summary>
+    /// Built-in lossless artifact compaction and lifecycle-aware workflow janitor settings.
+    /// All defaults are non-destructive (<c>Off</c> / <c>All</c>).
+    /// </summary>
+    public class StorageConfig
+    {
+        /// <summary>Post-variant compaction mode: <c>"Off"</c> (default), <c>"DeleteProcessors"</c>, or <c>"CompactVtkArchive"</c>.</summary>
+        public string CompactionMode { get; set; } = "Off";
+
+        /// <summary>Retention policy for heavy solver directories: <c>"All"</c> (default), <c>"ParetoAndTopK"</c>, <c>"ChampionOnly"</c>, or <c>"None"</c>.</summary>
+        public string KeepHeavyArtifacts { get; set; } = "All";
+
+        /// <summary>Number of top scalar-fitness variants whose heavy artifacts are always protected under <c>"ParetoAndTopK"</c>.</summary>
+        public int KeepTopK { get; set; } = 5;
+
+        /// <summary>If true (default), never deletes <c>.stl</c> geometry files during pruning.</summary>
+        public bool KeepAllStls { get; set; } = true;
+
+        /// <summary>When the lifecycle janitor runs automatically: <c>"Off"</c> (default), <c>"EachIteration"</c>, or <c>"PostWorkflow"</c>.</summary>
+        public string JanitorSchedule { get; set; } = "Off";
+
+        /// <summary>If true (default), verifies archive readability and non-empty entry count before deleting raw solver data.</summary>
+        public bool VerifyArchiveBeforeDelete { get; set; } = true;
     }
 
     /// <summary>

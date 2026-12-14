@@ -50,6 +50,9 @@ namespace FluidForge.Core
         /// </summary>
         public int MeshDimensions { get; init; } = 3;
 
+        /// <summary>Optional pin registry protecting specific variants from janitor pruning.</summary>
+        public IArtifactPinRegistry? PinRegistry { get; set; }
+
         /// <param name="requiredMetrics">
         /// Metric names required by the project's <see cref="IFitnessCalculator"/>
         /// (<see cref="IFitnessCalculator.RequiredMetrics"/>). If any is missing after the first
@@ -263,6 +266,8 @@ namespace FluidForge.Core
 
                 _context.ExportToCsv();
 
+                RunScheduledJanitor("EachIteration");
+
                 SimulationLog.PrintIterationSummary(iter, _context.Config.MaxIterations, evaluationPool, trueWinner);
                 SimulationLog.PrintTimeForecast(estimator.Estimate(iter, _context.Config.VariantsPerIteration, iterationFinished: true), DateTime.Now);
 
@@ -310,6 +315,26 @@ namespace FluidForge.Core
             // Best record across the ENTIRE run, not just the last iteration's winner:
             // with EA they are usually the same, while with RSM/DoE they often differ.
             FinishOptimization(SelectBestRecord(_context.History), lastIterationWinner);
+
+            RunScheduledJanitor("PostWorkflow");
+        }
+
+        private void RunScheduledJanitor(string trigger)
+        {
+            StorageConfig storage = _context.Config.Storage ?? new StorageConfig();
+            if (!string.Equals((storage.JanitorSchedule ?? "Off").Trim(), trigger, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            JanitorReport report = ArtifactJanitor.Prune(_context.WorkingDirectory, _context.History, storage, PinRegistry, dryRun: false);
+            if (report.VariantsPruned > 0 || report.Warnings.Count > 0)
+            {
+                double freedMb = report.BytesFreed / (1024.0 * 1024.0);
+                Console.WriteLine(
+                    $"[JANITOR] ({trigger}) Pruned {report.VariantsPruned}/{report.VariantsScanned} variant(s), "
+                    + $"protected {report.VariantsProtected}, freed {freedMb:F1} MB.");
+                foreach (string w in report.Warnings)
+                    SimulationLog.Warning($"[JANITOR] {w}");
+            }
         }
 
         private void EvaluateAndRecordVariant(ModelRecord record, List<ModelRecord> targetList, ref bool requiredMetricsChecked)
@@ -651,6 +676,24 @@ namespace FluidForge.Core
                     {
                         record.FailedStage = EvaluationFailureStage.Solver;
                         record.Feasible = false;
+                    }
+                }
+
+                // In-variant compaction barrier: runs strictly AFTER all SolverStage[] of this variant complete.
+                StorageConfig storage = _context.Config.Storage ?? new StorageConfig();
+                if (!record.SimulationFailed &&
+                    !string.Equals((storage.CompactionMode ?? "Off").Trim(), "Off", StringComparison.OrdinalIgnoreCase))
+                {
+                    var compactors = _stages.Select(s => s.Solver).OfType<ISolverArtifactCompactor>().ToList();
+                    if (compactors.Count > 0)
+                    {
+                        foreach (CompactionResult cr in ArtifactJanitor.CompactVariant(record, storage, compactors))
+                        {
+                            if (cr.Succeeded && cr.BytesFreed > 0)
+                                SimulationLog.Detail($"[JANITOR] Compacted Gen{record.Iteration}_Var{record.Variant} ({cr.ArtifactKey}): {cr.Message}");
+                            else if (!cr.Succeeded)
+                                SimulationLog.Warning($"[JANITOR] Compaction skipped for Gen{record.Iteration}_Var{record.Variant} ({cr.ArtifactKey}): {cr.Message}");
+                        }
                     }
                 }
             }

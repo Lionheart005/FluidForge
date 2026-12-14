@@ -50,6 +50,15 @@ namespace FluidForge
                     return 0;
                 }
 
+                if (cli.Compact || cli.Prune)
+                {
+                    InfoCommands.RunStorageMaintenance(
+                        cli.StorageTargetDirectory ?? (cli.Positional.Length > 0 ? cli.Positional[0] : null),
+                        compactOnly: cli.Compact && !cli.Prune,
+                        dryRun: cli.DryRun);
+                    return 0;
+                }
+
                 string projectName = cli.ResolveProjectName(registry);
                 IProjectDefinition definition = registry.Resolve(projectName);
 

@@ -82,6 +82,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `Bayes` | `BayesConfig` | `{}` | Bayesian optimization settings (see section 1.3). |
 | `ExternalOptimizer` | `ExternalOptimizerConfig` | `{}` | External Python optimizer bridge settings for `BoTorch`, `Pymoo`, and `ExternalPython` (see section 1.3a). |
 | `MultiFidelity` | `MultiFidelityConfig` | `{}` | Two-stage multi-fidelity screening settings (see section 1.3b). |
+| `Storage` | `StorageConfig` | `{}` | Built-in lossless artifact compaction and lifecycle-aware workflow janitor settings (see section 1.3c). |
 | `BouncerEnabled` | `bool` | `true` | Enables champion stability re-simulation (the bouncer) after each iteration; `false` skips validation. |
 | `BouncerTolerance` | `float` | `0.20` | Max allowed relative fitness deviation during champion re-simulation. |
 | `BouncerJitter` | `float` | `0.01` | Relative parameter perturbation applied during champion validation (`<= 0` skips validation). |
@@ -111,6 +112,16 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 |---|---|---|---|
 | `Mode` | `string` | `"Off"` | `"Off"` (standard single-fidelity) or `"TwoStageFilter"` (coarse Stage 1 screening followed by full-fidelity promotion of top candidates). |
 | `CoarseMeshFactor` | `float` | `1.5` | Multiplier (`> 1.0`) applied to `EffectiveMeshRefinementFactor` in Stage 1 to coarsen the mesh. |
+
+#### 1.3c `Storage` (`StorageConfig`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `CompactionMode` | `string` | `"Off"` | Post-variant lossless compaction mode: `"Off"`, `"DeleteProcessors"` (removes `processor*` and intermediate time directories after verifying reconstructed fields), or `"CompactVtkArchive"` (creates verified `.archive.zip` before removing raw solver data). |
+| `KeepHeavyArtifacts` | `string` | `"All"` | Retention policy for heavy solver directories: `"All"`, `"ParetoAndTopK"`, `"ChampionOnly"`, or `"None"`. Control runs, pinned variants, CSVs, journals, configs, and error logs are always preserved. |
+| `KeepTopK` | `int` | `5` | Number of top scalar-fitness variants always protected under `"ParetoAndTopK"`. |
+| `KeepAllStls` | `bool` | `true` | Never deletes `.stl` geometry files during pruning when `true`. |
+| `JanitorSchedule` | `string` | `"Off"` | Automatic lifecycle janitor trigger: `"Off"`, `"EachIteration"`, or `"PostWorkflow"`. Standalone CLI: `--compact [dir] [--dry-run]`, `--prune [dir] [--dry-run]`. |
+| `VerifyArchiveBeforeDelete` | `bool` | `true` | Verifies `.archive.zip` readability and non-empty entry count before deleting raw solver data. |
 | `CoarseMaxIterations` | `int` | `0` | Maximum solver iterations for Stage 1 coarse evaluations (`0` = uncapped). |
 | `PromoteTopK` | `int` | `2` | Minimum number of top coarse candidates promoted to full fidelity per iteration. |
 | `PromoteTopFraction` | `float` | `0.25` | Fraction of eligible coarse candidates promoted per iteration (combined via `max` with `PromoteTopK`). |
