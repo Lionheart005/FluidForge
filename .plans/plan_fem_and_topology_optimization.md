@@ -1,9 +1,9 @@
 # Phase 5 Implementation Plan: Structural FEM (`CalculiX`) & Overhang-Free Topology Optimization
 
-> **Scope:** Brings production-grade, physically verified **Structural FEM (`CalculiX` + `Gmsh`)** and **Support-Free 3D-Printable Topology Optimization (`VoxelSimpLangelaar` behind a pluggable `ITopologyOptimizer` interface)** into FluidForge's modular workflow architecture — **prior to Phase 6 (LLM Code Evolution)** so the complete multi-physics engineering foundation is verified before attaching the outer LLM agent harness.  
+> **Scope:** Brings production-grade, physically verified **Structural FEM (`CalculiX` + `Gmsh`)** — including **curated, benchmark-tested FEM presets** — and **Support-Free 3D-Printable Topology Optimization (`VoxelSimpLangelaar` behind a pluggable `ITopologyOptimizer` interface)** into FluidForge's modular workflow architecture. Completed **before** Phase 6 (Engineering Control Room UI & Agent-Ready Verification Harness) and Phase 7 (Heat-Exchanger Fin Kernel & Thermal OpenFOAM), so the full CFD + FEM + AM-Topology foundation is stable and verified first.  
 > **Prerequisites:**
-> - Reusable PicoGK Printable-Solid Kernel ([`plan_backlog_vascular_and_solid_kernel.md`](plan_backlog_vascular_and_solid_kernel.md), Section 3 — emits `geometry.solid`, `geometry.non_design`, `geometry.design_envelope`, and `BoundaryZoneSpec[]`),
-> - Two-Level Modular Pipeline ([`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) — Level 1 `StagePipeline` + Level 2 `WorkflowGraph`).
+> - `[Done — Wave 1]` Reusable PicoGK Printable-Solid Kernel ([`.oldOrNotPursued/plan_backlog_vascular_and_solid_kernel.md`](.oldOrNotPursued/plan_backlog_vascular_and_solid_kernel.md) — already on `main`, emitting `geometry.solid`, `geometry.non_design`, `geometry.design_envelope`, and `BoundaryZoneSpec[]`),
+> - `[Next — Phase 4.7]` Two-Level Modular Pipeline ([`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) — Level 1 `StagePipeline` + Level 2 `WorkflowGraph`).
 
 ---
 
@@ -93,6 +93,12 @@ Because parametric optimization changes the part geometry on every variant, hard
     "Threads": 4
   }
   ```
+  - **Curated, Tested FEM Solver Presets (`FemPresetLibrary` / `SimulationPresets.cs`):** Analogous to FluidForge's verified 3×3 CFD preset matrix, FEM exposes ready-to-use, benchmark-tested solver presets so engineers and external AI agents can pick a verified baseline with one key (while keeping every setting overridable and auditable via `effective-config.json` & the Phase 6 Control Room Preset-Diff):
+    | Preset Name | Elements | Mesh & Stress Strategy | Intended Use & Verification Gate |
+    | :--- | :--- | :--- | :--- |
+    | `Fem:StaticLinear:FastConcept` | `C3D4` (1st-order tet) | Coarser target element size, clamping-singularity exclusion `2*h` | Rapid early screening / cheap fail-fast gate (explicitly flagged in diagnostics as stiffness-biased screening, not final certification) |
+    | `Fem:StaticLinear:Standard` *(default)* | `C3D10` (2nd-order quadratic tet) | Curvature-aware sizing, `ClampExclusionRadiusMm = 2*h`, $P_{99}$ + excluded-peak Von-Mises, strict Jacobian & rigid-body gates | Default production structural optimization & validation preset (verified $< 3\%$ on Cantilever & Lamé) |
+    | `Fem:StaticLinear:VerificationFine` | `C3D10` (2nd-order quadratic tet, fine) | Fine element size + optional mesh-refinement / GCI verification check, strict Jacobian & zero-inverted-element gates | Final Bouncer / publication-grade structural sign-off (verified $< 2\%$ on analytical Cantilever & Lamé benchmarks) |
   - Includes curated **Material Presets** (`PLA`, `PETG`, `PA12_SLS`, `AlSi10Mg`, `Steel_316L`, `Ti6Al4V`) alongside full custom overrides!
   - Sets `OMP_NUM_THREADS` cleanly for CalculiX's multi-threaded Spooles/Pardiso solver.
 - **Deck Generation (`CalculixDeckGenerator.cs`) & Parsing (`CalculixResultParser.cs`):**
@@ -172,7 +178,9 @@ Both multi-physics patterns from our roadmap will be implemented and verified en
 3. **Step 3 (`Transform`):** `VascularPartPreset` (`TopoOptPrep` mode) builds `geometry.non_design` (1.8 mm channel walls + base flange + bolt domes + inlet hex boss + nozzles), `geometry.design_envelope` (allowed outer structural volume minus keep-out center/conduits/rib), and `BoundaryZoneSpec[]` (bolt mounts, flange base, internal fluid pressure / nozzle loads).
 4. **Step 4 (`TopologyOptimize`):** `VoxelSimpLangelaar` optimizes the supporting structural skeleton under `MaxOverhangDeg = 45°` (`BuildDirection = +Z`) — organically growing self-supporting load-bearing struts/arches instead of hand-coded uniform pillars!
 5. **Step 5 (`Transform`):** `PicoGkSimpReconstruct` merges SIMP structure with `NonDesign`, subtracts `FluidVoid` & `KeepOuts`, cuts functional faces, and verifies 0 floating starts.
-6. **Step 6 (`Evaluate`):** `CalculixSolver` (`C3D10`) runs full linear-static validation FEM on all 3 reconstructed solids and ranks the final fluid+structure champions (`CfdForward_PressureDrop`, `CfdForward_FlowDistributionCv`, `FemValidate_MaxVonMisesMPa`, `FemValidate_MaxDisplacementMm`, `FemValidate_MassKg`).
+6. **Step 6 (`Evaluate`):** `CalculixSolver` (`C3D10`, `Fem:StaticLinear:Standard` / `VerificationFine`) runs full linear-static validation FEM on all 3 reconstructed solids and ranks the final fluid+structure champions (`CfdForward_PressureDrop`, `CfdForward_FlowDistributionCv`, `FemValidate_MaxVonMisesMPa`, `FemValidate_MaxDisplacementMm`, `FemValidate_MassKg`).
+
+> **Note on Wave 1 Follow-Up:** Running Scenario A end-to-end on a full-core Linux server naturally doubles as the optional full-core validation for Wave 1's `TwoTierRing` `addLayersControls` profile and 1D hydraulic ΔP calibration cross-check (no separate standalone Wave 1 server sweep is required beforehand).
 
 ### 4.2 Scenario B (Second Target — Coupled Single-Loop & FEM-First Workflows)
 Create a lean, clean coupled multi-physics benchmark project (e.g., `src/projects/HydroShell/` — streamlined pressure-hull / finned body, **or** `WindTower` — cantilevered aerodynamic mast) validating **both** remaining workflow patterns:
@@ -189,9 +197,9 @@ Create a lean, clean coupled multi-physics benchmark project (e.g., `src/project
 
 ### Phase 5a — CalculiX + Gmsh Structural FEM Core
 - [ ] **5A.1 — Toolchain Setup:** Add `calculix` (and optional `ccx2paraview`) to [`src/FluidForge/setup_server.sh`](../src/FluidForge/setup_server.sh), [`scripts/optimizers/environment_opt.yml`](../scripts/optimizers/environment_opt.yml), `ToolVersionProbe.cs`, and `scripts/sim.ps1 doctor`.
-- [ ] **5A.2 — `FemOptions`, Material Presets & `GmshFemMesher`:** Create `src/FluidForge/Solvers/Fem/` with `FemOptions.cs`, `MaterialLibrary.cs`, `GmshFemMesher.cs` (`C3D10` `.inp` mesh + `BoundaryZoneSpec` node/surface tagging + quality & non-empty-zone validation + `IMeshMetricsSource`).
+- [ ] **5A.2 — `FemOptions`, Tested FEM Presets, Material Library & `GmshFemMesher`:** Create `src/FluidForge/Solvers/Fem/` with `FemOptions.cs`, `FemPresetLibrary.cs` (`Fem:StaticLinear:FastConcept`, `Standard`, `VerificationFine` integrated with `SimulationPresets.cs` & `effective-config.json` override tracking), `MaterialLibrary.cs`, and `GmshFemMesher.cs` (`C3D10`/`C3D4` `.inp` mesh + `BoundaryZoneSpec` node/surface tagging + quality & non-empty-zone validation + `IMeshMetricsSource`).
 - [ ] **5A.3 — `CalculixDeckGenerator`, `CalculixResultParser` & `CalculixSolver`:** Implement CalculiX deck emission, process runner (`IFemCommandRunner`), `.dat`/`.frd` stress/displacement/compliance/mass parser with clamping-singularity exclusion mask, rigid-body sanity check, optional VTU export, and `SolverStageFactory` registration (`"CalculiX"`).
-- [ ] **5A.4 — Analytical Verification Suite:** Implement `CantileverBeam` and `PressurizedCylinder` verification tests (`FemAnalyticalVerificationTests.cs`, `Category=FemIntegration`) verifying $< 2\%$ agreement with closed-form Euler-Bernoulli/Timoshenko and Lamé theory, plus full offline mocked unit tests (`FemSolverTests.cs`).
+- [ ] **5A.4 — Analytical Verification & Preset Validation Suite:** Implement `CantileverBeam` and `PressurizedCylinder` verification tests (`FemAnalyticalVerificationTests.cs`, `Category=FemIntegration`) verifying `< 2%` agreement for `Fem:StaticLinear:VerificationFine` and `< 3%` for `Fem:StaticLinear:Standard` against closed-form Euler-Bernoulli/Timoshenko and Lamé theory, plus preset-resolution tests (`FemPresetValidationTests.cs`) and full offline mocked unit tests (`FemSolverTests.cs`).
 - [ ] **5A.5 — Schema & Documentation:** Generate `schemas/fem.schema.json`, add `docs/fem-guide.md`, update [`docs/config-reference.md`](../docs/config-reference.md).
 
 ### Phase 5b — Overhang-Free Voxel-SIMP Topology Optimization (`VoxelSimpLangelaar`)
@@ -215,6 +223,6 @@ Create a lean, clean coupled multi-physics benchmark project (e.g., `src/project
 ## 6. Verification Checklist
 - [ ] `dotnet build FluidForge.sln` & `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"` pass.
 - [ ] `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` pass.
-- [ ] `Category=FemIntegration`: `CantileverBeam` and `PressurizedCylinder` match analytical theory within $< 2\%$.
+- [ ] `Category=FemIntegration`: `CantileverBeam` and `PressurizedCylinder` pass analytical verification (`< 2%` with `Fem:StaticLinear:VerificationFine`, `< 3%` with `Fem:StaticLinear:Standard`) and all FEM presets validate cleanly through `PresetAndSchemaTests`.
 - [ ] `Category=PythonOpt`: `voxel_simp_langelaar.py` produces convergent, overhang-free 3D structures with exact `NonDesign`/`FluidVoid` preservation.
 - [ ] Both **Scenario A** (sequential CFD → Top-3 → Solid → AM-SIMP → Validation FEM) and **Scenario B** (single-loop coupled CFD+FEM with gate + FEM-first → CFD-second) execute cleanly end-to-end.

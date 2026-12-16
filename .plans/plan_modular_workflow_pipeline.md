@@ -4,8 +4,8 @@
 > 1. **Level 1 — In-Variant `StagePipeline`:** Arbitrary sequences (and fail-fast gated chains) of simulations per variant (e.g., fine forward CFD + coarse reverse CFD, or FEM-first → CFD-second, or CFD → 1-Way FSI → FEM), with clean metric prefixing, per-stage mesh factors, mesh reuse, and typed artifact passing.
 > 2. **Level 2 — Cross-Loop `WorkflowGraph` (`workflow.json`):** Seamless chaining of arbitrary optimization loops, candidate selection/filtering, geometry/part transformations, topology optimization steps, and batch evaluations — supporting **any** physics order (CFD → Solid → SIMP → Validation FEM, **or** FEM-first stability optimization → Wind-CFD + Load-FEM, **or** coupled multi-physics in a single loop).
 >
-> **Milestone Position:** Wave 2 (Phase 4.7 — Core Foundation). Completed **before** Phase 5 (FEM & Topology Optimization) and Phase 6 (LLM Agent Harness), so both new physics modules and future LLM agents plug cleanly into one uniform contract.  
-> **UI Note:** Graphical UI ("FluidForge Studio") is intentionally **out of scope** here and deferred post-LLM; this plan includes pure CLI inspection/validation commands (`--explain-workflow`, `--check`) so workflows are effortless to verify in code/CLI.
+> **Milestone Position:** Phase 4.7 — Core Foundation. Completed **before** Phase 5 (FEM & Topology Optimization) and Phase 6 (Engineering Control Room UI & Agent-Ready Verification Harness), so every new physics solver, external AI coding agent, and the read-only pipeline visualizer plug cleanly into one uniform, deterministic contract.  
+> **Control Room Readiness Note:** The browser UI itself lives in Phase 6 ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)); Phase 4.7 stays pure CLI/Core but already emits deterministic, machine-readable pipeline graphs (`workflow-graph.json` + ASCII/Mermaid via `--explain-workflow`) and preset-override metadata so the Control Room can visually render any workflow immediately without parsing C#.
 
 ---
 
@@ -304,12 +304,16 @@ Needs **no `workflow.json` at all** — just `Stages: [FemExternalPressure (with
 1. **Workflow State Machine (`workflow-state.json`):**
    - Tracks status per step (`Pending`, `Running`, `PausedForApproval`, `Completed`, `Failed`), step config SHA-256 fingerprint, output `candidates.json` path, and artifact pin leases for `ArtifactJanitor`.
    - Running `--resume` skips already `Completed` steps immediately, resumes inside an interrupted `Optimize` step via its `RunJournal`, or resumes right after a `PausedForApproval` checkpoint once the user edits/approves `selected_candidates.json`!
-2. **Pre-Flight CLI Validation (`--explain-workflow` & `--check`):**
-   - `--explain-workflow <Project>`: Prints a clean ASCII execution graph of all steps, stages, metric prefixes, artifact handoffs (`producer -> consumer`), and Janitor pin boundaries — **without running any solver**.
+2. **Pre-Flight CLI Validation & Visual Graph Export (`--explain-workflow` & `--check`):**
+   - `--explain-workflow <Project> [--format ascii|mermaid|json]`: Prints a clean execution graph of all Level-2 steps, nested Level-1 stages, metric prefixes, stage gates, artifact handoffs (`producer -> consumer`), active presets + explicit overrides, and Janitor pin boundaries — **without running any solver**:
+     - `ascii` (default): crisp terminal flow diagram for fast CLI inspection,
+     - `mermaid`: paste-ready `flowchart LR/TD` for docs, PRs, and agent summaries,
+     - `json` (also auto-written as `workflow-graph.json` on `--check` and run startup): structured node/edge/metadata manifest consumed directly by the Phase 6 Engineering Control Room (`@xyflow/react`) to render the workflow visually alongside live step status from `workflow-state.json`.
    - `--check <Project>`: Validates statically before launching a server job:
      - All `InputStep` and `ReuseMeshFromStageId` references exist and are acyclic (DAG check),
      - Every stage's `InputGeometry` / `InputField` artifact is produced upstream,
      - Every solver/transformer/topology-optimizer name resolves cleanly,
+     - Active preset vs. explicit override diff summary (flags any overridden quality gates clearly),
      - Budget vs. `InitialSamples` warnings (Item 2.1),
      - Required tool binaries exist (`doctor` integration).
 
@@ -335,7 +339,7 @@ Needs **no `workflow.json` at all** — just `Stages: [FemExternalPressure (with
 - [ ] **MP.5 — `WorkflowOrchestrator` & Built-in `CandidateSelector` (`Core/Workflow/`):**
   - Implement step graph validation (DAG, artifact producer/consumer checks), step execution loop (`Optimize`, `Select`, `Transform`, `TopologyOptimize`, `Evaluate`), `workflow-state.json` persistence, `--resume` + `PauseForApproval` HITL checkpoints, and cross-step `IArtifactPinRegistry` integration with `ArtifactJanitor`.
 - [ ] **MP.6 — CLI Integration (`Cli/WorkflowCommand.cs`, `Program.cs`):**
-  - Auto-detect `workflow.json` when running a project (or pass `--workflow <file>`), add `--explain-workflow` and `--check` commands, and generate `schemas/workflow.schema.json` + update `schemas/simulation.schema.json`.
+  - Auto-detect `workflow.json` when running a project (or pass `--workflow <file>`), add `--explain-workflow [--format ascii|mermaid|json]` (including automatic `workflow-graph.json` emission for the Phase 6 Control Room) and `--check` commands, and generate `schemas/workflow.schema.json` + update `schemas/simulation.schema.json`.
 
 ### Phase 4.7c — Reference Multi-Case CFD Project & Verification
 - [ ] **MP.7 — Two-Case CFD Reference Project & Integration Test:**
@@ -350,5 +354,5 @@ Needs **no `workflow.json` at all** — just `Stages: [FemExternalPressure (with
 ## 5. Verification Checklist
 - [ ] All existing single-stage projects (`_Template2D`, `_Template3D`, `_TemplateInternal3D`, `_TemplateVascular3D`, `TwoTierRing`) run identically with zero breaking changes.
 - [ ] `ArchitectureBoundaryTests` confirms `Core/` and `Core/Workflow/` have zero concrete solver or kernel imports.
-- [ ] Unit tests cover: metric prefixing, `ReuseMeshFromStageId`, per-stage `RefinementFactorMultiplier`, fail-fast `StageGate` skip + margin recording, `CandidateSelector` (`TopK`, `ParetoKnee`, `ParetoSpread`), `PauseForApproval` + `--resume`, cross-step `ArtifactJanitor` pinning, and both CFD-first and FEM-first step orderings.
+- [ ] Unit tests cover: metric prefixing, `ReuseMeshFromStageId`, per-stage `RefinementFactorMultiplier`, fail-fast `StageGate` skip + margin recording, `CandidateSelector` (`TopK`, `ParetoKnee`, `ParetoSpread`), `PauseForApproval` + `--resume`, cross-step `ArtifactJanitor` pinning, `--explain-workflow` (`ascii`/`mermaid`/`json` `workflow-graph.json` emission), and both CFD-first and FEM-first step orderings.
 - [ ] Linux server integration test runs a real 2-stage OpenFOAM case (`CfdForward` fine + `CfdReverse` coarse) on a shared geometry end-to-end.

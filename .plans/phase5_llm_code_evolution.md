@@ -1,7 +1,12 @@
-# Phase 6 (Vision & Architecture Concept): LLM-Driven Topology & Code Evolution
+# Phase 8 (Optional Evolution Layer — Vision & Concept): Autonomous Outer-Loop LLM Code Evolution
 
-> **Status:** High-level architectural concept — scheduled as **Phase 6** (after Phase 4.7 Modular Workflow Pipeline and Phase 5 Structural FEM & Overhang-Free Topology Optimization so the full multi-physics foundation is complete before attaching the outer LLM frame; filename preserved for stable links).  
-> **Architectural readiness:** The core verification primitives (CLI commands, `--smoke-test`, `--check`, Ask/Tell optimizer protocol, structured diagnostics, `CandidateCollection` workflow manifests, and configuration fingerprinting) allow Phase 6 to attach cleanly as an outer harness without rewriting the core engine.
+> **Status:** High-level architectural concept — scheduled as **Phase 8 (Optional Evolution Layer)**, building cleanly on top of:
+> - Phase 4.7 (`plan_modular_workflow_pipeline.md`) & Phase 5 (`plan_fem_and_topology_optimization.md`) — full multi-physics CFD + FEM + AM-Topology foundation,
+> - Phase 6 ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)) — the **100% LLM-free Engineering Control Room**, independent Core-Integrity verifier, `AGENT_BRIEF.md` contract, `diagnose.json`, and deterministic Engineering Inspection Sheets,
+> - Phase 7 ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)) — organic/technical thermal fin kernel & thermal CFD.
+>
+> *(Filename preserved for stable links.)*  
+> **Core Principle Preserved:** Even when optional outer-loop code evolution is enabled in Phase 8, **FluidForge's core engine (`src/FluidForge/`) remains 100% LLM-free and deterministic**. The evolutionary orchestrator lives strictly as an **external outer wrapper** that proposes candidate C# generators inside isolated `src/projects/<Name>_E{k}/` folders and submits them to FluidForge's independent verification harness and Control Room for human-visible auditing.
 
 ---
 
@@ -10,7 +15,7 @@
 FluidForge brings together two complementary ideas: deterministic *Computational Engineering Models* (C# geometry generators built on `PicoGK` + `ShapeKernel`, inspired by LEAP 71 / Noyron) and evolutionary code generation (inspired by AlphaEvolve / OpenEvolve).
 
 - **Why standalone LLM-CFD agents struggle:** Existing LLM-CFD agents frequently hit a *reliability gap* — they produce runnable simulations that are physically invalid or exploit loopholes in the objective function (*reward hacking*).
-- **FluidForge's advantage:** FluidForge provides a **strict, deterministic, physically verified evaluation and optimization harness**. Phase 5 places a tightly constrained **outer LLM code-evolution loop** on top of that harness:
+- **FluidForge's advantage:** FluidForge provides a **strict, deterministic, physically verified evaluation and optimization harness** plus Phase 6's **independent Engineering Control Room**. Phase 8 optionally automates the outer topology-mutation loop on top of that exact same harness (going from human-prompted workspace agents in Phase 6 to multi-generation evolutionary archives):
 
 ```text
   Human Engineer (design brief, immutable objectives & constraints, approval)
@@ -51,34 +56,30 @@ FluidForge brings together two complementary ideas: deterministic *Computational
 
 ---
 
-## 2. Foundations Already in Place
+## 2. Foundations Built in Phases 4.7–6
 
-1. **Machine-Friendly CLI Surface (ready to wrap as an MCP server):**
-   - `--smoke-test <Project>` (Gate 2: verifies geometry watertightness, boundary patches, and parameter sensitivity in seconds)
-   - `--eval-once <Project>` (evaluates a single specified parameter vector)
-   - `--run <Project>` / `--print-config <Project>` (reproducible execution and resolved configuration export)
-2. **Structured Physics Diagnostics ("Physics-Informed Feedback"):**
-   - Rather than returning a single opaque scalar fitness, FluidForge can export compact machine-readable diagnostics (`diagnose.json`) containing:
-     - pressure vs. viscous loss breakdown (`CD_p` vs. `CD_v`, or per-zone pressure drop),
-     - constraint margins and failure causes (where volume, wall thickness, layer coverage, or mass balance fails),
-     - ARD parameter importance (identifying dead parameters that can be removed),
-     - boundary hits (parameters pinned against design-space bounds),
-     - Pareto hypervolume progress relative to the previous generation (`<Project>_E01` vs. `<Project>_E02`).
-3. **Isolated Generation Project Folders (`<Project>_E01`, `_E02`, ...):**
-   - Each evolved design generation is materialized as a standalone, `dotnet build`-verified project directory (avoiding unsafe runtime Roslyn compilation), complete with a source snapshot and an immutable hash over the evaluation and constraint files.
+By the time Phase 8 begins, the heavy lifting is already in place from earlier phases:
+1. **Deterministic CLI & Optional MCP Tool Surface (Phases 4.7 & 6):**
+   - `--check <Project>`, `--explain-workflow <Project> --format json`, `--smoke-test --render <Project>`, `--eval-once <Project>`, `--run <Project>`, `--diagnose <Project>`, `--print-config <Project>`.
+2. **Structured Physics Diagnostics & Pre-Flight Visual Inspection (Phase 6):**
+   - `diagnose.json` (loss breakdowns, constraint margins, failure-stage/abort breakdown, ARD parameter importance, boundary hits, Pareto hypervolume delta),
+   - `render_inspection_sheet.py` (deterministic 3-view + cross-section + `BoundaryZones` PNGs — enabling multimodal vision feedback as well as human review!).
+3. **Independent Trust-Boundary Integrity & Preset-Diff Verification (Phase 6):**
+   - `studio/` independently checks `git status` on `src/FluidForge/**` and verifies `constraints_lock.json` vs. `effective-config.json` SHA-256 hashes — closing the reward-hacking loophole even against autonomous outer loops!
+4. **Isolated Generation Project Folders (`<Project>_E01`, `_E02`, ...):**
+   - Each evolved design generation is materialized as a standalone, `dotnet build`-verified project directory inside `src/projects/` (avoiding unsafe runtime Roslyn compilation).
 
 ---
 
-## 3. High-Level Work Packages
+## 3. High-Level Work Packages (Phase 8 — Optional)
 
-- [ ] **5.1 — Machine-Readable Diagnostics & MCP/CLI Facade:** Expose a standardized `diagnose.json` summary per run and an optional lightweight MCP server wrapper around the FluidForge CLI.
-- [ ] **5.2 — Hash-Verification Gate & Human-in-the-Loop Evolution Orchestrator:** Clone the best project generation to `<Name>_E{k+1}`, restrict LLM edits to the `ShapeKernel`/`PicoGK` geometry generator and parameter definitions, enforce Gates 1–3, present a diff for human approval, and launch a budgeted inner optimization run.
-- [ ] **5.3 — Optional Evolutionary Archive Integration (`OpenEvolve` / MAP-Elites):** If the semi-automated loop produces strong topological leaps, connect an island/archive evolutionary search across multiple design families.
-- [ ] **5.4 — Controlled Benchmark Study:** Fair equal-budget comparison across:
+- [ ] **8.1 — Human-in-the-Loop Multi-Generation Orchestrator (External Wrapper):** Clone the best project generation to `<Name>_E{k+1}`, restrict edits strictly to `src/projects/<Name>_E{k+1}/`, enforce Gates 1–3 + Phase 6's independent Core-Integrity & Preset-Diff check, display the Control Room Inspection Sheet + diff for human sign-off, and launch a budgeted inner optimization run.
+- [ ] **8.2 — Optional Evolutionary Archive Integration (`OpenEvolve` / MAP-Elites):** Connect an island/archive evolutionary search across multiple competing design families (e.g., vascular trees vs. organic fin topologies), tracked live in the Control Room.
+- [ ] **8.3 — Multimodal Visual Feedback Experiment:** Pass Phase 6's deterministic Engineering Inspection Sheets and ParaView pressure/stress/temperature cross-sections to vision-capable outer LLMs and measure topology proposal quality vs. text-only `diagnose.json`.
+- [ ] **8.4 — Controlled Benchmark Study:** Fair equal-budget comparison across:
   1. Hand-designed baseline geometry,
   2. Parametric optimization (fixed topology),
-  3. LLM code evolution + parametric optimization (free topology) — ideally validated with 3D printing and physical flow measurements.
-- [ ] **5.5 — Optional Containerized Toolchain (Docker / Apptainer):** Reproducible toolchain images (`base` / `full`) complementing `setup_server.sh` — see [`phase5_docker_container.md`](phase5_docker_container.md).
+  3. Agent-assisted / LLM-evolved topology + parametric optimization — ideally validated with 3D printing and physical flow/thermal/structural measurements.
 
 ---
 

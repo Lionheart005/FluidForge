@@ -17,8 +17,15 @@ also eigentlich eine grafischer kontrollraum wo genau übersichtlich angezeigt w
 auch soll man natürlich zwischendrin der KI fragen stellen oder anweisungen geben was sie verändern soll, bzw sachen wie lauf abbrechen oder beenden oder neu starten oder kleine anpassungen selber im ui vornehmen. 
 wenn das ganze irgendwie live gehen würde wäre natürlich cool, aber es reicht auch schon durch einen button einfach die aktuellen werte sich vom server runterzuladen und dann halt manuell zu aktualisieren...
 
+also: ich kommitte auf die idee das das ganze KI gesteuert wird. das soll über api gehen, aber auch über ki abo modelle wie claude code oder antigravity... muss ich mir noch was ausdenken wie man das am besten macht
+dafür soll das ganze aber besser optimiert sein um ki agenten das gut bedienen zu lassen und klare guidelines, aber auch restricitons, z.b. dass sie das hauptprogramm nicht anfassen dürfen...
+es soll trotzdem noch vom menschen aus bedienbar sein. aber halt nicht zwangsläufig darauf ausgelegt. 
+dafür halt aber die überprüfung und transparenz demenstrpechend ausgelegt ist, dass man nicht davon ausgeht, dass ein mensch den ganzen projektcode ließt, sondern halt über die ui (das kontrollzentrum) das alles überprüfen und monitoren kann.
+(ich muss hierbei irgendwie vom marketing her das elegant rüberbringen, dass nicht alle alteingesessenen ingenieure abspringen sobald sie sehen dass ein statistisches LLM im Prozess involviert ist also das ganze nicht komplett deterministisch ist. also dass die bedienung über llm funktioniert, aber die rechnung, validierung usw alles hart deterministisch und pyhsikalisch akkurat ist)
 
 -----
 
 zu femnatürlich brauchen wir hier auch ein getestetes preset...
-außerdem 
+
+außerdem will ich eine weiteren kleinen geometrie code haben im core programm für lamellen strukturen für wärmetauscher und kühler. diese sollen ähnlich wie bei leap 71 in verschiedensten und organischen, aber auch technischen formen möglich sein, und wachsen können und komplex werden und mit openFOAM termodynamik auch rechenbar...
+

@@ -1,19 +1,23 @@
 # FluidForge Roadmap
 
-> **Status:** Phases 1–4 and public release preparation are complete (core engine, physics presets & literature validation benchmarks, general 3D vascular routing engine, the `TwoTierRing` showcase, and repository cleanup).  
-> **Strategic Ordering:** Structural **FEM (`CalculiX`) and overhang-free 3D topology optimization** (Phase 5) — built on top of our **Two-Level Modular Workflow Pipeline** (Phase 4.7) — now precede **LLM Code Evolution & Containerization** (Phase 6). This ensures the full multi-physics engineering foundation is stable and verified before the LLM agent attaches as an outer verification-backed frame.
+> **Status:** Phases 1–4, Public Release Preparation, and **Wave 1** (Post-Release Hardening, `SolidPart` Kernel, Failure-Aware BoTorch, C# ParEGO, OpenFOAM Hardening & `ArtifactJanitor` — verified locally `1374/1374` and live on `BIC_4`) are **complete** (Wave 1 specs archived under `.oldOrNotPursued/`).  
+> **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine — while being purposefully engineered for seamless collaboration with external AI coding agents (Claude Code, Antigravity, Codex, Cursor) via an **independent Engineering Control Room UI & Verification Harness** right after the **Modular Pipeline (Phase 4.7)** and **Structural FEM + AM Topology Optimization (Phase 5)** milestones complete.
 
 ---
 
 ## 1. Strategic Vision
 
-**FluidForge** is a lean, physically verifiable, code-first open-source platform for computational engineering and automated shape optimization (inspired by LEAP 71 / Noyron, `PicoGK` + `LEAP71_ShapeKernel`, and LLM-driven code evolution):
+**FluidForge** is a lean, physically verifiable, code-first open-source platform for computational engineering and automated shape optimization (inspired by LEAP 71 / Noyron and `PicoGK` + `LEAP71_ShapeKernel`):
 
-- **Core Focus:** Complex, topologically variable, 3D-printable **internal fluidics** (manifolds, cooling channels, organic vascular trees) built with **`PicoGK` + `LEAP71_ShapeKernel` + `OpenFOAM`**, complemented by a NASA-TMR-validated 2D/3D **external aerodynamics/hydrodynamics** pipeline (**`SU2`** and **`OpenFOAM`**) and expanding to **structural FEM (`CalculiX`) + support-free AM topology optimization**.
-- **Composable Two-Level Pipeline ("Steckkastensystem"):**
+- **Core Focus:** Complex, topologically variable, 3D-printable **internal fluidics** (manifolds, cooling channels, organic vascular trees) built with **`PicoGK` + `LEAP71_ShapeKernel` + `OpenFOAM`**, complemented by a NASA-TMR-validated 2D/3D **external aerodynamics/hydrodynamics** pipeline (**`SU2`** and **`OpenFOAM`**), expanding to **structural FEM (`CalculiX`) + support-free AM topology optimization** (Phase 5) and **organic/technical fin heat-exchanger geometry + thermal CFD** (Phase 7).
+- **Composable Two-Level Pipeline ("Steckkastensystem" — Phase 4.7):**
   - **Level 1 (In-Variant `StagePipeline`):** Chain arbitrary physics stages per variant (e.g., fine forward CFD + coarse reverse CFD, or FEM-first → CFD-second, or coupled CFD+FEM with fail-fast gates) with clean metric prefixing and typed artifact passing.
-  - **Level 2 (Cross-Loop `WorkflowGraph`):** Chain arbitrary optimization loops, candidate selections (automatic or Human-in-the-Loop checkpoints), solid-part transformations, overhang-free topology optimization, and validation evaluations seamlessly in any physics order.
-- **Verifiable Engineering Harness:** Deterministic automated gates (`--smoke-test`, `--check`, `checkMesh`, boundary-layer coverage, mass balance, $y^+$, steady/unsteady convergence judging, GCI mesh independence, champion Bouncer verification, analytical FEM verification, and SHA-256 configuration fingerprinting) ensure physically sound results — both for engineers today and as a rock-solid verification backend for **LLM-assisted topology/code evolution** in Phase 6.
+  - **Level 2 (Cross-Loop `WorkflowGraph`):** Chain arbitrary optimization loops, candidate selections (automatic or Human-in-the-Loop checkpoints), solid-part transformations, overhang-free topology optimization, and validation evaluations in any physics order — emitting `workflow-graph.json` for direct visual inspection.
+- **"Agent-Authored, Deterministically Verified" (Phase 6 Control Room):**
+  - Rather than competing with legacy commercial GUIs for manual CAD/CFD clicking — or embedding fragile LLMs inside the solver engine — FluidForge embraces the **"Design Author + Independent Test Rig"** model:
+    1. External AI agents in the user's workspace (subscription or API) author parametric C# projects and configs strictly inside `src/projects/<Name>/` via a **1-click context handover prompt** (`AGENT_BRIEF.md` + `constraints_lock.json`).
+    2. **FluidForge Core (`src/FluidForge/`) contains zero LLMs** and executes 100% deterministic meshing, physics, optimization, and hard quality gates (`--smoke-test`, `--check`, `checkMesh`, boundary-layer coverage, mass balance, $y^+$, steady/unsteady convergence judging, GCI, Bouncer, analytical FEM verification, SHA-256 config fingerprinting).
+    3. An **independent TypeScript Browser Control Room (`studio/`)** provides the separate trust boundary and visual cockpit: independent `git`/hash Core-Integrity verification, Preset-Override Diff highlighting, read-only visual pipeline diagrams (`@xyflow/react`), deterministic Pre-Flight **Engineering Inspection Sheets** (3-view + cross-section + color-coded `BoundaryZones` + parameter extremes), and live/synced monitoring (Fitness/Pareto plots, full variant & abort-rate tables, Stop/Restart/Approve controls).
 - **Core vs. Project Separation:** `src/FluidForge/` stays strictly problem-independent and domain-neutral; every concrete part lives self-contained under `src/projects/<Name>/`.
 
 ---
@@ -22,54 +26,63 @@
 
 | Principle | Current & Target Implementation |
 | :--- | :--- |
-| **Objectives, Constraints & Optimizers** | Separate pre-solve and post-solve constraints; single- and multi-objective (Pareto). Built-in C# `Bayes` (expanding to native multi-objective `ParEGO`) as zero-dependency default, plus hybrid JSON Ask/Tell bridge to Python (`BoTorch` `qLogEI` / `qLogNEHVI` with failure-aware GP, `pymoo` `NSGA-II`). |
-| **Multi-Physics Solvers** | **OpenFOAM** (`snappyHexMesh` / `cfMesh` + `simpleFoam`) for `Internal3D` & `External3D`; **SU2** (`Gmsh` + `SU2_CFD`) for `External2D` & `External3D`; **CalculiX** (`Gmsh C3D10` + `ccx`) for structural FEM; pluggable **AM Topology Optimization** (`VoxelSimpLangelaar` + PicoGK reconstruction). |
-| **Reusable Geometry Kernels** | `PicoGK` + `LEAP71_ShapeKernel` (3D voxels + upcoming `SolidPart` printable-part kernel presets), `Planar2D` (analytical 2D contours), and `Kernels.Vascular` (organic 3D branched routing). |
-| **Presets with Full Transparency** | 3×3 CFD preset matrix (`External2D`/`External3D`/`Internal3D` × `FastConcept`/`StandardRans`/`VerificationFine`) plus upcoming FEM material presets; every low-level knob stays overridable and audited via `effective-config.json` & `--print-config`. |
-| **Lifecycle-Aware Storage** | Built-in lossless compaction (`DeleteProcessors` / `CompactVtkArchive`) and dependency-aware **Workflow Janitor** keeping all parameters, CSV/journal reproducibility metadata, and Pareto/Top-K winners while pruning dominated heavy solver directories safely. |
+| **Zero-LLM Deterministic Engine** | `src/FluidForge/` stays 100% free of LLM dependencies. All physics, optimization, rendering, and gates are deterministic; external workspace agents attach via files, CLI gates, and the independent Phase 6 Control Room. |
+| **Objectives, Constraints & Optimizers** | Separate pre-solve and post-solve constraints; single- and multi-objective (Pareto). Built-in zero-dependency C# `Bayes` with native multi-objective `ParEGO`, plus hybrid JSON Ask/Tell bridge to Python (`BoTorch` `qLogEI` / `qLogNEHVI` with failure-aware GP, `pymoo` `NSGA-II`). |
+| **Multi-Physics Solvers** | **OpenFOAM** (`snappyHexMesh` / `cfMesh` + `simpleFoam`, expanding to convective & CHT thermal in Phase 7) for `Internal3D` & `External3D`; **SU2** (`Gmsh` + `SU2_CFD`) for `External2D` & `External3D`; **CalculiX** (`Gmsh C3D10` + `ccx`, Phase 5) for structural FEM; pluggable **AM Topology Optimization** (`VoxelSimpLangelaar` + PicoGK reconstruction, Phase 5). |
+| **Reusable Geometry Kernels** | `PicoGK` + `LEAP71_ShapeKernel` + `SolidPart` (printable housings, supports, `TopologyOptPrep`), `Planar2D` (analytical 2D contours), `Kernels.Vascular` (organic 3D branched routing), and upcoming `Kernels.PicoGk.HeatExchanger` (organic & technical fins/lamellae, Phase 7). |
+| **Tested Presets with Full Auditability** | Verified 3×3 CFD preset matrix (`External2D`/`External3D`/`Internal3D` × `FastConcept`/`StandardRans`/`VerificationFine`), upcoming tested **FEM Solver Presets** (`FastConcept`/`Standard`/`VerificationFine`) + Material Library (Phase 5), and Thermal Presets (Phase 7) — every override audited via `effective-config.json` & `preset-diff.json`. |
+| **Lifecycle-Aware Storage** | Built-in lossless compaction (`DeleteProcessors` / `CompactVtkArchive`) and dependency-aware `ArtifactJanitor` keeping all parameters, CSV/journal metadata, and Pareto/Top-K winners while pruning dominated heavy solver directories safely. |
 
 ---
 
 ## 3. Milestone Overview
 
 ```text
-  [Done] Phases 1–4 & Public Release Preparation
-         - Core engine, 3x3 presets, literature benchmarks (NACA 0012, DARPA SUBOFF,
-           Straight Pipe, 5-Outlet Manifold), general 3D Vascular Engine v5,
-           TwoTierRing showcase, technical report & repository cleanup
+  [Done] Phases 1–4 & Wave 1 (Core, CFD Benchmarks, Vascular v5, Hardening & SolidPart)
+         - Core engine, 3x3 CFD presets, literature benchmarks (NACA 0012, DARPA SUBOFF,
+           Straight Pipe, 5-Outlet Manifold), Vascular Engine v5, TwoTierRing showcase
+         - Wave 1 (8 atomic commits 9d3cf2a..db05a43; 1374/1374 local + BIC_4 live verified;
+           archived in .oldOrNotPursued/): Seam fix, 1D dP calibration, SolidPart Kernel,
+           Failure-Aware BoTorch, C# ParEGO, OpenFOAM robustness, ArtifactJanitor
                                         |
                                         v
-  [Implemented — Server Tests Pending] Wave 1 — Post-Release Hardening & Reusable Solid-Part Kernel
-         -> wave1_execution_status.md                  (8 atomic commits 9d3cf2a..db05a43; 1374/1374 local tests)
-         -> plan_backlog_vascular_and_solid_kernel.md  (1.1 Seam fix, 1.2 1D dP, SolidPart Kernel — local OK, server 1D check pending)
-         -> plan_backlog_optimization.md               (2.1 BoTorch init, 2.2 Failure GP, 2.3 C# ParEGO — local OK, PythonOpt server test pending)
-         -> plan_backlog_openfoam_and_storage.md       (3.1–3.4 OpenFOAM, 4.1 Compaction & Janitor — local OK, OpenFOAM server benchmarks pending)
-                                        |
-                                        v
-  [Open] Phase 4.7 — Modular Two-Level Workflow & Multi-Stage Pipeline
+  [Next] Phase 4.7 — Modular Two-Level Workflow & Multi-Stage Pipeline
          -> plan_modular_workflow_pipeline.md
          - Level 1: Declarative Stages[], prefixed metrics, typed VariantArtifacts, Stage Gates
          - Level 2: workflow.json (Optimize / Select / Transform / TopologyOptimize / Evaluate)
-         - Arbitrary physics ordering (CFD-first, FEM-first, coupled) + CLI --check / --explain-workflow
+         - Arbitrary physics ordering + CLI --check / --explain-workflow (ASCII/Mermaid/JSON)
                                         |
                                         v
-  [Open] Phase 5 — Structural FEM (CalculiX) & Overhang-Free Topology Optimization
+  [Open] Phase 5 — Structural FEM (CalculiX), Tested FEM Presets & Overhang-Free TopoOpt
          -> plan_fem_and_topology_optimization.md
-         - CalculiX + Gmsh C3D10 + BoundaryZones + Analytical Verification (Cantilever, Lamé)
+         - CalculiX + Gmsh C3D10 + BoundaryZones + Tested FEM Presets (Fast/Standard/Fine)
+         - Analytical Verification (Cantilever & Lamé < 2%)
          - Voxel-SIMP + Langelaar 45-deg AM Overhang Filter + PicoGK Fluid-Protection Bracket
          - End-to-End Validation: Scenario A (Fluid -> Top-3 -> Solid -> SIMP -> FEM)
            & Scenario B (Coupled CFD+FEM with gate + FEM-first -> CFD-second)
                                         |
                                         v
-  [Open] Phase 6 — Containers & LLM Code Evolution
-         -> phase5_docker_container.md   (Docker / Apptainer toolchain)
-         -> phase5_llm_code_evolution.md (Outer LLM Harness)
+  [Open] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
+         -> plan_control_room_and_agent_harness.md
+         - 100% LLM-free Core; 1-Click Agent Context Brief & Prompt Copy (Claude/Antigravity/Codex)
+         - Separate TypeScript Control Room (studio/) = Independent Trust Boundary
+           (independent git/SHA-256 Core Integrity Badge + Preset-Override Diff table)
+         - Read-Only Visual Pipeline Graph (@xyflow/react from workflow-graph.json)
+         - Deterministic Pre-Flight Engineering Inspection Sheet (3-view/iso/section + zones)
+         - Run Monitoring & Server Sync Button (Plotly Fitness/Pareto, Variant & Abort Table, Controls)
                                         |
                                         v
-  [Parked — Post-Phase 6] Optional Read-Only Studio UI
-         - Local browser inspection window (live status, plots,
-           winner 3D renders, optional LLM prompt console)
-         - Strictly decoupled from the code/CLI backend
+  [Open] Phase 7 — Organic & Technical Fin / Heat-Exchanger Kernel & OpenFOAM Thermal CFD
+         -> plan_heat_exchanger_fin_kernel.md
+         - Reusable PicoGK HeatExchanger Kernel (technical & growing organic lamellae/fins/TPMS)
+         - Stage 7b: 1-Region Convective Thermal CFD + Tested Thermal Presets + Nu Benchmarks
+         - Stage 7c: Multi-Region Conjugate Heat Transfer (chtMultiRegionSimpleFoam) + Fin Benchmark
+                                        |
+                                        v
+  [Concept / Optional] Phase 8 — Autonomous Outer-Loop LLM Code Evolution
+         -> phase5_llm_code_evolution.md
+         - Optional external multi-generation topology evolution (_E01, _E02, ... / OpenEvolve)
+           built on Phase 6's Control Room, diagnose.json, Inspection Sheets & Integrity Verifier
 ```
 
 ---
@@ -78,23 +91,21 @@
 
 | Milestone | Plan Document | Status | Best Starting Point |
 | :--- | :--- | :--- | :--- |
-| **Backlog Overview** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Open | Curated index of all post-release improvements with links to detailed specs |
-| **Wave 1 — Execution & Handover Status** | [`wave1_execution_status.md`](wave1_execution_status.md) | Implemented (Server Tests Pending) | 8 atomic commits (`9d3cf2a..db05a43`), Reviewer-approved; Linux server tests postponed until evening |
-| **Wave 1 — Vascular & Solid-Part Kernel** | [`plan_backlog_vascular_and_solid_kernel.md`](plan_backlog_vascular_and_solid_kernel.md) | Implemented (Server Untested) | `VascularVoxelBuilder.cs`, `VascularHydraulics1D.cs`, `Kernels/PicoGk/SolidPart/` |
-| **Wave 1 — Optimization & Surrogates** | [`plan_backlog_optimization.md`](plan_backlog_optimization.md) | Implemented (Server Untested) | `scripts/optimizers/botorch_worker.py`, `BayesOptimizationAlgorithm.cs` |
-| **Wave 1 — OpenFOAM & Workflow Janitor** | [`plan_backlog_openfoam_and_storage.md`](plan_backlog_openfoam_and_storage.md) | Implemented (Server Untested) | `OpenFoamCaseGenerator.cs`, `OpenFoamConvergenceJudge.cs`, `ArtifactJanitor.cs` |
-| **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | Detailed Plan Ready | `Core/Models/SolverStage.cs`, `Core/Pipeline/WorkflowController.cs`, `Core/Workflow/` |
-| **Phase 5 — FEM & AM Topology Opt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | Detailed Plan Ready | `Solvers/Fem/`, `scripts/topology/voxel_simp_langelaar.py` |
-| **Phase 6 — Docker / Apptainer Toolchain** | [`phase5_docker_container.md`](phase5_docker_container.md) | Open (Post-Phase 5) | `src/FluidForge/setup_server.sh`, `scripts/optimizers/environment_opt.yml` |
-| **Phase 6 — LLM Code Evolution Harness** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Post-Phase 5) | `src/FluidForge/Cli/`, `Core/Configuration/ConfigFingerprint.cs` |
-| **Post-Phase 6 — Read-Only Visual Studio UI** | Parked (Future) | Deferred | Optional local browser monitoring/render dashboard & agent console (zero backend coupling) |
+| **Backlog Index** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Active | Curated overview of open work packages across Phases 4.7–8 |
+| **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Next Up (Detailed Plan)** | `Core/Models/SolverStage.cs`, `Core/Pipeline/WorkflowController.cs`, `Core/Workflow/` |
+| **Phase 5 — FEM, Tested Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | Detailed Plan Ready | `Solvers/Fem/`, `FemPresetLibrary.cs`, `scripts/topology/voxel_simp_langelaar.py` |
+| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | Detailed Plan Ready | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
+| **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | Detailed Plan Ready | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
+| **Phase 8 — Autonomous Outer-Loop Code Evolution** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Optional) | External wrapper over Phase 6 CLI/MCP + `diagnose.json` + Control Room |
+| **Archived / Not Pursued** | [`.oldOrNotPursued/`](.oldOrNotPursued/) | Done / Archived | Completed Wave 1 specs (`wave1_execution_status.md`, `plan_backlog_*.md`) & unpursued Docker plan |
 
 ---
 
 ## 5. Multi-Physics & Core-Integrity Guardrails
 
-Every milestone above is protected by automated architecture, schema, and handbook tests (`ArchitectureBoundaryTests`, `PresetAndSchemaTests`, `HandbookCoverageTests`):
+Every milestone above is protected by automated architecture, schema, handbook, and trust-boundary tests (`ArchitectureBoundaryTests`, `PresetAndSchemaTests`, `HandbookCoverageTests`, plus Phase 6's independent `studio/` verifier):
 
-1. `src/FluidForge/Core/` and `src/FluidForge/Core/Workflow/` stay strictly independent of geometry kernels (`PicoGK`, `Planar2D`, `Vascular`) and physics solvers (`OpenFOAM`, `SU2`, `CalculiX`, `SIMP`).
-2. Every stage and workflow step communicates solely through problem-independent contracts (`ModelRecord`, `VariantArtifacts`, `BoundaryZoneSpec`, prefixed metrics, and `CandidateCollection`).
-3. New configuration properties remain backward-compatible (omitted keys preserve single-stage/single-loop defaults) and update both JSON schemas (`schemas/`) and [`docs/config-reference.md`](../docs/config-reference.md).
+1. `src/FluidForge/Core/` and `src/FluidForge/Core/Workflow/` stay strictly independent of geometry kernels (`PicoGK`, `Planar2D`, `Vascular`, `HeatExchanger`), physics solvers (`OpenFOAM`, `SU2`, `CalculiX`, `SIMP`), and UI/LLM tooling.
+2. `src/FluidForge/` stays **100% LLM-free** — every computation, mesh check, optimization update, inspection render, and pass/fail gate is deterministic.
+3. Every stage and workflow step communicates solely through problem-independent contracts (`ModelRecord`, `VariantArtifacts`, `BoundaryZoneSpec`, prefixed metrics, and `CandidateCollection`).
+4. New configuration properties remain backward-compatible (omitted keys preserve single-stage/single-loop defaults) and update both JSON schemas (`schemas/`) and [`docs/config-reference.md`](../docs/config-reference.md).
