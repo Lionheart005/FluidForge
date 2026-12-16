@@ -1,7 +1,8 @@
 # FluidForge Roadmap
 
-> **Status:** Phases 1–4, Wave 1, **Phase 4.7** (Modular Workflow Pipeline), and **Phase 5** (Structural FEM `CalculiX` + `Gmsh C3D10`, Tested FEM Presets, Overhang-Free 3D Voxel-SIMP Langelaar + PicoGK Reconstruction, and Dual-Scenario `TwoTierRing` & `WindTower` live E2E in WSL Ubuntu-24.04) are **complete**.  
-> **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine — now advancing into **Phase 6** (independent Engineering Control Room UI & Agent-Ready Verification Harness) on top of the verified CFD + FEM + AM-Topology foundation.
+> **Status:** Phases 1–4, Wave 1, and **Phase 4.7** (Modular Workflow Pipeline) are **complete**. **Phase 5** (Structural FEM `CalculiX` + `Gmsh C3D10`, FEM presets, Overhang-Free 3D Voxel-SIMP Langelaar + PicoGK Reconstruction, Scenarios `TwoTierRing` & `WindTower`) is a **functional prototype with incomplete verification** (independent review 2026-12-16).  
+> **Next Step:** **Phase 5.1 — Physics & Verification Hardening** ([`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)) must be completed **before** Phase 6.  
+> **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine. Real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
 
 ---
 
@@ -30,7 +31,8 @@
 | **Objectives, Constraints & Optimizers** | Separate pre-solve and post-solve constraints; single- and multi-objective (Pareto). Built-in zero-dependency C# `Bayes` with native multi-objective `ParEGO`, plus hybrid JSON Ask/Tell bridge to Python (`BoTorch` `qLogEI` / `qLogNEHVI` with failure-aware GP, `pymoo` `NSGA-II`). |
 | **Multi-Physics Solvers** | **OpenFOAM** (`snappyHexMesh` / `cfMesh` + `simpleFoam`, expanding to convective & CHT thermal in Phase 7) for `Internal3D` & `External3D`; **SU2** (`Gmsh` + `SU2_CFD`) for `External2D` & `External3D`; **CalculiX** (`Gmsh C3D10` + `ccx`, Phase 5) for structural FEM; pluggable **AM Topology Optimization** (`VoxelSimpLangelaar` + PicoGK reconstruction, Phase 5). |
 | **Reusable Geometry Kernels** | `PicoGK` + `LEAP71_ShapeKernel` + `SolidPart` (printable housings, supports, `TopologyOptPrep`), `Planar2D` (analytical 2D contours), `Kernels.Vascular` (organic 3D branched routing), and upcoming `Kernels.PicoGk.HeatExchanger` (organic & technical fins/lamellae, Phase 7). |
-| **Tested Presets with Full Auditability** | Verified 3×3 CFD preset matrix (`External2D`/`External3D`/`Internal3D` × `FastConcept`/`StandardRans`/`VerificationFine`), upcoming tested **FEM Solver Presets** (`FastConcept`/`Standard`/`VerificationFine`) + Material Library (Phase 5), and Thermal Presets (Phase 7) — every override audited via `effective-config.json` & `preset-diff.json`. |
+| **Tested Presets with Full Auditability** | 3×3 CFD preset matrix (`External2D`/`External3D`/`Internal3D` × `FastConcept`/`StandardRans`/`VerificationFine`), **FEM Solver Presets** (`FastConcept`/`Standard`/`VerificationFine`, hardened to problem-independent sizing in Phase 5.1) + Material Library, and Thermal Presets (Phase 7) — every override audited via `effective-config.json` & `preset-diff.json`. **`VerificationFine` is the production default**; the lower levels are for testing/exploration only and are labelled `ResultGrade: "Exploration"`. |
+| **Gates Protect Plausibility, Never Prevent It** | Every gate (mesh quality, equilibrium, mass/energy balance, convergence, stage gates) rejects only physically implausible or numerically invalid results, has a documented justification and a two-sided test, and is never lowered per project to get a run through. |
 | **Lifecycle-Aware Storage** | Built-in lossless compaction (`DeleteProcessors` / `CompactVtkArchive`) and dependency-aware `ArtifactJanitor` keeping all parameters, CSV/journal metadata, and Pareto/Top-K winners while pruning dominated heavy solver directories safely. |
 
 ---
@@ -54,15 +56,29 @@
          - Verified live with BiDirPipe 2-stage OpenFOAM v2506 + --resume in WSL Ubuntu
                                         |
                                         v
-  [Done] Phase 5 — Structural FEM (CalculiX), Tested FEM Presets & Overhang-Free TopoOpt
+  [Functional] Phase 5 — Structural FEM (CalculiX), FEM Presets & Overhang-Free TopoOpt
          -> plan_fem_and_topology_optimization.md
-         - CalculiX + Gmsh C3D10 + BoundaryZones + Tested FEM Presets (Fast/Standard/Fine)
-         - Analytical Verification (Cantilever & Lamé < 0.8% in WSL)
+         - CalculiX + Gmsh C3D10 + BoundaryZones + FEM Presets (Fast/Standard/Fine)
+         - Analytical Verification only on stocky geometry (Cantilever & Lamé < 0.8% in WSL)
          - Voxel-SIMP + Langelaar 45-deg AM Overhang Filter (FD adjoint 5.06e-10) + PicoGK Reconstruct
-         - End-to-End Verified in WSL: Scenario A (TwoTierRing 6-step) & Scenario B (WindTower)
+         - Scenarios A (TwoTierRing) & B (WindTower) run end-to-end, but as pipeline demos
+           without physically consistent load cases
+         - Review 2026-12-16: FastConcept -33..-69 % error, thin geometry fails to mesh,
+           stress metric non-conservative at supports, SIMP pressure wrong -> Phase 5.1
                                         |
                                         v
-  [Next] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
+  [Next] Phase 5.1 — Physics & Verification Hardening
+         -> plan_phase5_1_physics_hardening.md
+         - Problem-independent FEM presets: C3D10 everywhere, relative + wall-thickness sizing
+         - Conservative, mesh-independent stress metrics; equilibrium/energy gates
+         - Gate philosophy: gates protect plausibility, never prevent valid physics
+         - SIMP load/BC consistency with CalculiX; independent printability check
+         - Literature suite: NAFEMS LE1/LE10, Kt plate, thin strut/tube, scale test, singularity
+         - VerificationFine = production default (ResultGrade Final vs. Exploration)
+         - Physically meaningful scenarios; remove environment-dependent nonsense tests
+                                        |
+                                        v
+  [After 5.1] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
          -> plan_control_room_and_agent_harness.md
          - 100% LLM-free Core; 1-Click Agent Context Brief & Prompt Copy (Claude/Antigravity/Codex)
          - Separate TypeScript Control Room (studio/) = Independent Trust Boundary
@@ -93,8 +109,9 @@
 | :--- | :--- | :--- | :--- |
 | **Backlog Index** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Active | Curated overview of open work packages across Phases 4.7–8 |
 | **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Complete** | Implemented & verified (`BiDirPipe`, `ModularWorkflowPipelineTests`, live WSL OpenFOAM) |
-| **Phase 5 — FEM, Tested Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Complete** | Verified locally + live WSL (`CalculiX` `< 0.8%`, `VoxelSimpLangelaar`, `TwoTierRing` & `WindTower`) |
-| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | **Next Up (Detailed Plan)** | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
+| **Phase 5 — FEM, Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Functional Prototype — Verification Incomplete** | Works end-to-end; verified only on stocky geometry; hardening in Phase 5.1 |
+| **Phase 5.1 — Physics & Verification Hardening** | [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) | **Next Up (Detailed Plan)** | WP11 (resolver + test hygiene) → WP4.1/WP5 → WP2/WP1 → WP3 → WP9 → WP10 → WP6 → WP7 → WP8 → WP12 |
+| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | Detailed Plan (after 5.1) | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
 | **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | Detailed Plan Ready | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
 | **Phase 8 — Autonomous Outer-Loop Code Evolution** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Optional) | External wrapper over Phase 6 CLI/MCP + `diagnose.json` + Control Room |
 | **Archived / Not Pursued** | [`.oldOrNotPursued/`](.oldOrNotPursued/) | Done / Archived | Completed Wave 1 specs (`wave1_execution_status.md`, `plan_backlog_*.md`) & unpursued Docker plan |

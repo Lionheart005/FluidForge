@@ -1,6 +1,13 @@
 # Phase 5 Implementation Plan: Structural FEM (`CalculiX`) & Overhang-Free Topology Optimization
 
-> **Status:** **Complete & Live-Verified (Local Windows + WSL Ubuntu-24.04 with `ccx 2.21`, `gmsh 4.12.1`, `OpenFOAM v2506`, `PicoGK 26.2`, `opt-py` + `pyamg`/`scikit-image`/`trimesh`).**
+> **Status (corrected 2026-12-16 after independent review):** **Functional prototype — verification incomplete.** Everything below runs end-to-end (Local Windows + WSL Ubuntu-24.04 with `ccx 2.21`, `gmsh 4.12.1`, `OpenFOAM v2506`, `PicoGK 26.2`, `opt-py` + `pyamg`/`scikit-image`/`trimesh`). However, the verification only covers stocky geometry, and the review found defects that contradict several "verified" statements in this document:
+> - `Fem:StaticLinear:FastConcept` (`C3D4`) was never tested: −33 % (100 × 10 × 10 mm cantilever) to −69 % (100 × 4 × 2 mm strut) deflection error.
+> - A plain 100 × 4 × 2 mm box fails to mesh with `Standard` and `VerificationFine` (scaled-Jacobian gate). Presets use absolute mm and are not problem-independent.
+> - The default stress exclusion (2 × element size) is mesh-dependent and non-conservative at supports.
+> - SIMP pressure loads act along the zone axis instead of the surface normal; `LoadSource: CfdSurfacePressureField` is silently ignored.
+> - The scenarios override the preset mesh settings and lowered gates (`MinJacobianThreshold` 0.001 / 0.02), and their load cases are not physically consistent. "0 floating starts" was counted after `RepairFloatingStarts`.
+>
+> **All fixes are specified in [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) (Phase 5.1 — next step).** The "verified" numbers in §5–§6 below are kept as the historical record of what was measured on stocky benchmarks.
 > **Scope:** Brings production-grade, physically verified **Structural FEM (`CalculiX` + `Gmsh`)** — including **curated, benchmark-tested FEM presets** — and **Support-Free 3D-Printable Topology Optimization (`VoxelSimpLangelaar` behind a pluggable `ITopologyOptimizer` interface)** into FluidForge's modular workflow architecture. Completed **before** Phase 6 (Engineering Control Room UI & Agent-Ready Verification Harness) and Phase 7 (Heat-Exchanger Fin Kernel & Thermal OpenFOAM), so the full CFD + FEM + AM-Topology foundation is stable and verified first.  
 > **Prerequisites:**
 > - `[Done — Wave 1]` Reusable PicoGK Printable-Solid Kernel ([`.oldOrNotPursued/plan_backlog_vascular_and_solid_kernel.md`](.oldOrNotPursued/plan_backlog_vascular_and_solid_kernel.md) — on `main`, emitting `geometry.solid`, `geometry.non_design`, `geometry.design_envelope`, and `BoundaryZoneSpec[]`),

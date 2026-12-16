@@ -6,6 +6,10 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
+> **Next step to implement:** Phase 5.1 — Physics & Verification Hardening (item **2.3**, [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)). Binding rule for all items: real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
+
+---
+
 ## 1. Multi-Simulation & Modular Multi-Physics Orchestration (Phase 4.7 — Complete)
 
 ### 1.1 Two-Level Modular Workflow Pipeline ("Steckkastensystem")
@@ -21,7 +25,9 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-## 2. Structural FEM, Tested Presets & Overhang-Free 3D Topology Opt (Phase 5 — Complete)
+## 2. Structural FEM, Presets & Overhang-Free 3D Topology Opt (Phase 5 — Functional Prototype; Hardening in Phase 5.1 — Next)
+
+> **Review 2026-12-16:** Phase 5 works end-to-end, but its verification covers only stocky geometry. `FastConcept` (`C3D4`) is off by −33 % to −69 %, a plain 100 × 4 × 2 mm strut fails to mesh with `Standard`/`VerificationFine`, the stress metric is non-conservative at supports, SIMP pressure loads are physically wrong, and both scenarios lack consistent load cases. Item **2.3** below is the next step to implement.
 
 ### 2.1 Structural FEM (`CalculiX` + `Gmsh C3D10`) & Tested FEM Presets
 - **Area:** Structural Physics Solver & Presets
@@ -37,9 +43,23 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 - **Where to Start:** New `scripts/topology/voxel_simp_langelaar.py` and `SimpReconstructionTransformer.cs` in `Kernels/PicoGk/SolidPart/`.
 - **Detailed Plan:** [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md)
 
+### 2.3 Physics & Verification Hardening (Phase 5.1 — Next Step)
+- **Area:** FEM presets & mesher, stress evaluation, gates, SIMP loads, verification suite, preset policy, test hygiene
+- **Effort / Difficulty:** Medium–High (12 work packages, one commit each)
+- **Why It Matters:** FluidForge promises deterministic, physically accurate results. That promise only holds if presets are problem-independent (from small hydraulic valves to large structures), stress metrics are conservative, gates reject only implausible physics instead of blocking valid runs, and every "verified" claim is backed by literature benchmarks across geometry classes and scales.
+- **Key Deliverables:**
+  1. FEM presets with `C3D10` everywhere and relative, wall-thickness-aware sizing; robust mesher with retry ladder instead of over-strict quality aborts.
+  2. Conservative, mesh-independent stress metrics; equilibrium and energy-consistency gates; CalculiX log scanning.
+  3. SIMP loads/BCs consistent with CalculiX (pressure along surface normals); independent printability check; physical filter radius.
+  4. Literature benchmark suite (NAFEMS LE1/LE10, plate with hole, thin strut, thin tube, scale test, singularity detection) with `verification-report.json`.
+  5. **`VerificationFine` as production default** with `ResultGrade` (`Final` / `Exploration`), startup banner, validator warning, and budgets separated from presets.
+  6. Physically meaningful `TwoTierRing` (internal pressure) and `WindTower` (flow-consistent load) scenarios.
+  7. Removal of environment-dependent nonsense tests and fix of the `ExecutableResolver` silent binary substitution they exposed.
+- **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)
+
 ---
 
-## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6 — Next)
+## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6 — After Phase 5.1)
 
 ### 3.1 Independent TypeScript Browser Control Room (`studio/`) — Zero Built-In LLM
 - **Area:** Visual Verification, Usability & Trust Boundary
