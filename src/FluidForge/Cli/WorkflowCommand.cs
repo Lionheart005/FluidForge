@@ -152,7 +152,12 @@ namespace FluidForge.Cli
                 : BuildSyntheticWorkflow(context);
 
             WorkflowValidationResult validation = WorkflowValidator.Validate(
-                workflow, context, definition, SolverStageFactory.Default);
+                workflow,
+                context,
+                definition,
+                SolverStageFactory.Default,
+                WorkflowRegistryFactory.CreateDefaultTransformers(),
+                WorkflowRegistryFactory.CreateDefaultTopologyOptimizers());
             WorkflowGraphManifest manifest = WorkflowGraphExporter.BuildManifest(workflow, context, validation);
 
             string normalizedFormat = string.IsNullOrWhiteSpace(format) ? "ascii" : format.Trim().ToLowerInvariant();
@@ -193,7 +198,12 @@ namespace FluidForge.Cli
             WorkflowConfig workflow = hasWorkflowFile ? loaded! : BuildSyntheticWorkflow(context);
 
             WorkflowValidationResult validation = WorkflowValidator.Validate(
-                workflow, context, definition, SolverStageFactory.Default);
+                workflow,
+                context,
+                definition,
+                SolverStageFactory.Default,
+                WorkflowRegistryFactory.CreateDefaultTransformers(),
+                WorkflowRegistryFactory.CreateDefaultTopologyOptimizers());
 
             Console.WriteLine($"[CHECK] Project: {context.Name}");
             Console.WriteLine($"[CHECK] Workflow: {(hasWorkflowFile ? JsonConfigLoader.Label(resolvedPath!) : "(synthetic single-step)")}");
@@ -258,7 +268,11 @@ namespace FluidForge.Cli
             float effectiveVoxelResolution = VoxelResolutionAdvisor.Resolve(context.Simulation, context.Project, baseStages);
 
             var factory = new CliWorkflowControllerFactory(SolverStageFactory.Default);
-            var orchestrator = new WorkflowOrchestrator(factory, SolverStageFactory.Default);
+            var orchestrator = new WorkflowOrchestrator(
+                factory,
+                SolverStageFactory.Default,
+                WorkflowRegistryFactory.CreateDefaultTransformers(),
+                WorkflowRegistryFactory.CreateDefaultTopologyOptimizers());
             WorkflowExecutionResult? executionResult = null;
 
             kernel.RunHosted(effectiveVoxelResolution, () =>
@@ -331,7 +345,9 @@ namespace FluidForge.Cli
                 if (step.Type == WorkflowStepType.Optimize)
                     (optimizer as IOptimizationPreflight)?.Preflight(simContext);
 
-                IGeometryConstraintEvaluator? geometryConstraints = project.CreateGeometryConstraints(stepContext);
+                IGeometryConstraintEvaluator? geometryConstraints = step.Type == WorkflowStepType.Evaluate
+                    ? null
+                    : project.CreateGeometryConstraints(stepContext);
                 var activeStageIds = stages.Select(s => s.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
                 var requiredMetrics = fitness.GetRequiredMetrics(activeStageIds);
 

@@ -308,7 +308,10 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
         {
             using Mesh mesh = new(vox);
             List<StlTriangle> tris = StlComponentFilter.RemoveDust(
-                PicoGkMeshMetrics.ToTriangles(mesh).Where(t => t.A != t.B && t.B != t.C && t.C != t.A).ToList(),
+                PicoGkMeshMetrics.ToTriangles(mesh)
+                    .Where(t => t.A != t.B && t.B != t.C && t.C != t.A
+                        && Vector3.Cross(t.B - t.A, t.C - t.A).LengthSquared() > 1e-10f)
+                    .ToList(),
                 StlComponentFilter.DefaultMinComponentVolumeMm3,
                 out _);
             if (tris.Count == 0)

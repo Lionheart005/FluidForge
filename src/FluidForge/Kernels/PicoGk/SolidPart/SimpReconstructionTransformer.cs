@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Numerics;
+using System.Text;
+using System.Text.Json.Nodes;
+using FluidForge.Core;
+using FluidForge.Core.Workflow;
+using PicoGK;
+
+namespace FluidForge.Kernels.PicoGk.SolidPart
+{
+    /// <summary>
+    /// Level-2 <see cref="IVariantTransformer"/> that reconstructs a watertight, manufacturable solid STL
+    /// from a raw Voxel-SIMP isosurface (<c>geometry.topopt</c>) inside an active PicoGK <c>Library.Go</c> scope:
+    /// optional smoothing, union with preserved <c>NonDesign</c>, guaranteed subtraction of <c>FluidVoid</c>
+    /// and <c>KeepOut</c>, optional Z-planar trims, floating-start verification, and binary STL export.
+    /// </summary>
+    public sealed class SimpReconstructionTransformer : IVariantTransformer
+    {
+        public const string DefaultName = "PicoGkSimpReconstruct";
+        public const string TopOptGeometryArtifactKey = "geometry.topopt";
+        public const string SolidGeometryArtifactKey = "geometry.solid";
+        public const string DefaultNonDesignArtifactKey = "geometry.non_design";
+        public const string DefaultFluidVoidArtifactKey = "geometry.fluid_void";
+        public const string DefaultKeepOutArtifactKey = "geometry.keep_out";
+
+        private readonly Action<Voxels, CandidateRecord, TransformContext>? _postProcessHook;
+
+        public SimpReconstructionTransformer(
+            Action<Voxels, CandidateRecord, TransformContext>? postProcessHook = null)
+        {
+            _postProcessHook = postProcessHook;
+        }
+
+        public string Name => DefaultName;
+
+        public IReadOnlyCollection<string> RequiredInputArtifacts => new[] { TopOptGeometryArtifactKey };
+
+        public IReadOnlyCollection<string> ProducedArtifacts => new[] { SolidGeometryArtifactKey };
+
+        public CandidateRecord Transform(CandidateRecord input, TransformContext context)
+        {
+            ArgumentNullException.ThrowIfNull(input);
+            ArgumentNullException.ThrowIfNull(context);
+
+            JsonObject? options = context.Options ?? context.Step?.Options;
+
+            if (!input.Artifacts.TryGetValue(TopOptGeometryArtifactKey, out string? topOptStlPath)
+                || string.IsNullOrWhiteSpace(topOptStlPath)
+                || !File.Exists(topOptStlPath))
+            {
+                throw new FileNotFoundException(
+                    $"{OutputConventions.ErrorTag} SimpReconstructionTransformer requires an existing '{TopOptGeometryArtifactKey}' STL on candidate '{input.CandidateId}'.",
+                    topOptStlPath ?? TopOptGeometryArtifactKey);
+            }
+
+            float smoothMm = GetFloatOption(options, "SmoothMm") ?? 0.4f;
+            string nonDesignKey = GetStringOption(options, "NonDesignArtifact") ?? DefaultNonDesignArtifactKey;
+            string fluidVoidKey = GetStringOption(options, "FluidVoidArtifact") ?? DefaultFluidVoidArtifactKey;
+            string keepOutKey = GetStringOption(options, "KeepOutArtifact") ?? DefaultKeepOutArtifactKey;
+            float? explicitPrintBedZ = GetFloatOption(options, "PrintBedZ");
+            float? cutMinZMm = GetFloatOption(options, "CutMinZMm");
+            float? cutMaxZMm = GetFloatOption(options, "CutMaxZMm");
+            bool detectFloatingStarts = GetBoolOption(options, "DetectFloatingStarts") ?? true;
+            float floatingStartMinHeightMm = GetFloatOption(options, "FloatingStartMinHeightMm") ?? 1.0f;
+            bool repairFloatingStarts = GetBoolOption(options, "RepairFloatingStarts") ?? false;
+            int maxFloatingStartPasses = GetIntOption(options, "MaxFloatingStartPasses") ?? 4;
+
+            string candidateDirName = SanitizePathSegment(
+                string.IsNullOrWhiteSpace(input.CandidateId) ? "candidate" : input.CandidateId);
+            string outDir = Path.Combine(context.StepWorkingDirectory, candidateDirName);
+            Directory.CreateDirectory(outDir);
+            string outputStlPath = Path.Combine(outDir, "reconstructed_solid.stl");
+
+            float? nonDesignMinZ = null;
+            Voxels solid = LoadVoxelsFromStl(topOptStlPath);
+
+            try
+            {
+                // 1. Optional morphological smoothing on the raw SIMP marching-cubes isosurface
+                if (smoothMm > 0f)
+                {
+                    Voxels smoothed = solid.voxSmoothen(smoothMm);
+                    solid.Dispose();
+                    solid = smoothed;
+                }
+
+                // 2. Union with NonDesign solid (exact functional interfaces, mounting bosses, fluid shells)
+                if (TryResolveExistingArtifact(input, nonDesignKey, out string nonDesignPath))
+                {
+                    using Voxels nonDesignVoxels = LoadVoxelsFromStl(nonDesignPath);
+                    if (!explicitPrintBedZ.HasValue)
+                    {
+                        var (ndMin, _) = ComputeBounds(nonDesignVoxels);
+                        if (float.IsFinite(ndMin.Z))
+                            nonDesignMinZ = ndMin.Z;
+                    }
+                    solid.BoolAdd(nonDesignVoxels);
+                }
+
+                // 3. Hard fluid protection guarantee: subtract FluidVoid after union & smoothing
+                if (TryResolveExistingArtifact(input, fluidVoidKey, out string fluidVoidPath))
+                {
+                    using Voxels fluidVoxels = LoadVoxelsFromStl(fluidVoidPath);
+                    solid.BoolSubtract(fluidVoxels);
+                }
+
+                // 4. Subtract KeepOut clearance volumes
+                if (TryResolveExistingArtifact(input, keepOutKey, out string keepOutPath))
+                {
+                    using Voxels keepOutVoxels = LoadVoxelsFromStl(keepOutPath);
+                    solid.BoolSubtract(keepOutVoxels);
+                }
+
+                // 5. Optional planar Z trims (e.g., flat print-bed bottom or top mating face)
+                if (cutMinZMm.HasValue || cutMaxZMm.HasValue)
+                {
+                    var (bMin, bMax) = ComputeBounds(solid);
+                    if (float.IsFinite(bMin.X) && float.IsFinite(bMax.X))
+                    {
+                        float cx = 0.5f * (bMin.X + bMax.X);
+                        float cy = 0.5f * (bMin.Y + bMax.Y);
+                        float spanXY = MathF.Max(bMax.X - bMin.X, bMax.Y - bMin.Y) + 40f;
+                        float cutDepth = MathF.Max(24f, (bMax.Z - bMin.Z) + 20f);
+
+                        if (cutMinZMm.HasValue)
+                        {
+                            FunctionalFeatureOps.CutHalfSpace(
+                                solid,
+                                new Vector3(cx, cy, cutMinZMm.Value),
+                                -Vector3.UnitZ,
+                                spanXY,
+                                cutDepth);
+                        }
+
+                        if (cutMaxZMm.HasValue)
+                        {
+                            FunctionalFeatureOps.CutHalfSpace(
+                                solid,
+                                new Vector3(cx, cy, cutMaxZMm.Value),
+                                Vector3.UnitZ,
+                                spanXY,
+                                cutDepth);
+                        }
+                    }
+                }
+
+                // 6. Optional project-specific post-processing hook
+                _postProcessHook?.Invoke(solid, input, context);
+
+                // 7. Floating-start verification (and optional iterative pillar repair for NonDesign overhangs)
+                int floatingStartsCount = 0;
+                int floatingStartsFixed = 0;
+                if (detectFloatingStarts || repairFloatingStarts)
+                {
+                    float printBedZ;
+                    if (explicitPrintBedZ.HasValue)
+                    {
+                        printBedZ = explicitPrintBedZ.Value;
+                    }
+                    else if (cutMinZMm.HasValue)
+                    {
+                        printBedZ = cutMinZMm.Value;
+                    }
+                    else if (nonDesignMinZ.HasValue)
+                    {
+                        printBedZ = nonDesignMinZ.Value;
+                    }
+                    else
+                    {
+                        var (sMin, _) = ComputeBounds(solid);
+                        printBedZ = float.IsFinite(sMin.Z) ? sMin.Z : 0f;
+                    }
+
+                    var fsOptions = new FloatingStartOptions(
+                        PrintBedZ: printBedZ,
+                        MinHeightAboveBedMm: floatingStartMinHeightMm);
+
+                    if (repairFloatingStarts && maxFloatingStartPasses > 0)
+                    {
+                        SupportGenerationOptions supOpt = SupportGenerationOptions.Default with
+                        {
+                            FootBaseZ = printBedZ
+                        };
+                        for (int pass = 0; pass < maxFloatingStartPasses; pass++)
+                        {
+                            List<Vector3> starts = FloatingStartDetector.FindFloatingStarts(solid, fsOptions);
+                            if (starts.Count == 0) break;
+
+                            floatingStartsFixed += starts.Count;
+                            var extra = new Lattice();
+                            foreach (Vector3 s in starts)
+                                SelfSupportingStructureGenerator.AddStraightPillar(extra, s + new Vector3(0f, 0f, 1.5f), supOpt);
+
+                            using (Voxels extraVox = new(extra))
+                                solid.BoolAdd(extraVox);
+
+                            // Re-enforce hard FluidVoid & KeepOut protection and planar bed trim after adding pillars
+                            if (TryResolveExistingArtifact(input, fluidVoidKey, out string fvPath))
+                            {
+                                using Voxels fv = LoadVoxelsFromStl(fvPath);
+                                solid.BoolSubtract(fv);
+                            }
+                            if (TryResolveExistingArtifact(input, keepOutKey, out string koPath))
+                            {
+                                using Voxels ko = LoadVoxelsFromStl(koPath);
+                                solid.BoolSubtract(ko);
+                            }
+                            if (cutMinZMm.HasValue)
+                            {
+                                var (bMin, bMax) = ComputeBounds(solid);
+                                if (float.IsFinite(bMin.X) && float.IsFinite(bMax.X))
+                                {
+                                    FunctionalFeatureOps.CutHalfSpace(
+                                        solid,
+                                        new Vector3(0.5f * (bMin.X + bMax.X), 0.5f * (bMin.Y + bMax.Y), cutMinZMm.Value),
+                                        -Vector3.UnitZ,
+                                        MathF.Max(bMax.X - bMin.X, bMax.Y - bMin.Y) + 40f,
+                                        MathF.Max(24f, (bMax.Z - bMin.Z) + 20f));
+                                }
+                            }
+                        }
+                    }
+
+                    if (detectFloatingStarts)
+                    {
+                        floatingStartsCount = FloatingStartDetector.FindFloatingStarts(solid, fsOptions).Count;
+                    }
+                }
+
+                // 8. Export watertight binary STL and measure volume
+                float volumeMm3 = FunctionalFeatureOps.ExportBinaryStl(solid, outputStlPath);
+                if (volumeMm3 <= 0f || !File.Exists(outputStlPath))
+                {
+                    throw new InvalidOperationException(
+                        $"{OutputConventions.ErrorTag} SimpReconstructionTransformer produced an empty solid for candidate '{input.CandidateId}'.");
+                }
+
+                // 9. Preserve all upstream artifacts & metrics and attach reconstructed solid
+                CandidateRecord output = input.Clone();
+                output.Artifacts[SolidGeometryArtifactKey] = outputStlPath;
+                output.Metrics["Reconstructed_VolumeMm3"] = volumeMm3;
+                if (detectFloatingStarts)
+                    output.Metrics["Reconstructed_FloatingStarts"] = floatingStartsCount;
+                if (repairFloatingStarts)
+                    output.Metrics["Reconstructed_FloatingStartsFixed"] = floatingStartsFixed;
+
+                return output;
+            }
+            finally
+            {
+                solid.Dispose();
+            }
+        }
+
+        private static Voxels LoadVoxelsFromStl(string stlPath)
+        {
+            using Mesh mesh = Mesh.mshFromStlFile(stlPath);
+            return new Voxels(mesh);
+        }
+
+        private static (Vector3 Min, Vector3 Max) ComputeBounds(Voxels voxels)
+        {
+            using Mesh mesh = new(voxels);
+            Vector3 min = new(float.PositiveInfinity);
+            Vector3 max = new(float.NegativeInfinity);
+            foreach (StlTriangle t in PicoGkMeshMetrics.ToTriangles(mesh))
+            {
+                min = Vector3.Min(min, Vector3.Min(t.A, Vector3.Min(t.B, t.C)));
+                max = Vector3.Max(max, Vector3.Max(t.A, Vector3.Max(t.B, t.C)));
+            }
+            return (min, max);
+        }
+
+        private static bool TryResolveExistingArtifact(CandidateRecord candidate, string key, out string path)
+        {
+            path = string.Empty;
+            if (string.IsNullOrWhiteSpace(key)) return false;
+            if (!candidate.Artifacts.TryGetValue(key.Trim(), out string? found) || string.IsNullOrWhiteSpace(found))
+                return false;
+            if (!File.Exists(found))
+                return false;
+            path = found;
+            return true;
+        }
+
+        private static bool TryGetPropertyIgnoreCase(JsonObject? obj, string key, out JsonNode? value)
+        {
+            value = null;
+            if (obj == null) return false;
+            foreach (var kvp in obj)
+            {
+                if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = kvp.Value;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string? GetStringOption(JsonObject? options, string key)
+        {
+            if (!TryGetPropertyIgnoreCase(options, key, out JsonNode? node) || node == null)
+                return null;
+            if (node is JsonValue jv && jv.TryGetValue(out string? s) && !string.IsNullOrWhiteSpace(s))
+                return s.Trim();
+            return null;
+        }
+
+        private static float? GetFloatOption(JsonObject? options, string key)
+        {
+            if (!TryGetPropertyIgnoreCase(options, key, out JsonNode? node) || node == null)
+                return null;
+            if (node is JsonValue jv)
+            {
+                if (jv.TryGetValue(out float f) && float.IsFinite(f)) return f;
+                if (jv.TryGetValue(out double d) && double.IsFinite(d)) return (float)d;
+                if (jv.TryGetValue(out int i)) return i;
+                if (jv.TryGetValue(out string? s) && float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) && float.IsFinite(parsed))
+                    return parsed;
+            }
+            return null;
+        }
+
+        private static int? GetIntOption(JsonObject? options, string key)
+        {
+            if (!TryGetPropertyIgnoreCase(options, key, out JsonNode? node) || node == null)
+                return null;
+            if (node is JsonValue jv)
+            {
+                if (jv.TryGetValue(out int i)) return i;
+                if (jv.TryGetValue(out double d) && double.IsFinite(d)) return (int)Math.Round(d);
+                if (jv.TryGetValue(out string? s) && int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+                    return parsed;
+            }
+            return null;
+        }
+
+        private static bool? GetBoolOption(JsonObject? options, string key)
+        {
+            if (!TryGetPropertyIgnoreCase(options, key, out JsonNode? node) || node == null)
+                return null;
+            if (node is JsonValue jv)
+            {
+                if (jv.TryGetValue(out bool b)) return b;
+                if (jv.TryGetValue(out string? s) && bool.TryParse(s, out bool parsed)) return parsed;
+            }
+            return null;
+        }
+
+        private static string SanitizePathSegment(string raw)
+        {
+            char[] invalid = Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder(raw.Length);
+            foreach (char c in raw)
+            {
+                sb.Append(Array.IndexOf(invalid, c) >= 0 || c == '/' || c == '\\' ? '_' : c);
+            }
+            string result = sb.ToString().Trim();
+            return string.IsNullOrEmpty(result) ? "candidate" : result;
+        }
+    }
+}
