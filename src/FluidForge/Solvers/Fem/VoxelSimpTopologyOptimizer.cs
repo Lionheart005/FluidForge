@@ -418,6 +418,8 @@ namespace FluidForge.Solvers.Fem
 
             // 1. Resolve FEM load case options & effective material
             FemOptions femOptions = LoadFemOptions(request.ProjectContext, step);
+            foreach (string warning in femOptions.Validate())
+                SimulationLog.Warning(warning);
             ResolvedFemMaterial material = femOptions.Material.ResolveEffective();
 
             // 2. Resolve geometry & zone artifacts from candidate

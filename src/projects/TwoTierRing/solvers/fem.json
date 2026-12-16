@@ -11,7 +11,7 @@
   "MinJacobianThreshold": 0.001,
   "ClampExclusionRadiusMm": 8.0,
   "Material": {
-    "Preset": "AlSi10Mg"
+    "Preset": "AlSi10Mg_LPBF_StressRelieved"
   },
   "GravityMmS2": [0.0, 0.0, -9810.0],
   "BoundaryConditions": [

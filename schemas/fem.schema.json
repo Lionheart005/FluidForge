@@ -117,8 +117,7 @@
           "default": "IsotropicLinear"
         },
         "Name": {
-          "type": "string",
-          "default": "AlSi10Mg"
+          "type": "string"
         },
         "PoissonsRatio": {
           "type": "number"

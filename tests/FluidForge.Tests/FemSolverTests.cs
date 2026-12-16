@@ -33,12 +33,17 @@ namespace FluidForge.Tests
         }
 
         [Theory]
-        [InlineData("PLA", 3500.0, 0.36, 1240.0, 50.0)]
-        [InlineData("petg", 2100.0, 0.38, 1270.0, 45.0)]
-        [InlineData("PA12_SLS", 1700.0, 0.40, 1010.0, 48.0)]
-        [InlineData("alsi10mg", 70000.0, 0.33, 2670.0, 240.0)]
-        [InlineData("Steel_316L", 193000.0, 0.30, 7990.0, 290.0)]
-        [InlineData("Ti6Al4V", 114000.0, 0.34, 4430.0, 880.0)]
+        [InlineData("PLA_FDM_XY", 3250.0, 0.36, 1240.0, 52.5)]
+        [InlineData("pla_fdm_z", 3071.0, 0.36, 1240.0, 33.1)]
+        [InlineData("CPE_FDM_XY", 1863.0, 0.38, 1270.0, 45.3)]
+        [InlineData("CPE_FDM_Z", 1632.0, 0.38, 1270.0, 18.4)]
+        [InlineData("PA12_SLS", 1650.0, 0.40, 930.0, 42.0)]
+        [InlineData("alsi10mg_lpbf_asbuilt", 68000.0, 0.33, 2670.0, 205.0)]
+        [InlineData("AlSi10Mg_LPBF_StressRelieved", 66000.0, 0.33, 2670.0, 165.0)]
+        [InlineData("Steel_316L_Wrought", 193000.0, 0.30, 8000.0, 170.0)]
+        [InlineData("Steel_316L_LPBF", 193000.0, 0.30, 7970.0, 450.0)]
+        [InlineData("Ti6Al4V_Wrought", 113800.0, 0.342, 4430.0, 828.0)]
+        [InlineData("Ti6Al4V_LPBF", 110000.0, 0.34, 4430.0, 825.0)]
         public void MaterialLibrary_Resolves_All_Curated_Materials_CaseInsensitively(
             string name, double expectedE, double expectedNu, double expectedRho, double expectedYield)
         {
@@ -50,12 +55,41 @@ namespace FluidForge.Tests
             Assert.Equal(expectedYield, spec.YieldStrengthMPa, 6);
         }
 
+        private static System.Text.Json.Nodes.JsonObject MaterialOverlay(string preset = "AlSi10Mg_LPBF_StressRelieved")
+            => new() { ["Material"] = new System.Text.Json.Nodes.JsonObject { ["Preset"] = preset } };
+
+        [Fact]
+        public void MaterialLibrary_Every_Entry_Has_Source_And_Condition()
+        {
+            foreach (MaterialSpec spec in MaterialLibrary.All)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(spec.Source), $"{spec.Name} has no Source.");
+                Assert.False(string.IsNullOrWhiteSpace(spec.Condition), $"{spec.Name} has no Condition.");
+            }
+        }
+
+        [Theory]
+        [InlineData("PLA", "PLA_FDM_Z")]
+        [InlineData("PETG", "CPE_FDM_Z")]
+        [InlineData("AlSi10Mg", "AlSi10Mg_LPBF_StressRelieved")]
+        [InlineData("Steel_316L", "Steel_316L_Wrought")]
+        [InlineData("Ti6Al4V", "Ti6Al4V_LPBF")]
+        public void MaterialLibrary_Legacy_Names_Resolve_To_The_Conservative_Condition(string legacy, string expected)
+        {
+            Assert.True(MaterialLibrary.TryGet(legacy, out MaterialSpec? spec));
+            Assert.Equal(expected, spec!.Name);
+            // Conservative = the lowest design strength among the entries of that material family.
+            string family = expected.Split('_')[0];
+            double minStrength = MaterialLibrary.All.Where(m => m.Name.StartsWith(family + "_", StringComparison.Ordinal)).Min(m => m.YieldStrengthMPa);
+            Assert.Equal(minStrength, spec.YieldStrengthMPa, 6);
+        }
+
         [Fact]
         public void FemMaterialOptions_ResolveEffective_Applies_Overrides_And_Rejects_Invalid_Values()
         {
             var opts = new FemMaterialOptions
             {
-                Preset = "Ti6Al4V",
+                Preset = "Ti6Al4V_LPBF",
                 Name = "CustomTi",
                 YoungsModulusMPa = 120000.0,
                 YieldStrengthMPa = 950.0
@@ -68,12 +102,102 @@ namespace FluidForge.Tests
             Assert.Equal(4430.0, resolved.DensityKgM3, 6);
             Assert.Equal(950.0, resolved.YieldStrengthMPa, 6);
             Assert.Equal(4430.0 * 1e-12, resolved.DensityTonnePerMm3, 15);
+            Assert.Contains("overrid", resolved.Source, StringComparison.OrdinalIgnoreCase);
 
             var badPreset = new FemMaterialOptions { Preset = "Unobtainium" };
             Assert.Throws<InvalidOperationException>(() => badPreset.ResolveEffective());
 
-            var badNu = new FemMaterialOptions { Preset = "AlSi10Mg", PoissonsRatio = 0.5 };
+            var badNu = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved", PoissonsRatio = 0.5 };
             Assert.Throws<InvalidOperationException>(() => badNu.ResolveEffective());
+        }
+
+        [Fact]
+        public void FemMaterialOptions_Preset_Without_Name_Is_Labelled_With_The_Preset_Not_AlSi10Mg()
+        {
+            // Regression: Name used to default to "AlSi10Mg", so a PLA preset was written as ALSI10MG into the deck.
+            ResolvedFemMaterial pla = new FemMaterialOptions { Preset = "PLA_FDM_XY" }.ResolveEffective();
+            Assert.Equal("PLA_FDM_XY", pla.Name);
+            Assert.Equal(3250.0, pla.YoungsModulusMPa, 6);
+            Assert.Equal("FDM XY", pla.Condition);
+
+            ResolvedFemMaterial named = new FemMaterialOptions { Preset = "PLA_FDM_XY", Name = "Bracket PLA" }.ResolveEffective();
+            Assert.Equal("Bracket PLA", named.Name);
+        }
+
+        [Fact]
+        public void FemMaterialOptions_Custom_Material_Requires_All_Four_Properties()
+        {
+            var incomplete = new FemMaterialOptions { Name = "MyAlloy", YoungsModulusMPa = 90000.0, PoissonsRatio = 0.3 };
+            var ex = Assert.Throws<InvalidOperationException>(() => incomplete.ResolveEffective());
+            Assert.Contains("[CONFIG]", ex.Message);
+            Assert.Contains("DensityKgM3", ex.Message);
+            Assert.Contains("YieldStrengthMPa", ex.Message);
+            Assert.StartsWith("[CONFIG] FEM material 'MyAlloy' has no 'Preset' and is missing DensityKgM3, YieldStrengthMPa.", ex.Message);
+
+            var complete = new FemMaterialOptions
+            {
+                Name = "MyAlloy", YoungsModulusMPa = 90000.0, PoissonsRatio = 0.3, DensityKgM3 = 5000.0, YieldStrengthMPa = 300.0
+            };
+            ResolvedFemMaterial r = complete.ResolveEffective();
+            Assert.Equal("MyAlloy", r.Name);
+            Assert.Equal("Custom", r.Condition);
+
+            ResolvedFemMaterial unnamed = new FemMaterialOptions
+            {
+                YoungsModulusMPa = 90000.0, PoissonsRatio = 0.3, DensityKgM3 = 5000.0, YieldStrengthMPa = 300.0
+            }.ResolveEffective();
+            Assert.Equal("CustomMaterial", unnamed.Name);
+        }
+
+        [Fact]
+        public void FemOptions_Validate_Rejects_Unimplemented_CfdSurfacePressure_LoadSource()
+        {
+            var options = new FemOptions
+            {
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
+                BoundaryConditions =
+                {
+                    new FemBoundaryConditionSpec { Zone = "wall", Type = FemBoundaryConditionType.Pressure, LoadSource = FemLoadSource.CfdSurfacePressureField }
+                }
+            };
+            var ex = Assert.Throws<InvalidOperationException>(() => options.Validate());
+            Assert.Contains("[CONFIG]", ex.Message);
+            Assert.Contains("CfdSurfacePressureField", ex.Message);
+
+            options.BoundaryConditions[0].LoadSource = FemLoadSource.Fixed;
+            options.BoundaryConditions[0].PressureMPa = 1.0;
+            Assert.Empty(options.Validate());
+        }
+
+        [Fact]
+        public void FemOptions_Validate_Warns_For_Pinned_And_Linear_Elements()
+        {
+            var options = new FemOptions
+            {
+                ElementOrder = 1,
+                Material = new FemMaterialOptions { Preset = "Steel_316L_Wrought" },
+                BoundaryConditions = { new FemBoundaryConditionSpec { Zone = "base", Type = FemBoundaryConditionType.Pinned } }
+            };
+            IReadOnlyList<string> warnings = options.Validate();
+            Assert.Contains(warnings, w => w.Contains("Pinned", StringComparison.Ordinal) && w.Contains("identical to 'Fixed'", StringComparison.Ordinal));
+            Assert.Contains(warnings, w => w.Contains("C3D4", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public void SolverStageFactory_Fails_Fast_On_Unsupported_LoadSource()
+        {
+            var context = new ProjectContext("FemStageLoadSource", null, null, SimulationConfig.CreateDefault(), new ProjectConfig());
+            var dtos = new List<StageConfigDto>
+            {
+                new()
+                {
+                    Id = "Fem", Solver = "CalculiX",
+                    SolverOverrides = System.Text.Json.Nodes.JsonNode.Parse(
+                        "{\"Material\":{\"Preset\":\"PA12_SLS\"},\"BoundaryConditions\":[{\"Zone\":\"w\",\"Type\":\"Pressure\",\"LoadSource\":\"CfdSurfacePressureField\"}]}")!.AsObject()
+                }
+            };
+            var ex = Assert.Throws<InvalidOperationException>(() => SolverStageFactory.Default.BuildStages(context, dtos));
+            Assert.Contains("LoadSource", ex.Message);
         }
 
         [Fact]
@@ -85,8 +209,8 @@ namespace FluidForge.Tests
             var context = new ProjectContext("FemStageTest", null, null, SimulationConfig.CreateDefault(), new ProjectConfig());
             var dtos = new List<StageConfigDto>
             {
-                new() { Id = "FemFast", Solver = "CalculiX", Preset = "Fem:StaticLinear:FastConcept" },
-                new() { Id = "FemFine", Solver = "Fem", Preset = "Fem:StaticLinear:VerificationFine" }
+                new() { Id = "FemFast", Solver = "CalculiX", Preset = "Fem:StaticLinear:FastConcept", SolverOverrides = MaterialOverlay() },
+                new() { Id = "FemFine", Solver = "Fem", Preset = "Fem:StaticLinear:VerificationFine", SolverOverrides = MaterialOverlay() }
             };
 
             SolverStage[] stages = SolverStageFactory.Default.BuildStages(context, dtos);
@@ -266,7 +390,7 @@ namespace FluidForge.Tests
 
             var options = new FemOptions
             {
-                Material = new FemMaterialOptions { Preset = "AlSi10Mg" },
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
                 GravityMmS2 = new[] { 0.0, 0.0, -9810.0 },
                 BoundaryConditions = new List<FemBoundaryConditionSpec>
                 {
@@ -299,7 +423,7 @@ namespace FluidForge.Tests
 
             Assert.Contains("*INCLUDE, INPUT=mesh.inp", deck);
             Assert.Contains("*TRANSFORM, NSET=N_OBLIQUE, TYPE=R", deck);
-            Assert.Contains("70000, 0.33", deck);
+            Assert.Contains("66000, 0.33", deck);
             Assert.Contains("2.67E-09", deck);
             Assert.Contains("N_ROOT, 1, 3, 0.0", deck);
             Assert.Contains("N_SYM_Y, 2, 2, 0.0", deck);
@@ -358,7 +482,7 @@ namespace FluidForge.Tests
 
             var options = new FemOptions
             {
-                Material = new FemMaterialOptions { Preset = "AlSi10Mg" },
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
                 ClampExclusionRadiusMm = 5.0,
                 BoundaryConditions = new List<FemBoundaryConditionSpec>
                 {
@@ -381,7 +505,7 @@ namespace FluidForge.Tests
             Assert.Equal(Math.Sqrt(0.02 * 0.02 + 0.01 * 0.01 + 0.575 * 0.575), res.MaxDisplacementMm, 5);
             Assert.Equal(0.02875, res.ComplianceJ, 6);
             Assert.Equal(10000.0 * 2670.0 * 1e-9, res.MassKg, 6);
-            Assert.Equal(240.0 / 80.0, res.MinSafetyFactor, 4);
+            Assert.Equal(165.0 / 80.0, res.MinSafetyFactor, 4);
 
             // Rigid-body gate
             string rigidFrd = Path.Combine(dir, "rigid.frd");
@@ -426,7 +550,7 @@ namespace FluidForge.Tests
                 ElementOrder = 2,
                 KeepRawFrd = true,
                 ExportVtu = true,
-                Material = new FemMaterialOptions { Preset = "AlSi10Mg" },
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
                 BoundaryConditions = new List<FemBoundaryConditionSpec>
                 {
                     new() { Zone = "base", Type = FemBoundaryConditionType.Fixed },

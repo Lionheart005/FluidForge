@@ -562,20 +562,20 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 ### 8.1 `Material` (`FemMaterialOptions`)
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `Preset` | `string?` | `null` | Optional `MaterialLibrary` preset name (`"PLA"`, `"PETG"`, `"PA12_SLS"`, `"AlSi10Mg"`, `"Steel_316L"`, `"Ti6Al4V"`). Explicit numeric properties override preset values. |
-| `Name` | `string` | `"AlSi10Mg"` | Material name written to the CalculiX deck (also used for library lookup if `Preset` is omitted). |
+| `Preset` | `string?` | `null` | `MaterialLibrary` entry with process condition (`"PLA_FDM_XY"`, `"PLA_FDM_Z"`, `"CPE_FDM_XY"`, `"CPE_FDM_Z"`, `"PA12_SLS"`, `"AlSi10Mg_LPBF_AsBuilt"`, `"AlSi10Mg_LPBF_StressRelieved"`, `"Steel_316L_Wrought"`, `"Steel_316L_LPBF"`, `"Ti6Al4V_Wrought"`, `"Ti6Al4V_LPBF"`; sources and conditions in `docs/fem-guide.md` §3). Former names (`"PLA"`, `"AlSi10Mg"`, ...) map to the conservative entry with a warning. Explicit numeric properties override preset values. **Without a preset, all four numeric properties are required** (`[CONFIG]` error otherwise). |
+| `Name` | `string?` | `null` | Optional display name for the CalculiX deck and reports; effective name = `Name ?? Preset ?? "CustomMaterial"`. Not used for library lookup. |
 | `Model` | `FemMaterialModel` | `"IsotropicLinear"` | Constitutive model: `"IsotropicLinear"`, `"OrthotropicFdm"`, or `"Plasticity"`. |
 | `YoungsModulusMPa` | `double?` | `null` | Optional Young's modulus override in MPa. |
 | `PoissonsRatio` | `double?` | `null` | Optional Poisson's ratio override in `[0, 0.5)`. |
 | `DensityKgM3` | `double?` | `null` | Optional material density override in kg/m³ (converted internally to `tonne/mm³`). |
-| `YieldStrengthMPa` | `double?` | `null` | Optional yield strength override in MPa (used for `Fem_MinSafetyFactor`). |
+| `YieldStrengthMPa` | `double?` | `null` | Design strength override in MPa (used for `Fem_MinSafetyFactor`): 0.2 % proof stress for metals; a design tensile strength for polymers (FDM anisotropy is not modelled by the isotropic solid). |
 
 ### 8.2 `BoundaryConditions` (`FemBoundaryConditionSpec[]`)
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `Zone` | `string` | `""` | Name of the `BoundaryZoneSpec` exported by geometry generation (or rehydrated from `zones.manifest`). |
 | `Type` | `FemBoundaryConditionType` | `"Fixed"` | Boundary condition type: `"Fixed"`, `"Pinned"`, `"Sliding"`, `"TotalForce"`, or `"Pressure"`. |
-| `LoadSource` | `FemLoadSource` | `"Fixed"` | Load source mode: `"Fixed"` or `"CfdSurfacePressureField"`. |
+| `LoadSource` | `FemLoadSource` | `"Fixed"` | Load source mode. Only `"Fixed"` is implemented. `"CfdSurfacePressureField"` (CFD surface pressure -> FEM load mapping) is reserved and is rejected with a `[CONFIG]` error by stage building and `--check`, because the load would otherwise silently stay zero. |
 | `ForceN` | `double[]?` | `null` | Total force vector `[Fx, Fy, Fz]` in Newtons for `Type = "TotalForce"` (distributed via consistent T6/T3 surface weights). |
 | `PressureMPa` | `double` | `0.0` | Uniform surface pressure in MPa for `Type = "Pressure"` (`*DSLOAD`, positive acts inward into the solid). |
 | `SlideNormal` | `double[]?` | `null` | Normal vector `[nx, ny, nz]` constrained to zero normal displacement for `Type = "Sliding"`. |

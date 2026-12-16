@@ -64,6 +64,7 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
+            sb.AppendLine($"** Material: {mat.Name} | condition: {mat.Condition} | source: {mat.Source}");
             sb.AppendLine($"*MATERIAL, NAME={matName}");
             sb.AppendLine("*ELASTIC");
             sb.AppendLine(string.Format(

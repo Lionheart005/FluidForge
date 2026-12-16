@@ -81,7 +81,7 @@ namespace FluidForge.Tests
                 Path.Combine(solversDir, "fem_custom.json"),
                 """
                 {
-                  "Material": { "Preset": "AlSi10Mg" },
+                  "Material": { "Preset": "AlSi10Mg_LPBF_StressRelieved" },
                   "GravityMmS2": [0.0, 0.0, -9810.0],
                   "BoundaryConditions": [
                     { "Zone": "mount", "Type": "Fixed" },
@@ -204,7 +204,7 @@ namespace FluidForge.Tests
             Assert.Equal(45, sent.Config.MaxIterations);
             Assert.Equal(0.005, sent.Config.ConvergenceTol, 6);
 
-            ResolvedFemMaterial al = MaterialLibrary.Get("AlSi10Mg") is var spec
+            ResolvedFemMaterial al = MaterialLibrary.Get("AlSi10Mg_LPBF_StressRelieved") is var spec
                 ? new ResolvedFemMaterial(spec.Name, FemMaterialModel.IsotropicLinear, spec.YoungsModulusMPa, spec.PoissonsRatio, spec.DensityKgM3, spec.YieldStrengthMPa)
                 : throw new InvalidOperationException();
             Assert.Equal(al.YoungsModulusMPa, sent.Fem.YoungsModulusMPa, 4);
@@ -251,7 +251,9 @@ namespace FluidForge.Tests
                 Ok = true,
                 RawIsoSurfaceStlPath = outStl
             });
-            var optimizer = new VoxelSimpTopologyOptimizer(okTransport);
+            var optimizer = new VoxelSimpTopologyOptimizer(
+                okTransport,
+                new FemOptions { Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" } });
 
             var step = new WorkflowStepConfig
             {
@@ -281,7 +283,9 @@ namespace FluidForge.Tests
                 Ok = false,
                 Error = "No free design voxels"
             });
-            var errOptimizer = new VoxelSimpTopologyOptimizer(errTransport);
+            var errOptimizer = new VoxelSimpTopologyOptimizer(
+                errTransport,
+                new FemOptions { Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" } });
             var ex = Assert.Throws<InvalidOperationException>(() =>
                 errOptimizer.Optimize(new TopologyOptimizationRequest(candPrimary, step, workDir, projectContext)));
             Assert.Contains("No free design voxels", ex.Message);
@@ -446,7 +450,7 @@ namespace FluidForge.Tests
                 MaxElementSizeMm = 8.0,
                 MinJacobianThreshold = 0.001,
                 SecondOrderLinear = true,
-                Material = new FemMaterialOptions { Preset = "AlSi10Mg" },
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
                 GravityMmS2 = null,
                 ClampExclusionRadiusMm = 6.0,
                 BoundaryConditions = new List<FemBoundaryConditionSpec>

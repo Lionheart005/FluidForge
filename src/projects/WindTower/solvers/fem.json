@@ -1,7 +1,7 @@
 {
   "$schema": "../../../../schemas/fem.schema.json",
   "Material": {
-    "Preset": "AlSi10Mg"
+    "Preset": "AlSi10Mg_LPBF_StressRelieved"
   },
   "TargetElementSizeMm": 6.0,
   "MinElementSizeMm": 2.0,

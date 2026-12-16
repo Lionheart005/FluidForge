@@ -41,7 +41,7 @@ namespace FluidForge.Solvers.Fem
 
     /// <summary>
     /// Effective resolved isotropic linear-elastic material properties in SI-mm units
-    /// (MPa, kg/m³).
+    /// (MPa, kg/m³), with the provenance of the values.
     /// </summary>
     public sealed record ResolvedFemMaterial(
         string Name,
@@ -53,6 +53,12 @@ namespace FluidForge.Solvers.Fem
     {
         /// <summary>Density in CalculiX SI-mm unit system (tonne/mm³ = kg/m³ × 1e-12).</summary>
         public double DensityTonnePerMm3 => DensityKgM3 * 1e-12;
+
+        /// <summary>Material condition of the library entry (e.g. "LPBF as-built", "FDM Z"); "Custom" for user values.</summary>
+        public string Condition { get; init; } = "Custom";
+
+        /// <summary>Datasheet/standard the values come from; "user-defined" for custom values.</summary>
+        public string Source { get; init; } = "user-defined";
     }
 
     /// <summary>
@@ -61,18 +67,27 @@ namespace FluidForge.Solvers.Fem
     /// </summary>
     public sealed class FemMaterialOptions
     {
+        /// <summary>Library entry (e.g. <c>AlSi10Mg_LPBF_StressRelieved</c>, <c>PLA_FDM_Z</c>). Null = fully custom material.</summary>
         public string? Preset { get; set; }
-        public string Name { get; set; } = "AlSi10Mg";
+
+        /// <summary>Optional display name for decks and reports. Effective name = <c>Name ?? Preset ?? "CustomMaterial"</c>.</summary>
+        public string? Name { get; set; }
+
         public FemMaterialModel Model { get; set; } = FemMaterialModel.IsotropicLinear;
         public double? YoungsModulusMPa { get; set; }
         public double? PoissonsRatio { get; set; }
         public double? DensityKgM3 { get; set; }
+
+        /// <summary>
+        /// Design strength in MPa used for the safety factor (0.2 % proof stress for metals; for polymers a design
+        /// tensile strength — FDM anisotropy is not modelled by the isotropic solid, see docs/fem-guide.md).
+        /// </summary>
         public double? YieldStrengthMPa { get; set; }
 
         /// <summary>
-        /// Resolves effective material properties by starting from <see cref="Preset"/>
-        /// (or matching <see cref="Name"/> in <see cref="MaterialLibrary"/> when <see cref="Preset"/> is omitted)
-        /// and applying any explicit numeric overrides.
+        /// Resolves effective material properties by starting from <see cref="Preset"/> and applying any explicit
+        /// numeric overrides. Without a preset all four properties must be given; a missing property is a
+        /// <c>[CONFIG]</c> error (it is never silently completed with another material's value).
         /// </summary>
         public ResolvedFemMaterial ResolveEffective()
         {
@@ -86,13 +101,20 @@ namespace FluidForge.Solvers.Fem
                         $"[CONFIG] Unknown FEM material preset '{Preset}'. Available presets: {string.Join(", ", MaterialLibrary.Names)}.");
                 }
             }
-            else if (!string.IsNullOrWhiteSpace(Name) && MaterialLibrary.TryGet(Name, out MaterialSpec? byName))
+            else
             {
-                baseSpec = byName;
-            }
-            else if (YoungsModulusMPa == null || PoissonsRatio == null || DensityKgM3 == null || YieldStrengthMPa == null)
-            {
-                baseSpec = MaterialLibrary.Get("AlSi10Mg");
+                var missing = new List<string>();
+                if (YoungsModulusMPa == null) missing.Add(nameof(YoungsModulusMPa));
+                if (PoissonsRatio == null) missing.Add(nameof(PoissonsRatio));
+                if (DensityKgM3 == null) missing.Add(nameof(DensityKgM3));
+                if (YieldStrengthMPa == null) missing.Add(nameof(YieldStrengthMPa));
+                if (missing.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM material '{Name ?? "CustomMaterial"}' has no 'Preset' and is missing {string.Join(", ", missing)}. "
+                        + $"Either set 'Material.Preset' to a library entry ({string.Join(", ", MaterialLibrary.Names)}) "
+                        + "or give all four properties (YoungsModulusMPa, PoissonsRatio, DensityKgM3, YieldStrengthMPa).");
+                }
             }
 
             string effectiveName = !string.IsNullOrWhiteSpace(Name)
@@ -113,7 +135,15 @@ namespace FluidForge.Solvers.Fem
             if (!double.IsFinite(yield) || yield <= 0.0)
                 throw new InvalidOperationException($"[CONFIG] Material YieldStrengthMPa must be > 0 (got {yield}).");
 
-            return new ResolvedFemMaterial(effectiveName, Model, e, nu, rho, yield);
+            bool anyOverride = YoungsModulusMPa != null || PoissonsRatio != null || DensityKgM3 != null || YieldStrengthMPa != null;
+            string condition = baseSpec == null ? "Custom" : (anyOverride ? baseSpec.Condition + " (with user overrides)" : baseSpec.Condition);
+            string source = baseSpec == null ? "user-defined" : (anyOverride ? baseSpec.Source + "; overridden by user values" : baseSpec.Source);
+
+            return new ResolvedFemMaterial(effectiveName, Model, e, nu, rho, yield)
+            {
+                Condition = condition,
+                Source = source
+            };
         }
     }
 
@@ -182,6 +212,58 @@ namespace FluidForge.Solvers.Fem
         /// the solve fails with reason <c>FemRigidBody</c>.
         /// </summary>
         public double RigidBodyDisplacementMultiplier { get; set; } = 10.0;
+
+        /// <summary>
+        /// Validates the load case and options before any meshing or solving. Throws <c>[CONFIG]</c> errors for
+        /// settings that would silently produce a wrong load case; returns warnings for settings that are valid but
+        /// deserve attention (printed by the caller).
+        /// </summary>
+        public IReadOnlyList<string> Validate()
+        {
+            var warnings = new List<string>();
+
+            // Material: unknown preset or incomplete custom material is an error (never silently completed).
+            Material.ResolveEffective();
+
+            foreach (FemBoundaryConditionSpec bc in BoundaryConditions)
+            {
+                if (bc.LoadSource != FemLoadSource.Fixed)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM boundary condition on zone '{bc.Zone}' uses LoadSource '{bc.LoadSource}', which is not implemented yet: "
+                        + "the CFD surface-pressure -> FEM load mapping does not exist, so the load would silently stay zero. "
+                        + "Use LoadSource 'Fixed' with an explicit PressureMPa / ForceN (derived from the CFD result and documented in the project).");
+                }
+
+                if (bc.Type == FemBoundaryConditionType.Pinned)
+                {
+                    warnings.Add(
+                        $"[CONFIG] [WARNING] FEM boundary condition on zone '{bc.Zone}' is 'Pinned': solid elements (C3D4/C3D10) have only "
+                        + "translational DOFs, so 'Pinned' is identical to 'Fixed' (all three translations = 0). Use 'Fixed' or 'Sliding'.");
+                }
+
+                if (bc.Type == FemBoundaryConditionType.TotalForce && (bc.ForceN == null || bc.ForceN.Length != 3))
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM TotalForce BC on zone '{bc.Zone}' requires ForceN = [Fx, Fy, Fz] in N.");
+                }
+
+                if (bc.Type == FemBoundaryConditionType.Pressure && !double.IsFinite(bc.PressureMPa))
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM Pressure BC on zone '{bc.Zone}' has a non-finite PressureMPa.");
+                }
+            }
+
+            if (ElementOrder == 1)
+            {
+                warnings.Add(
+                    "[CONFIG] [WARNING] FEM ElementOrder = 1 (linear C3D4 tetrahedra) is an expert option: C3D4 locks in bending "
+                    + "and is far too stiff (measured -33 % deflection on a stocky and -69 % on a thin cantilever). Results are exploration only.");
+            }
+
+            return warnings;
+        }
 
         public bool ExportVtu { get; set; } = true;
         public int Threads { get; set; } = 4;

@@ -58,7 +58,7 @@ namespace FluidForge.Tests
                 preset.GetSolverOverrides("solvers/fem.json"),
                 printOrigins: false).Value;
 
-            options.Material = new FemMaterialOptions { Preset = "AlSi10Mg" };
+            options.Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" };
             options.ClampExclusionRadiusMm = clampExclMm;
             options.GravityMmS2 = null;
             options.BoundaryConditions = new List<FemBoundaryConditionSpec>
@@ -141,7 +141,7 @@ namespace FluidForge.Tests
                 preset.GetSolverOverrides("solvers/fem.json"),
                 printOrigins: false).Value;
 
-            options.Material = new FemMaterialOptions { Preset = "AlSi10Mg" };
+            options.Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" };
             options.GravityMmS2 = null;
             options.BoundaryConditions = new List<FemBoundaryConditionSpec>
             {

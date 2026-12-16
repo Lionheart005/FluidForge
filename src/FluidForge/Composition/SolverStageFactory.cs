@@ -123,6 +123,8 @@ namespace FluidForge.Composition
                 dto.SolverOverrides,
                 sectionName,
                 presetOverride: dto.Preset);
+            foreach (string warning in options.Validate())
+                ReportOnce(warning);
             return new SolverStage(new GmshFemMesher(options), new CalculixSolver(options));
         }
 
@@ -190,6 +192,14 @@ namespace FluidForge.Composition
 
             FlowConditions flow = FlowConditions.From(context.Simulation, su2Options);
             return new SolverStage(new Gmsh2DMesher(gmshOptions, flow), new Su2Solver(su2Options, flow));
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> ReportedWarnings = new();
+
+        private static void ReportOnce(string warning)
+        {
+            if (ReportedWarnings.TryAdd(warning, true))
+                Console.WriteLine(warning);
         }
 
         private static string ResolveSolverConfigName(string? solverConfigFile, string defaultName)

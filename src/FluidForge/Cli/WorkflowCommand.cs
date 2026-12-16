@@ -145,7 +145,7 @@ namespace FluidForge.Cli
             string format,
             string? outFile)
         {
-            TryLoadSolverOptionsBestEffort(definition, context);
+            TryLoadSolverOptionsBestEffort(definition, context, new List<string>());
 
             WorkflowConfig workflow = TryLoadWorkflow(context, explicitWorkflowPath, out WorkflowConfig? loaded, out _)
                 ? loaded!
@@ -192,10 +192,12 @@ namespace FluidForge.Cli
             ProjectContext context,
             string? explicitWorkflowPath)
         {
-            TryLoadSolverOptionsBestEffort(definition, context);
+            var stageConfigErrors = new List<string>();
+            TryLoadSolverOptionsBestEffort(definition, context, stageConfigErrors);
 
             bool hasWorkflowFile = TryLoadWorkflow(context, explicitWorkflowPath, out WorkflowConfig? loaded, out string? resolvedPath);
             WorkflowConfig workflow = hasWorkflowFile ? loaded! : BuildSyntheticWorkflow(context);
+            CheckStepStagesBuild(workflow, context, stageConfigErrors);
 
             WorkflowValidationResult validation = WorkflowValidator.Validate(
                 workflow,
@@ -222,6 +224,8 @@ namespace FluidForge.Cli
 
             var warnings = validation.Warnings.ToList();
             var errors = validation.Errors.ToList();
+            foreach (string message in stageConfigErrors.Distinct())
+                errors.Add(new WorkflowDiagnostic(WorkflowDiagnosticSeverity.Error, "WF_STAGE_CONFIG", null, message));
 
             foreach (WorkflowDiagnostic w in warnings)
                 Console.WriteLine($"[WARNING] [{w.Code}] {w.Message}");
@@ -229,7 +233,7 @@ namespace FluidForge.Cli
             foreach (WorkflowDiagnostic e in errors)
                 Console.WriteLine($"[ERROR]   [{e.Code}] {e.Message}");
 
-            if (validation.IsValid)
+            if (errors.Count == 0)
             {
                 Console.WriteLine($"[CHECK] VALID ({workflow.Steps.Count} step(s), {warnings.Count} warning(s), 0 error(s)).");
                 return true;
@@ -288,15 +292,46 @@ namespace FluidForge.Cli
             return executionResult!;
         }
 
-        private static void TryLoadSolverOptionsBestEffort(IProjectDefinition definition, ProjectContext context)
+        private static void TryLoadSolverOptionsBestEffort(IProjectDefinition definition, ProjectContext context, List<string> configErrors)
         {
             try
             {
                 definition.CreateStages(context);
             }
+            catch (Exception ex) when (ex.Message.Contains(OutputConventions.ConfigTag, StringComparison.Ordinal))
+            {
+                // A [CONFIG] error (e.g. unsupported FEM LoadSource, incomplete material) must fail --check.
+                configErrors.Add(ex.Message);
+            }
             catch
             {
                 // Best-effort: surface solver options for preset diff even if external runtime tools are absent.
+            }
+        }
+
+        /// <summary>
+        /// Builds the solver stages of every workflow step exactly as the run would (solver options + load-case
+        /// validation, no tool execution) and records <c>[CONFIG]</c> errors, so <c>--check</c> catches them before a run.
+        /// </summary>
+        private static void CheckStepStagesBuild(WorkflowConfig workflow, ProjectContext context, List<string> configErrors)
+        {
+            foreach (WorkflowStepConfig step in workflow.Steps ?? new List<WorkflowStepConfig>())
+            {
+                if (step?.Stages == null || step.Stages.Count == 0)
+                    continue;
+                try
+                {
+                    ProjectContext stepContext = CliWorkflowControllerFactory.BuildStepProjectContext(context, step);
+                    SolverStageFactory.Default.BuildStages(stepContext, step.Stages);
+                }
+                catch (Exception ex) when (ex.Message.Contains(OutputConventions.ConfigTag, StringComparison.Ordinal))
+                {
+                    configErrors.Add($"Step '{step.Id}': {ex.Message}");
+                }
+                catch
+                {
+                    // Non-config failures (e.g. missing runtime tools) are reported by 'doctor', not by --check.
+                }
             }
         }
 

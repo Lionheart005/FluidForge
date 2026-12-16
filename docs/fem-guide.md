@@ -36,16 +36,29 @@ Per-stage presets can also be set on individual `StageConfigDto` entries via `"P
 
 ## 3. Built-in Material Library
 
-`MaterialLibrary` provides curated isotropic engineering materials (case-insensitive lookup via `Material.Preset` or `Material.Name`; explicit numeric fields override preset values):
+`MaterialLibrary` provides curated isotropic **design values**: the minimum over build directions and parameter sets of the cited datasheet, or the specification minimum of the cited standard — never best-case typical values. Process-dependent materials are split by condition, because the difference between e.g. LPBF as-built and stress-relieved AlSi10Mg (205 vs. 165 MPa) or FDM XY and Z (52.5 vs. 33.1 MPa for PLA) is far larger than any discretization error FluidForge verifies against.
 
-| Preset | $E$ (MPa) | $\nu$ | $\rho$ (kg/m³) | $\sigma_y$ (MPa) |
-|---|---:|---:|---:|---:|
-| `PLA` | 3,500 | 0.36 | 1,240 | 50 |
-| `PETG` | 2,100 | 0.38 | 1,270 | 45 |
-| `PA12_SLS` | 1,700 | 0.40 | 1,010 | 48 |
-| `AlSi10Mg` | 70,000 | 0.33 | 2,670 | 240 |
-| `Steel_316L` | 193,000 | 0.30 | 7,990 | 290 |
-| `Ti6Al4V` | 114,000 | 0.34 | 4,430 | 880 |
+Select an entry with `Material.Preset` (case-insensitive). Explicit numeric fields override single values (the deck then records "with user overrides"). **Without a preset, all four properties (`YoungsModulusMPa`, `PoissonsRatio`, `DensityKgM3`, `YieldStrengthMPa`) are required**; a missing one is a `[CONFIG]` error and is never filled in from another material. The deck/report name is `Name ?? Preset ?? "CustomMaterial"`, and every `job.inp` starts with a `** Material: <name> | condition | source` line.
+
+| Preset | Condition | $E$ (MPa) | $\nu$ | $\rho$ (kg/m³) | Design strength (MPa) | Source |
+|---|---|---:|---:|---:|---:|---|
+| `PLA_FDM_XY` | FDM, in build plane | 3,250 | 0.36 | 1,240 | 52.5 (yield) | Ultimaker PLA TDS v2.00 (2022-04-20), ASTM D3039 |
+| `PLA_FDM_Z` | FDM, across layers | 3,071 | 0.36 | 1,240 | 33.1 (break, no yield) | Ultimaker PLA TDS v2.00 |
+| `CPE_FDM_XY` | FDM co-polyester (PETG-type), in plane | 1,863 | 0.38 | 1,270 | 45.3 (yield) | Ultimaker CPE TDS v2.00 (2022-04-20), ASTM D3039 |
+| `CPE_FDM_Z` | FDM co-polyester, across layers | 1,632 | 0.38 | 1,270 | 18.4 (break, no yield) | Ultimaker CPE TDS v2.00 |
+| `PA12_SLS` | SLS as-sintered, min over X/Y/Z | 1,650 | 0.40 | 930 | 42 (Z tensile strength) | EOS PA 2200 Balance MDS (ISO 527) |
+| `AlSi10Mg_LPBF_AsBuilt` | LPBF as-built | 68,000 | 0.33 | 2,670 | 205 | Colibrium Additive X Line 2000R AlSi10Mg MDS Rev A (2024-11-12), ASTM E8; min over H/V and 40/60 µm |
+| `AlSi10Mg_LPBF_StressRelieved` | LPBF, SR1 (295 °C / 2 h) | 66,000 | 0.33 | 2,670 | 165 | same; meets ASTM F3318 SR1 limits per manufacturer |
+| `Steel_316L_Wrought` | wrought, annealed | 193,000 | 0.30 | 8,000 | 170 | ASTM A240 (UNS S31603) specification minimum |
+| `Steel_316L_LPBF` | LPBF as manufactured | 193,000 | 0.30 | 7,970 | 450 | EOS StainlessSteel 316L MDS (EOS M 290), lowest listed Rp0.2 (vertical) |
+| `Ti6Al4V_Wrought` | wrought, annealed | 113,800 | 0.342 | 4,430 | 828 | ASTM B348 Grade 5 specification minimum |
+| `Ti6Al4V_LPBF` | LPBF, heat-treated | 110,000 | 0.34 | 4,430 | 825 | ASTM F2924 specification minimum |
+
+Notes:
+- Poisson's ratio of the polymers, density of AlSi10Mg, and $E$ of LPBF 316L are not given in the cited sheets; typical handbook values are used and marked in the `Source` string of the library entry.
+- **Polymers:** `YieldStrengthMPa` is a *design strength*. FDM parts are strongly anisotropic (Z strength ≈ 60 % of XY for PLA, ≈ 40 % for CPE). The isotropic solid does **not** model this; use the `_Z` entry whenever the critical stress crosses layer interfaces. SIMP covers stiffness anisotropy only partly via `FdmZStiffnessRatio`.
+- **Former names** (`PLA`, `PETG`, `AlSi10Mg`, `Steel_316L`, `Ti6Al4V`) still resolve, with a one-time `[CONFIG] [WARNING]`, to the **conservative** entry of the family (`PLA_FDM_Z`, `CPE_FDM_Z`, `AlSi10Mg_LPBF_StressRelieved`, `Steel_316L_Wrought`, `Ti6Al4V_LPBF`).
+- Datasheet values are typical/lower-bound values of one machine and parameter set. For a final design, use the values of your own process qualification as an explicit override.
 
 ---
 
