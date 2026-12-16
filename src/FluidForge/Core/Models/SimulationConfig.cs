@@ -455,6 +455,7 @@ namespace FluidForge.Core
     {
         public string Id { get; set; } = "";
         public string Solver { get; set; } = "";
+        public string? Preset { get; set; }
         public string? SolverConfigFile { get; set; }
         public JsonObject? SolverOverrides { get; set; }
         public string? MetricPrefix { get; set; }

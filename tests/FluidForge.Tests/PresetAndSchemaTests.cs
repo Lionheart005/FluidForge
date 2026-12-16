@@ -5,9 +5,11 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using FluidForge.Cli;
 using FluidForge.Composition;
 using FluidForge.Core;
+using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.Su2;
 using FluidForge.Solvers.OpenFoam;
 using Xunit;
@@ -51,7 +53,7 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Matrix_Is_Complete_And_Validates_Against_Real_Types()
         {
-            Assert.Equal(9, SimulationPresets.All.Count);
+            Assert.Equal(12, SimulationPresets.All.Count);
 
             var expectedDomains = new[] { "External2D", "External3D", "Internal3D" };
             var expectedAccuracies = new[] { "FastConcept", "StandardRans", "VerificationFine" };
@@ -110,6 +112,29 @@ namespace FluidForge.Tests
                     }
                 }
             }
+
+            foreach (string accuracy in new[] { "FastConcept", "Standard", "VerificationFine" })
+            {
+                string name = $"Fem:StaticLinear:{accuracy}";
+                Assert.True(SimulationPresets.TryGet(name, out PresetDefinition? preset), $"Missing preset {name}");
+                Assert.NotNull(preset);
+                Assert.Equal("Fem", preset!.Domain);
+                Assert.Equal("StaticLinear", preset.FlowRegime);
+                Assert.Equal(accuracy, preset.Accuracy);
+                Assert.False(preset.IsPlaceholder);
+
+                ConfigSchema.Validate(typeof(SimulationConfig), preset.SimulationOverrides, $"preset:{preset.Name}");
+
+                string? calMode = preset.SimulationOverrides["MeshCalibration"]?["Mode"]?.GetValue<string>();
+                if (string.Equals(calMode, "Auto", StringComparison.OrdinalIgnoreCase))
+                    Assert.Null(preset.SimulationOverrides["MeshRefinementFactor"]);
+                else if (string.Equals(calMode, "Manual", StringComparison.OrdinalIgnoreCase))
+                    Assert.NotNull(preset.SimulationOverrides["MeshRefinementFactor"]);
+
+                JsonObject? fem = preset.GetSolverOverrides("solvers/fem.json");
+                Assert.NotNull(fem);
+                ConfigSchema.Validate(typeof(FemOptions), fem!, $"preset:{preset.Name}/fem");
+            }
         }
 
         [Fact]
@@ -131,6 +156,7 @@ namespace FluidForge.Tests
         [InlineData("External2D", "External2D:Turbulent:StandardRans")]
         [InlineData("External3D", "External3D:Turbulent:StandardRans")]
         [InlineData("Internal3D", "Internal3D:Turbulent:StandardRans")]
+        [InlineData("Fem", "Fem:StaticLinear:Standard")]
         [InlineData("external3d:turbulent:fastconcept", "External3D:Turbulent:FastConcept")]
         [InlineData("External3D:FastConcept", "External3D:Turbulent:FastConcept")]
         public void Shorthands_And_CaseInsensitive_Names_Resolve_Correctly(string input, string expectedCanonical)
@@ -150,7 +176,7 @@ namespace FluidForge.Tests
                 Console.SetOut(buffer);
                 foreach (PresetDefinition preset in SimulationPresets.All)
                 {
-                    Assert.Equal($"{preset.Domain}:Turbulent:{preset.Accuracy}", preset.Name);
+                    Assert.Equal($"{preset.Domain}:{preset.FlowRegime}:{preset.Accuracy}", preset.Name);
                     Assert.Same(preset, SimulationPresets.Resolve(preset.LegacyName));
                     Assert.Same(preset, SimulationPresets.Resolve(preset.LegacyName.ToLowerInvariant()));
                     Assert.Same(preset, SimulationPresets.Resolve(preset.Name));
@@ -214,7 +240,7 @@ namespace FluidForge.Tests
 
             foreach (PresetDefinition preset in SimulationPresets.All)
                 Assert.Equal(Print(preset.LegacyName), Print(preset.Name));
-            Assert.Equal(9, SimulationPresets.All.Select(p => Print(p.Name)).Distinct().Count());
+            Assert.Equal(12, SimulationPresets.All.Select(p => Print(p.Name)).Distinct().Count());
         }
 
         [Theory]
@@ -515,6 +541,13 @@ namespace FluidForge.Tests
             Assert.True(File.Exists(Path.Combine(out3d, "solvers", "su2.json")));
             Assert.True(File.Exists(Path.Combine(out3d, "solvers", "gmsh.json")));
             Assert.True(File.Exists(Path.Combine(out3d, "solvers", "openfoam.json")));
+
+            // 5. Dump Fem preset -> simulation.json + solvers/fem.json
+            string outFem = Path.Combine(_tempRoot, "dumpFem");
+            InfoCommands.DumpPreset("Fem:StaticLinear:Standard", outFem);
+            Assert.True(File.Exists(Path.Combine(outFem, "simulation.json")));
+            Assert.True(File.Exists(Path.Combine(outFem, "solvers", "fem.json")));
+            Assert.False(File.Exists(Path.Combine(outFem, "solvers", "openfoam.json")));
         }
 
         [Fact]
@@ -563,7 +596,8 @@ namespace FluidForge.Tests
                 ("su2.schema.json", typeof(Su2SolverOptions)),
                 ("gmsh.schema.json", typeof(GmshMesherOptions)),
                 ("gmsh2d.schema.json", typeof(Gmsh2DMesherOptions)),
-                ("openfoam.schema.json", typeof(OpenFoamOptions))
+                ("openfoam.schema.json", typeof(OpenFoamOptions)),
+                ("fem.schema.json", typeof(FemOptions))
             };
 
             foreach (var (file, type) in expected)
@@ -581,7 +615,8 @@ namespace FluidForge.Tests
 
                 foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite))
                 {
-                    Assert.True(properties.ContainsKey(prop.Name), $"schemas/{file} is missing property {prop.Name}.");
+                    string jsonName = prop.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? prop.Name;
+                    Assert.True(properties.ContainsKey(jsonName), $"schemas/{file} is missing property {jsonName}.");
                 }
             }
 

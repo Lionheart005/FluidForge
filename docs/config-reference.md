@@ -526,3 +526,56 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 |---|---|---|---|
 | `PreserveArtifacts` | `bool` | `true` | Preserves upstream artifacts on evaluated candidates. |
 | `ComputeFinalRanking` | `bool` | `false` | Computes Pareto optimality and ranks output candidates after evaluation. |
+
+---
+
+## 8. `solvers/fem.json` (`FemOptions`)
+
+Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). See [Structural FEM Guide](fem-guide.md) for unit conventions, boundary zones, and verification benchmarks.
+
+### General, Meshing & Execution (`FemOptions`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Schema` (`"$schema"`) | `string?` | `null` | Optional JSON Schema reference (`"$schema"` in JSON) for editor validation (`schemas/fem.schema.json`). |
+| `AnalysisType` | `FemAnalysisType` | `"StaticLinear"` | Analysis type: `"StaticLinear"`, `"Buckling"`, `"Frequency"`, `"Thermal"`, or `"ThermoMechanical"`. |
+| `CalculixPath` | `string` | `"ccx"` | CalculiX executable name or path. |
+| `GmshPath` | `string` | `"gmsh"` | Gmsh executable name or path used for 3D tetrahedral meshing. |
+| `ElementOrder` | `int` | `2` | Tetrahedral element order: `1` (`C3D4` linear) or `2` (`C3D10` quadratic). |
+| `TargetElementSizeMm` | `double` | `2.5` | Target 3D tetrahedral element size in millimeters (scaled by `MeshRefinementFactor`). |
+| `MinElementSizeMm` | `double` | `0.8` | Minimum tetrahedral element size in millimeters. |
+| `MaxElementSizeMm` | `double` | `10.0` | Maximum tetrahedral element size in millimeters. |
+| `MeshSizeFromCurvature` | `int` | `12` | Minimum elements per $2\pi$ radians of surface curvature (`0` disables curvature sizing). |
+| `OptimizeNetgen` | `bool` | `true` | Enables Gmsh Netgen 3D tetrahedral quality optimization (`-optimize_netgen`). |
+| `SecondOrderLinear` | `bool` | `false` | Keeps `C3D10` mid-edge nodes at linear edge midpoints (`Mesh.SecondOrderLinear = 1`) to avoid Gauss-point Jacobian inversions on noisy voxel/marching-cubes STLs. |
+| `Material` | `FemMaterialOptions` | `{}` | Material specification (see section 8.1). |
+| `BoundaryConditions` | `FemBoundaryConditionSpec[]` | `[]` | List of structural boundary conditions bound to named `BoundaryZoneSpec` zones (see section 8.2). |
+| `GravityMmS2` | `double[]?` | `null` | Optional gravity acceleration vector `[gx, gy, gz]` in mm/s² (e.g. `[0, 0, -9810]`); `null` disables gravity. |
+| `ClampExclusionRadiusMm` | `double` | `0.0` | Explicit exclusion radius (mm) around `Fixed`/`Pinned` support nodes for peak von Mises evaluation (`0.0` = auto `ClampExclusionMultiplier * effectiveTargetElementSizeMm`). |
+| `ClampExclusionMultiplier` | `double` | `2.0` | Multiplier on effective target element size used when `ClampExclusionRadiusMm = 0.0`. |
+| `MinJacobianThreshold` | `double` | `0.05` | Minimum acceptable scaled Jacobian for tetrahedral elements after orientation repair. |
+| `RigidBodyDisplacementMultiplier` | `double` | `10.0` | Rigid-body failure gate: fails with `FemRigidBody` if `Fem_MaxDisplacementMm` exceeds this multiple of the mesh bounding-box diagonal. |
+| `ExportVtu` | `bool` | `true` | Exports native VTK XML `job.vtu` (`Displacement_mm`, `VonMises_MPa`). |
+| `Threads` | `int` | `4` | OpenMP thread count for Gmsh and CalculiX (`OMP_NUM_THREADS`). |
+| `TimeoutSeconds` | `int` | `600` | Process timeout in seconds for each Gmsh / CalculiX invocation. |
+| `KeepRawFrd` | `bool` | `false` | When `false` (default) and `ExportVtu = true`, prunes heavy `.frd`/`.cvg`/`.sta`/`.12d` files after parsing and VTU export. |
+
+### 8.1 `Material` (`FemMaterialOptions`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Preset` | `string?` | `null` | Optional `MaterialLibrary` preset name (`"PLA"`, `"PETG"`, `"PA12_SLS"`, `"AlSi10Mg"`, `"Steel_316L"`, `"Ti6Al4V"`). Explicit numeric properties override preset values. |
+| `Name` | `string` | `"AlSi10Mg"` | Material name written to the CalculiX deck (also used for library lookup if `Preset` is omitted). |
+| `Model` | `FemMaterialModel` | `"IsotropicLinear"` | Constitutive model: `"IsotropicLinear"`, `"OrthotropicFdm"`, or `"Plasticity"`. |
+| `YoungsModulusMPa` | `double?` | `null` | Optional Young's modulus override in MPa. |
+| `PoissonsRatio` | `double?` | `null` | Optional Poisson's ratio override in `[0, 0.5)`. |
+| `DensityKgM3` | `double?` | `null` | Optional material density override in kg/m³ (converted internally to `tonne/mm³`). |
+| `YieldStrengthMPa` | `double?` | `null` | Optional yield strength override in MPa (used for `Fem_MinSafetyFactor`). |
+
+### 8.2 `BoundaryConditions` (`FemBoundaryConditionSpec[]`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Zone` | `string` | `""` | Name of the `BoundaryZoneSpec` exported by geometry generation (or rehydrated from `zones.manifest`). |
+| `Type` | `FemBoundaryConditionType` | `"Fixed"` | Boundary condition type: `"Fixed"`, `"Pinned"`, `"Sliding"`, `"TotalForce"`, or `"Pressure"`. |
+| `LoadSource` | `FemLoadSource` | `"Fixed"` | Load source mode: `"Fixed"` or `"CfdSurfacePressureField"`. |
+| `ForceN` | `double[]?` | `null` | Total force vector `[Fx, Fy, Fz]` in Newtons for `Type = "TotalForce"` (distributed via consistent T6/T3 surface weights). |
+| `PressureMPa` | `double` | `0.0` | Uniform surface pressure in MPa for `Type = "Pressure"` (`*DSLOAD`, positive acts inward into the solid). |
+| `SlideNormal` | `double[]?` | `null` | Normal vector `[nx, ny, nz]` constrained to zero normal displacement for `Type = "Sliding"`. |

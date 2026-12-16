@@ -442,6 +442,60 @@ namespace FluidForge.Tests
             Assert.Equal(solidStl, femMesher.LastRequest!.GeometryPath);
         }
 
+        [Fact]
+        public void Seeded_Geometries_Rehydrate_BoundaryZones_From_ZonesManifest()
+        {
+            string workDir = SubDir("rehydrate_zones_manifest");
+            string solidStl = Path.Combine(workDir, "seeded_solid.stl");
+            File.WriteAllText(solidStl, "solid s\nendsolid s\n");
+
+            var expectedZones = new List<BoundaryZoneSpec>
+            {
+                new("root_plane", BoundaryZoneRole.Mount, BoundaryZoneShape.Plane,
+                    Origin: Vector3.Zero, Axis: Vector3.UnitX, LengthMm: 0.25f),
+                new("tip_load", BoundaryZoneRole.Load, BoundaryZoneShape.Plane,
+                    Origin: new Vector3(100f, 0f, 0f), Axis: Vector3.UnitX, LengthMm: 0.25f)
+            };
+
+            string manifestPath = Path.Combine(workDir, "zones_seed.json");
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(expectedZones, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                IncludeFields = true,
+                Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+            }));
+
+            var geo = new StubGeometryGenerator(workDir);
+            var femMesher = new StubMesher("solid.inp");
+            var femSolver = new StubSolver(new Dictionary<string, float> { ["MaxVonMisesMPa"] = 55f });
+            var stages = new[]
+            {
+                new SolverStage(femMesher, femSolver)
+                {
+                    Id = "Fem",
+                    InputGeometryArtifactKey = "geometry.solid"
+                }
+            };
+
+            var seedArtifacts = new Dictionary<string, string>
+            {
+                ["geometry.solid"] = solidStl,
+                [OutputConventions.ZonesManifestArtifactKey] = manifestPath
+            };
+
+            WorkflowController controller = CreateController(workDir, geo, stages);
+            ModelRecord record = controller.EvaluateVariant(
+                new Dictionary<string, float> { ["X"] = 1.0f }, 1, 1, seedArtifacts: seedArtifacts);
+
+            Assert.False(record.SimulationFailed);
+            Assert.NotNull(femMesher.LastRequest);
+            Assert.NotNull(femMesher.LastRequest!.Geometry);
+            Assert.Equal(2, femMesher.LastRequest.Geometry!.BoundaryZones.Count);
+            Assert.Equal("root_plane", femMesher.LastRequest.Geometry.BoundaryZones[0].Name);
+            Assert.Equal(BoundaryZoneShape.Plane, femMesher.LastRequest.Geometry.BoundaryZones[0].Shape);
+            Assert.Equal("tip_load", femMesher.LastRequest.Geometry.BoundaryZones[1].Name);
+        }
+
         // ===================================================================
         // 7. CandidateSelector (All 5 Strategies, FeasibleOnly, Filter)
         // ===================================================================

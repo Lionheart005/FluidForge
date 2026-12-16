@@ -31,15 +31,15 @@ namespace FluidForge.Core
 
         public void CalculateFitness(ModelRecord record, SimulationConfig config)
         {
-            // Keep pre-solve geometry constraints intact while making repeated calls idempotent.
-            record.Constraints.RemoveAll(c => !c.IsPreSolve);
+            // Keep pre-solve geometry and stage-gate constraints intact while making repeated calls idempotent.
+            record.Constraints.RemoveAll(c => !c.IsPreSolve && !c.IsGate);
             record.Objectives.Clear();
             if (record.FailedStage == EvaluationFailureStage.PostConstraint)
             {
                 record.FailedStage = EvaluationFailureStage.None;
             }
 
-            if (record.SimulationFailed || record.IsPreConstraintInfeasible)
+            if (record.SimulationFailed || record.IsPreConstraintInfeasible || record.FailedStage == EvaluationFailureStage.StageGate)
             {
                 record.Feasible = false;
                 record.Fitness = DefaultFailedFitness;

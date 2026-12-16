@@ -631,6 +631,19 @@ namespace FluidForge.Core
                         geoResult.NamedGeometries[kvp.Key] = kvp.Value;
                     }
                 }
+
+                if (record.Artifacts.TryGetValue(OutputConventions.ZonesManifestArtifactKey, out string? zonesManifestPath)
+                    && !string.IsNullOrWhiteSpace(zonesManifestPath)
+                    && File.Exists(zonesManifestPath))
+                {
+                    var rehydratedZones = JsonSerializer.Deserialize<List<BoundaryZoneSpec>>(
+                        File.ReadAllText(zonesManifestPath),
+                        ZonesJsonOptions);
+                    if (rehydratedZones != null && rehydratedZones.Count > 0)
+                    {
+                        geoResult.BoundaryZones.AddRange(rehydratedZones);
+                    }
+                }
             }
             else
             {

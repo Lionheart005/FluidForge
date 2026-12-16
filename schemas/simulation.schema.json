@@ -308,6 +308,7 @@
         "External2D",
         "External3D",
         "Internal3D",
+        "Fem",
         "External2D:Turbulent:FastConcept",
         "External2D:Turbulent:StandardRans",
         "External2D:Turbulent:VerificationFine",
@@ -316,7 +317,10 @@
         "External3D:Turbulent:VerificationFine",
         "Internal3D:Turbulent:FastConcept",
         "Internal3D:Turbulent:StandardRans",
-        "Internal3D:Turbulent:VerificationFine"
+        "Internal3D:Turbulent:VerificationFine",
+        "Fem:StaticLinear:FastConcept",
+        "Fem:StaticLinear:Standard",
+        "Fem:StaticLinear:VerificationFine"
       ],
       "description": "Physics \u0026 workflow preset (Layer 1.5), e.g. \u0027External3D:Turbulent:StandardRans\u0027, \u0027External2D:Turbulent:StandardRans\u0027, or \u0027Custom\u0027/empty for none.",
       "default": ""
@@ -379,6 +383,9 @@
             "type": "integer"
           },
           "MetricPrefix": {
+            "type": "string"
+          },
+          "Preset": {
             "type": "string"
           },
           "RefinementFactorMultiplier": {

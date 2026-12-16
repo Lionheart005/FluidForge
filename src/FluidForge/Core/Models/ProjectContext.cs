@@ -73,11 +73,13 @@ namespace FluidForge.Core
         public T LoadSolverOptions<T>(
             string name,
             JsonObject? inlineOverrides,
-            string? sectionNameOverride = null) where T : class, new()
+            string? sectionNameOverride = null,
+            string? presetOverride = null) where T : class, new()
         {
             string relativeName = $"solvers/{name}.json";
             string recordName = string.IsNullOrWhiteSpace(sectionNameOverride) ? relativeName : sectionNameOverride;
-            PresetDefinition? preset = SimulationPresets.Resolve(Simulation.Preset);
+            string? effectivePresetName = !string.IsNullOrWhiteSpace(presetOverride) ? presetOverride : Simulation.Preset;
+            PresetDefinition? preset = SimulationPresets.Resolve(effectivePresetName);
             JsonObject? presetOverlay = preset?.GetSolverOverrides(relativeName);
 
             if (string.IsNullOrWhiteSpace(ProjectDirectory))

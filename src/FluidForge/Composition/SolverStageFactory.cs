@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FluidForge.Core;
+using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.OpenFoam;
 using FluidForge.Solvers.Su2;
 
@@ -108,14 +109,32 @@ namespace FluidForge.Composition
             factory.Register("OpenFoam", BuildOpenFoamStage);
             factory.Register("Su2", BuildSu23DStage);
             factory.Register("Su2_2D", BuildSu22DStage);
+            factory.Register("CalculiX", BuildCalculixFemStage);
+            factory.Register("Fem", BuildCalculixFemStage);
             return factory;
+        }
+
+        private static SolverStage BuildCalculixFemStage(ProjectContext context, StageConfigDto dto)
+        {
+            string solverConfigName = ResolveSolverConfigName(dto.SolverConfigFile, "fem");
+            string sectionName = BuildSectionName(dto.Id, solverConfigName);
+            var options = context.LoadSolverOptions<FemOptions>(
+                solverConfigName,
+                dto.SolverOverrides,
+                sectionName,
+                presetOverride: dto.Preset);
+            return new SolverStage(new GmshFemMesher(options), new CalculixSolver(options));
         }
 
         private static SolverStage BuildOpenFoamStage(ProjectContext context, StageConfigDto dto)
         {
             string solverConfigName = ResolveSolverConfigName(dto.SolverConfigFile, "openfoam");
             string sectionName = BuildSectionName(dto.Id, solverConfigName);
-            var options = context.LoadSolverOptions<OpenFoamOptions>(solverConfigName, dto.SolverOverrides, sectionName);
+            var options = context.LoadSolverOptions<OpenFoamOptions>(
+                solverConfigName,
+                dto.SolverOverrides,
+                sectionName,
+                presetOverride: dto.Preset);
             return new SolverStage(new OpenFoamSnappyMesher(options), new OpenFoamSimpleSolver(options));
         }
 
@@ -123,11 +142,16 @@ namespace FluidForge.Composition
         {
             string solverConfigName = ResolveSolverConfigName(dto.SolverConfigFile, "su2");
             string sectionName = BuildSectionName(dto.Id, solverConfigName);
-            var su2Options = context.LoadSolverOptions<Su2SolverOptions>(solverConfigName, dto.SolverOverrides, sectionName);
+            var su2Options = context.LoadSolverOptions<Su2SolverOptions>(
+                solverConfigName,
+                dto.SolverOverrides,
+                sectionName,
+                presetOverride: dto.Preset);
             var gmshOptions = context.LoadSolverOptions<GmshMesherOptions>(
                 "gmsh",
                 inlineOverrides: null,
-                sectionNameOverride: BuildSectionName(dto.Id, "gmsh"));
+                sectionNameOverride: BuildSectionName(dto.Id, "gmsh"),
+                presetOverride: dto.Preset);
 
             SymmetryAxis su2Sym = StlHalfClipper.ParseConfigValue(su2Options.SymmetryPlane);
             SymmetryAxis gmshSym = StlHalfClipper.ParseConfigValue(gmshOptions.SymmetryPlane);
@@ -150,14 +174,19 @@ namespace FluidForge.Composition
         {
             string solverConfigName = ResolveSolverConfigName(dto.SolverConfigFile, "su2");
             string sectionName = BuildSectionName(dto.Id, solverConfigName);
-            var su2Options = context.LoadSolverOptions<Su2SolverOptions>(solverConfigName, dto.SolverOverrides, sectionName);
+            var su2Options = context.LoadSolverOptions<Su2SolverOptions>(
+                solverConfigName,
+                dto.SolverOverrides,
+                sectionName,
+                presetOverride: dto.Preset);
             if (su2Options.Dimensions != 2)
                 su2Options.Dimensions = 2;
 
             var gmshOptions = context.LoadSolverOptions<Gmsh2DMesherOptions>(
                 "gmsh",
                 inlineOverrides: null,
-                sectionNameOverride: BuildSectionName(dto.Id, "gmsh"));
+                sectionNameOverride: BuildSectionName(dto.Id, "gmsh"),
+                presetOverride: dto.Preset);
 
             FlowConditions flow = FlowConditions.From(context.Simulation, su2Options);
             return new SolverStage(new Gmsh2DMesher(gmshOptions, flow), new Su2Solver(su2Options, flow));

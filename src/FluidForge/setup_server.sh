@@ -200,17 +200,45 @@ else
 fi
 
 # ---------------------------------------------------------
-# 3.7. OPTIONAL PYTHON OPTIMIZER ENV (opt-py)
+# 3.7. OPTIONAL PYTHON OPTIMIZER & TOPOLOGY ENV (opt-py)
 # ---------------------------------------------------------
 # Keep packages aligned with scripts/optimizers/environment_opt.yml
 if [ ! -x "$HOME/miniconda/envs/opt-py/bin/python" ]; then
-    echo "Creating optional Python optimizer environment (opt-py)..."
+    echo "Creating optional Python optimizer/topology environment (opt-py)..."
     conda create -y -n opt-py --override-channels -c conda-forge \
         python=3.11 pip "numpy>=1.26" "scipy>=1.12" "pandas>=2.1" "matplotlib>=3.8"
     "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir "torch>=2.2" --index-url https://download.pytorch.org/whl/cpu
-    "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir "gpytorch>=1.12" "botorch>=0.12" "pymoo>=0.6"
+    "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir \
+        "gpytorch>=1.12" "botorch>=0.12" "pymoo>=0.6" \
+        "pyamg>=5.0" "scikit-image>=0.22" "trimesh>=4.0"
 else
     echo "Optional Python optimizer environment (opt-py) already exists."
+    if ! "$HOME/miniconda/envs/opt-py/bin/python" -c "import pyamg, skimage, trimesh" >/dev/null 2>&1; then
+        echo "Installing Phase-5b topology packages (pyamg, scikit-image, trimesh) into existing opt-py..."
+        "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir "pyamg>=5.0" "scikit-image>=0.22" "trimesh>=4.0"
+    fi
+fi
+
+# ---------------------------------------------------------
+# 3.8. CALCULIX (ccx) — ROOTLESS CONDA FALLBACK
+# ---------------------------------------------------------
+echo "Checking CalculiX (ccx) installation..."
+if command -v ccx >/dev/null 2>&1; then
+    echo "CalculiX (ccx) already available: $(command -v ccx)"
+else
+    if [ ! -x "$HOME/miniconda/envs/calculix/bin/ccx" ]; then
+        echo "No system ccx found; creating isolated rootless Conda environment 'calculix' (conda-forge)..."
+        conda create -y -n calculix --override-channels -c conda-forge calculix
+    else
+        echo "Rootless Conda CalculiX environment already exists: $HOME/miniconda/envs/calculix"
+    fi
+    if [ -x "$HOME/miniconda/envs/calculix/bin/ccx" ]; then
+        mkdir -p "$HOME/software/bin"
+        ln -sf "$HOME/miniconda/envs/calculix/bin/ccx" "$HOME/software/bin/ccx"
+        echo "Linked ccx -> $HOME/software/bin/ccx"
+    else
+        echo "WARNING: Conda calculix environment created, but ccx binary was not found at $HOME/miniconda/envs/calculix/bin/ccx."
+    fi
 fi
 
 # ---------------------------------------------------------

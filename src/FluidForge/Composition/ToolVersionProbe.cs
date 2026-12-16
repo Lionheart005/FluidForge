@@ -53,6 +53,7 @@ namespace FluidForge.Composition
             {
                 ["SU2"] = Query(config.Su2Path, "", Su2Version, DefaultTimeout),
                 ["Gmsh"] = Query(config.GmshPath, "--version", AnyVersion, DefaultTimeout),
+                ["CalculiX"] = Query("ccx", "-v", AnyVersion, DefaultTimeout),
                 ["mpirun"] = Query(mpi, "--version", AnyVersion, DefaultTimeout),
                 ["MPI-Variant"] = MpiVariant(mpi),
                 ["PicoGK"] = PicoGkVersion()

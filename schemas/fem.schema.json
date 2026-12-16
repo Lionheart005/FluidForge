@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FluidForge FemOptions",
+  "description": "CalculiX \u002B Gmsh structural FEM solver settings (solvers/fem.json).",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation and autocomplete."
+    },
+    "AnalysisType": {
+      "type": "string",
+      "enum": [
+        "StaticLinear",
+        "Buckling",
+        "Frequency",
+        "Thermal",
+        "ThermoMechanical"
+      ],
+      "default": "StaticLinear"
+    },
+    "BoundaryConditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ForceN": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "LoadSource": {
+            "type": "string",
+            "enum": [
+              "Fixed",
+              "CfdSurfacePressureField"
+            ],
+            "default": "Fixed"
+          },
+          "PressureMPa": {
+            "type": "number",
+            "default": 0
+          },
+          "SlideNormal": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "Type": {
+            "type": "string",
+            "enum": [
+              "Fixed",
+              "Pinned",
+              "Sliding",
+              "TotalForce",
+              "Pressure"
+            ],
+            "default": "Fixed"
+          },
+          "Zone": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "CalculixPath": {
+      "type": "string",
+      "default": "ccx"
+    },
+    "ClampExclusionMultiplier": {
+      "type": "number",
+      "default": 2
+    },
+    "ClampExclusionRadiusMm": {
+      "type": "number",
+      "default": 0
+    },
+    "ElementOrder": {
+      "type": "integer",
+      "default": 2
+    },
+    "ExportVtu": {
+      "type": "boolean",
+      "default": true
+    },
+    "GmshPath": {
+      "type": "string",
+      "default": "gmsh"
+    },
+    "GravityMmS2": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    },
+    "KeepRawFrd": {
+      "type": "boolean",
+      "default": false
+    },
+    "Material": {
+      "type": "object",
+      "properties": {
+        "DensityKgM3": {
+          "type": "number"
+        },
+        "Model": {
+          "type": "string",
+          "enum": [
+            "IsotropicLinear",
+            "OrthotropicFdm",
+            "Plasticity"
+          ],
+          "default": "IsotropicLinear"
+        },
+        "Name": {
+          "type": "string",
+          "default": "AlSi10Mg"
+        },
+        "PoissonsRatio": {
+          "type": "number"
+        },
+        "Preset": {
+          "type": "string"
+        },
+        "YieldStrengthMPa": {
+          "type": "number"
+        },
+        "YoungsModulusMPa": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MaxElementSizeMm": {
+      "type": "number",
+      "default": 10
+    },
+    "MeshSizeFromCurvature": {
+      "type": "integer",
+      "default": 12
+    },
+    "MinElementSizeMm": {
+      "type": "number",
+      "default": 0.8
+    },
+    "MinJacobianThreshold": {
+      "type": "number",
+      "default": 0.05
+    },
+    "OptimizeNetgen": {
+      "type": "boolean",
+      "default": true
+    },
+    "RigidBodyDisplacementMultiplier": {
+      "type": "number",
+      "default": 10
+    },
+    "SecondOrderLinear": {
+      "type": "boolean",
+      "default": false
+    },
+    "TargetElementSizeMm": {
+      "type": "number",
+      "default": 2.5
+    },
+    "Threads": {
+      "type": "integer",
+      "default": 4
+    },
+    "TimeoutSeconds": {
+      "type": "integer",
+      "default": 600
+    }
+  },
+  "additionalProperties": false
+}

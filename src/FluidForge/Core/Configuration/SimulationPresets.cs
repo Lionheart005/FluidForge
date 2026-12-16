@@ -112,7 +112,8 @@ namespace FluidForge.Core
         {
             ["External2D"] = "External2D:Turbulent:StandardRans",
             ["External3D"] = "External3D:Turbulent:StandardRans",
-            ["Internal3D"] = "Internal3D:Turbulent:StandardRans"
+            ["Internal3D"] = "Internal3D:Turbulent:StandardRans",
+            ["Fem"] = "Fem:StaticLinear:Standard"
         };
 
         /// <summary>All curated presets in canonical matrix order.</summary>
@@ -160,7 +161,7 @@ namespace FluidForge.Core
             throw new InvalidOperationException(
                 $"{OutputConventions.ConfigTag} Unknown Preset '{name}'. "
                 + $"Valid presets are: {validList} "
-                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:StandardRans').");
+                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:StandardRans' and 'Fem' maps to 'Fem:StaticLinear:Standard').");
         }
 
         private static Dictionary<string, PresetDefinition> BuildLookup(IReadOnlyList<PresetDefinition> items)
@@ -709,6 +710,135 @@ namespace FluidForge.Core
                         {
                             ["PressureDrop"] = "PressureDrop"
                         }
+                    }
+                }),
+
+            // --- Fem (CalculiX + Gmsh structural FEM) ---
+            new(
+                name: "Fem:StaticLinear:FastConcept",
+                domain: "Fem",
+                flowRegime: "StaticLinear",
+                accuracy: "FastConcept",
+                description: "Fast 3D linear static FEM screening with linear C3D4 tetrahedra (4.0 mm target), Netgen optimization off, manual 1.0x mesh, and verification off.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MaxIterations"] = 5,
+                    ["VariantsPerIteration"] = 6,
+                    ["AutoStop"] = new JsonObject
+                    {
+                        ["Mode"] = "On",
+                        ["MinImprovement"] = 0.01f,
+                        ["WindowVariants"] = 12
+                    },
+                    ["MeshRefinementFactor"] = 1.0f,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Manual",
+                        ["Tolerance"] = 0.05f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "Off"
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/fem.json"] = new JsonObject
+                    {
+                        ["ElementOrder"] = 1,
+                        ["TargetElementSizeMm"] = 4.0,
+                        ["MinElementSizeMm"] = 1.5,
+                        ["MaxElementSizeMm"] = 12.0,
+                        ["ClampExclusionMultiplier"] = 2.0,
+                        ["OptimizeNetgen"] = false
+                    }
+                }),
+
+            new(
+                name: "Fem:StaticLinear:Standard",
+                domain: "Fem",
+                flowRegime: "StaticLinear",
+                accuracy: "Standard",
+                description: "Production 3D linear static FEM with quadratic C3D10 tetrahedra (2.5 mm target), Netgen optimization on, auto mesh calibration (5%), and Top-3 verification.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MaxIterations"] = 10,
+                    ["VariantsPerIteration"] = 8,
+                    ["AutoStop"] = new JsonObject
+                    {
+                        ["Mode"] = "On",
+                        ["MinImprovement"] = 0.01f,
+                        ["WindowVariants"] = 20
+                    },
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Auto",
+                        ["Tolerance"] = 0.05f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "FinalTopN",
+                        ["TopN"] = 3,
+                        ["RefinementSteps"] = 1
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/fem.json"] = new JsonObject
+                    {
+                        ["ElementOrder"] = 2,
+                        ["TargetElementSizeMm"] = 2.5,
+                        ["MinElementSizeMm"] = 0.8,
+                        ["MaxElementSizeMm"] = 10.0,
+                        ["ClampExclusionMultiplier"] = 2.0,
+                        ["OptimizeNetgen"] = true
+                    }
+                }),
+
+            new(
+                name: "Fem:StaticLinear:VerificationFine",
+                domain: "Fem",
+                flowRegime: "StaticLinear",
+                accuracy: "VerificationFine",
+                description: "High-accuracy 3D linear static FEM with fine quadratic C3D10 tetrahedra (1.5 mm target, min 0.5 mm, max 6.0 mm), Netgen optimization on, manual 1.0x mesh, calibration & verification off.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MaxIterations"] = 10,
+                    ["VariantsPerIteration"] = 10,
+                    ["AutoStop"] = new JsonObject
+                    {
+                        ["Mode"] = "Off"
+                    },
+                    ["MeshRefinementFactor"] = 1.0f,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Manual",
+                        ["Tolerance"] = 0.02f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "Off"
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/fem.json"] = new JsonObject
+                    {
+                        ["ElementOrder"] = 2,
+                        ["TargetElementSizeMm"] = 1.5,
+                        ["MinElementSizeMm"] = 0.5,
+                        ["MaxElementSizeMm"] = 6.0,
+                        ["ClampExclusionMultiplier"] = 2.0,
+                        ["OptimizeNetgen"] = true
                     }
                 })
         };

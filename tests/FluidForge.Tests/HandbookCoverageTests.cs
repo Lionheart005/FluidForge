@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Xunit;
 
 using FluidForge.Core;
+using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.Su2;
 using FluidForge.Solvers.OpenFoam;
 
@@ -50,6 +51,9 @@ namespace FluidForge.Tests
             new object[] { typeof(GmshMesherOptions), "solvers/gmsh.json" },
             new object[] { typeof(Gmsh2DMesherOptions), "solvers/gmsh.json (2D)" },
             new object[] { typeof(OpenFoamOptions), "solvers/openfoam.json" },
+            new object[] { typeof(FemOptions), "solvers/fem.json" },
+            new object[] { typeof(FemMaterialOptions), "solvers/fem.json (Material)" },
+            new object[] { typeof(FemBoundaryConditionSpec), "solvers/fem.json (BoundaryConditions)" },
             new object[] { typeof(ProjectConfigDto), "project.json" },
         };
 

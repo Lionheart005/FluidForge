@@ -543,6 +543,26 @@ cmd_doctor() {
     fi
 
     say ""
+    say "--- CalculiX (ccx) — Structural FEA ---"
+    local ccx_bin=""
+    ccx_bin="$(command -v ccx 2>/dev/null || true)"
+    if [ -n "$ccx_bin" ]; then
+        probe_rc=0
+        tool_ver="$(run_probe "$ccx_bin" -v 2>&1 | head -n 1 || true)" || probe_rc=$?
+        if [ "$probe_rc" -eq 124 ]; then
+            say "  [WARN]    ccx -> $ccx_bin (timed out after 10s on -v)"
+        else
+            ok "ccx -> $ccx_bin (${tool_ver:-present})"
+        fi
+    elif [ -x "$HOME/miniconda/envs/calculix/bin/ccx" ]; then
+        say "  [WARN]    ccx not in PATH, but found at $HOME/miniconda/envs/calculix/bin/ccx"
+        say "            Fix: ln -sf \"$HOME/miniconda/envs/calculix/bin/ccx\" \"$HOME/software/bin/ccx\" (or run setup_server.sh)"
+    else
+        say "  [WARN]    ccx (CalculiX) not found in PATH (optional; required for structural FEA)"
+        say "            Fix: run setup_server.sh or: conda create -y -n calculix -c conda-forge calculix"
+    fi
+
+    say ""
     say "--- Python Optimizer Env (opt-py) ---"
     local requires_opt_py=0
     case "$(printf '%s' "$opt_algo" | tr '[:upper:]' '[:lower:]')" in
@@ -565,6 +585,15 @@ cmd_doctor() {
             else
                 say "  [WARN]    opt-py found at $opt_py ($opt_py_ver), but imports (torch/botorch/pymoo/numpy/scipy) failed (optional)"
             fi
+        fi
+
+        local topo_pkg_ver topo_rc=0
+        topo_pkg_ver="$(run_probe "$opt_py" -W ignore -c 'import pyamg, skimage, trimesh; print(f"pyamg={pyamg.__version__}, skimage={skimage.__version__}, trimesh={trimesh.__version__}")' 2>&1)" || topo_rc=$?
+        if [ "$topo_rc" -eq 0 ]; then
+            ok "opt-py topology (VoxelSimpLangelaar) -> $topo_pkg_ver"
+        else
+            say "  [WARN]    opt-py topology packages (pyamg, skimage, trimesh) missing for VoxelSimpLangelaar"
+            say "            Fix: $HOME/miniconda/envs/opt-py/bin/pip install 'pyamg>=5.0' 'scikit-image>=0.22' 'trimesh>=4.0'"
         fi
     else
         if [ "$requires_opt_py" -eq 1 ]; then
@@ -947,6 +976,7 @@ cmd_stop() {
     pkill -9 -u "$USER" -f simpleFoam       >/dev/null 2>&1 || true
     pkill -9 -u "$USER" -f snappyHexMesh    >/dev/null 2>&1 || true
     pkill -9 -u "$USER" -f cartesianMesh    >/dev/null 2>&1 || true
+    pkill -9 -u "$USER" -x ccx              >/dev/null 2>&1 || true
     pkill -9 -u "$USER" -f mpirun           >/dev/null 2>&1 || true
     pkill -9 -u "$USER" -f xvfb-run         >/dev/null 2>&1 || true
 

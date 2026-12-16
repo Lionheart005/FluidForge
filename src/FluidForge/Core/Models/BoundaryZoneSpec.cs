@@ -24,6 +24,7 @@ namespace FluidForge.Core
         Box,
         HalfSpace,
         Ring,
+        Plane,
         PatchStl
     }
 

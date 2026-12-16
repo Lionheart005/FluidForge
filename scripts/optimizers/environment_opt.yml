@@ -14,3 +14,6 @@ dependencies:
       - gpytorch>=1.12
       - botorch>=0.12
       - pymoo>=0.6
+      - pyamg>=5.0
+      - scikit-image>=0.22
+      - trimesh>=4.0

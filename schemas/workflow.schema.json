@@ -169,6 +169,9 @@
                 "MetricPrefix": {
                   "type": "string"
                 },
+                "Preset": {
+                  "type": "string"
+                },
                 "RefinementFactorMultiplier": {
                   "type": "number"
                 },

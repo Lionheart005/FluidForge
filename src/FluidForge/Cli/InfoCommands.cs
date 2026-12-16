@@ -8,6 +8,7 @@ using System.Text.Json;
 using FluidForge.Composition;
 using FluidForge.Core;
 using FluidForge.Core.Workflow;
+using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.Su2;
 using FluidForge.Solvers.OpenFoam;
 
@@ -106,7 +107,7 @@ namespace FluidForge.Cli
                     Console.WriteLine($"  {item.Name,-38} {item.Domain,-12} {item.Accuracy,-18} {status,-20} {item.Description}");
                 }
                 Console.WriteLine();
-                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardRans'.");
+                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardRans'; 'Fem' -> 'Fem:StaticLinear:Standard'.");
                 Console.WriteLine("Dump full JSONs: --dump-preset <PresetName> [--out <Directory>]");
                 return;
             }
@@ -156,6 +157,13 @@ namespace FluidForge.Cli
 
                 files["solvers/openfoam.json"] = JsonSerializer.Serialize(openFoam, PrettyJsonOptions) + Environment.NewLine;
             }
+            else if (preset.Domain.Equals("Fem", StringComparison.OrdinalIgnoreCase))
+            {
+                FemOptions fem = JsonConfigLoader.LoadWithPresetCore(
+                    new FemOptions(), preset.Name, preset.GetSolverOverrides("solvers/fem.json"), printOrigins: false).Value;
+
+                files["solvers/fem.json"] = JsonSerializer.Serialize(fem, PrettyJsonOptions) + Environment.NewLine;
+            }
 
             if (!string.IsNullOrWhiteSpace(outDirectory))
             {
@@ -199,6 +207,7 @@ namespace FluidForge.Cli
                 ("gmsh.schema.json", typeof(GmshMesherOptions), "FluidForge GmshMesherOptions", "Gmsh 3D mesher settings (solvers/gmsh.json)."),
                 ("gmsh2d.schema.json", typeof(Gmsh2DMesherOptions), "FluidForge Gmsh2DMesherOptions", "Gmsh 2D mesher settings (solvers/gmsh.json for 2D projects)."),
                 ("openfoam.schema.json", typeof(OpenFoamOptions), "FluidForge OpenFoamOptions", "OpenFOAM mesher & CFD solver settings (solvers/openfoam.json)."),
+                ("fem.schema.json", typeof(FemOptions), "FluidForge FemOptions", "CalculiX + Gmsh structural FEM solver settings (solvers/fem.json)."),
                 ("workflow.schema.json", typeof(WorkflowConfig), "FluidForge WorkflowConfig", "Level-2 multi-step workflow DAG configuration (workflow.json).")
             };
 
@@ -274,7 +283,11 @@ namespace FluidForge.Cli
                 VerifyArchiveBeforeDelete = true
             };
 
-            var compactors = new ISolverArtifactCompactor[] { new OpenFoamArtifactCompactor() };
+            var compactors = new ISolverArtifactCompactor[]
+            {
+                new OpenFoamArtifactCompactor(),
+                new CalculixSolver(new FemOptions())
+            };
             JanitorReport report = ArtifactJanitor.PruneDirectory(dir, storage, compactors, compactOnly, dryRun);
 
             string modeLabel = compactOnly ? "compact" : "prune";

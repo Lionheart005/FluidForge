@@ -118,7 +118,8 @@ namespace FluidForge.Core
                         JsonValue.Create("Custom"),
                         JsonValue.Create("External2D"),
                         JsonValue.Create("External3D"),
-                        JsonValue.Create("Internal3D")
+                        JsonValue.Create("Internal3D"),
+                        JsonValue.Create("Fem")
                     };
                     foreach (PresetDefinition preset in SimulationPresets.All)
                         enumValues.Add(JsonValue.Create(preset.Name));
