@@ -21,7 +21,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-## 2. Structural FEM, Tested Presets & Overhang-Free 3D Topology Opt (Phase 5 — Next)
+## 2. Structural FEM, Tested Presets & Overhang-Free 3D Topology Opt (Phase 5 — Complete)
 
 ### 2.1 Structural FEM (`CalculiX` + `Gmsh C3D10`) & Tested FEM Presets
 - **Area:** Structural Physics Solver & Presets
@@ -39,7 +39,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6)
+## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6 — Next)
 
 ### 3.1 Independent TypeScript Browser Control Room (`studio/`) — Zero Built-In LLM
 - **Area:** Visual Verification, Usability & Trust Boundary

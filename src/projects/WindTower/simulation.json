@@ -1,0 +1,41 @@
+{
+  // WindTower -- Single-loop coupled multi-stage pipeline: FemStatic (fail-fast gate) -> CfdWind
+  "$schema": "../../../schemas/simulation.schema.json",
+  "UseRubberBandScaler": false,
+  "UseStlSmoothing": false,
+  "MaxIterations": 3,
+  "VariantsPerIteration": 6,
+  "MpiCores": 4,
+  "GmshCores": 4,
+  "MeshCalibration": {
+    "Mode": "Manual"
+  },
+  "ChampionVerification": {
+    "Mode": "Off"
+  },
+  "BouncerEnabled": false,
+  "Stages": [
+    {
+      "Id": "FemStatic",
+      "Solver": "CalculiX",
+      "Preset": "Fem:StaticLinear:Standard",
+      "InputGeometry": "geometry.solid",
+      "Gate": {
+        "AbortOnStageFailure": true,
+        "RequireConstraints": [
+          {
+            "Metric": "MaxVonMisesMPa",
+            "Op": "<=",
+            "Limit": 160.0
+          }
+        ]
+      }
+    },
+    {
+      "Id": "CfdWind",
+      "Solver": "OpenFoam",
+      "Preset": "External3D:Turbulent:FastConcept",
+      "InputGeometry": "geometry.primary"
+    }
+  ]
+}

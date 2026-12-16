@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../../schemas/fem.schema.json",
+  "Material": {
+    "Preset": "AlSi10Mg"
+  },
+  "TargetElementSizeMm": 6.0,
+  "MinElementSizeMm": 2.0,
+  "MaxElementSizeMm": 12.0,
+  "SecondOrderLinear": true,
+  "MinJacobianThreshold": 0.02,
+  "GravityMmS2": [0.0, 0.0, -9810.0],
+  "BoundaryConditions": [
+    {
+      "Zone": "tower_base",
+      "Type": "Fixed"
+    },
+    {
+      "Zone": "tower_top",
+      "Type": "TotalForce",
+      "ForceN": [0.0, 250.0, 0.0]
+    }
+  ],
+  "Threads": 4
+}

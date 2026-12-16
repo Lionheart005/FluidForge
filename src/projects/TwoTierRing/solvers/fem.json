@@ -1,0 +1,24 @@
+{
+  // TwoTierRing -- Structural FEM Load Case (CalculiX C3D10 + Voxel-SIMP Topology Optimization).
+  "$schema": "../../../../schemas/fem.schema.json",
+  "AnalysisType": "StaticLinear",
+  "ElementOrder": 2,
+  "TargetElementSizeMm": 4.5,
+  "MinElementSizeMm": 1.5,
+  "MaxElementSizeMm": 10.0,
+  "OptimizeNetgen": true,
+  "SecondOrderLinear": true,
+  "MinJacobianThreshold": 0.001,
+  "ClampExclusionRadiusMm": 8.0,
+  "Material": {
+    "Preset": "AlSi10Mg"
+  },
+  "GravityMmS2": [0.0, 0.0, -9810.0],
+  "BoundaryConditions": [
+    { "Zone": "bolt_hole_0", "Type": "Fixed" },
+    { "Zone": "bolt_hole_1", "Type": "Fixed" },
+    { "Zone": "bolt_hole_2", "Type": "Fixed" },
+    { "Zone": "bolt_hole_3", "Type": "Fixed" },
+    { "Zone": "inlet_hex_sw22", "Type": "TotalForce", "ForceN": [0.0, 0.0, -300.0] }
+  ]
+}

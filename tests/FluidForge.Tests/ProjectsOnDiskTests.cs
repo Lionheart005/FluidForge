@@ -5,6 +5,7 @@ using Xunit;
 
 using FluidForge.Composition;
 using FluidForge.Core;
+using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.Su2;
 using FluidForge.Solvers.OpenFoam;
 
@@ -88,11 +89,39 @@ namespace FluidForge.Tests
         [MemberData(nameof(ProjectNames))]
         public void Every_Project_Loads_Its_Solver_Options(string name)
         {
+            string directory = DirectoryOf(name);
+            var simulation = JsonConfigLoader.Load(
+                SimulationConfig.CreateDefault(), Path.Combine(directory, "simulation.json"));
             var context = new ProjectContext(
-                name, DirectoryOf(name), null, SimulationConfig.CreateDefault(), new ProjectConfig());
+                name, directory, null, simulation, new ProjectConfig());
 
             var registry = ProjectRegistry.Discover(typeof(Program).Assembly);
             IProjectDefinition definition = registry.Resolve(name);
+
+            if (simulation.Stages != null && simulation.Stages.Count > 0)
+            {
+                SolverStage[] stages = definition.CreateStages(context);
+                Assert.NotEmpty(stages);
+                foreach (SolverStage stage in stages)
+                {
+                    if (stage.Solver is OpenFoamSimpleSolver ofSolver)
+                    {
+                        var openFoam = context.LoadSolverOptions<OpenFoamOptions>("openfoam");
+                        Assert.False(string.IsNullOrWhiteSpace(openFoam.DomainMode), $"{name}: DomainMode is empty.");
+                        Assert.True(openFoam.Density > 0f, $"{name}: Density must be > 0.");
+                        Assert.True(openFoam.DynamicViscosity > 0f, $"{name}: DynamicViscosity must be > 0.");
+                        Assert.NotEmpty(openFoam.ResultMetrics);
+                        Assert.NotNull(ofSolver);
+                    }
+                    else if (stage.Solver is CalculixSolver femSolver)
+                    {
+                        ResolvedFemMaterial mat = femSolver.Options.Material.ResolveEffective();
+                        Assert.True(mat.YoungsModulusMPa > 0.0, $"{name}: FEM YoungsModulusMPa must be > 0.");
+                        Assert.True(femSolver.Options.TargetElementSizeMm > 0.0, $"{name}: FEM TargetElementSizeMm must be > 0.");
+                    }
+                }
+                return;
+            }
 
             if (definition is OpenFoamProjectDefinition)
             {

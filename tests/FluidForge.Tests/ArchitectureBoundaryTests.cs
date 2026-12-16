@@ -6,8 +6,10 @@ using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Moq;
+using FluidForge.Composition;
 using FluidForge.Core;
 using FluidForge.Kernels.Planar2D;
+using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.Su2;
 using Xunit;
 
@@ -256,11 +258,14 @@ namespace FluidForge.Tests
         {
             string openFoamDir = Path.Combine(RepoRoot, "src", "FluidForge", "Solvers", "OpenFoam");
             string su2Dir = Path.Combine(RepoRoot, "src", "FluidForge", "Solvers", "Su2");
+            string femDir = Path.Combine(RepoRoot, "src", "FluidForge", "Solvers", "Fem");
             Assert.True(Directory.Exists(openFoamDir), $"OpenFoam directory not found: {openFoamDir}");
             Assert.True(Directory.Exists(su2Dir), $"Su2 directory not found: {su2Dir}");
+            Assert.True(Directory.Exists(femDir), $"Fem directory not found: {femDir}");
 
             var su2RefRegex = new Regex(@"\bFluidForge\.Solvers\.Su2\b");
             var openFoamRefRegex = new Regex(@"\bFluidForge\.Solvers\.OpenFoam\b");
+            var femRefRegex = new Regex(@"\bFluidForge\.Solvers\.Fem\b");
 
             var violations = new List<string>();
 
@@ -272,7 +277,7 @@ namespace FluidForge.Tests
                 string[] lines = code.Split('\n');
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    if (su2RefRegex.IsMatch(lines[i]))
+                    if (su2RefRegex.IsMatch(lines[i]) || femRefRegex.IsMatch(lines[i]))
                     {
                         violations.Add($"{Path.GetRelativePath(RepoRoot, file)}:{i + 1}: {lines[i].Trim()}");
                     }
@@ -287,7 +292,22 @@ namespace FluidForge.Tests
                 string[] lines = code.Split('\n');
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    if (openFoamRefRegex.IsMatch(lines[i]))
+                    if (openFoamRefRegex.IsMatch(lines[i]) || femRefRegex.IsMatch(lines[i]))
+                    {
+                        violations.Add($"{Path.GetRelativePath(RepoRoot, file)}:{i + 1}: {lines[i].Trim()}");
+                    }
+                }
+            }
+
+            List<string> femFiles = EnumerateCsFiles(femDir).ToList();
+            Assert.NotEmpty(femFiles);
+            foreach (string file in femFiles)
+            {
+                string code = StripComments(File.ReadAllText(file));
+                string[] lines = code.Split('\n');
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (openFoamRefRegex.IsMatch(lines[i]) || su2RefRegex.IsMatch(lines[i]))
                     {
                         violations.Add($"{Path.GetRelativePath(RepoRoot, file)}:{i + 1}: {lines[i].Trim()}");
                     }
@@ -295,7 +315,7 @@ namespace FluidForge.Tests
             }
 
             Assert.True(violations.Count == 0,
-                "Solvers/OpenFoam/ and Solvers/Su2/ must not reference each other (use Solvers/Common/ for shared code):\n  "
+                "Solvers/OpenFoam/, Solvers/Su2/, and Solvers/Fem/ must not reference each other (use Solvers/Common/ for shared code):\n  "
                 + string.Join("\n  ", violations));
         }
 
@@ -480,6 +500,69 @@ exit 0
             File.WriteAllText(openFoamPath, @"{ ""Solver"": ""simpleFoam"", ""EndTime"": 1000 }");
             string fpModifiedOpenFoam = MeshCalibration.ComputeFingerprint(context);
             Assert.NotEqual(fpWithOpenFoam, fpModifiedOpenFoam);
+        }
+
+        [Fact]
+        public void Phase5c3_FutureExtensionReadiness_CoreDecoupling_Hooks_And_DynamicSolverRegistration()
+        {
+            // 1. Core/ must have zero references to CalculiX, FemOptions, VoxelSimp, WindTower, TwoTierRing
+            string coreDir = Path.Combine(RepoRoot, "src", "FluidForge", "Core");
+            var forbidden = new[]
+            {
+                new Regex(@"\bCalculiX\b"),
+                new Regex(@"\bFemOptions\b"),
+                new Regex(@"\bVoxelSimp\b"),
+                new Regex(@"\bWindTower\b"),
+                new Regex(@"\bTwoTierRing\b")
+            };
+
+            var violations = new List<string>();
+            foreach (string file in EnumerateCsFiles(coreDir))
+            {
+                string code = StripComments(File.ReadAllText(file));
+                string[] lines = code.Split('\n');
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    foreach (Regex rx in forbidden)
+                    {
+                        if (rx.IsMatch(lines[i]))
+                            violations.Add($"{Path.GetRelativePath(RepoRoot, file)}:{i + 1}: {lines[i].Trim()}");
+                    }
+                }
+            }
+            Assert.True(violations.Count == 0,
+                "Core/ must remain completely decoupled from concrete FEM/TopOpt/Project names:\n  "
+                + string.Join("\n  ", violations));
+
+            // 2. Planned Phase 6+ extension hooks exist in FemOptions enums
+            Assert.Contains(FemAnalysisType.StaticLinear, Enum.GetValues<FemAnalysisType>());
+            Assert.Contains(FemAnalysisType.Buckling, Enum.GetValues<FemAnalysisType>());
+            Assert.Contains(FemAnalysisType.Frequency, Enum.GetValues<FemAnalysisType>());
+            Assert.Contains(FemAnalysisType.Thermal, Enum.GetValues<FemAnalysisType>());
+            Assert.Contains(FemAnalysisType.ThermoMechanical, Enum.GetValues<FemAnalysisType>());
+
+            Assert.Contains(FemMaterialModel.IsotropicLinear, Enum.GetValues<FemMaterialModel>());
+            Assert.Contains(FemMaterialModel.OrthotropicFdm, Enum.GetValues<FemMaterialModel>());
+            Assert.Contains(FemMaterialModel.Plasticity, Enum.GetValues<FemMaterialModel>());
+
+            Assert.Contains(FemLoadSource.Fixed, Enum.GetValues<FemLoadSource>());
+            Assert.Contains(FemLoadSource.CfdSurfacePressureField, Enum.GetValues<FemLoadSource>());
+
+            // 3. SolverStageFactory allows dynamic registration of custom solver backends without Core changes
+            var factory = SolverStageFactory.CreateDefault();
+            var customMesher = new Mock<IMeshGenerator>().Object;
+            var customSolver = new Mock<ISimulationSolver>().Object;
+            factory.Register("CustomThermalBackend", (_, _) => new SolverStage(customMesher, customSolver));
+
+            Assert.True(factory.CanResolve("CustomThermalBackend"));
+            var ctx = new ProjectContext("ExtAudit", null, null, SimulationConfig.CreateDefault(), new ProjectConfig());
+            SolverStage[] built = factory.BuildStages(ctx, new[]
+            {
+                new StageConfigDto { Id = "Thermal", Solver = "CustomThermalBackend" }
+            });
+            Assert.Single(built);
+            Assert.Same(customMesher, built[0].Mesher);
+            Assert.Same(customSolver, built[0].Solver);
         }
     }
 }

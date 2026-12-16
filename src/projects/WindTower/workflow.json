@@ -1,0 +1,56 @@
+{
+  // WindTower -- Level-2 Two-Loop Workflow: FEM-First Optimize -> Select Top-3 -> CFD-Second Evaluate
+  "$schema": "../../../schemas/workflow.schema.json",
+  "WorkflowName": "WindTower_FemFirst_CfdSecond",
+  "Steps": [
+    {
+      "Id": "fem_opt",
+      "Type": "Optimize",
+      "SimulationConfig": "simulation.json",
+      "EvaluatorName": "FemOnly",
+      "Stages": [
+        {
+          "Id": "FemStatic",
+          "Solver": "CalculiX",
+          "Preset": "Fem:StaticLinear:Standard",
+          "InputGeometry": "geometry.solid",
+          "Gate": {
+            "AbortOnStageFailure": true,
+            "RequireConstraints": [
+              {
+                "Metric": "MaxVonMisesMPa",
+                "Op": "<=",
+                "Limit": 160.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "Id": "select_top",
+      "Type": "Select",
+      "InputStep": "fem_opt",
+      "Strategy": "TopK",
+      "Count": 3,
+      "FeasibleOnly": true
+    },
+    {
+      "Id": "cfd_eval",
+      "Type": "Evaluate",
+      "InputStep": "select_top",
+      "SimulationConfig": "simulation.json",
+      "EvaluatorName": "MultiPhysics",
+      "PreserveArtifacts": true,
+      "ComputeFinalRanking": true,
+      "Stages": [
+        {
+          "Id": "CfdWind",
+          "Solver": "OpenFoam",
+          "Preset": "External3D:Turbulent:FastConcept",
+          "InputGeometry": "geometry.primary"
+        }
+      ]
+    }
+  ]
+}

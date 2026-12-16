@@ -43,7 +43,7 @@ namespace FluidForge.Tests
         {
             var registry = ProjectRegistry.Discover(typeof(Program).Assembly);
 
-            Assert.Equal(new[] { "BiDirPipe", "TwoTierRing" }, registry.Names);
+            Assert.Equal(new[] { "BiDirPipe", "TwoTierRing", "WindTower" }, registry.Names);
 
             IProjectDefinition biDir = registry.Resolve("BiDirPipe");
             Assert.IsType<BiDirPipeDefinition>(biDir);
@@ -52,6 +52,9 @@ namespace FluidForge.Tests
             IProjectDefinition definition = registry.Resolve("TwoTierRing");
             Assert.IsType<TwoTierRingProject>(definition);
             Assert.Equal("TwoTierRing", definition.Name);
+
+            IProjectDefinition windTower = registry.Resolve("WindTower");
+            Assert.Equal("WindTower", windTower.Name);
         }
 
         [Fact]

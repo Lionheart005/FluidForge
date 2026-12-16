@@ -1,7 +1,7 @@
 # FluidForge Roadmap
 
-> **Status:** Phases 1–4, Wave 1, and **Phase 4.7** (Two-Level Modular Workflow & Multi-Stage Pipeline — verified locally + live 2-stage OpenFOAM v2506 in WSL Ubuntu-24.04 via `BiDirPipe`) are **complete**.  
-> **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine — while being purposefully engineered for seamless collaboration with external AI coding agents (Claude Code, Antigravity, Codex, Cursor) via an **independent Engineering Control Room UI & Verification Harness** right after the **Modular Pipeline (Phase 4.7)** and **Structural FEM + AM Topology Optimization (Phase 5)** milestones complete.
+> **Status:** Phases 1–4, Wave 1, **Phase 4.7** (Modular Workflow Pipeline), and **Phase 5** (Structural FEM `CalculiX` + `Gmsh C3D10`, Tested FEM Presets, Overhang-Free 3D Voxel-SIMP Langelaar + PicoGK Reconstruction, and Dual-Scenario `TwoTierRing` & `WindTower` live E2E in WSL Ubuntu-24.04) are **complete**.  
+> **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine — now advancing into **Phase 6** (independent Engineering Control Room UI & Agent-Ready Verification Harness) on top of the verified CFD + FEM + AM-Topology foundation.
 
 ---
 
@@ -54,16 +54,15 @@
          - Verified live with BiDirPipe 2-stage OpenFOAM v2506 + --resume in WSL Ubuntu
                                         |
                                         v
-  [Next] Phase 5 — Structural FEM (CalculiX), Tested FEM Presets & Overhang-Free TopoOpt
+  [Done] Phase 5 — Structural FEM (CalculiX), Tested FEM Presets & Overhang-Free TopoOpt
          -> plan_fem_and_topology_optimization.md
          - CalculiX + Gmsh C3D10 + BoundaryZones + Tested FEM Presets (Fast/Standard/Fine)
-         - Analytical Verification (Cantilever & Lamé < 2%)
-         - Voxel-SIMP + Langelaar 45-deg AM Overhang Filter + PicoGK Fluid-Protection Bracket
-         - End-to-End Validation: Scenario A (Fluid -> Top-3 -> Solid -> SIMP -> FEM)
-           & Scenario B (Coupled CFD+FEM with gate + FEM-first -> CFD-second)
+         - Analytical Verification (Cantilever & Lamé < 0.8% in WSL)
+         - Voxel-SIMP + Langelaar 45-deg AM Overhang Filter (FD adjoint 5.06e-10) + PicoGK Reconstruct
+         - End-to-End Verified in WSL: Scenario A (TwoTierRing 6-step) & Scenario B (WindTower)
                                         |
                                         v
-  [Open] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
+  [Next] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
          -> plan_control_room_and_agent_harness.md
          - 100% LLM-free Core; 1-Click Agent Context Brief & Prompt Copy (Claude/Antigravity/Codex)
          - Separate TypeScript Control Room (studio/) = Independent Trust Boundary
@@ -94,8 +93,8 @@
 | :--- | :--- | :--- | :--- |
 | **Backlog Index** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Active | Curated overview of open work packages across Phases 4.7–8 |
 | **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Complete** | Implemented & verified (`BiDirPipe`, `ModularWorkflowPipelineTests`, live WSL OpenFOAM) |
-| **Phase 5 — FEM, Tested Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Next Up (Detailed Plan)** | `Solvers/Fem/`, `FemPresetLibrary.cs`, `scripts/topology/voxel_simp_langelaar.py` |
-| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | Detailed Plan Ready | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
+| **Phase 5 — FEM, Tested Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Complete** | Verified locally + live WSL (`CalculiX` `< 0.8%`, `VoxelSimpLangelaar`, `TwoTierRing` & `WindTower`) |
+| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | **Next Up (Detailed Plan)** | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
 | **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | Detailed Plan Ready | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
 | **Phase 8 — Autonomous Outer-Loop Code Evolution** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Optional) | External wrapper over Phase 6 CLI/MCP + `diagnose.json` + Control Room |
 | **Archived / Not Pursued** | [`.oldOrNotPursued/`](.oldOrNotPursued/) | Done / Archived | Completed Wave 1 specs (`wave1_execution_status.md`, `plan_backlog_*.md`) & unpursued Docker plan |

@@ -1,0 +1,107 @@
+{
+  // TwoTierRing -- Scenario A: 6-Step Multi-Physics Workflow
+  // CFD Optimize (Forward + Reverse) -> ParetoSpread Select -> TopoOptPrep -> Voxel-SIMP AM (45 deg) -> PicoGK Reconstruct -> CalculiX C3D10 Validate
+  "$schema": "../../../schemas/workflow.schema.json",
+  "WorkflowName": "TwoTierRing_ScenarioA_MultiPhysics",
+  "Steps": [
+    {
+      "Id": "cfd_opt",
+      "Type": "Optimize",
+      "SimulationConfig": "simulation.json",
+      "SimulationOverrides": {
+        "Storage": {
+          "KeepHeavyArtifacts": "ParetoAndTopK",
+          "KeepTopK": 3,
+          "KeepAllStls": true
+        }
+      },
+      "Stages": [
+        {
+          "Id": "CfdForward",
+          "Solver": "OpenFoam",
+          "RefinementFactorMultiplier": 1.0,
+          "Calibrate": true,
+          "Gate": {
+            "AbortOnStageFailure": true
+          }
+        },
+        {
+          "Id": "CfdReverse",
+          "Solver": "OpenFoam",
+          "RefinementFactorMultiplier": 1.6,
+          "SolverOverrides": {
+            "InletPatchName": "outlet_01",
+            "OutletPatchPrefix": "inlet",
+            "InletVolumetricFlowRate": 0.00004167,
+            "EndTime": 300
+          }
+        }
+      ]
+    },
+    {
+      "Id": "select_top3",
+      "Type": "Select",
+      "InputStep": "cfd_opt",
+      "Strategy": "ParetoSpread",
+      "Count": 3,
+      "FeasibleOnly": true
+    },
+    {
+      "Id": "prep_solid",
+      "Type": "Transform",
+      "InputStep": "select_top3",
+      "Transformer": "TwoTierRingTopoOptPrep"
+    },
+    {
+      "Id": "topopt_am",
+      "Type": "TopologyOptimize",
+      "InputStep": "prep_solid",
+      "Backend": "VoxelSimpLangelaar",
+      "TargetVolumeFraction": 0.35,
+      "MaxOverhangDeg": 45.0,
+      "BuildDirection": [0.0, 0.0, 1.0],
+      "NonDesignArtifact": "geometry.non_design",
+      "FluidVoidArtifact": "geometry.fluid_void",
+      "LoadCaseRef": "fem",
+      "Options": {
+        "VoxelSizeMm": 4.0,
+        "PenaltyExponent": 3.0,
+        "FilterRadiusVoxels": 1.5,
+        "EnableOverhangFilter": true,
+        "SupportNonDesignOverhangs": true,
+        "MaxIterations": 45,
+        "ConvergenceTol": 0.01
+      }
+    },
+    {
+      "Id": "reconstruct",
+      "Type": "Transform",
+      "InputStep": "topopt_am",
+      "Transformer": "PicoGkSimpReconstruct",
+      "Options": {
+        "SmoothMm": 0.4,
+        "PrintBedZ": 0.0,
+        "CutMinZMm": 0.0,
+        "DetectFloatingStarts": true,
+        "RepairFloatingStarts": true,
+        "FloatingStartMinHeightMm": 1.0
+      }
+    },
+    {
+      "Id": "fem_validate",
+      "Type": "Evaluate",
+      "InputStep": "reconstruct",
+      "EvaluatorName": "FemValidate",
+      "PreserveArtifacts": true,
+      "ComputeFinalRanking": true,
+      "Stages": [
+        {
+          "Id": "FemValidate",
+          "Solver": "CalculiX",
+          "Preset": "Fem:StaticLinear:Standard",
+          "InputGeometry": "geometry.solid"
+        }
+      ]
+    }
+  ]
+}

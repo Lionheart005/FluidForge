@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../../schemas/openfoam.schema.json",
+  "DomainMode": "External3D",
+  "TurbulenceModel": "kOmegaSST",
+  "Density": 1.225,
+  "DynamicViscosity": 1.81e-5,
+  "InletVelocity": 15.0,
+  "ReferenceLength": 0.06,
+  "ReferenceAreaMetric": "FrontalArea",
+  "BaseCellSizeMm": 0.0,
+  "CellsPerCharacteristicLength": 40.0,
+  "AddLayers": false,
+  "BoundaryLayerLayers": 0,
+  "EndTime": 500,
+  "WriteInterval": 100,
+  "ConvergenceCheckInterval": 250,
+  "ResidualTarget": 1e-3,
+  "ResultMetrics": {
+    "Drag": "Drag",
+    "Lift": "Lift"
+  }
+}
