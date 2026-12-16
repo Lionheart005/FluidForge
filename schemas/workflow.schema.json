@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FluidForge WorkflowConfig",
+  "description": "Level-2 multi-step workflow DAG configuration (workflow.json).",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation and autocomplete."
+    },
+    "Steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Backend": {
+            "type": "string"
+          },
+          "BuildDirection": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "ComputeFinalRanking": {
+            "type": "boolean",
+            "default": false
+          },
+          "Count": {
+            "type": "integer",
+            "default": 3
+          },
+          "EvaluatorName": {
+            "type": "string"
+          },
+          "ExplicitIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "FeasibleOnly": {
+            "type": "boolean",
+            "default": true
+          },
+          "Filter": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "Limit": {
+                  "type": "number",
+                  "default": 0
+                },
+                "Metric": {
+                  "type": "string",
+                  "default": ""
+                },
+                "Op": {
+                  "type": "string",
+                  "default": "\u003C="
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "FluidVoidArtifact": {
+            "type": "string"
+          },
+          "GeneratorName": {
+            "type": "string"
+          },
+          "Id": {
+            "type": "string",
+            "default": ""
+          },
+          "InputStep": {
+            "type": "string"
+          },
+          "LoadCaseRef": {
+            "type": "string"
+          },
+          "MaxOverhangDeg": {
+            "type": "number",
+            "default": 45
+          },
+          "NonDesignArtifact": {
+            "type": "string"
+          },
+          "Options": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "Parallel": {
+            "type": "boolean",
+            "default": false
+          },
+          "PauseForApproval": {
+            "type": "boolean",
+            "default": false
+          },
+          "PreserveArtifacts": {
+            "type": "boolean",
+            "default": true
+          },
+          "SeedFromStep": {
+            "type": "string"
+          },
+          "SimulationConfig": {
+            "type": "string"
+          },
+          "SimulationOverrides": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "Stages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "Calibrate": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "Gate": {
+                  "type": "object",
+                  "properties": {
+                    "AbortOnStageFailure": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "RequireConstraints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "Limit": {
+                            "type": "number",
+                            "default": 0
+                          },
+                          "Metric": {
+                            "type": "string",
+                            "default": ""
+                          },
+                          "Op": {
+                            "type": "string",
+                            "default": "\u003C="
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "Id": {
+                  "type": "string",
+                  "default": ""
+                },
+                "InputField": {
+                  "type": "string"
+                },
+                "InputGeometry": {
+                  "type": "string"
+                },
+                "MaxSolverIterationsOverride": {
+                  "type": "integer"
+                },
+                "MetricPrefix": {
+                  "type": "string"
+                },
+                "RefinementFactorMultiplier": {
+                  "type": "number"
+                },
+                "RefinementFactorOverride": {
+                  "type": "number"
+                },
+                "ReuseMeshFromStageId": {
+                  "type": "string"
+                },
+                "Solver": {
+                  "type": "string",
+                  "default": ""
+                },
+                "SolverConfigFile": {
+                  "type": "string"
+                },
+                "SolverOverrides": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "Strategy": {
+            "type": "string",
+            "default": "TopK"
+          },
+          "TargetVolumeFraction": {
+            "type": "number",
+            "default": 0.35
+          },
+          "Transformer": {
+            "type": "string"
+          },
+          "Type": {
+            "type": "string",
+            "enum": [
+              "Optimize",
+              "Select",
+              "Transform",
+              "TopologyOptimize",
+              "Evaluate"
+            ],
+            "default": "Optimize"
+          },
+          "WarmStartTopK": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "WorkflowName": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": false
+}

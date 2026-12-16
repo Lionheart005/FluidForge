@@ -1,6 +1,7 @@
 # Configuration Key Reference
 
 > **See also:**
+> - [Modular Workflows (Level 1 & Level 2)](modular-workflows.md)
 > - [Physics Presets & Layer Precedence](physics-presets.md)
 > - [Creating a New Project](creating-a-project.md)
 > - JSON Schemas in [`schemas/`](../schemas/)
@@ -157,6 +158,41 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `Reference` | `string` | `"Auto"` | `"Auto"`: verify the best designs with `<Domain>:<Flow>:VerificationFine`. `"Off"` (or no curated preset): refine the optimization mesh by `RefinementSteps`. |
 | `RefinementSteps` | `int` | `1` | Number of $\div \sqrt{2}$ mesh refinement steps relative to the effective factor. |
 | `Tolerance` | `float` | `0.05` | Relative deviation threshold above which a mesh-dependency warning is logged. |
+
+### Multi-Stage Solver Pipeline (Level 1)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Stages` | `StageConfigDto[]?` | `null` | Optional declarative in-variant multi-stage solver pipeline (`StagePipeline`). When `null` or empty, the project uses its default single-stage wiring (see section 1.6). |
+
+#### 1.6 `Stages` (`StageConfigDto[]`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Id` | `string` | `""` | Unique stage identifier within the pipeline (e.g. `"forward"`, `"reverse"`, `"fem"`). |
+| `Solver` | `string` | `""` | Solver backend identifier for this stage (e.g. `"OpenFoam"`, `"Su2"`, `"CalculiX"`). |
+| `SolverConfigFile` | `string?` | `null` | Optional relative path to a stage-specific solver config file (e.g. `"solvers/openfoam_rev.json"`). |
+| `SolverOverrides` | `JsonObject?` | `null` | Optional inline JSON overrides merged on top of the loaded solver options for this stage. |
+| `MetricPrefix` | `string?` | `null` | Optional prefix prepended to all metrics produced by this stage (e.g. `"Fwd_"` → `Fwd_PressureDrop`). |
+| `ReuseMeshFromStageId` | `string?` | `null` | Optional ID of an earlier stage whose mesh is reused/cloned via `IMeshReuseAdapter` (e.g. OpenFOAM `polyMesh` cloning). |
+| `RefinementFactorMultiplier` | `float?` | `null` | Optional multiplier applied to the run's effective `MeshRefinementFactor` for this stage. |
+| `RefinementFactorOverride` | `float?` | `null` | Optional absolute `MeshRefinementFactor` override for this stage (takes precedence over `RefinementFactorMultiplier`). |
+| `MaxSolverIterationsOverride` | `int?` | `null` | Optional maximum solver iteration cap for this stage. |
+| `InputGeometry` | `string?` | `null` | Optional named geometry key from `GeometryResult.NamedGeometries` to feed into this stage. |
+| `InputField` | `string?` | `null` | Optional upstream field artifact key passed into this stage (e.g. for sequential FSI/CHT coupling). |
+| `Calibrate` | `bool` | `false` | Marks this stage as the calibration target for `MeshCalibration` when `Stages` has multiple entries. |
+| `Gate` | `StageGateConfig?` | `null` | Optional fail-fast gate evaluated immediately after this stage completes (see section 1.6a). |
+
+#### 1.6a `Gate` (`StageGateConfig`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `AbortOnStageFailure` | `bool` | `true` | Aborts remaining pipeline stages immediately if this stage fails. |
+| `RequireConstraints` | `StageGateConstraintDto[]` | `[]` | List of metric constraints that must hold to proceed to subsequent stages (see section 1.6b). |
+
+#### 1.6b `RequireConstraints` (`StageGateConstraintDto[]`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Metric` | `string` | `""` | Metric name (including any `MetricPrefix`) to evaluate against `Limit`. |
+| `Op` | `string` | `"<="` | Comparison operator: `"<="`, `"<"`, `">="`, `">"`, or `"=="`. |
+| `Limit` | `float` | `0.0` | Numeric threshold for the gate constraint. |
 
 ---
 
@@ -424,3 +460,69 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 > **OpenFOAM `PressureDrop` (Internal3D):** the metric is the **mass-flux weighted total pressure drop** `p0_in - sum(w_i * p0_out_i) / sum(w_i)` with `p0 = rho * (p + |U|^2 / 2)`, where `p` and `|U|^2` are `weightedAverage` (weight `phi`) patch averages written by the generated `totalPressure_<patch>` function objects (outlets weighted by their mean flux). It therefore does not depend on the velocity profile. The former area-mean definition (kinetic term from `|<U>|^2`) is still reported as `PressureDropAreaMean`; if the mass-flux data are missing (older cases), `PressureDrop` falls back to it with a warning. `ReynoldsNumber` uses `HydraulicDiameter` if set, otherwise the hydraulic diameter the auto-mesher derived from the inlet (`HydraulicDiameterM`), otherwise `ReferenceLength`.
 
 > **OpenFOAM Convergence Judge & Unsteady Vortex Shedding:** Convergence checks filter strictly on the metrics requested in `ResultMetrics` (including `FlowDistributionCv`, the RMS coefficient of variation across outlet fluxes in %) and evaluate drift via `MetricTolerance` (`RelativeDriftTolerance` + `AbsoluteTolerances`). When a trailing window shows no significant monotonic trend (stationary vortex shedding), `MinUnsteadyIterations` and `MinUnsteadyPeriods` ensure a sufficiently long multi-period averaging window before accepting `OpenFoam_Unsteady = 1` with an integer-period-aligned mean.
+
+---
+
+## 7. `workflow.json` (`WorkflowConfig`)
+
+Root configuration for declarative Level-2 cross-loop workflows (`--workflow <file>`). See [Modular Workflows](modular-workflows.md) for architecture and examples.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Schema` (`"$schema"`) | `string?` | `null` | Optional JSON Schema reference (`"$schema"` in JSON) for editor validation and autocomplete. |
+| `WorkflowName` | `string` | `""` | Human-readable workflow name recorded in `workflow-graph.json` and logs. |
+| `Steps` | `WorkflowStepConfig[]` | `[]` | Ordered or DAG-linked workflow steps (see section 7.1). |
+
+### 7.1 `Steps` (`WorkflowStepConfig[]`)
+
+#### Common Fields
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Id` | `string` | `""` | Unique step identifier within the workflow DAG. |
+| `Type` | `WorkflowStepType` | `"Optimize"` | Step primitive: `"Optimize"`, `"Select"`, `"Transform"`, `"TopologyOptimize"`, or `"Evaluate"`. |
+| `InputStep` | `string?` | `null` | Optional ID of the upstream step whose output `CandidateCollection` feeds this step. |
+
+#### `Optimize` & `Evaluate` Fields
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `SimulationConfig` | `string?` | `null` | Optional relative path to an alternative `simulation.json` for this step. |
+| `SimulationOverrides` | `JsonObject?` | `null` | Optional inline JSON overrides applied on top of `SimulationConfig`. |
+| `Stages` | `StageConfigDto[]?` | `null` | Optional Level-1 multi-stage solver pipeline overriding `SimulationConfig.Stages` for this step. |
+| `EvaluatorName` | `string?` | `null` | Optional named evaluator resolved via `IWorkflowProjectDefinition.CreateEvaluator`. |
+| `GeneratorName` | `string?` | `null` | Optional named geometry generator resolved via `IWorkflowProjectDefinition.CreateGenerator`. |
+| `SeedFromStep` | `string?` | `null` | Optional upstream step ID whose top candidates warm-start this `Optimize` step. |
+| `WarmStartTopK` | `int` | `0` | Number of top candidates from `SeedFromStep` used for warm-starting (`0` = disabled). |
+
+#### `Select` Fields
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Strategy` | `string` | `"TopK"` | Selection strategy: `"TopK"`, `"ParetoFront"`, `"ParetoKnee"`, `"ParetoSpread"`, or `"ExplicitIds"`. |
+| `Count` | `int` | `3` | Target number of candidates to select (used by `TopK`, `ParetoKnee`, `ParetoSpread`). |
+| `FeasibleOnly` | `bool` | `true` | Filters out infeasible candidates before applying `Strategy`. |
+| `ExplicitIds` | `string[]?` | `null` | Explicit candidate IDs to select when `Strategy = "ExplicitIds"`. |
+| `Filter` | `StageGateConstraintDto[]?` | `null` | Optional metric filter constraints evaluated before applying `Strategy`. |
+| `PauseForApproval` | `bool` | `false` | Pauses workflow execution after selection until human approval (`approved_candidates.json`) is supplied and resumed via `--resume`. |
+
+#### `Transform` Fields
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Transformer` | `string?` | `null` | Name of the `IVariantTransformer` to invoke for `Transform` steps. |
+| `Options` | `JsonObject?` | `null` | Optional free-form JSON options passed to the transformer or topology optimizer. |
+| `Parallel` | `bool` | `false` | Enables parallel execution over incoming candidates when supported. |
+
+#### `TopologyOptimize` Fields
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Backend` | `string?` | `null` | Topology optimizer backend name resolved via `ITopologyOptimizerRegistry`. |
+| `TargetVolumeFraction` | `float` | `0.35` | Target material volume fraction in `(0, 1]` for topology optimization. |
+| `MaxOverhangDeg` | `float` | `45.0` | Maximum self-supporting overhang angle in degrees for additive manufacturing constraints. |
+| `BuildDirection` | `float[]?` | `null` | Optional build direction vector `[x, y, z]` for overhang constraints. |
+| `LoadCaseRef` | `string?` | `null` | Optional load-case reference identifier or artifact key. |
+| `NonDesignArtifact` | `string?` | `null` | Optional artifact key for the non-design (preserved) solid region. |
+| `FluidVoidArtifact` | `string?` | `null` | Optional artifact key for the fluid void (keep-out) region. |
+
+#### `Evaluate` Output Fields
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `PreserveArtifacts` | `bool` | `true` | Preserves upstream artifacts on evaluated candidates. |
+| `ComputeFinalRanking` | `bool` | `false` | Computes Pareto optimality and ranks output candidates after evaluation. |

@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FluidForge.Core
 {
@@ -13,6 +16,13 @@ namespace FluidForge.Core
     {
         /// <summary>Variant number used for validation re-simulations.</summary>
         private const int ValidationVariantNumber = 99;
+
+        private static readonly JsonSerializerOptions ZonesJsonOptions = new()
+        {
+            WriteIndented = true,
+            IncludeFields = true,
+            Converters = { new JsonStringEnumConverter() }
+        };
 
         private readonly SimulationContext _context;
         private readonly IOptimizationAlgorithm _optimizer;
@@ -444,6 +454,27 @@ namespace FluidForge.Core
         }
 
         /// <summary>
+        /// Evaluates a single variant through the full pipeline and optionally computes its fitness/objectives.
+        /// Optional <paramref name="seedArtifacts"/> pre-populates <see cref="ModelRecord.Artifacts"/> (for example,
+        /// transformed or topology-optimized geometry from an upstream workflow step).
+        /// </summary>
+        public ModelRecord EvaluateVariant(
+            Dictionary<string, float> parameters,
+            int iteration,
+            int variant,
+            bool evaluateFitness = true,
+            IReadOnlyDictionary<string, string>? seedArtifacts = null)
+        {
+            ModelRecord record = RunPipeline(parameters, iteration, variant, seedArtifacts: seedArtifacts);
+            if (evaluateFitness && !record.SimulationFailed)
+            {
+                _optimizer.EvaluateAndSelectBest(new List<ModelRecord> { record }, _context);
+            }
+
+            return record;
+        }
+
+        /// <summary>
         /// Core evaluation pipeline for one parameter set:
         /// scaling (rubber-band) -> geometry -> metrics -> meshing -> solver chain.
         /// Optionally supports temporary mesh factor and tag overrides (TODO-42/43).
@@ -457,7 +488,8 @@ namespace FluidForge.Core
             float? customRefinementFactor = null,
             string? customTag = null,
             string? customFidelityLevel = null,
-            int? customMaxSolverIterations = null)
+            int? customMaxSolverIterations = null,
+            IReadOnlyDictionary<string, string>? seedArtifacts = null)
         {
             float oldFactor = _context.EffectiveMeshRefinementFactor;
             string oldTag = _context.CurrentRunTag;
@@ -489,7 +521,7 @@ namespace FluidForge.Core
                 if (_journal == null)
                 {
                     var directStopwatch = Stopwatch.StartNew();
-                    ModelRecord directRecord = RunPipelineCore(parameters, iteration, variant);
+                    ModelRecord directRecord = RunPipelineCore(parameters, iteration, variant, seedArtifacts);
                     directStopwatch.Stop();
                     LastCallDurationSeconds = directStopwatch.Elapsed.TotalSeconds;
                     return directRecord;
@@ -509,7 +541,7 @@ namespace FluidForge.Core
                 }
 
                 var sw = Stopwatch.StartNew();
-                ModelRecord record = RunPipelineCore(parameters, iteration, variant);
+                ModelRecord record = RunPipelineCore(parameters, iteration, variant, seedArtifacts);
                 sw.Stop();
                 double elapsedSeconds = sw.Elapsed.TotalSeconds;
                 LastCallDurationSeconds = elapsedSeconds;
@@ -527,7 +559,11 @@ namespace FluidForge.Core
             }
         }
 
-        private ModelRecord RunPipelineCore(Dictionary<string, float> parameters, int iteration, int variant)
+        private ModelRecord RunPipelineCore(
+            Dictionary<string, float> parameters,
+            int iteration,
+            int variant,
+            IReadOnlyDictionary<string, string>? seedArtifacts = null)
         {
             // Rubber-band scaling using the project's dimensional parameters.
             // When disabled, Create() returns a neutral identity instance (ShrinkFactor = 1).
@@ -548,24 +584,94 @@ namespace FluidForge.Core
             };
             record.PassiveParameters["MeshRefinementFactor"] = _context.EffectiveMeshRefinementFactor;
 
+            if (seedArtifacts != null && seedArtifacts.Count > 0)
+            {
+                foreach (var kvp in seedArtifacts)
+                {
+                    if (!string.IsNullOrWhiteSpace(kvp.Key) && !string.IsNullOrWhiteSpace(kvp.Value))
+                    {
+                        record.Artifacts[kvp.Key] = kvp.Value;
+                    }
+                }
+            }
+
             SimulationConfig effectiveConfig = _context.CurrentMaxSolverIterations.HasValue && _context.CurrentMaxSolverIterations.Value > 0
                 ? _context.Config.WithMaxIterationsCap(_context.CurrentMaxSolverIterations.Value)
                 : _context.Config;
 
-            // Generate geometry (IGeometryGenerator) -> GeometryResult
-            var geoResult = _geometry.GenerateAndExport(
-                iteration, variant,
-                scaler.ShrunkParameters,
-                _context.WorkingDirectory,
-                _context.Config);
-
-            record.StlPath = geoResult.StlPath;
-
-            if (geoResult.HasSurfacePatches)
-            {
-                foreach (var kvp in geoResult.SurfacePatches)
+            bool allStageGeometriesSeeded = seedArtifacts != null && seedArtifacts.Count > 0 && _stages.Length > 0
+                && _stages.All(s =>
                 {
-                    record.Artifacts[$"Patch_{kvp.Key}"] = kvp.Value;
+                    string key = string.IsNullOrWhiteSpace(s.InputGeometryArtifactKey)
+                        ? OutputConventions.PrimaryGeometryArtifactKey
+                        : s.InputGeometryArtifactKey;
+                    return record.Artifacts.TryGetValue(key, out string? p) && !string.IsNullOrWhiteSpace(p);
+                });
+
+            GeometryResult geoResult;
+            if (allStageGeometriesSeeded)
+            {
+                string primaryPath = record.Artifacts.TryGetValue(OutputConventions.PrimaryGeometryArtifactKey, out string? prim)
+                    && !string.IsNullOrWhiteSpace(prim)
+                    ? prim
+                    : record.Artifacts[string.IsNullOrWhiteSpace(_stages[0].InputGeometryArtifactKey)
+                        ? OutputConventions.PrimaryGeometryArtifactKey
+                        : _stages[0].InputGeometryArtifactKey];
+                record.StlPath = primaryPath;
+                geoResult = new GeometryResult { StlPath = primaryPath };
+                foreach (var kvp in record.Artifacts)
+                {
+                    if (kvp.Key.StartsWith("Patch_", StringComparison.OrdinalIgnoreCase) && kvp.Key.Length > "Patch_".Length)
+                    {
+                        string patchName = kvp.Key.Substring("Patch_".Length);
+                        geoResult.SurfacePatches[patchName] = kvp.Value;
+                    }
+                    else if (kvp.Key.StartsWith("geometry.", StringComparison.OrdinalIgnoreCase))
+                    {
+                        geoResult.NamedGeometries[kvp.Key] = kvp.Value;
+                    }
+                }
+            }
+            else
+            {
+                // Generate geometry (IGeometryGenerator) -> GeometryResult
+                geoResult = _geometry.GenerateAndExport(
+                    iteration, variant,
+                    scaler.ShrunkParameters,
+                    _context.WorkingDirectory,
+                    _context.Config);
+
+                record.StlPath = geoResult.StlPath;
+                if (!record.Artifacts.ContainsKey(OutputConventions.PrimaryGeometryArtifactKey))
+                {
+                    record.Artifacts[OutputConventions.PrimaryGeometryArtifactKey] = geoResult.StlPath;
+                }
+
+                if (geoResult.NamedGeometries.Count > 0)
+                {
+                    foreach (var kvp in geoResult.NamedGeometries)
+                    {
+                        if (!record.Artifacts.ContainsKey(kvp.Key))
+                        {
+                            record.Artifacts[kvp.Key] = kvp.Value;
+                        }
+                    }
+                }
+
+                if (geoResult.HasSurfacePatches)
+                {
+                    foreach (var kvp in geoResult.SurfacePatches)
+                    {
+                        record.Artifacts[$"Patch_{kvp.Key}"] = kvp.Value;
+                    }
+                }
+
+                if (geoResult.BoundaryZones.Count > 0)
+                {
+                    Directory.CreateDirectory(_context.WorkingDirectory);
+                    string zonesPath = Path.Combine(_context.WorkingDirectory, $"zones_Gen{iteration}_Var{variant}.json");
+                    File.WriteAllText(zonesPath, JsonSerializer.Serialize(geoResult.BoundaryZones, ZonesJsonOptions));
+                    record.Artifacts[OutputConventions.ZonesManifestArtifactKey] = zonesPath;
                 }
             }
 
@@ -602,62 +708,119 @@ namespace FluidForge.Core
 
             try
             {
-                // Each stage meshes with its own mesher and then runs its solver.
-                // Stages sharing the same mesher instance mesh only once.
+                // Snapshot pre-stage geometry/context metrics so each stage's solver can read them
+                // (e.g., FrontalArea, Chord, ScaleFactor) without re-prefixing them on merge.
+                var basePassiveSnapshot = new Dictionary<string, float>(record.PassiveParameters, StringComparer.Ordinal);
+
+                // Each stage meshes with its own mesher (or reuses an upstream stage mesh) and runs in a scoped buffer.
                 var meshCache = new Dictionary<IMeshGenerator, string>(ReferenceEqualityComparer.Instance);
+                var meshByStageId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var stageRecordsForCompaction = new List<(SolverStage Stage, ModelRecord StageRecord)>();
 
                 foreach (var stage in _stages)
                 {
-                    if (!meshCache.TryGetValue(stage.Mesher, out string? meshPath))
+                    string stageGeoPath = ResolveStageGeometryPath(stage, geoResult, record);
+
+                    float stageRefinement = stage.RefinementFactorOverride
+                        ?? (_context.EffectiveMeshRefinementFactor * (stage.RefinementFactorMultiplier ?? 1f));
+                    int? stageMaxIter = stage.MaxSolverIterationsOverride ?? _context.CurrentMaxSolverIterations;
+                    SimulationConfig stageConfig = stageMaxIter.HasValue && stageMaxIter.Value > 0
+                        ? effectiveConfig.WithMaxIterationsCap(stageMaxIter.Value)
+                        : effectiveConfig;
+                    string stageTag = BuildStageTag(_context.CurrentRunTag, stage.Id);
+
+                    var meshRequest = new MeshRequest(
+                        stageGeoPath, iteration, variant,
+                        stageConfig, scaler.ShrinkFactor,
+                        _context.WorkingDirectory,
+                        stageRefinement,
+                        stageTag,
+                        Geometry: geoResult,
+                        MaxSolverIterations: stageMaxIter);
+
+                    string meshPath;
+                    bool generatedNewMesh = false;
+
+                    if (!string.IsNullOrWhiteSpace(stage.ReuseMeshFromStageId))
                     {
-                        var meshRequest = new MeshRequest(
-                            geoResult.StlPath, iteration, variant,
-                            effectiveConfig, scaler.ShrinkFactor,
-                            _context.WorkingDirectory,
-                            _context.EffectiveMeshRefinementFactor,
-                            _context.CurrentRunTag,
-                            Geometry: geoResult,
-                            MaxSolverIterations: _context.CurrentMaxSolverIterations);
+                        if (!meshByStageId.TryGetValue(stage.ReuseMeshFromStageId, out string? sourceMesh))
+                        {
+                            throw new InvalidOperationException(
+                                $"Stage '{stage.Id}' requested mesh reuse from stage '{stage.ReuseMeshFromStageId}', "
+                                + "but no mesh has been generated for that stage.");
+                        }
 
+                        meshPath = stage.Mesher is IMeshReuseAdapter reuseAdapter
+                            ? reuseAdapter.PrepareReusedMesh(sourceMesh, meshRequest)
+                            : sourceMesh;
+                    }
+                    else if (string.IsNullOrEmpty(stage.Id) && meshCache.TryGetValue(stage.Mesher, out string? cachedMesh))
+                    {
+                        meshPath = cachedMesh;
+                    }
+                    else
+                    {
                         meshPath = stage.Mesher.GenerateMesh(meshRequest);
-                        meshCache[stage.Mesher] = meshPath;
+                        generatedNewMesh = true;
+                    }
 
-                        // ModelRecord stores one mesh path — the one from the first stage.
-                        if (string.IsNullOrEmpty(record.MeshPath)) record.MeshPath = meshPath;
+                    meshCache[stage.Mesher] = meshPath;
+                    if (!string.IsNullOrEmpty(stage.Id))
+                    {
+                        meshByStageId[stage.Id] = meshPath;
+                        record.Artifacts[$"{OutputConventions.MeshArtifactPrefix}{stage.Id}"] = meshPath;
+                    }
 
+                    // ModelRecord stores one mesh path — the one from the first stage.
+                    if (string.IsNullOrEmpty(record.MeshPath)) record.MeshPath = meshPath;
+
+                    // Scoped stage buffer: isolates stage metrics and captures newly written artifacts.
+                    var stageRecord = new ModelRecord
+                    {
+                        Iteration = iteration,
+                        Variant = variant,
+                        ActiveParameters = record.ActiveParameters,
+                        FidelityLevel = record.FidelityLevel,
+                        StlPath = stageGeoPath,
+                        MeshPath = meshPath,
+                        PassiveParameters = new Dictionary<string, float>(basePassiveSnapshot, StringComparer.Ordinal),
+                        Artifacts = new Dictionary<string, string>(record.Artifacts, StringComparer.OrdinalIgnoreCase)
+                    };
+
+                    var priorArtifacts = new Dictionary<string, string>(record.Artifacts, StringComparer.OrdinalIgnoreCase);
+                    var stageEmittedKeys = new HashSet<string>(StringComparer.Ordinal);
+
+                    if (generatedNewMesh)
+                    {
                         // Mesh metrics (cell counts, layer count, thickness, fallback stage, ...) for CSV export
                         if (stage.Mesher is IMeshMetricsSource metricsSource)
                         {
                             foreach (var kvp in metricsSource.LastMeshMetrics)
-                                record.PassiveParameters[kvp.Key] = kvp.Value;
+                            {
+                                stageRecord.PassiveParameters[kvp.Key] = kvp.Value;
+                                stageEmittedKeys.Add(kvp.Key);
+                            }
                         }
 
                         int cellCount = 0;
-                        if (record.PassiveParameters.TryGetValue("MeshCells", out float reportedCells)
+                        if (stageRecord.PassiveParameters.TryGetValue("MeshCells", out float reportedCells)
                             && float.IsFinite(reportedCells) && reportedCells > 0f)
                         {
                             cellCount = (int)MathF.Round(reportedCells);
                         }
-                        else
-                        {
-                            // Backward-compatibility fallback for mock meshers without IMeshMetricsSource or "MeshCells"
-                            MeshMetrics.PopulateSu2CellMetrics(record.PassiveParameters, meshPath, overwriteExisting: false);
-                            if (record.PassiveParameters.TryGetValue("MeshCells", out float fallbackCells)
-                                && float.IsFinite(fallbackCells) && fallbackCells > 0f)
-                            {
-                                cellCount = (int)MathF.Round(fallbackCells);
-                            }
-                        }
 
                         // Cell limit (calibration or MaxCells3D safety cap during optimization):
-                        // checked against MEASURED cell count before SU2 runs for hours.
+                        // checked against MEASURED cell count before the solver runs.
                         bool isCalibrationLimit = _context.CellLimit > 0;
                         long effectiveCellLimit = isCalibrationLimit
                             ? _context.CellLimit
                             : _context.Config.MeshCalibration.MaxCells3D;
                         if (effectiveCellLimit > 0 && cellCount > effectiveCellLimit)
                         {
-                            record.PassiveParameters[ModelRecord.CellLimitExceededKey] = 1f;
+                            stageRecord.PassiveParameters[ModelRecord.CellLimitExceededKey] = 1f;
+                            stageEmittedKeys.Add(ModelRecord.CellLimitExceededKey);
+                            MergeStagePassiveParameters(record, stage, stageRecord, basePassiveSnapshot, stageEmittedKeys);
+
                             record.SimulationFailed = true;
                             record.FailedStage = EvaluationFailureStage.Mesh;
                             record.FailureReason = "CellLimitExceeded";
@@ -671,28 +834,63 @@ namespace FluidForge.Core
                         }
                     }
 
-                    stage.Solver.Solve(meshPath, record, effectiveConfig, _context.WorkingDirectory);
-                    if (record.SimulationFailed && record.FailedStage == EvaluationFailureStage.None)
+                    stage.Solver.Solve(meshPath, stageRecord, stageConfig, _context.WorkingDirectory);
+
+                    MergeStagePassiveParameters(record, stage, stageRecord, basePassiveSnapshot, stageEmittedKeys);
+                    MergeStageArtifacts(record, stage, stageRecord, priorArtifacts);
+                    stageRecordsForCompaction.Add((stage, stageRecord));
+
+                    if (stageRecord.SimulationFailed)
                     {
-                        record.FailedStage = EvaluationFailureStage.Solver;
+                        record.SimulationFailed = true;
                         record.Feasible = false;
+                        if (record.FailedStage == EvaluationFailureStage.None)
+                        {
+                            record.FailedStage = stageRecord.FailedStage != EvaluationFailureStage.None
+                                ? stageRecord.FailedStage
+                                : EvaluationFailureStage.Solver;
+                        }
+                        if (string.IsNullOrWhiteSpace(record.FailureReason))
+                        {
+                            record.FailureReason = stageRecord.FailureReason;
+                        }
+
+                        bool abortOnFail = stage.Gate?.AbortOnStageFailure ?? true;
+                        if (abortOnFail)
+                            break;
+                    }
+
+                    if (stage.Gate != null && stage.Gate.RequireConstraints.Count > 0)
+                    {
+                        bool gateViolated = EvaluateStageGate(stage, stageRecord, record);
+                        if (gateViolated)
+                        {
+                            record.Feasible = false;
+                            record.FailedStage = EvaluationFailureStage.StageGate;
+                            string stageLabel = string.IsNullOrEmpty(stage.Id) ? "Stage" : stage.Id;
+                            record.FailureReason = $"StageGate:{stageLabel}";
+                            SimulationLog.Warning($"StageGate violated in stage '{stageLabel}' — skipping remaining stages.");
+                            break;
+                        }
                     }
                 }
 
-                // In-variant compaction barrier: runs strictly AFTER all SolverStage[] of this variant complete.
+                // Per-stage in-variant compaction barrier: runs strictly AFTER all SolverStage[] of this variant complete.
                 StorageConfig storage = _context.Config.Storage ?? new StorageConfig();
                 if (!record.SimulationFailed &&
                     !string.Equals((storage.CompactionMode ?? "Off").Trim(), "Off", StringComparison.OrdinalIgnoreCase))
                 {
-                    var compactors = _stages.Select(s => s.Solver).OfType<ISolverArtifactCompactor>().ToList();
-                    if (compactors.Count > 0)
+                    foreach (var (stage, sr) in stageRecordsForCompaction)
                     {
-                        foreach (CompactionResult cr in ArtifactJanitor.CompactVariant(record, storage, compactors))
+                        if (stage.Solver is ISolverArtifactCompactor compactor)
                         {
-                            if (cr.Succeeded && cr.BytesFreed > 0)
-                                SimulationLog.Detail($"[JANITOR] Compacted Gen{record.Iteration}_Var{record.Variant} ({cr.ArtifactKey}): {cr.Message}");
-                            else if (!cr.Succeeded)
-                                SimulationLog.Warning($"[JANITOR] Compaction skipped for Gen{record.Iteration}_Var{record.Variant} ({cr.ArtifactKey}): {cr.Message}");
+                            foreach (CompactionResult cr in ArtifactJanitor.CompactVariant(sr, storage, new[] { compactor }))
+                            {
+                                if (cr.Succeeded && cr.BytesFreed > 0)
+                                    SimulationLog.Detail($"[JANITOR] Compacted Gen{record.Iteration}_Var{record.Variant} ({cr.ArtifactKey}): {cr.Message}");
+                                else if (!cr.Succeeded)
+                                    SimulationLog.Warning($"[JANITOR] Compaction skipped for Gen{record.Iteration}_Var{record.Variant} ({cr.ArtifactKey}): {cr.Message}");
+                            }
                         }
                     }
                 }
@@ -722,6 +920,153 @@ namespace FluidForge.Core
             }
 
             return record;
+        }
+
+        private static string ResolveStageGeometryPath(SolverStage stage, GeometryResult geoResult, ModelRecord record)
+        {
+            string key = string.IsNullOrWhiteSpace(stage.InputGeometryArtifactKey)
+                ? OutputConventions.PrimaryGeometryArtifactKey
+                : stage.InputGeometryArtifactKey;
+
+            if (record.Artifacts.TryGetValue(key, out string? artifactPath) && !string.IsNullOrWhiteSpace(artifactPath))
+                return artifactPath;
+
+            return geoResult.ResolveGeometryPath(key);
+        }
+
+        private static string BuildStageTag(string? runTag, string? stageId)
+        {
+            bool hasRunTag = !string.IsNullOrWhiteSpace(runTag);
+            bool hasStageId = !string.IsNullOrWhiteSpace(stageId);
+
+            if (hasRunTag && hasStageId)
+                return $"{runTag!.Trim()}_{stageId!.Trim()}";
+            if (hasRunTag)
+                return runTag!.Trim();
+            if (hasStageId)
+                return stageId!.Trim();
+            return string.Empty;
+        }
+
+        private static void MergeStagePassiveParameters(
+            ModelRecord record,
+            SolverStage stage,
+            ModelRecord stageRecord,
+            Dictionary<string, float> basePassiveSnapshot,
+            HashSet<string> stageEmittedKeys)
+        {
+            string prefix = stage.MetricPrefix;
+            foreach (var kvp in stageRecord.PassiveParameters)
+            {
+                bool isNewOrModified = stageEmittedKeys.Contains(kvp.Key)
+                    || !basePassiveSnapshot.TryGetValue(kvp.Key, out float baseVal)
+                    || !baseVal.Equals(kvp.Value);
+
+                if (isNewOrModified)
+                {
+                    record.PassiveParameters[$"{prefix}{kvp.Key}"] = kvp.Value;
+                }
+            }
+        }
+
+        private static void MergeStageArtifacts(
+            ModelRecord record,
+            SolverStage stage,
+            ModelRecord stageRecord,
+            Dictionary<string, string> priorArtifacts)
+        {
+            foreach (var kvp in stageRecord.Artifacts)
+            {
+                bool isNewOrChanged = !priorArtifacts.TryGetValue(kvp.Key, out string? priorValue)
+                    || !string.Equals(priorValue, kvp.Value, StringComparison.Ordinal);
+
+                if (!isNewOrChanged) continue;
+
+                bool isCaseArtifact = string.Equals(kvp.Key, "OpenFoamCase", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kvp.Key, "Su2Case", StringComparison.OrdinalIgnoreCase);
+
+                if (isCaseArtifact && !string.IsNullOrEmpty(stage.Id))
+                {
+                    record.Artifacts[$"{OutputConventions.CaseArtifactPrefix}{stage.Id}"] = kvp.Value;
+                    if (!priorArtifacts.ContainsKey(kvp.Key))
+                    {
+                        record.Artifacts[kvp.Key] = kvp.Value;
+                    }
+                }
+                else
+                {
+                    record.Artifacts[kvp.Key] = kvp.Value;
+                }
+            }
+        }
+
+        private static bool EvaluateStageGate(SolverStage stage, ModelRecord stageRecord, ModelRecord record)
+        {
+            bool anyViolated = false;
+            string? stageId = string.IsNullOrEmpty(stage.Id) ? null : stage.Id;
+
+            foreach (StageGateConstraintDto c in stage.Gate!.RequireConstraints)
+            {
+                bool found = stageRecord.PassiveParameters.TryGetValue(c.Metric, out float actual)
+                    || record.PassiveParameters.TryGetValue(c.Metric, out actual)
+                    || (!string.IsNullOrEmpty(stage.MetricPrefix)
+                        && record.PassiveParameters.TryGetValue($"{stage.MetricPrefix}{c.Metric}", out actual));
+
+                bool satisfied;
+                float margin;
+                if (!found || !float.IsFinite(actual))
+                {
+                    actual = float.NaN;
+                    satisfied = false;
+                    margin = float.NaN;
+                }
+                else
+                {
+                    string op = (c.Op ?? "<=").Trim();
+                    switch (op)
+                    {
+                        case "<=":
+                            satisfied = actual <= c.Limit;
+                            margin = c.Limit - actual;
+                            break;
+                        case "<":
+                            satisfied = actual < c.Limit;
+                            margin = c.Limit - actual;
+                            break;
+                        case ">=":
+                            satisfied = actual >= c.Limit;
+                            margin = actual - c.Limit;
+                            break;
+                        case ">":
+                            satisfied = actual > c.Limit;
+                            margin = actual - c.Limit;
+                            break;
+                        case "==":
+                            satisfied = MathF.Abs(actual - c.Limit) <= 1e-6f;
+                            margin = -MathF.Abs(actual - c.Limit);
+                            break;
+                        default:
+                            throw new InvalidOperationException(
+                                $"Unsupported StageGate operator '{c.Op}' for metric '{c.Metric}'. Supported operators: <=, <, >=, >, ==.");
+                    }
+                }
+
+                string constraintName = string.IsNullOrEmpty(stage.Id) ? c.Metric : $"{stage.MetricPrefix}{c.Metric}";
+                record.Constraints.Add(new ConstraintEvaluation(
+                    constraintName,
+                    actual,
+                    c.Limit,
+                    satisfied,
+                    margin,
+                    IsPreSolve: false,
+                    StageId: stageId,
+                    IsGate: true));
+
+                if (!satisfied)
+                    anyViolated = true;
+            }
+
+            return anyViolated;
         }
 
         /// <summary>

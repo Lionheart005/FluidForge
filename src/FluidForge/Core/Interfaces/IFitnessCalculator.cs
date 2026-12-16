@@ -26,5 +26,12 @@ namespace FluidForge.Core
         /// </para>
         /// </summary>
         IReadOnlyCollection<string> RequiredMetrics => Array.Empty<string>();
+
+        /// <summary>
+        /// Stage-aware variant of <see cref="RequiredMetrics"/>. Multi-stage projects can override this
+        /// to return prefixed metric names depending on which stages are active.
+        /// Defaults to <see cref="RequiredMetrics"/>.
+        /// </summary>
+        IReadOnlyCollection<string> GetRequiredMetrics(IReadOnlyList<string> activeStageIds) => RequiredMetrics;
     }
 }

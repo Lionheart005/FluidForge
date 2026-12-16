@@ -84,6 +84,17 @@ namespace FluidForge
                     return 0;
                 }
 
+                if (cli.ExplainWorkflow)
+                {
+                    WorkflowCommand.ExplainWorkflow(definition, context, cli.WorkflowFile, cli.Format, cli.OutDirectory);
+                    return 0;
+                }
+
+                if (cli.Check)
+                {
+                    return WorkflowCommand.CheckProject(definition, context, cli.WorkflowFile) ? 0 : 1;
+                }
+
                 if (cli.SmokeTest)
                 {
                     return SmokeTestCommand.Run(definition, context) ? 0 : 1;
@@ -98,6 +109,12 @@ namespace FluidForge
                 if (cli.Recheck)
                 {
                     RecheckCommand.RunRecheck(definition, context, cli.RecheckVariant, cli.RecheckFiner, cli.Unsteady);
+                    return 0;
+                }
+
+                if (!string.IsNullOrWhiteSpace(cli.WorkflowFile) || WorkflowCommand.HasProjectWorkflowFile(context))
+                {
+                    WorkflowCommand.RunWorkflow(definition, context, cli.WorkflowFile, args, resume: cli.Resume);
                     return 0;
                 }
 

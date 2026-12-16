@@ -6,7 +6,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-## 1. Multi-Simulation & Modular Multi-Physics Orchestration (Phase 4.7 — Next)
+## 1. Multi-Simulation & Modular Multi-Physics Orchestration (Phase 4.7 — Complete)
 
 ### 1.1 Two-Level Modular Workflow Pipeline ("Steckkastensystem")
 - **Area:** Core Pipeline & Workflow Orchestration
@@ -21,7 +21,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-## 2. Structural FEM, Tested Presets & Overhang-Free 3D Topology Opt (Phase 5)
+## 2. Structural FEM, Tested Presets & Overhang-Free 3D Topology Opt (Phase 5 — Next)
 
 ### 2.1 Structural FEM (`CalculiX` + `Gmsh C3D10`) & Tested FEM Presets
 - **Area:** Structural Physics Solver & Presets

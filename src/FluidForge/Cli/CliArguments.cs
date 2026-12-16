@@ -27,6 +27,10 @@ namespace FluidForge.Cli
         public const string CompactFlag = "--compact";
         public const string PruneFlag = "--prune";
         public const string DryRunFlag = "--dry-run";
+        public const string WorkflowFlag = "--workflow";
+        public const string ExplainWorkflowFlag = "--explain-workflow";
+        public const string FormatFlag = "--format";
+        public const string CheckFlag = "--check";
 
         public bool ListProjects { get; init; }
         public bool PrintConfig { get; init; }
@@ -44,6 +48,10 @@ namespace FluidForge.Cli
         public bool Compact { get; init; }
         public bool Prune { get; init; }
         public bool DryRun { get; init; }
+        public string? WorkflowFile { get; init; }
+        public bool ExplainWorkflow { get; init; }
+        public string Format { get; init; } = "ascii";
+        public bool Check { get; init; }
         public string? StorageTargetDirectory { get; init; }
         public string? RecheckVariant { get; init; }
         public int RecheckFiner { get; init; } = 1;
@@ -69,6 +77,8 @@ namespace FluidForge.Cli
             string? outDirectory = null;
             string? recheckVariant = null;
             int recheckFiner = 1;
+            string? workflowFile = null;
+            string format = "ascii";
             var positionalList = new List<string>();
 
             for (int i = 0; i < args.Length; i++)
@@ -165,6 +175,26 @@ namespace FluidForge.Cli
                     string dirVal = a.Substring((PruneFlag + "=").Length).Trim();
                     if (!string.IsNullOrEmpty(dirVal)) storageTargetDir = dirVal;
                 }
+                else if (a.Equals(WorkflowFlag, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        workflowFile = args[++i].Trim();
+                }
+                else if (a.StartsWith(WorkflowFlag + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string val = a.Substring((WorkflowFlag + "=").Length).Trim();
+                    if (!string.IsNullOrEmpty(val)) workflowFile = val;
+                }
+                else if (a.Equals(FormatFlag, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        format = args[++i].Trim();
+                }
+                else if (a.StartsWith(FormatFlag + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string val = a.Substring((FormatFlag + "=").Length).Trim();
+                    if (!string.IsNullOrEmpty(val)) format = val;
+                }
                 else if (!a.StartsWith("--", StringComparison.Ordinal))
                 {
                     positionalList.Add(a);
@@ -189,6 +219,10 @@ namespace FluidForge.Cli
                 Compact = isCompact,
                 Prune = isPrune,
                 DryRun = flags.Contains(DryRunFlag),
+                WorkflowFile = workflowFile,
+                ExplainWorkflow = flags.Contains(ExplainWorkflowFlag),
+                Format = format,
+                Check = flags.Contains(CheckFlag),
                 StorageTargetDirectory = storageTargetDir,
                 RecheckVariant = recheckVariant,
                 RecheckFiner = recheckFiner,

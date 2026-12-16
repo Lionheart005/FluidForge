@@ -1,6 +1,6 @@
 # FluidForge Roadmap
 
-> **Status:** Phases 1–4, Public Release Preparation, and **Wave 1** (Post-Release Hardening, `SolidPart` Kernel, Failure-Aware BoTorch, C# ParEGO, OpenFOAM Hardening & `ArtifactJanitor` — verified locally `1374/1374` and live on `BIC_4`) are **complete** (Wave 1 specs archived under `.oldOrNotPursued/`).  
+> **Status:** Phases 1–4, Wave 1, and **Phase 4.7** (Two-Level Modular Workflow & Multi-Stage Pipeline — verified locally + live 2-stage OpenFOAM v2506 in WSL Ubuntu-24.04 via `BiDirPipe`) are **complete**.  
 > **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine — while being purposefully engineered for seamless collaboration with external AI coding agents (Claude Code, Antigravity, Codex, Cursor) via an **independent Engineering Control Room UI & Verification Harness** right after the **Modular Pipeline (Phase 4.7)** and **Structural FEM + AM Topology Optimization (Phase 5)** milestones complete.
 
 ---
@@ -46,14 +46,15 @@
            Failure-Aware BoTorch, C# ParEGO, OpenFOAM robustness, ArtifactJanitor
                                         |
                                         v
-  [Next] Phase 4.7 — Modular Two-Level Workflow & Multi-Stage Pipeline
+  [Done] Phase 4.7 — Modular Two-Level Workflow & Multi-Stage Pipeline
          -> plan_modular_workflow_pipeline.md
          - Level 1: Declarative Stages[], prefixed metrics, typed VariantArtifacts, Stage Gates
          - Level 2: workflow.json (Optimize / Select / Transform / TopologyOptimize / Evaluate)
          - Arbitrary physics ordering + CLI --check / --explain-workflow (ASCII/Mermaid/JSON)
+         - Verified live with BiDirPipe 2-stage OpenFOAM v2506 + --resume in WSL Ubuntu
                                         |
                                         v
-  [Open] Phase 5 — Structural FEM (CalculiX), Tested FEM Presets & Overhang-Free TopoOpt
+  [Next] Phase 5 — Structural FEM (CalculiX), Tested FEM Presets & Overhang-Free TopoOpt
          -> plan_fem_and_topology_optimization.md
          - CalculiX + Gmsh C3D10 + BoundaryZones + Tested FEM Presets (Fast/Standard/Fine)
          - Analytical Verification (Cantilever & Lamé < 2%)
@@ -92,8 +93,8 @@
 | Milestone | Plan Document | Status | Best Starting Point |
 | :--- | :--- | :--- | :--- |
 | **Backlog Index** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Active | Curated overview of open work packages across Phases 4.7–8 |
-| **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Next Up (Detailed Plan)** | `Core/Models/SolverStage.cs`, `Core/Pipeline/WorkflowController.cs`, `Core/Workflow/` |
-| **Phase 5 — FEM, Tested Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | Detailed Plan Ready | `Solvers/Fem/`, `FemPresetLibrary.cs`, `scripts/topology/voxel_simp_langelaar.py` |
+| **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Complete** | Implemented & verified (`BiDirPipe`, `ModularWorkflowPipelineTests`, live WSL OpenFOAM) |
+| **Phase 5 — FEM, Tested Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Next Up (Detailed Plan)** | `Solvers/Fem/`, `FemPresetLibrary.cs`, `scripts/topology/voxel_simp_langelaar.py` |
 | **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | Detailed Plan Ready | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
 | **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | Detailed Plan Ready | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
 | **Phase 8 — Autonomous Outer-Loop Code Evolution** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Optional) | External wrapper over Phase 6 CLI/MCP + `diagnose.json` + Control Room |

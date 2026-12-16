@@ -15,6 +15,17 @@ namespace FluidForge.Core
     public sealed record MachineOverride(string File, string Key, string PreviousValue, string NewValue);
 
     /// <summary>
+    /// A key set by a Layer 1.5 preset that was later overridden by a project file,
+    /// machine-specific <c>*.local.json</c>, or inline stage override.
+    /// </summary>
+    public sealed record PresetOverride(
+        string Key,
+        string PresetSource,
+        string OverriddenBy,
+        string PresetValue,
+        string EffectiveValue);
+
+    /// <summary>
     /// Records what happened while loading configuration: which file won each key,
     /// and which machine-specific file overrode project settings.
     ///
@@ -30,6 +41,9 @@ namespace FluidForge.Core
 
         /// <summary>Keys changed by a <c>*.local.json</c> relative to committed layers.</summary>
         public List<MachineOverride> MachineOverrides { get; } = new();
+
+        /// <summary>Keys set by a preset that were overridden by a higher-precedence layer.</summary>
+        public List<PresetOverride> PresetOverrides { get; } = new();
 
         /// <summary>
         /// Existing <c>*.local.json</c> files that change no values. Mentioned briefly so

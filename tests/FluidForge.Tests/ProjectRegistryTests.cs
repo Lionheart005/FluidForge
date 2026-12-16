@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using Xunit;
 using FluidForge.Core;
+using FluidForge.Projects.BiDirPipe;
 using FluidForge.Projects.MantaAuv;
 using FluidForge.Projects.TwoTierRing;
 using FluidForge.Solvers.Su2;
@@ -42,7 +43,11 @@ namespace FluidForge.Tests
         {
             var registry = ProjectRegistry.Discover(typeof(Program).Assembly);
 
-            Assert.Equal(new[] { "TwoTierRing" }, registry.Names);
+            Assert.Equal(new[] { "BiDirPipe", "TwoTierRing" }, registry.Names);
+
+            IProjectDefinition biDir = registry.Resolve("BiDirPipe");
+            Assert.IsType<BiDirPipeDefinition>(biDir);
+            Assert.Equal("BiDirPipe", biDir.Name);
 
             IProjectDefinition definition = registry.Resolve("TwoTierRing");
             Assert.IsType<TwoTierRingProject>(definition);

@@ -35,6 +35,11 @@ namespace FluidForge.Composition
         /// <inheritdoc />
         public virtual SolverStage[] CreateStages(ProjectContext context)
         {
+            if (context.Simulation.Stages is { Count: > 0 })
+            {
+                return SolverStageFactory.Default.BuildStages(context, context.Simulation.Stages);
+            }
+
             var options = context.LoadSolverOptions<OpenFoamOptions>("openfoam");
             ConfigureOpenFoamOptions(options);
 

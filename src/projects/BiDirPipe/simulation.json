@@ -1,0 +1,32 @@
+{
+  // BiDirPipe -- Multi-stage Level-1 OpenFOAM configuration (CfdForward + CfdReverse)
+  "$schema": "../../../schemas/simulation.schema.json",
+  "BaseVoxelResolution": 0.75,
+  "MaxIterations": 1,
+  "VariantsPerIteration": 2,
+  "MpiCores": 4,
+  "MeshCalibration": {
+    "Mode": "Manual"
+  },
+  "Stages": [
+    {
+      "Id": "CfdForward",
+      "Solver": "OpenFoam",
+      "RefinementFactorMultiplier": 1.0,
+      "Calibrate": true,
+      "Gate": {
+        "AbortOnStageFailure": true
+      }
+    },
+    {
+      "Id": "CfdReverse",
+      "Solver": "OpenFoam",
+      "RefinementFactorMultiplier": 1.6,
+      "SolverOverrides": {
+        "InletPatchName": "outlet",
+        "OutletPatchPrefix": "inlet",
+        "EndTime": 300
+      }
+    }
+  ]
+}

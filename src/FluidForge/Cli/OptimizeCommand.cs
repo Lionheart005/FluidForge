@@ -101,8 +101,10 @@ namespace FluidForge.Cli
             (optimizer as IOptimizationPreflight)?.Preflight(simulationContext);
 
             IGeometryConstraintEvaluator? geometryConstraints = definition.CreateGeometryConstraints(context);
+            var activeStageIds = stages.Select(s => s.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+            var requiredMetrics = fitness.GetRequiredMetrics(activeStageIds);
             var controller = new WorkflowController(
-                geometry, stages, validator, optimizer, simulationContext, fitness.RequiredMetrics, journal, geometryConstraints)
+                geometry, stages, validator, optimizer, simulationContext, requiredMetrics, journal, geometryConstraints)
             {
                 MeshDimensions = CalibrationCommand.ResolveMeshDimensions(context)
             };
@@ -115,7 +117,19 @@ namespace FluidForge.Cli
             {
                 try
                 {
-                    ApplyMeshCalibration(definition, context, simulationContext, controller, fitness, validator, optimizer, journal);
+                    WorkflowController calibrationController = controller;
+                    if (stages.Length > 1)
+                    {
+                        SolverStage[] calStages = CalibrationCommand.SelectCalibrationStages(stages);
+                        var calStageIds = calStages.Select(s => s.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+                        calibrationController = new WorkflowController(
+                            geometry, calStages, validator, optimizer, simulationContext, fitness.GetRequiredMetrics(calStageIds), journal, geometryConstraints)
+                        {
+                            MeshDimensions = controller.MeshDimensions
+                        };
+                    }
+
+                    ApplyMeshCalibration(definition, context, simulationContext, calibrationController, fitness, validator, optimizer, journal);
 
                     string effectiveConfig = EffectiveConfigWriter.Write(simulationContext.WorkingDirectory, context, simulationContext);
                     Console.WriteLine("==================================================");

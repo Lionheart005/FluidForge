@@ -12,7 +12,7 @@ namespace FluidForge.Solvers.OpenFoam
     /// (<c>cartesianMesh</c>), validates quality with <c>checkMesh</c>, and exposes cell and
     /// boundary-layer metrics via <see cref="IMeshMetricsSource"/>.
     /// </summary>
-    public sealed class OpenFoamSnappyMesher : IMeshGenerator, IMeshMetricsSource, IMeshResolutionTarget
+    public sealed class OpenFoamSnappyMesher : IMeshGenerator, IMeshMetricsSource, IMeshResolutionTarget, IMeshReuseAdapter
     {
         private readonly OpenFoamOptions _options;
         private readonly IOpenFoamCommandRunner _runner;
@@ -167,6 +167,51 @@ namespace FluidForge.Solvers.OpenFoam
                 + ").");
 
             return caseDir;
+        }
+
+        /// <inheritdoc />
+        public string PrepareReusedMesh(string sourceMeshPath, MeshRequest request)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(sourceMeshPath);
+            ArgumentNullException.ThrowIfNull(request);
+
+            string sourcePolyMesh = Path.Combine(sourceMeshPath, "constant", "polyMesh");
+            if (!Directory.Exists(sourcePolyMesh))
+            {
+                throw new DirectoryNotFoundException(
+                    $"Cannot reuse OpenFOAM mesh: source polyMesh directory not found at '{sourcePolyMesh}'.");
+            }
+
+            _lastMetrics = new Dictionary<string, float>();
+
+            string caseDir = Path.Combine(request.WorkingDirectory, $"OpenFoamCase_{request.BaseSuffix}");
+            CleanPreviousMeshArtifacts(caseDir);
+
+            OpenFoamCaseInfo caseInfo = OpenFoamCaseGenerator.Generate(caseDir, request, _options);
+            ReportChannelReynolds(request, caseInfo);
+
+            string targetPolyMesh = Path.Combine(caseDir, "constant", "polyMesh");
+            CopyDirectoryRecursive(sourcePolyMesh, targetPolyMesh);
+            File.WriteAllText(Path.Combine(caseDir, "case.foam"), string.Empty);
+
+            SimulationLog.Detail($"[OK] OpenFOAM mesh reused from '{Path.GetFileName(sourceMeshPath)}' into '{Path.GetFileName(caseDir)}'.");
+            return caseDir;
+        }
+
+        private static void CopyDirectoryRecursive(string sourceDir, string destinationDir)
+        {
+            Directory.CreateDirectory(destinationDir);
+            foreach (string filePath in Directory.EnumerateFiles(sourceDir))
+            {
+                string destFile = Path.Combine(destinationDir, Path.GetFileName(filePath));
+                File.Copy(filePath, destFile, overwrite: true);
+            }
+
+            foreach (string subDir in Directory.EnumerateDirectories(sourceDir))
+            {
+                string destSubDir = Path.Combine(destinationDir, Path.GetFileName(subDir));
+                CopyDirectoryRecursive(subDir, destSubDir);
+            }
         }
 
         /// <summary>First-layer : surface-cell limits tried when the wall layer coverage fails the gate.</summary>

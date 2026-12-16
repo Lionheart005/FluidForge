@@ -50,6 +50,48 @@ namespace FluidForge.Core
         public string GeometryPath { get => StlPath; set => StlPath = value; }
 
         /// <summary>
+        /// Optional named geometry artifacts keyed by typed artifact key (e.g., <c>geometry.solid</c>, <c>geometry.fluid</c>).
+        /// </summary>
+        public Dictionary<string, string> NamedGeometries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Optional geometric boundary zone descriptors for downstream structural/FEA or topology optimization stages.
+        /// </summary>
+        public List<BoundaryZoneSpec> BoundaryZones { get; init; } = new();
+
+        /// <summary>
+        /// Resolves the geometry file path for a given <paramref name="artifactKey"/>.
+        /// Returns <see cref="StlPath"/> when <paramref name="artifactKey"/> is null, empty, or
+        /// <see cref="OutputConventions.PrimaryGeometryArtifactKey"/> (unless overridden in <see cref="NamedGeometries"/>).
+        /// </summary>
+        public string ResolveGeometryPath(string? artifactKey)
+        {
+            if (string.IsNullOrWhiteSpace(artifactKey)
+                || string.Equals(artifactKey, OutputConventions.PrimaryGeometryArtifactKey, StringComparison.OrdinalIgnoreCase))
+            {
+                if (NamedGeometries.TryGetValue(OutputConventions.PrimaryGeometryArtifactKey, out string? primaryPath)
+                    && !string.IsNullOrWhiteSpace(primaryPath))
+                {
+                    return primaryPath;
+                }
+
+                return StlPath;
+            }
+
+            if (NamedGeometries.TryGetValue(artifactKey, out string? namedPath)
+                && !string.IsNullOrWhiteSpace(namedPath))
+            {
+                return namedPath;
+            }
+
+            string available = NamedGeometries.Count == 0
+                ? "(none)"
+                : string.Join(", ", NamedGeometries.Keys);
+            throw new KeyNotFoundException(
+                $"Geometry artifact '{artifactKey}' was not found in GeometryResult.NamedGeometries. Available keys: {available}.");
+        }
+
+        /// <summary>
         /// Optional named surface patch STL files (e.g., <c>inlet</c>, <c>outlet</c>, <c>wall</c>)
         /// for multi-patch internal-flow meshing.
         /// </summary>

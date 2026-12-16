@@ -517,6 +517,10 @@ namespace FluidForge.Tests
                 });
 
                 var mesherMock = new Mock<IMeshGenerator>();
+                mesherMock.As<IMeshMetricsSource>().SetupGet(m => m.LastMeshMetrics).Returns(new Dictionary<string, float>
+                {
+                    ["MeshCells"] = 48120f
+                });
                 mesherMock.Setup(m => m.GenerateMesh(It.IsAny<MeshRequest>()))
                     .Returns(dummyMesh);
 

@@ -1,0 +1,619 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace FluidForge.Core.Workflow
+{
+    /// <summary>
+    /// Outcome returned by <see cref="WorkflowOrchestrator.Run"/>.
+    /// </summary>
+    public sealed class WorkflowExecutionResult
+    {
+        public WorkflowState State { get; init; } = new();
+        public WorkflowGraphManifest Graph { get; init; } = new();
+        public Dictionary<string, CandidateCollection> StepOutputs { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool PausedForApproval { get; set; }
+        public string? PausedStepId { get; set; }
+        public string? StateFilePath { get; init; }
+        public string? GraphFilePath { get; init; }
+    }
+
+    /// <summary>
+    /// Pure-Core Level-2 DAG workflow orchestrator executing <c>Optimize</c>, <c>Select</c>,
+    /// <c>Transform</c>, <c>TopologyOptimize</c>, and <c>Evaluate</c> steps with persistent
+    /// <c>workflow-state.json</c>, <c>workflow-graph.json</c>, <c>--resume</c>, HITL approval pauses,
+    /// and janitor artifact pin propagation.
+    /// </summary>
+    public sealed class WorkflowOrchestrator
+    {
+        public const string CandidatesFileName = "candidates.json";
+        public const string SelectedCandidatesFileName = "selected_candidates.json";
+        public const string ApprovedCandidatesFileName = "approved_candidates.json";
+
+        private static readonly JsonSerializerOptions HashJsonOptions = new()
+        {
+            WriteIndented = false,
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+        private readonly IWorkflowControllerFactory _controllerFactory;
+        private readonly ISolverStageFactory? _solverStageFactory;
+        private readonly IVariantTransformerRegistry _transformerRegistry;
+        private readonly ITopologyOptimizerRegistry _topologyOptimizerRegistry;
+
+        public WorkflowOrchestrator(
+            IWorkflowControllerFactory controllerFactory,
+            ISolverStageFactory? solverStageFactory = null,
+            IVariantTransformerRegistry? transformerRegistry = null,
+            ITopologyOptimizerRegistry? topologyOptimizerRegistry = null)
+        {
+            _controllerFactory = controllerFactory ?? throw new ArgumentNullException(nameof(controllerFactory));
+            _solverStageFactory = solverStageFactory;
+            _transformerRegistry = transformerRegistry ?? new VariantTransformerRegistry();
+            _topologyOptimizerRegistry = topologyOptimizerRegistry ?? new TopologyOptimizerRegistry();
+        }
+
+        /// <summary>
+        /// Validates and executes <paramref name="workflow"/> under <paramref name="resultsRoot"/>.
+        /// </summary>
+        public WorkflowExecutionResult Run(
+            WorkflowConfig workflow,
+            IProjectDefinition project,
+            ProjectContext baseContext,
+            string resultsRoot,
+            bool resume = false,
+            IArtifactPinRegistry? pinRegistry = null)
+        {
+            ArgumentNullException.ThrowIfNull(workflow);
+            ArgumentNullException.ThrowIfNull(project);
+            ArgumentNullException.ThrowIfNull(baseContext);
+            ArgumentException.ThrowIfNullOrWhiteSpace(resultsRoot);
+
+            WorkflowValidationResult validation = WorkflowValidator.Validate(
+                workflow,
+                baseContext,
+                project,
+                _solverStageFactory,
+                _transformerRegistry,
+                _topologyOptimizerRegistry);
+
+            foreach (WorkflowDiagnostic warning in validation.Warnings)
+                SimulationLog.Warning($"[WORKFLOW] ({warning.Code}) {warning.Message}");
+
+            if (!validation.IsValid)
+            {
+                string summary = string.Join(
+                    Environment.NewLine,
+                    validation.Errors.Select(e => $"  - [{e.Code}] {e.Message}"));
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ErrorTag} Workflow validation failed with {validation.Errors.Count()} error(s):{Environment.NewLine}{summary}");
+            }
+
+            Directory.CreateDirectory(resultsRoot);
+            string workflowDir = Path.Combine(resultsRoot, "workflow");
+            Directory.CreateDirectory(workflowDir);
+
+            string statePath = Path.Combine(resultsRoot, WorkflowState.DefaultFileName);
+            string graphPath = Path.Combine(resultsRoot, WorkflowGraphManifest.DefaultFileName);
+
+            WorkflowGraphManifest manifest = WorkflowGraphExporter.BuildManifest(workflow, baseContext, validation);
+            WorkflowGraphExporter.WriteGraphFile(graphPath, manifest);
+
+            WorkflowState state = LoadOrCreateState(statePath, workflow, baseContext, validation.TopologicalOrder, resume);
+            state.OverallStatus = WorkflowStepStatus.Running;
+            state.Save(statePath);
+
+            IArtifactPinRegistry activePins = pinRegistry ?? new ArtifactPinRegistry();
+
+            var result = new WorkflowExecutionResult
+            {
+                State = state,
+                Graph = manifest,
+                StateFilePath = statePath,
+                GraphFilePath = graphPath
+            };
+
+            foreach (WorkflowStepConfig step in validation.TopologicalOrder)
+            {
+                string stepId = step.Id.Trim();
+                string stepDir = Path.Combine(workflowDir, stepId);
+                Directory.CreateDirectory(stepDir);
+                string candidatesPath = Path.Combine(stepDir, CandidatesFileName);
+                string configHash = ComputeStepConfigHash(step);
+
+                WorkflowStepState stepState = EnsureStepState(state, step);
+
+                if (resume
+                    && stepState.Status == WorkflowStepStatus.Completed
+                    && string.Equals(stepState.ConfigHash, configHash, StringComparison.Ordinal)
+                    && File.Exists(candidatesPath))
+                {
+                    CandidateCollection cached = CandidateCollection.Load(candidatesPath);
+                    result.StepOutputs[stepId] = cached;
+
+                    if (step.Type == WorkflowStepType.Select)
+                        PinCandidates(activePins, cached.Candidates, $"Resumed selection from step '{stepId}'");
+
+                    Console.WriteLine(
+                        $"{OutputConventions.ResumeTag} Workflow step '{stepId}' ({step.Type}) already completed "
+                        + $"({cached.Candidates.Count} candidate(s)) — skipping.");
+                    continue;
+                }
+
+                stepState.ConfigHash = configHash;
+                stepState.Status = WorkflowStepStatus.Running;
+                stepState.StartedUtc ??= DateTime.UtcNow;
+                stepState.ErrorMessage = null;
+                state.Save(statePath);
+
+                Console.WriteLine($"{OutputConventions.SystemTag} Workflow step '{stepId}' ({step.Type}) starting...");
+
+                try
+                {
+                    CandidateCollection output;
+                    switch (step.Type)
+                    {
+                        case WorkflowStepType.Optimize:
+                            output = ExecuteOptimizeStep(
+                                step, project, baseContext, stepDir, manifest, result.StepOutputs, activePins, resume);
+                            break;
+
+                        case WorkflowStepType.Select:
+                        {
+                            bool paused = ExecuteSelectStep(
+                                step, stepDir, result.StepOutputs, activePins, resume, out output);
+                            if (paused)
+                            {
+                                stepState.Status = WorkflowStepStatus.PausedForApproval;
+                                stepState.InputCandidateCount = GetInputCandidates(step, result.StepOutputs).Count;
+                                stepState.OutputCandidateCount = output.Candidates.Count;
+                                stepState.CandidatesFile = candidatesPath;
+                                state.OverallStatus = WorkflowStepStatus.PausedForApproval;
+                                state.Save(statePath);
+
+                                result.StepOutputs[stepId] = output;
+                                result.PausedForApproval = true;
+                                result.PausedStepId = stepId;
+
+                                Console.WriteLine(
+                                    $"{OutputConventions.SystemTag} Workflow paused at Select step '{stepId}' for human approval. "
+                                    + $"Review '{JsonConfigLoader.Label(Path.Combine(stepDir, SelectedCandidatesFileName))}', "
+                                    + $"save '{ApprovedCandidatesFileName}' (or set Approved=true), and re-run with --resume.");
+                                return result;
+                            }
+                            break;
+                        }
+
+                        case WorkflowStepType.Transform:
+                            output = ExecuteTransformStep(step, project, baseContext, stepDir, result.StepOutputs);
+                            break;
+
+                        case WorkflowStepType.TopologyOptimize:
+                            output = ExecuteTopologyOptimizeStep(step, baseContext, stepDir, result.StepOutputs);
+                            break;
+
+                        case WorkflowStepType.Evaluate:
+                            output = ExecuteEvaluateStep(step, project, baseContext, stepDir, result.StepOutputs, activePins, resume);
+                            break;
+
+                        default:
+                            throw new InvalidOperationException($"Unsupported workflow step type: {step.Type}");
+                    }
+
+                    output.Save(candidatesPath);
+                    result.StepOutputs[stepId] = output;
+
+                    stepState.Status = WorkflowStepStatus.Completed;
+                    stepState.FinishedUtc = DateTime.UtcNow;
+                    stepState.InputCandidateCount = string.IsNullOrWhiteSpace(step.InputStep)
+                        ? 0
+                        : GetInputCandidates(step, result.StepOutputs).Count;
+                    stepState.OutputCandidateCount = output.Candidates.Count;
+                    stepState.CandidatesFile = candidatesPath;
+                    state.Save(statePath);
+
+                    Console.WriteLine(
+                        $"{OutputConventions.SystemTag} Workflow step '{stepId}' ({step.Type}) completed "
+                        + $"with {output.Candidates.Count} candidate(s).");
+                }
+                catch (Exception ex)
+                {
+                    stepState.Status = WorkflowStepStatus.Failed;
+                    stepState.FinishedUtc = DateTime.UtcNow;
+                    stepState.ErrorMessage = ex.Message;
+                    state.OverallStatus = WorkflowStepStatus.Failed;
+                    state.Save(statePath);
+                    throw;
+                }
+            }
+
+            state.OverallStatus = WorkflowStepStatus.Completed;
+            state.Save(statePath);
+            return result;
+        }
+
+        private CandidateCollection ExecuteOptimizeStep(
+            WorkflowStepConfig step,
+            IProjectDefinition project,
+            ProjectContext baseContext,
+            string stepDir,
+            WorkflowGraphManifest manifest,
+            Dictionary<string, CandidateCollection> stepOutputs,
+            IArtifactPinRegistry pinRegistry,
+            bool resume)
+        {
+            string stepId = step.Id.Trim();
+
+            // Pre-run janitor pin propagation: protect enough top-K / Pareto variants for all downstream consumers.
+            int requiredTopK = ComputeRequiredTopKForOptimizeStep(stepId, manifest.JanitorPinBoundaries);
+            pinRegistry.DownstreamRequiredTopK = requiredTopK;
+
+            WorkflowControllerSession session = _controllerFactory.CreateForStep(
+                project, baseContext, step, stepDir, pinRegistry, resume);
+            session.Controller.PinRegistry = pinRegistry;
+
+            // Optional warm-start from an earlier step's top candidate.
+            if (!string.IsNullOrWhiteSpace(step.SeedFromStep)
+                && stepOutputs.TryGetValue(step.SeedFromStep.Trim(), out CandidateCollection? seedCollection)
+                && seedCollection.Candidates.Count > 0)
+            {
+                var seedCandidates = seedCollection.Candidates
+                    .Where(c => c.Feasible && !c.SimulationFailed)
+                    .OrderByDescending(c => float.IsFinite(c.Fitness) ? c.Fitness : float.NegativeInfinity)
+                    .ThenBy(c => c.CandidateId, StringComparer.Ordinal)
+                    .Take(step.WarmStartTopK > 0 ? step.WarmStartTopK : 1)
+                    .ToList();
+
+                if (seedCandidates.Count > 0)
+                {
+                    CandidateRecord bestSeed = seedCandidates[0];
+                    foreach (var kvp in bestSeed.Parameters)
+                    {
+                        if (session.SimulationContext.CurrentBaseParameters.ContainsKey(kvp.Key))
+                            session.SimulationContext.CurrentBaseParameters[kvp.Key] = kvp.Value;
+                    }
+                }
+            }
+
+            session.Controller.RunOptimization();
+            session.Journal?.MarkCompleted();
+            session.OnCompleted?.Invoke();
+
+            return CandidateCollection.FromModelRecords(stepId, WorkflowStepType.Optimize.ToString(), session.SimulationContext.History);
+        }
+
+        private bool ExecuteSelectStep(
+            WorkflowStepConfig step,
+            string stepDir,
+            Dictionary<string, CandidateCollection> stepOutputs,
+            IArtifactPinRegistry pinRegistry,
+            bool resume,
+            out CandidateCollection output)
+        {
+            string stepId = step.Id.Trim();
+            string selectedPath = Path.Combine(stepDir, SelectedCandidatesFileName);
+            string approvedPath = Path.Combine(stepDir, ApprovedCandidatesFileName);
+            string candidatesPath = Path.Combine(stepDir, CandidatesFileName);
+
+            if (step.PauseForApproval)
+            {
+                if (File.Exists(approvedPath))
+                {
+                    CandidateCollection approved = CandidateCollection.Load(approvedPath);
+                    approved.StepId = stepId;
+                    approved.StepType = WorkflowStepType.Select.ToString();
+                    approved.Approved = true;
+                    PinCandidates(pinRegistry, approved.Candidates, $"Approved selection in step '{stepId}'");
+                    output = approved;
+                    return false;
+                }
+
+                if (resume && File.Exists(selectedPath))
+                {
+                    CandidateCollection existing = CandidateCollection.Load(selectedPath);
+                    if (existing.Approved)
+                    {
+                        existing.StepId = stepId;
+                        existing.StepType = WorkflowStepType.Select.ToString();
+                        PinCandidates(pinRegistry, existing.Candidates, $"Approved selection in step '{stepId}'");
+                        output = existing;
+                        return false;
+                    }
+                }
+            }
+
+            List<CandidateRecord> incoming = GetInputCandidates(step, stepOutputs);
+            List<CandidateRecord> selected = CandidateSelector.Select(incoming, step)
+                .Select(c =>
+                {
+                    CandidateRecord clone = c.Clone();
+                    clone.SourceStepId = stepId;
+                    return clone;
+                })
+                .ToList();
+
+            output = new CandidateCollection
+            {
+                StepId = stepId,
+                StepType = WorkflowStepType.Select.ToString(),
+                GeneratedUtc = DateTime.UtcNow,
+                Approved = !step.PauseForApproval,
+                Candidates = selected
+            };
+
+            PinCandidates(pinRegistry, selected, $"Selected by step '{stepId}'");
+
+            if (step.PauseForApproval)
+            {
+                output.Save(selectedPath);
+                output.Save(candidatesPath);
+                return true;
+            }
+
+            return false;
+        }
+
+        private CandidateCollection ExecuteTransformStep(
+            WorkflowStepConfig step,
+            IProjectDefinition project,
+            ProjectContext baseContext,
+            string stepDir,
+            Dictionary<string, CandidateCollection> stepOutputs)
+        {
+            string stepId = step.Id.Trim();
+            string transformerName = (step.Transformer ?? string.Empty).Trim();
+
+            IVariantTransformer? transformer = _transformerRegistry.Resolve(transformerName, baseContext);
+            if (transformer == null && project is IWorkflowProjectDefinition wfProject)
+                transformer = wfProject.CreateTransformer(transformerName, baseContext);
+
+            if (transformer == null)
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ErrorTag} Transform step '{stepId}' could not resolve transformer '{transformerName}'.");
+
+            List<CandidateRecord> incoming = GetInputCandidates(step, stepOutputs);
+            var transformContext = new TransformContext(baseContext, step, stepDir, step.Options);
+            var results = new List<CandidateRecord>(incoming.Count);
+
+            foreach (CandidateRecord candidate in incoming)
+            {
+                CandidateRecord transformed = transformer.Transform(candidate.Clone(), transformContext);
+                transformed.SourceStepId = stepId;
+                results.Add(transformed);
+            }
+
+            return new CandidateCollection
+            {
+                StepId = stepId,
+                StepType = WorkflowStepType.Transform.ToString(),
+                GeneratedUtc = DateTime.UtcNow,
+                Candidates = results
+            };
+        }
+
+        private CandidateCollection ExecuteTopologyOptimizeStep(
+            WorkflowStepConfig step,
+            ProjectContext baseContext,
+            string stepDir,
+            Dictionary<string, CandidateCollection> stepOutputs)
+        {
+            string stepId = step.Id.Trim();
+            string backend = (step.Backend ?? string.Empty).Trim();
+
+            ITopologyOptimizer? optimizer = _topologyOptimizerRegistry.Resolve(backend, baseContext);
+            if (optimizer == null)
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ErrorTag} TopologyOptimize step '{stepId}' could not resolve backend '{backend}'.");
+
+            List<CandidateRecord> incoming = GetInputCandidates(step, stepOutputs);
+            var results = new List<CandidateRecord>(incoming.Count);
+
+            foreach (CandidateRecord candidate in incoming)
+            {
+                var request = new TopologyOptimizationRequest(candidate.Clone(), step, stepDir, baseContext);
+                CandidateRecord optimized = optimizer.Optimize(request);
+                optimized.SourceStepId = stepId;
+                results.Add(optimized);
+            }
+
+            return new CandidateCollection
+            {
+                StepId = stepId,
+                StepType = WorkflowStepType.TopologyOptimize.ToString(),
+                GeneratedUtc = DateTime.UtcNow,
+                Candidates = results
+            };
+        }
+
+        private CandidateCollection ExecuteEvaluateStep(
+            WorkflowStepConfig step,
+            IProjectDefinition project,
+            ProjectContext baseContext,
+            string stepDir,
+            Dictionary<string, CandidateCollection> stepOutputs,
+            IArtifactPinRegistry pinRegistry,
+            bool resume)
+        {
+            string stepId = step.Id.Trim();
+            List<CandidateRecord> incoming = GetInputCandidates(step, stepOutputs);
+
+            WorkflowControllerSession session = _controllerFactory.CreateForStep(
+                project, baseContext, step, stepDir, pinRegistry, resume);
+            session.Controller.PinRegistry = pinRegistry;
+
+            var evaluated = new List<CandidateRecord>(incoming.Count);
+
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                CandidateRecord source = incoming[i];
+                var parameters = new Dictionary<string, float>(baseContext.Project.BaseParameters, StringComparer.Ordinal);
+                foreach (var kvp in source.Parameters)
+                    parameters[kvp.Key] = kvp.Value;
+
+                int iter = source.Iteration > 0 ? source.Iteration : 1;
+                int varIdx = source.Variant > 0 ? source.Variant : i + 1;
+
+                ModelRecord modelRecord = session.Controller.EvaluateVariant(
+                    parameters,
+                    iter,
+                    varIdx,
+                    evaluateFitness: true,
+                    seedArtifacts: source.Artifacts);
+
+                CandidateRecord updated = CandidateRecord.FromModelRecord(modelRecord, stepId);
+                if (!string.IsNullOrWhiteSpace(source.CandidateId))
+                    updated.CandidateId = source.CandidateId;
+
+                if (step.PreserveArtifacts)
+                {
+                    foreach (var kvp in source.Artifacts)
+                    {
+                        if (!updated.Artifacts.ContainsKey(kvp.Key))
+                            updated.Artifacts[kvp.Key] = kvp.Value;
+                    }
+                }
+
+                foreach (var kvp in source.Metrics)
+                {
+                    if (!updated.Metrics.ContainsKey(kvp.Key))
+                        updated.Metrics[kvp.Key] = kvp.Value;
+                }
+
+                foreach (var kvp in source.Metadata)
+                    updated.Metadata[kvp.Key] = kvp.Value;
+
+                evaluated.Add(updated);
+            }
+
+            session.Journal?.MarkCompleted();
+            session.OnCompleted?.Invoke();
+
+            if (step.ComputeFinalRanking && evaluated.Count > 0)
+            {
+                var frontIds = CandidateSelector.ComputeNonDominatedFront(evaluated)
+                    .Select(c => c.CandidateId)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                foreach (CandidateRecord c in evaluated)
+                    c.ParetoOptimal = frontIds.Contains(c.CandidateId);
+
+                evaluated.Sort((a, b) =>
+                {
+                    bool aFin = float.IsFinite(a.Fitness);
+                    bool bFin = float.IsFinite(b.Fitness);
+                    if (aFin && !bFin) return -1;
+                    if (!aFin && bFin) return 1;
+                    int cmp = b.Fitness.CompareTo(a.Fitness);
+                    return cmp != 0 ? cmp : string.Compare(a.CandidateId, b.CandidateId, StringComparison.Ordinal);
+                });
+            }
+
+            return new CandidateCollection
+            {
+                StepId = stepId,
+                StepType = WorkflowStepType.Evaluate.ToString(),
+                GeneratedUtc = DateTime.UtcNow,
+                Candidates = evaluated
+            };
+        }
+
+        private static List<CandidateRecord> GetInputCandidates(
+            WorkflowStepConfig step,
+            Dictionary<string, CandidateCollection> stepOutputs)
+        {
+            if (string.IsNullOrWhiteSpace(step.InputStep))
+                return new List<CandidateRecord>();
+
+            string inputId = step.InputStep.Trim();
+            if (!stepOutputs.TryGetValue(inputId, out CandidateCollection? upstream))
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ErrorTag} Step '{step.Id}' expected candidates from upstream step '{inputId}', which has no output.");
+
+            return upstream.Candidates;
+        }
+
+        private static int ComputeRequiredTopKForOptimizeStep(string optimizeStepId, IReadOnlyList<JanitorPinBoundary> boundaries)
+        {
+            int maxRequired = 0;
+            foreach (JanitorPinBoundary boundary in boundaries)
+            {
+                if (!string.Equals(boundary.OptimizeStepId, optimizeStepId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (boundary.RequiredTopK == int.MaxValue)
+                    return int.MaxValue;
+                if (boundary.RequiredTopK > maxRequired)
+                    maxRequired = boundary.RequiredTopK;
+            }
+            return maxRequired;
+        }
+
+        private static void PinCandidates(IArtifactPinRegistry pinRegistry, IEnumerable<CandidateRecord> candidates, string reason)
+        {
+            foreach (CandidateRecord candidate in candidates)
+            {
+                if (candidate.Iteration > 0 || candidate.Variant > 0)
+                    pinRegistry.Pin(candidate.Iteration, candidate.Variant, reason);
+            }
+        }
+
+        private static WorkflowState LoadOrCreateState(
+            string statePath,
+            WorkflowConfig workflow,
+            ProjectContext baseContext,
+            IReadOnlyList<WorkflowStepConfig> orderedSteps,
+            bool resume)
+        {
+            if (resume && File.Exists(statePath))
+            {
+                WorkflowState loaded = WorkflowState.Load(statePath);
+                foreach (WorkflowStepConfig step in orderedSteps)
+                    EnsureStepState(loaded, step);
+                return loaded;
+            }
+
+            var fresh = new WorkflowState
+            {
+                WorkflowName = string.IsNullOrWhiteSpace(workflow.WorkflowName) ? baseContext.Name : workflow.WorkflowName,
+                ProjectName = baseContext.Name,
+                StartedUtc = DateTime.UtcNow,
+                UpdatedUtc = DateTime.UtcNow,
+                OverallStatus = WorkflowStepStatus.Pending
+            };
+
+            foreach (WorkflowStepConfig step in orderedSteps)
+                EnsureStepState(fresh, step);
+
+            return fresh;
+        }
+
+        private static WorkflowStepState EnsureStepState(WorkflowState state, WorkflowStepConfig step)
+        {
+            string stepId = step.Id.Trim();
+            WorkflowStepState? existing = state.FindStep(stepId);
+            if (existing != null)
+                return existing;
+
+            var created = new WorkflowStepState
+            {
+                StepId = stepId,
+                StepType = step.Type,
+                Status = WorkflowStepStatus.Pending,
+                ConfigHash = ComputeStepConfigHash(step)
+            };
+            state.Steps.Add(created);
+            return created;
+        }
+
+        public static string ComputeStepConfigHash(WorkflowStepConfig step)
+        {
+            string serialized = JsonSerializer.Serialize(step, HashJsonOptions);
+            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(serialized));
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+    }
+}

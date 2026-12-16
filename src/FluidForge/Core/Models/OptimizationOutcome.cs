@@ -21,6 +21,7 @@ namespace FluidForge.Core
         PreConstraint,
         Mesh,
         Solver,
+        StageGate,
         PostConstraint
     }
 
@@ -43,7 +44,9 @@ namespace FluidForge.Core
         float Limit,
         bool IsSatisfied,
         float Margin,
-        bool IsPreSolve = false)
+        bool IsPreSolve = false,
+        string? StageId = null,
+        bool IsGate = false)
     {
         /// <summary>
         /// Signed violation (&lt;= 0 feasible, &gt; 0 violated), directly compatible with Constrained EI.

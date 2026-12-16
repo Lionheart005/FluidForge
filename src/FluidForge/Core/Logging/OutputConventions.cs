@@ -23,6 +23,13 @@ namespace FluidForge.Core
         public const string EffectiveConfigFileName = "effective-config.json";
         public const string RunInfoFileName = "run-info.json";
 
+        // Typed pipeline artifact keys and prefixes
+        public const string PrimaryGeometryArtifactKey = "geometry.primary";
+        public const string ZonesManifestArtifactKey = "zones.manifest";
+        public const string MeshArtifactPrefix = "mesh.";
+        public const string CaseArtifactPrefix = "case.";
+        public const string FieldArtifactPrefix = "field.";
+
         // Mesh refinement source labels
         public const string ManualMeshSource = "MANUAL from simulation.json";
 

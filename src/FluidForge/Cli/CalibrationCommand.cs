@@ -25,7 +25,8 @@ namespace FluidForge.Cli
             IGeometryGenerator geometry = definition.CreateGeometry(context);
             IFitnessCalculator fitness = definition.CreateFitness(context);
             IGeometryKernel kernel = definition.CreateKernel();
-            SolverStage[] stages = definition.CreateStages(context);
+            SolverStage[] allStages = definition.CreateStages(context);
+            SolverStage[] stages = SelectCalibrationStages(allStages);
             MeshCalibration.ValidateYPlusConsistency(context, calibrationActive: true);
 
             var simulationContext = new SimulationContext(context.Simulation, context.Project);
@@ -39,13 +40,14 @@ namespace FluidForge.Cli
             IModelValidator validator = new ChampionValidator(fitness, RunSeed.ForValidator(seed), context.Project.ParameterBounds);
             IOptimizationAlgorithm optimizer = OptimizationAlgorithmFactory.Create(
                 context.Simulation.OptimizationAlgorithm, fitness, RunSeed.ForOptimizer(seed));
+            var activeStageIds = stages.Select(s => s.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
             var controller = new WorkflowController(
                 geometry,
                 stages,
                 validator,
                 optimizer,
                 simulationContext,
-                fitness.RequiredMetrics);
+                fitness.GetRequiredMetrics(activeStageIds));
 
             float effectiveVoxelResolution = VoxelResolutionAdvisor.Resolve(
                 context.Simulation, context.Project, stages);
@@ -61,6 +63,20 @@ namespace FluidForge.Cli
                     Console.WriteLine($"  \"MeshRefinementFactor\": {decision.SelectedStage.Factor.ToString("0.00", CultureInfo.InvariantCulture)}");
                 }
             });
+        }
+
+        /// <summary>
+        /// Selects the stage(s) targeted for automated mesh calibration in multi-stage pipelines:
+        /// returns stages marked with <see cref="SolverStage.Calibrate"/> = <c>true</c>, or falls back
+        /// to the first stage so calibration never runs unnecessary downstream stages.
+        /// </summary>
+        public static SolverStage[] SelectCalibrationStages(SolverStage[] stages)
+        {
+            if (stages == null || stages.Length <= 1)
+                return stages ?? Array.Empty<SolverStage>();
+
+            SolverStage[] marked = stages.Where(s => s.Calibrate).ToArray();
+            return marked.Length > 0 ? marked : new[] { stages[0] };
         }
 
         /// <summary>

@@ -180,15 +180,69 @@ namespace FluidForge.Core
             if (string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase))
                 return results;
 
+            var compactedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (ISolverArtifactCompactor compactor in compactors)
             {
-                try
+                bool ranPrimary = false;
+                if (record.Artifacts.TryGetValue(compactor.ArtifactKey, out string? primaryDir)
+                    && !string.IsNullOrWhiteSpace(primaryDir))
                 {
-                    results.Add(compactor.Compact(record, storage, dryRun));
+                    string normalizedPrimary = Path.GetFullPath(primaryDir);
+                    if (compactedDirs.Add(normalizedPrimary))
+                    {
+                        ranPrimary = true;
+                        try
+                        {
+                            results.Add(compactor.Compact(record, storage, dryRun));
+                        }
+                        catch (Exception ex)
+                        {
+                            results.Add(new CompactionResult(false, compactor.ArtifactKey, 0, $"Compaction error: {ex.Message}"));
+                        }
+                    }
                 }
-                catch (Exception ex)
+
+                var stageCaseArtifacts = record.Artifacts
+                    .Where(kvp => kvp.Key.StartsWith(OutputConventions.CaseArtifactPrefix, StringComparison.OrdinalIgnoreCase)
+                                  && !string.IsNullOrWhiteSpace(kvp.Value))
+                    .ToList();
+
+                if (!ranPrimary && stageCaseArtifacts.Count == 0)
                 {
-                    results.Add(new CompactionResult(false, compactor.ArtifactKey, 0, $"Compaction error: {ex.Message}"));
+                    try
+                    {
+                        results.Add(compactor.Compact(record, storage, dryRun));
+                    }
+                    catch (Exception ex)
+                    {
+                        results.Add(new CompactionResult(false, compactor.ArtifactKey, 0, $"Compaction error: {ex.Message}"));
+                    }
+                }
+
+                foreach (KeyValuePair<string, string> stageCase in stageCaseArtifacts)
+                {
+                    string normalizedStageDir = Path.GetFullPath(stageCase.Value);
+                    if (!compactedDirs.Add(normalizedStageDir))
+                        continue;
+
+                    var stageCopy = new ModelRecord
+                    {
+                        Iteration = record.Iteration,
+                        Variant = record.Variant,
+                        MeshPath = stageCase.Value,
+                        Artifacts = new Dictionary<string, string>(record.Artifacts, StringComparer.OrdinalIgnoreCase)
+                    };
+                    stageCopy.Artifacts[compactor.ArtifactKey] = stageCase.Value;
+
+                    try
+                    {
+                        results.Add(compactor.Compact(stageCopy, storage, dryRun));
+                    }
+                    catch (Exception ex)
+                    {
+                        results.Add(new CompactionResult(false, stageCase.Key, 0, $"Compaction error: {ex.Message}"));
+                    }
                 }
             }
 
@@ -447,7 +501,18 @@ namespace FluidForge.Core
                     recordsByKey[(it, vr)] = rec;
                 }
                 if (name.StartsWith("OpenFoamCase_", StringComparison.OrdinalIgnoreCase))
-                    rec.Artifacts["OpenFoamCase"] = dir;
+                {
+                    if (!rec.Artifacts.ContainsKey("OpenFoamCase"))
+                        rec.Artifacts["OpenFoamCase"] = dir;
+
+                    int afterGenVar = m.Index + m.Length;
+                    if (afterGenVar < name.Length && name[afterGenVar] == '_')
+                    {
+                        string stageSuffix = name.Substring(afterGenVar + 1);
+                        if (!string.IsNullOrWhiteSpace(stageSuffix))
+                            rec.Artifacts[$"{OutputConventions.CaseArtifactPrefix}{stageSuffix}"] = dir;
+                    }
+                }
             }
 
             return recordsByKey.Values.OrderBy(r => r.Iteration).ThenBy(r => r.Variant).ToList();

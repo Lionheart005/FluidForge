@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using System.Text.Json.Nodes;
+
 namespace FluidForge.Core
 {
     /// <summary>
@@ -148,6 +151,12 @@ namespace FluidForge.Core
 
         /// <summary>Two-stage multi-fidelity screening settings (coarse screening before high-fidelity promotion).</summary>
         public MultiFidelityConfig MultiFidelity { get; set; } = new();
+
+        /// <summary>
+        /// Optional declarative multi-stage solver pipeline definition.
+        /// When null or empty, projects use their default single-stage wiring.
+        /// </summary>
+        public List<StageConfigDto>? Stages { get; set; }
 
         public static SimulationConfig CreateDefault() => new SimulationConfig();
 
@@ -437,5 +446,45 @@ namespace FluidForge.Core
 
         /// <summary>Fraction of eligible coarse candidates to promote per iteration (combined via max with <see cref="PromoteTopK"/>).</summary>
         public float PromoteTopFraction { get; set; } = 0.25f;
+    }
+
+    /// <summary>
+    /// Declarative configuration DTO for a single stage in a multi-stage solver pipeline.
+    /// </summary>
+    public class StageConfigDto
+    {
+        public string Id { get; set; } = "";
+        public string Solver { get; set; } = "";
+        public string? SolverConfigFile { get; set; }
+        public JsonObject? SolverOverrides { get; set; }
+        public string? MetricPrefix { get; set; }
+        public string? ReuseMeshFromStageId { get; set; }
+        public float? RefinementFactorMultiplier { get; set; }
+        public float? RefinementFactorOverride { get; set; }
+        public int? MaxSolverIterationsOverride { get; set; }
+        public string? InputGeometry { get; set; }
+        public string? InputField { get; set; }
+        public bool Calibrate { get; set; } = false;
+        public StageGateConfig? Gate { get; set; }
+    }
+
+    /// <summary>
+    /// Fail-fast gate configuration evaluated immediately after a solver stage completes.
+    /// </summary>
+    public class StageGateConfig
+    {
+        public bool AbortOnStageFailure { get; set; } = true;
+        public List<StageGateConstraintDto> RequireConstraints { get; set; } = new();
+    }
+
+    /// <summary>
+    /// Single metric constraint checked by a <see cref="StageGateConfig"/>.
+    /// Supported operators: <c>"&lt;="</c>, <c>"&lt;"</c>, <c>"&gt;="</c>, <c>"&gt;"</c>, <c>"=="</c>.
+    /// </summary>
+    public class StageGateConstraintDto
+    {
+        public string Metric { get; set; } = "";
+        public string Op { get; set; } = "<=";
+        public float Limit { get; set; }
     }
 }

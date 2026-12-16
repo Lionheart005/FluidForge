@@ -1,0 +1,491 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using FluidForge.Composition;
+using FluidForge.Core;
+using FluidForge.Core.Workflow;
+
+namespace FluidForge.Cli
+{
+    /// <summary>
+    /// CLI entry points for Level-2 workflow inspection (<c>--explain-workflow</c>),
+    /// dry-run validation (<c>--check</c>), and execution (<c>--workflow</c> / auto-detected <c>workflow.json</c>).
+    /// </summary>
+    internal static class WorkflowCommand
+    {
+        public const string DefaultWorkflowFileName = "workflow.json";
+
+        private static readonly JsonSerializerOptions WorkflowJsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+        /// <summary>Returns true when the project directory contains a default <c>workflow.json</c>.</summary>
+        public static bool HasProjectWorkflowFile(ProjectContext context)
+        {
+            if (string.IsNullOrWhiteSpace(context.ProjectDirectory))
+                return false;
+
+            return File.Exists(Path.Combine(context.ProjectDirectory, DefaultWorkflowFileName));
+        }
+
+        /// <summary>
+        /// Attempts to load a <see cref="WorkflowConfig"/> from <paramref name="explicitWorkflowPath"/>
+        /// or from <c>&lt;ProjectDirectory&gt;/workflow.json</c>.
+        /// </summary>
+        public static bool TryLoadWorkflow(
+            ProjectContext context,
+            string? explicitWorkflowPath,
+            out WorkflowConfig? workflow,
+            out string? resolvedPath)
+        {
+            workflow = null;
+            resolvedPath = null;
+
+            string? candidatePath = null;
+            if (!string.IsNullOrWhiteSpace(explicitWorkflowPath))
+            {
+                string trimmed = explicitWorkflowPath.Trim();
+                if (File.Exists(trimmed))
+                {
+                    candidatePath = Path.GetFullPath(trimmed);
+                }
+                else if (!Path.IsPathRooted(trimmed) && !string.IsNullOrWhiteSpace(context.ProjectDirectory))
+                {
+                    string projectRelative = Path.Combine(context.ProjectDirectory, trimmed);
+                    if (File.Exists(projectRelative))
+                        candidatePath = Path.GetFullPath(projectRelative);
+                }
+
+                if (candidatePath == null)
+                    throw new FileNotFoundException(
+                        $"{OutputConventions.ConfigTag} Workflow file not found: '{explicitWorkflowPath}'.",
+                        explicitWorkflowPath);
+            }
+            else if (!string.IsNullOrWhiteSpace(context.ProjectDirectory))
+            {
+                string defaultPath = Path.Combine(context.ProjectDirectory, DefaultWorkflowFileName);
+                if (File.Exists(defaultPath))
+                    candidatePath = Path.GetFullPath(defaultPath);
+            }
+
+            if (candidatePath == null)
+                return false;
+
+            string json = File.ReadAllText(candidatePath);
+            try
+            {
+                JsonNode? rootNode = JsonNode.Parse(
+                    json,
+                    documentOptions: new JsonDocumentOptions
+                    {
+                        CommentHandling = JsonCommentHandling.Skip,
+                        AllowTrailingCommas = true
+                    });
+
+                if (rootNode is not JsonObject rootObj)
+                    throw new InvalidOperationException(
+                        $"{OutputConventions.ConfigTag} '{candidatePath}' must contain a JSON object.");
+
+                ConfigSchema.Validate(typeof(WorkflowConfig), rootObj, candidatePath);
+
+                workflow = JsonSerializer.Deserialize<WorkflowConfig>(json, WorkflowJsonOptions)
+                    ?? throw new InvalidOperationException(
+                        $"{OutputConventions.ConfigTag} Failed to deserialize workflow from '{candidatePath}'.");
+            }
+            catch (JsonException ex)
+            {
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ConfigTag} '{candidatePath}' is not valid workflow JSON: {ex.Message}", ex);
+            }
+
+            workflow.Steps ??= new List<WorkflowStepConfig>();
+            if (string.IsNullOrWhiteSpace(workflow.WorkflowName))
+                workflow.WorkflowName = context.Name;
+
+            resolvedPath = candidatePath;
+            return true;
+        }
+
+        /// <summary>
+        /// Builds a synthetic single-step <see cref="WorkflowConfig"/> for projects without <c>workflow.json</c>
+        /// so <c>--explain-workflow</c> and <c>--check</c> work uniformly on all projects.
+        /// </summary>
+        public static WorkflowConfig BuildSyntheticWorkflow(ProjectContext context)
+        {
+            return new WorkflowConfig
+            {
+                WorkflowName = context.Name,
+                Steps = new List<WorkflowStepConfig>
+                {
+                    new WorkflowStepConfig
+                    {
+                        Id = "optimize",
+                        Type = WorkflowStepType.Optimize,
+                        Stages = context.Simulation.Stages
+                    }
+                }
+            };
+        }
+
+        /// <summary>
+        /// Renders the project's workflow graph in ASCII, Mermaid, or JSON format (<c>--explain-workflow</c>).
+        /// </summary>
+        public static void ExplainWorkflow(
+            IProjectDefinition definition,
+            ProjectContext context,
+            string? explicitWorkflowPath,
+            string format,
+            string? outFile)
+        {
+            TryLoadSolverOptionsBestEffort(definition, context);
+
+            WorkflowConfig workflow = TryLoadWorkflow(context, explicitWorkflowPath, out WorkflowConfig? loaded, out _)
+                ? loaded!
+                : BuildSyntheticWorkflow(context);
+
+            WorkflowValidationResult validation = WorkflowValidator.Validate(
+                workflow, context, definition, SolverStageFactory.Default);
+            WorkflowGraphManifest manifest = WorkflowGraphExporter.BuildManifest(workflow, context, validation);
+
+            string normalizedFormat = string.IsNullOrWhiteSpace(format) ? "ascii" : format.Trim().ToLowerInvariant();
+            string rendered = normalizedFormat switch
+            {
+                "ascii" => WorkflowGraphExporter.RenderAscii(manifest),
+                "mermaid" => WorkflowGraphExporter.RenderMermaid(manifest),
+                "json" => WorkflowGraphExporter.RenderJson(manifest),
+                _ => throw new InvalidOperationException(
+                    $"{OutputConventions.ConfigTag} Unknown --format '{format}'. Supported formats: ascii, mermaid, json.")
+            };
+
+            if (!string.IsNullOrWhiteSpace(outFile))
+            {
+                string fullOut = Path.GetFullPath(outFile);
+                string? dir = Path.GetDirectoryName(fullOut);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(fullOut, rendered);
+                Console.WriteLine($"{OutputConventions.ConfigTag} Wrote workflow graph ({normalizedFormat}) to {JsonConfigLoader.Label(fullOut)}");
+                return;
+            }
+
+            Console.Write(rendered);
+        }
+
+        /// <summary>
+        /// Runs static dry-run validation (<c>--check</c>) and prints diagnostics &amp; preset override diffs.
+        /// Returns <c>true</c> if valid (exit code 0), <c>false</c> if errors exist (exit code 1).
+        /// </summary>
+        public static bool CheckProject(
+            IProjectDefinition definition,
+            ProjectContext context,
+            string? explicitWorkflowPath)
+        {
+            TryLoadSolverOptionsBestEffort(definition, context);
+
+            bool hasWorkflowFile = TryLoadWorkflow(context, explicitWorkflowPath, out WorkflowConfig? loaded, out string? resolvedPath);
+            WorkflowConfig workflow = hasWorkflowFile ? loaded! : BuildSyntheticWorkflow(context);
+
+            WorkflowValidationResult validation = WorkflowValidator.Validate(
+                workflow, context, definition, SolverStageFactory.Default);
+
+            Console.WriteLine($"[CHECK] Project: {context.Name}");
+            Console.WriteLine($"[CHECK] Workflow: {(hasWorkflowFile ? JsonConfigLoader.Label(resolvedPath!) : "(synthetic single-step)")}");
+            if (!string.IsNullOrWhiteSpace(context.Simulation.Preset))
+                Console.WriteLine($"[CHECK] Preset:   {context.Simulation.Preset}");
+
+            if (validation.PresetOverrides.Count > 0)
+            {
+                Console.WriteLine($"[CHECK] Preset overrides ({validation.PresetOverrides.Count}):");
+                foreach (PresetOverrideSummary ov in validation.PresetOverrides)
+                {
+                    string gate = ov.IsQualityGateOverride ? " [QUALITY GATE OVERRIDE]" : "";
+                    Console.WriteLine($"  - [{ov.Section}] {ov.Key}: {ov.PresetValue} -> {ov.EffectiveValue} ({ov.OverriddenBy}){gate}");
+                }
+            }
+
+            var warnings = validation.Warnings.ToList();
+            var errors = validation.Errors.ToList();
+
+            foreach (WorkflowDiagnostic w in warnings)
+                Console.WriteLine($"[WARNING] [{w.Code}] {w.Message}");
+
+            foreach (WorkflowDiagnostic e in errors)
+                Console.WriteLine($"[ERROR]   [{e.Code}] {e.Message}");
+
+            if (validation.IsValid)
+            {
+                Console.WriteLine($"[CHECK] VALID ({workflow.Steps.Count} step(s), {warnings.Count} warning(s), 0 error(s)).");
+                return true;
+            }
+
+            Console.WriteLine($"[CHECK] INVALID ({errors.Count} error(s), {warnings.Count} warning(s)).");
+            return false;
+        }
+
+        /// <summary>
+        /// Executes a Level-2 workflow DAG inside the project's geometry kernel.
+        /// </summary>
+        public static WorkflowExecutionResult RunWorkflow(
+            IProjectDefinition definition,
+            ProjectContext context,
+            string? explicitWorkflowPath,
+            string[] args,
+            bool resume)
+        {
+            if (!TryLoadWorkflow(context, explicitWorkflowPath, out WorkflowConfig? workflow, out string? resolvedPath)
+                || workflow == null)
+            {
+                throw new FileNotFoundException(
+                    $"{OutputConventions.ConfigTag} No workflow.json found for project '{context.Name}'.");
+            }
+
+            Console.WriteLine(
+                $"{OutputConventions.SystemTag} {(resume ? "Resuming" : "Starting")} workflow '{workflow.WorkflowName}' "
+                + $"from {JsonConfigLoader.Label(resolvedPath!)}");
+
+            string resultsRoot = SimulationContext.DefaultWorkingDirectory(context.Project);
+            Directory.CreateDirectory(resultsRoot);
+
+            IGeometryKernel kernel = definition.CreateKernel();
+            SolverStage[] baseStages = definition.CreateStages(context);
+            float effectiveVoxelResolution = VoxelResolutionAdvisor.Resolve(context.Simulation, context.Project, baseStages);
+
+            var factory = new CliWorkflowControllerFactory(SolverStageFactory.Default);
+            var orchestrator = new WorkflowOrchestrator(factory, SolverStageFactory.Default);
+            WorkflowExecutionResult? executionResult = null;
+
+            kernel.RunHosted(effectiveVoxelResolution, () =>
+            {
+                executionResult = orchestrator.Run(
+                    workflow,
+                    definition,
+                    context,
+                    resultsRoot,
+                    resume: resume);
+            });
+
+            return executionResult!;
+        }
+
+        private static void TryLoadSolverOptionsBestEffort(IProjectDefinition definition, ProjectContext context)
+        {
+            try
+            {
+                definition.CreateStages(context);
+            }
+            catch
+            {
+                // Best-effort: surface solver options for preset diff even if external runtime tools are absent.
+            }
+        }
+
+        internal sealed class CliWorkflowControllerFactory : IWorkflowControllerFactory
+        {
+            private readonly ISolverStageFactory _stageFactory;
+
+            public CliWorkflowControllerFactory(ISolverStageFactory stageFactory)
+            {
+                _stageFactory = stageFactory;
+            }
+
+            public WorkflowControllerSession CreateForStep(
+                IProjectDefinition project,
+                ProjectContext baseContext,
+                WorkflowStepConfig step,
+                string stepWorkingDirectory,
+                IArtifactPinRegistry pinRegistry,
+                bool resume)
+            {
+                ProjectContext stepContext = BuildStepProjectContext(baseContext, step);
+                var simContext = new SimulationContext(stepContext.Simulation, stepContext.Project, stepWorkingDirectory);
+                simContext.EnsureDirectories();
+
+                IWorkflowProjectDefinition? wfProject = project as IWorkflowProjectDefinition;
+
+                IGeometryGenerator geometry = !string.IsNullOrWhiteSpace(step.GeneratorName) && wfProject != null
+                    ? wfProject.CreateGenerator(step.GeneratorName.Trim(), stepContext) ?? project.CreateGeometry(stepContext)
+                    : project.CreateGeometry(stepContext);
+
+                IFitnessCalculator fitness = !string.IsNullOrWhiteSpace(step.EvaluatorName) && wfProject != null
+                    ? wfProject.CreateEvaluator(step.EvaluatorName.Trim(), stepContext) ?? project.CreateFitness(stepContext)
+                    : project.CreateFitness(stepContext);
+
+                List<StageConfigDto>? stageDtos = step.Stages ?? stepContext.Simulation.Stages;
+                SolverStage[] stages = stageDtos != null && stageDtos.Count > 0
+                    ? _stageFactory.BuildStages(stepContext, stageDtos)
+                    : project.CreateStages(stepContext);
+
+                (int seed, RunJournal? journal) = PrepareStepJournal(stepContext, step, stepWorkingDirectory, resume);
+
+                IModelValidator validator = new ChampionValidator(fitness, RunSeed.ForValidator(seed), stepContext.Project.ParameterBounds);
+                IOptimizationAlgorithm optimizer = OptimizationAlgorithmFactory.Create(
+                    stepContext.Simulation.OptimizationAlgorithm, fitness, RunSeed.ForOptimizer(seed));
+
+                if (step.Type == WorkflowStepType.Optimize)
+                    (optimizer as IOptimizationPreflight)?.Preflight(simContext);
+
+                IGeometryConstraintEvaluator? geometryConstraints = project.CreateGeometryConstraints(stepContext);
+                var activeStageIds = stages.Select(s => s.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+                var requiredMetrics = fitness.GetRequiredMetrics(activeStageIds);
+
+                var controller = new WorkflowController(
+                    geometry,
+                    stages,
+                    validator,
+                    optimizer,
+                    simContext,
+                    requiredMetrics,
+                    journal: journal,
+                    geometryConstraints: geometryConstraints)
+                {
+                    MeshDimensions = CalibrationCommand.ResolveMeshDimensions(stepContext),
+                    PinRegistry = pinRegistry
+                };
+
+                EffectiveConfigWriter.Write(stepWorkingDirectory, stepContext, simContext);
+                return new WorkflowControllerSession(controller, simContext, stepContext, journal);
+            }
+
+            private static (int Seed, RunJournal? Journal) PrepareStepJournal(
+                ProjectContext stepContext,
+                WorkflowStepConfig step,
+                string stepWorkingDirectory,
+                bool resume)
+            {
+                SortedDictionary<string, string> configurationSections = ConfigFingerprint.Sections(stepContext);
+                string simHashNoMaxIter = ConfigFingerprint.SimulationHashWithoutMaxIterations(stepContext);
+                string? projectsRoot = string.IsNullOrEmpty(stepContext.ProjectDirectory)
+                    ? null
+                    : Path.GetDirectoryName(stepContext.ProjectDirectory);
+                RunInfoSource source = RunInfoWriter.ReadSourceState(ProjectPaths.ResolveRepositoryRoot(projectsRoot));
+
+                string journalFilePath = Path.Combine(stepWorkingDirectory, RunJournal.DirectoryName, RunJournal.FileName);
+                if (resume && File.Exists(journalFilePath))
+                {
+                    ResumePlan plan = RunResume.Prepare(
+                        stepWorkingDirectory,
+                        stepContext.Name,
+                        configurationSections,
+                        stepContext.Simulation.RandomSeed,
+                        source,
+                        stepContext.Simulation.MaxIterations,
+                        simHashNoMaxIter);
+                    if (!plan.AlreadyCompleted && plan.Journal != null)
+                    {
+                        Console.WriteLine(
+                            $"{OutputConventions.ResumeTag} Step '{step.Id}': {plan.StoredSimulations} evaluation(s) restored, "
+                            + $"random seed {plan.Seed} from journal.");
+                        return (plan.Seed, plan.Journal);
+                    }
+                }
+
+                int seed = RunSeed.Resolve(stepContext.Simulation.RandomSeed);
+                RunJournal journal = RunJournal.StartNew(
+                    stepWorkingDirectory,
+                    RunResume.CreateHeader(
+                        stepContext.Name,
+                        seed,
+                        configurationSections,
+                        source,
+                        stepContext.Simulation.MaxIterations,
+                        simHashNoMaxIter),
+                    out _);
+                return (seed, journal);
+            }
+
+            internal static ProjectContext BuildStepProjectContext(ProjectContext baseContext, WorkflowStepConfig step)
+            {
+                SimulationConfig sim;
+                ConfigLoadReport simReport;
+
+                if (!string.IsNullOrWhiteSpace(step.SimulationConfig) && !string.IsNullOrWhiteSpace(baseContext.ProjectDirectory))
+                {
+                    string relPath = step.SimulationConfig.Trim();
+                    string? presetName = JsonConfigLoader.PeekProjectStringKey("Preset", relPath, baseContext.ProjectDirectory)
+                                         ?? baseContext.Simulation.Preset;
+                    PresetDefinition? preset = SimulationPresets.Resolve(presetName);
+                    ConfigLoadResult<SimulationConfig> loaded = JsonConfigLoader.LoadForProjectWithOverlay(
+                        SimulationConfig.CreateDefault(),
+                        relPath,
+                        baseContext.ProjectDirectory,
+                        preset?.Name,
+                        preset?.SimulationOverrides,
+                        baseContext.ConfigDirectory,
+                        step.SimulationOverrides,
+                        inlineOverlaySourceLabel: $"step:{step.Id}");
+                    sim = loaded.Value;
+                    simReport = loaded.Report;
+                    if (preset != null) sim.Preset = preset.Name;
+                }
+                else if (step.SimulationOverrides != null && step.SimulationOverrides.Count > 0)
+                {
+                    ConfigLoadResult<SimulationConfig> loaded = JsonConfigLoader.LoadWithPresetCore(
+                        baseContext.Simulation,
+                        presetName: null,
+                        presetOverlay: null,
+                        printOrigins: false,
+                        inlineOverlay: step.SimulationOverrides,
+                        inlineOverlaySourceLabel: $"step:{step.Id}");
+                    sim = loaded.Value;
+                    simReport = loaded.Report;
+                }
+                else
+                {
+                    // Clone SimulationConfig so step-local mutations (e.g. Stages) never mutate baseContext.Simulation.
+                    sim = JsonSerializer.Deserialize<SimulationConfig>(
+                        JsonSerializer.Serialize(baseContext.Simulation, WorkflowJsonOptions),
+                        WorkflowJsonOptions) ?? SimulationConfig.CreateDefault();
+                    simReport = new ConfigLoadReport();
+                    LoadedConfiguration? existingSim = baseContext.Loaded.FirstOrDefault(
+                        l => string.Equals(l.Name, "simulation.json", StringComparison.OrdinalIgnoreCase));
+                    if (existingSim != null)
+                    {
+                        foreach (var kvp in existingSim.Report.Origins)
+                            simReport.Origins[kvp.Key] = kvp.Value;
+                        simReport.PresetOverrides.AddRange(existingSim.Report.PresetOverrides);
+                        simReport.MachineOverrides.AddRange(existingSim.Report.MachineOverrides);
+                    }
+                }
+
+                if (step.Stages != null && step.Stages.Count > 0)
+                {
+                    sim.Stages = step.Stages;
+                    simReport.Origins["Stages"] = $"step:{step.Id}";
+                }
+
+                var stepContext = new ProjectContext(
+                    baseContext.Name,
+                    baseContext.ProjectDirectory,
+                    baseContext.ConfigDirectory,
+                    sim,
+                    baseContext.Project);
+
+                bool replacedSimulation = false;
+                foreach (LoadedConfiguration loaded in baseContext.Loaded)
+                {
+                    if (string.Equals(loaded.Name, "simulation.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        stepContext.Loaded.Add(new LoadedConfiguration("simulation.json", sim, simReport));
+                        replacedSimulation = true;
+                    }
+                    else
+                    {
+                        stepContext.Loaded.Add(loaded);
+                    }
+                }
+
+                if (!replacedSimulation)
+                    stepContext.Loaded.Add(new LoadedConfiguration("simulation.json", sim, simReport));
+
+                return stepContext;
+            }
+        }
+    }
+}

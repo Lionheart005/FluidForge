@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text.Json;
 using FluidForge.Composition;
 using FluidForge.Core;
+using FluidForge.Core.Workflow;
 using FluidForge.Solvers.Su2;
 using FluidForge.Solvers.OpenFoam;
 
@@ -197,7 +198,8 @@ namespace FluidForge.Cli
                 ("su2.schema.json", typeof(Su2SolverOptions), "FluidForge Su2SolverOptions", "SU2 CFD solver settings (solvers/su2.json)."),
                 ("gmsh.schema.json", typeof(GmshMesherOptions), "FluidForge GmshMesherOptions", "Gmsh 3D mesher settings (solvers/gmsh.json)."),
                 ("gmsh2d.schema.json", typeof(Gmsh2DMesherOptions), "FluidForge Gmsh2DMesherOptions", "Gmsh 2D mesher settings (solvers/gmsh.json for 2D projects)."),
-                ("openfoam.schema.json", typeof(OpenFoamOptions), "FluidForge OpenFoamOptions", "OpenFOAM mesher & CFD solver settings (solvers/openfoam.json).")
+                ("openfoam.schema.json", typeof(OpenFoamOptions), "FluidForge OpenFoamOptions", "OpenFOAM mesher & CFD solver settings (solvers/openfoam.json)."),
+                ("workflow.schema.json", typeof(WorkflowConfig), "FluidForge WorkflowConfig", "Level-2 multi-step workflow DAG configuration (workflow.json).")
             };
 
             foreach (var (fileName, type, title, description) in targets)

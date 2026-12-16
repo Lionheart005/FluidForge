@@ -325,6 +325,86 @@
       "type": "integer",
       "default": 0
     },
+    "Stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Calibrate": {
+            "type": "boolean",
+            "default": false
+          },
+          "Gate": {
+            "type": "object",
+            "properties": {
+              "AbortOnStageFailure": {
+                "type": "boolean",
+                "default": true
+              },
+              "RequireConstraints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "Limit": {
+                      "type": "number",
+                      "default": 0
+                    },
+                    "Metric": {
+                      "type": "string",
+                      "default": ""
+                    },
+                    "Op": {
+                      "type": "string",
+                      "default": "\u003C="
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "Id": {
+            "type": "string",
+            "default": ""
+          },
+          "InputField": {
+            "type": "string"
+          },
+          "InputGeometry": {
+            "type": "string"
+          },
+          "MaxSolverIterationsOverride": {
+            "type": "integer"
+          },
+          "MetricPrefix": {
+            "type": "string"
+          },
+          "RefinementFactorMultiplier": {
+            "type": "number"
+          },
+          "RefinementFactorOverride": {
+            "type": "number"
+          },
+          "ReuseMeshFromStageId": {
+            "type": "string"
+          },
+          "Solver": {
+            "type": "string",
+            "default": ""
+          },
+          "SolverConfigFile": {
+            "type": "string"
+          },
+          "SolverOverrides": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "Storage": {
       "type": "object",
       "properties": {

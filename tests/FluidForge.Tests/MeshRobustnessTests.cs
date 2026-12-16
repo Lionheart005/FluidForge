@@ -81,7 +81,7 @@ namespace FluidForge.Tests
             var mesher = new Mock<IMeshGenerator>();
             mesher.As<IMeshMetricsSource>().SetupGet(m => m.LastMeshMetrics).Returns(new Dictionary<string, float>
             {
-                ["BoundaryLayerLayers"] = 21f, ["BoundaryLayerThicknessMm"] = 2.22f, ["BoundaryLayerStage"] = 1f, ["MeshFallback"] = 0f,
+                ["BoundaryLayerLayers"] = 21f, ["BoundaryLayerThicknessMm"] = 2.22f, ["BoundaryLayerStage"] = 1f, ["MeshFallback"] = 0f, ["MeshCells"] = 1000f,
             });
             string su2 = FakeSu2(1000);
             mesher.Setup(m => m.GenerateMesh(It.IsAny<MeshRequest>())).Returns(su2);
@@ -127,6 +127,10 @@ namespace FluidForge.Tests
         public void Cell_Limit_Is_Checked_On_The_Measured_Cells_Before_The_Solver_Runs()
         {
             var mesher = new Mock<IMeshGenerator>();
+            mesher.As<IMeshMetricsSource>().SetupGet(m => m.LastMeshMetrics).Returns(new Dictionary<string, float>
+            {
+                ["MeshCells"] = 6000f
+            });
             mesher.Setup(m => m.GenerateMesh(It.IsAny<MeshRequest>())).Returns(FakeSu2(6000));
             var (solver, calls) = CountingSolver();
             SimulationContext context = Context();
@@ -144,6 +148,10 @@ namespace FluidForge.Tests
         public void Cell_Limit_Does_Not_Stop_A_Mesh_Below_The_Limit_Or_Without_A_Limit()
         {
             var mesher = new Mock<IMeshGenerator>();
+            mesher.As<IMeshMetricsSource>().SetupGet(m => m.LastMeshMetrics).Returns(new Dictionary<string, float>
+            {
+                ["MeshCells"] = 6000f
+            });
             mesher.Setup(m => m.GenerateMesh(It.IsAny<MeshRequest>())).Returns(FakeSu2(6000));
 
             var (solverA, callsA) = CountingSolver();
@@ -161,6 +169,10 @@ namespace FluidForge.Tests
         public void Optimization_Cell_Limit_From_MaxCells3D_Stops_Oversized_Mesh_When_CellLimit_Is_Zero()
         {
             var mesher = new Mock<IMeshGenerator>();
+            mesher.As<IMeshMetricsSource>().SetupGet(m => m.LastMeshMetrics).Returns(new Dictionary<string, float>
+            {
+                ["MeshCells"] = 6000f
+            });
             mesher.Setup(m => m.GenerateMesh(It.IsAny<MeshRequest>())).Returns(FakeSu2(6000));
             var (solver, calls) = CountingSolver();
             SimulationContext context = Context();

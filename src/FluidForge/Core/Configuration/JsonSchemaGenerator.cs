@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace FluidForge.Core
 {
@@ -68,6 +69,10 @@ namespace FluidForge.Core
                          .Where(p => p.CanWrite && p.GetIndexParameters().Length == 0)
                          .OrderBy(p => p.Name, StringComparer.Ordinal))
             {
+                string jsonName = prop.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? prop.Name;
+                if (includeRootSchemaProperty && string.Equals(jsonName, "$schema", StringComparison.Ordinal))
+                    continue;
+
                 JsonObject propSchema = BuildTypeSchema(prop.PropertyType, declaringType: type, propertyName: prop.Name);
 
                 if (defaultInstance != null)
@@ -77,7 +82,7 @@ namespace FluidForge.Core
                         propSchema["default"] = defaultNode;
                 }
 
-                properties[prop.Name] = propSchema;
+                properties[jsonName] = propSchema;
             }
 
             return new JsonObject
@@ -91,6 +96,15 @@ namespace FluidForge.Core
         private static JsonObject BuildTypeSchema(Type type, Type? declaringType, string? propertyName)
         {
             Type effective = Nullable.GetUnderlyingType(type) ?? type;
+
+            if (effective == typeof(JsonObject))
+                return new JsonObject { ["type"] = "object", ["additionalProperties"] = true };
+
+            if (effective == typeof(JsonArray))
+                return new JsonObject { ["type"] = "array" };
+
+            if (typeof(JsonNode).IsAssignableFrom(effective))
+                return new JsonObject();
 
             if (effective == typeof(string))
             {

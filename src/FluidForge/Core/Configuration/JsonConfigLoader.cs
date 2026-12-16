@@ -77,13 +77,36 @@ namespace FluidForge.Core
             string? presetName,
             JsonObject? presetOverlay,
             params string[] jsonFilePaths) where T : class
-            => LoadWithPresetCore(defaults, presetName, presetOverlay, printOrigins: true, jsonFilePaths);
+            => LoadWithPresetCore(defaults, presetName, presetOverlay, printOrigins: true, inlineOverlay: null, inlineOverlaySourceLabel: "stage-override", jsonFilePaths);
+
+        /// <summary>
+        /// Overlays an optional Layer 1.5 <paramref name="presetOverlay"/>, optional <paramref name="jsonFilePaths"/>,
+        /// and a schema-validated <paramref name="inlineOverlay"/> (e.g. per-stage <c>SolverOverrides</c>) onto <paramref name="defaults"/>.
+        /// </summary>
+        public static ConfigLoadResult<T> LoadWithOverlay<T>(
+            T defaults,
+            string? presetName,
+            JsonObject? presetOverlay,
+            JsonObject? inlineOverlay,
+            string inlineOverlaySourceLabel = "stage-override",
+            params string[] jsonFilePaths) where T : class
+            => LoadWithPresetCore(defaults, presetName, presetOverlay, printOrigins: true, inlineOverlay, inlineOverlaySourceLabel, jsonFilePaths);
 
         internal static ConfigLoadResult<T> LoadWithPresetCore<T>(
             T defaults,
             string? presetName,
             JsonObject? presetOverlay,
             bool printOrigins,
+            params string[] jsonFilePaths) where T : class
+            => LoadWithPresetCore(defaults, presetName, presetOverlay, printOrigins, inlineOverlay: null, inlineOverlaySourceLabel: "stage-override", jsonFilePaths);
+
+        internal static ConfigLoadResult<T> LoadWithPresetCore<T>(
+            T defaults,
+            string? presetName,
+            JsonObject? presetOverlay,
+            bool printOrigins,
+            JsonObject? inlineOverlay,
+            string inlineOverlaySourceLabel,
             params string[] jsonFilePaths) where T : class
         {
             var report = new ConfigLoadReport();
@@ -137,6 +160,15 @@ namespace FluidForge.Core
 
                 if (machineSpecific && report.MachineOverrides.Count == overridesBefore)
                     report.NeutralMachineFiles.Add(label);
+            }
+
+            if (inlineOverlay != null && inlineOverlay.Count > 0 && merged is JsonObject inlineTarget)
+            {
+                string overlayLabel = string.IsNullOrWhiteSpace(inlineOverlaySourceLabel)
+                    ? "stage-override"
+                    : inlineOverlaySourceLabel;
+                ConfigSchema.Validate(typeof(T), inlineOverlay, overlayLabel);
+                Merge(inlineTarget, inlineOverlay, prefix: string.Empty, overlayLabel, report, machineSpecific: false);
             }
 
             T? result = merged.Deserialize<T>(SerializerOptions);
@@ -222,6 +254,30 @@ namespace FluidForge.Core
         {
             string[] layers = BuildProjectLayers(relativeName, projectDirectory, configDirectory);
             return LoadWithPreset(defaults, presetName, presetOverlay, layers);
+        }
+
+        /// <summary>
+        /// Loads a project configuration file across all layers (preset -> project -> machine -> inline overlay),
+        /// validating <paramref name="inlineOverlay"/> against <typeparamref name="T"/> via <see cref="ConfigSchema"/>.
+        /// When <paramref name="projectDir"/> is null or empty, applies only defaults, preset, and inline overlay.
+        /// </summary>
+        public static ConfigLoadResult<T> LoadForProjectWithOverlay<T>(
+            T defaults,
+            string relativeFileName,
+            string? projectDir,
+            string? presetName,
+            JsonObject? presetOverlay,
+            string? configDir,
+            JsonObject? inlineOverlay,
+            string inlineOverlaySourceLabel = "stage-override") where T : class
+        {
+            if (string.IsNullOrWhiteSpace(projectDir))
+            {
+                return LoadWithOverlay(defaults, presetName, presetOverlay, inlineOverlay, inlineOverlaySourceLabel);
+            }
+
+            string[] layers = BuildProjectLayers(relativeFileName, projectDir, configDir);
+            return LoadWithOverlay(defaults, presetName, presetOverlay, inlineOverlay, inlineOverlaySourceLabel, layers);
         }
 
         /// <summary>
@@ -378,6 +434,8 @@ namespace FluidForge.Core
                 string before = Describe(target[entry.Key]);
                 string after = Describe(entry.Value);
 
+                report.Origins.TryGetValue(keyPath, out string? previousOrigin);
+
                 target[entry.Key] = entry.Value?.DeepClone();
 
                 if (replaceWhole && entry.Value is JsonObject replacement)
@@ -396,6 +454,28 @@ namespace FluidForge.Core
                 else
                 {
                     report.Origins[keyPath] = fileLabel;
+
+                    if (!fileLabel.StartsWith("preset:", StringComparison.Ordinal)
+                        && !string.Equals(before, after, StringComparison.Ordinal))
+                    {
+                        int existingIdx = report.PresetOverrides.FindIndex(
+                            p => string.Equals(p.Key, keyPath, StringComparison.OrdinalIgnoreCase));
+                        if (existingIdx >= 0)
+                        {
+                            PresetOverride existing = report.PresetOverrides[existingIdx];
+                            report.PresetOverrides[existingIdx] = existing with
+                            {
+                                OverriddenBy = fileLabel,
+                                EffectiveValue = after
+                            };
+                        }
+                        else if (previousOrigin != null
+                                 && previousOrigin.StartsWith("preset:", StringComparison.Ordinal))
+                        {
+                            report.PresetOverrides.Add(new PresetOverride(
+                                keyPath, previousOrigin, fileLabel, before, after));
+                        }
+                    }
                 }
 
                 if (machineSpecific && !string.Equals(before, after, StringComparison.Ordinal))

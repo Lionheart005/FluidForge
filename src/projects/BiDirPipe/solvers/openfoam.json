@@ -1,0 +1,15 @@
+{
+  // BiDirPipe -- Lightweight laptop-friendly OpenFOAM configuration
+  "$schema": "../../../../schemas/openfoam.schema.json",
+  "DomainMode": "Internal3D",
+  "Density": 998.2,
+  "DynamicViscosity": 0.001002,
+  "InletVelocity": 1.0,
+  "BaseCellSizeMm": 2.5,
+  "SurfaceRefinementLevelMin": 1,
+  "SurfaceRefinementLevelMax": 1,
+  "BoundaryLayerLayers": 2,
+  "TargetYPlus": 30.0,
+  "EndTime": 350,
+  "WriteInterval": 350
+}

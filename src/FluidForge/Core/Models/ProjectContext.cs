@@ -62,18 +62,38 @@ namespace FluidForge.Core
         /// Falls back to code defaults (+ preset overrides if configured) when <see cref="ProjectDirectory"/> is null.
         /// </summary>
         public T LoadSolverOptions<T>(string name) where T : class, new()
+            => LoadSolverOptions<T>(name, inlineOverrides: null, sectionNameOverride: null);
+
+        /// <summary>
+        /// Loads solver or mesher options from <c>&lt;ProjectDirectory&gt;/solvers/&lt;name&gt;.json</c>
+        /// across all configuration layers (defaults -> preset -> project -> machine -> <paramref name="inlineOverrides"/>).
+        /// When <paramref name="sectionNameOverride"/> is specified, records the loaded configuration under that key
+        /// so multiple stages sharing the same base file do not overwrite each other in <c>effective-config.json</c>.
+        /// </summary>
+        public T LoadSolverOptions<T>(
+            string name,
+            JsonObject? inlineOverrides,
+            string? sectionNameOverride = null) where T : class, new()
         {
             string relativeName = $"solvers/{name}.json";
+            string recordName = string.IsNullOrWhiteSpace(sectionNameOverride) ? relativeName : sectionNameOverride;
             PresetDefinition? preset = SimulationPresets.Resolve(Simulation.Preset);
             JsonObject? presetOverlay = preset?.GetSolverOverrides(relativeName);
 
             if (string.IsNullOrWhiteSpace(ProjectDirectory))
             {
-                if (presetOverlay != null && presetOverlay.Count > 0)
+                bool hasPreset = presetOverlay != null && presetOverlay.Count > 0;
+                bool hasInline = inlineOverrides != null && inlineOverrides.Count > 0;
+                if (hasPreset || hasInline)
                 {
-                    var presetOnly = JsonConfigLoader.LoadWithPreset(new T(), preset!.Name, presetOverlay);
-                    Record(relativeName, presetOnly);
-                    return presetOnly.Value;
+                    var overlayOnly = JsonConfigLoader.LoadWithOverlay(
+                        new T(),
+                        preset?.Name,
+                        presetOverlay,
+                        inlineOverrides,
+                        inlineOverlaySourceLabel: "stage-override");
+                    Record(recordName, overlayOnly);
+                    return overlayOnly.Value;
                 }
 
                 Console.WriteLine(
@@ -81,11 +101,18 @@ namespace FluidForge.Core
                 return new T();
             }
 
-            var result = JsonConfigLoader.LoadForProjectWithPreset(
-                new T(), relativeName, ProjectDirectory!, preset?.Name, presetOverlay, ConfigDirectory);
+            var result = JsonConfigLoader.LoadForProjectWithOverlay(
+                new T(),
+                relativeName,
+                ProjectDirectory!,
+                preset?.Name,
+                presetOverlay,
+                ConfigDirectory,
+                inlineOverrides,
+                inlineOverlaySourceLabel: "stage-override");
 
             result.Report.PrintMachineOverrideWarning(Name);
-            Record(relativeName, result);
+            Record(recordName, result);
 
             return result.Value;
         }

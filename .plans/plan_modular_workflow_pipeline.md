@@ -322,37 +322,46 @@ Needs **no `workflow.json` at all** — just `Stages: [FemExternalPressure (with
 ## 4. Work Packages & Files
 
 ### Phase 4.7a — Level 1: Multi-Stage Pipeline Core
-- [ ] **MP.1 — Upgraded Core Contracts (`Core/Models/` & `Core/Interfaces/`):**
-  - Extend [`SolverStage.cs`](../src/FluidForge/Core/Models/SolverStage.cs) (`Id`, `MetricPrefix`, `ReuseMeshFromStageId`, `RefinementFactorMultiplier`, `InputGeometryArtifactKey`, `Gate`),
-  - Add `BoundaryZoneSpec` and `NamedGeometries` to [`GeometryResult.cs`](../src/FluidForge/Core/Models/GeometryResult.cs),
-  - Add `StageConfigDto` / `StageGateConfig` to [`SimulationConfig.cs`](../src/FluidForge/Core/Models/SimulationConfig.cs),
-  - Add `GetRequiredMetrics(IReadOnlyList<string> activeStageIds)` default method on `IFitnessCalculator` and `EvaluationFailureStage.StageGate`.
-- [ ] **MP.2 — Scoped Multi-Stage Execution in `WorkflowController`:**
-  - Refactor `RunPipelineCore` in [`WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs) to execute each stage into a scoped metric/artifact buffer, apply `MetricPrefix`, resolve `ReuseMeshFromStageId`, evaluate `StageGate` for fail-fast early exit, remove the hardcoded SU2 cell-count fallback, and hook post-variant compaction + `ArtifactJanitor`.
-- [ ] **MP.3 — Declarative Stage Factory (`Composition/SolverStageFactory.cs`):**
-  - Build a registry mapping `"OpenFoam"`, `"Su2"`, `"Vascular1D"` (and Phase 5's `"CalculiX"`) + `SolverConfigFile` + inline `SolverOverrides` into `SolverStage[]` automatically from `simulation.json`.
-  - Ensure `ProjectDefinitionBase` subclasses honor `simulation.json` `Stages[]` when present and fall back cleanly to their single-stage default when omitted.
+- [x] **MP.1 — Upgraded Core Contracts (`Core/Models/` & `Core/Interfaces/`):**
+  - Extended [`SolverStage.cs`](../src/FluidForge/Core/Models/SolverStage.cs) (`Id`, `ExplicitMetricPrefix`/`MetricPrefix`, `ReuseMeshFromStageId`, `RefinementFactorMultiplier`, `RefinementFactorOverride`, `MaxSolverIterationsOverride`, `InputGeometryArtifactKey`, `InputFieldArtifactKey`, `Gate`, `Calibrate`),
+  - Added `BoundaryZones` (reusing `BoundaryZoneSpec`) and `NamedGeometries` + `ResolveGeometryPath` to [`GeometryResult.cs`](../src/FluidForge/Core/Models/GeometryResult.cs),
+  - Added `Stages`, `StageConfigDto`, `StageGateConfig`, `StageGateConstraintDto` to [`SimulationConfig.cs`](../src/FluidForge/Core/Models/SimulationConfig.cs),
+  - Added `GetRequiredMetrics(IReadOnlyList<string> activeStageIds)` default method on `IFitnessCalculator`, `EvaluationFailureStage.StageGate`, `ConstraintEvaluation` (`StageId`, `IsGate`), plus `IMeshReuseAdapter` and `ISolverStageFactory`.
+- [x] **MP.2 — Scoped Multi-Stage Execution in `WorkflowController`:**
+  - Refactored `RunPipelineCore` in [`WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs) to execute each stage into a scoped metric/artifact buffer, apply `MetricPrefix`, resolve `ReuseMeshFromStageId` (via `IMeshReuseAdapter` for OpenFOAM `polyMesh` cloning), evaluate `StageGate` for fail-fast early exit, remove the hardcoded SU2 cell-count fallback, preserve `Patch_*`/`geometry.*` in seeded `EvaluateVariant`, and hook per-stage compaction + multi-stage `ArtifactJanitor`.
+- [x] **MP.3 — Declarative Stage Factory (`Composition/SolverStageFactory.cs`):**
+  - Built extensible registry mapping `"OpenFoam"`, `"Su2"`, `"Su2_2D"` (plus `Register(...)` for Phase 5 `"CalculiX"`) + `SolverConfigFile` + schema-validated inline `SolverOverrides` (`JsonConfigLoader.LoadForProjectWithOverlay`, registered under `stages/<StageId>/<file>` in `ProjectContext.Loaded` for collision-free `effective-config.json` & `ConfigFingerprint`).
+  - Updated `OpenFoamProjectDefinition`, `CfdProjectDefinitionBase`, `CalibrationCommand` (`SelectCalibrationStages`), and `OptimizeCommand` (`GetRequiredMetrics`).
 
 ### Phase 4.7b — Level 2: Workflow Orchestrator (`workflow.json`)
-- [ ] **MP.4 — Workflow Models & `CandidateCollection` (`Core/Workflow/`):**
-  - Create `WorkflowConfig`, `WorkflowStepConfig`, `CandidateRecord`, `CandidateCollection`, `WorkflowState`, `IVariantTransformer`, and `ITopologyOptimizer` interfaces in `src/FluidForge/Core/Workflow/`.
-- [ ] **MP.5 — `WorkflowOrchestrator` & Built-in `CandidateSelector` (`Core/Workflow/`):**
-  - Implement step graph validation (DAG, artifact producer/consumer checks), step execution loop (`Optimize`, `Select`, `Transform`, `TopologyOptimize`, `Evaluate`), `workflow-state.json` persistence, `--resume` + `PauseForApproval` HITL checkpoints, and cross-step `IArtifactPinRegistry` integration with `ArtifactJanitor`.
-- [ ] **MP.6 — CLI Integration (`Cli/WorkflowCommand.cs`, `Program.cs`):**
-  - Auto-detect `workflow.json` when running a project (or pass `--workflow <file>`), add `--explain-workflow [--format ascii|mermaid|json]` (including automatic `workflow-graph.json` emission for the Phase 6 Control Room) and `--check` commands, and generate `schemas/workflow.schema.json` + update `schemas/simulation.schema.json`.
+- [x] **MP.4 — Workflow Models & `CandidateCollection` (`Core/Workflow/`):**
+  - Created `WorkflowConfig.cs`, `CandidateCollection.cs`, `WorkflowState.cs`, `WorkflowInterfaces.cs` (`IVariantTransformer`, `ITopologyOptimizer`, `IWorkflowProjectDefinition`, registries) in `src/FluidForge/Core/Workflow/`.
+- [x] **MP.5 — `WorkflowOrchestrator` & Built-in `CandidateSelector` (`Core/Workflow/`):**
+  - Implemented `WorkflowValidator` (DAG cycle check, `ReuseMeshFromStageId` ordering, artifact checks, solver/transformer resolution, budget vs `InitialSamples` warning, preset-override diff), `CandidateSelector` (`TopK`, `ParetoFront`, `ParetoKnee`, `ParetoSpread`, `ExplicitIds`, `FeasibleOnly`, `Filter`), `WorkflowGraphExporter` (`ascii`/`mermaid`/`json` + `workflow-graph.json`), and `WorkflowOrchestrator` (all 5 steps, `workflow-state.json`, `--resume` + intra-step `RunJournal`, `PauseForApproval` HITL, and pre-run `DownstreamRequiredTopK` + post-`Select` `IArtifactPinRegistry` pinning).
+- [x] **MP.6 — CLI Integration (`Cli/WorkflowCommand.cs`, `Program.cs`):**
+  - Auto-detected `workflow.json` (or `--workflow <file>`), added `--explain-workflow [--format ascii|mermaid|json]` and `--check`, added `ConfigSchema.Validate` on `workflow.json`, and exported `schemas/workflow.schema.json` + updated `schemas/simulation.schema.json`.
 
 ### Phase 4.7c — Reference Multi-Case CFD Project & Verification
-- [ ] **MP.7 — Two-Case CFD Reference Project & Integration Test:**
-  - Create a lightweight reference project (or `PipeBend90` / `BiDirManifold` example) demonstrating **Level 1** (`CfdForward` fine + `CfdReverse` coarse on one geometry with prefixed metrics `CfdForward_PressureDrop` & `CfdReverse_PressureDrop`) AND a **Level 2** mock/unit end-to-end test covering BOTH:
-    1. *CFD-first → Select Top-3 → Transform → Evaluate* ordering, and
-    2. *StageA-first (FEM mock) → Select → StageB-second (CFD mock)* ordering, plus fail-fast gate abort, HITL pause/resume, and Janitor pin protection!
-- [ ] **MP.8 — Documentation & Schema Enforcement:**
-  - Write `docs/modular-workflows.md`, update [`docs/config-reference.md`](../docs/config-reference.md), and verify `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` all pass.
+- [x] **MP.7 — Two-Case CFD Reference Project & Integration Test:**
+  - Created `src/projects/BiDirPipe/` (asymmetric PicoGK diffuser/S-duct with Level-1 `CfdForward` fine + `CfdReverse` coarse via `SolverOverrides`, plus Level-2 `workflow.json`: `bidir_opt -> pick_best`), updated `ProjectRegistryTests.cs`, and added 18 unit/regression tests in `tests/FluidForge.Tests/ModularWorkflowPipelineTests.cs` covering both CFD-first and FEM-first orderings, fail-fast gates, HITL pause/resume, Janitor pinning, and schema validation.
+- [x] **MP.8 — Documentation & Schema Enforcement:**
+  - Wrote [`docs/modular-workflows.md`](../docs/modular-workflows.md), updated [`docs/config-reference.md`](../docs/config-reference.md), regenerated `schemas/*.schema.json`, and verified `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` all pass.
 
 ---
 
 ## 5. Verification Checklist
-- [ ] All existing single-stage projects (`_Template2D`, `_Template3D`, `_TemplateInternal3D`, `_TemplateVascular3D`, `TwoTierRing`) run identically with zero breaking changes.
-- [ ] `ArchitectureBoundaryTests` confirms `Core/` and `Core/Workflow/` have zero concrete solver or kernel imports.
-- [ ] Unit tests cover: metric prefixing, `ReuseMeshFromStageId`, per-stage `RefinementFactorMultiplier`, fail-fast `StageGate` skip + margin recording, `CandidateSelector` (`TopK`, `ParetoKnee`, `ParetoSpread`), `PauseForApproval` + `--resume`, cross-step `ArtifactJanitor` pinning, `--explain-workflow` (`ascii`/`mermaid`/`json` `workflow-graph.json` emission), and both CFD-first and FEM-first step orderings.
-- [ ] Linux server integration test runs a real 2-stage OpenFOAM case (`CfdForward` fine + `CfdReverse` coarse) on a shared geometry end-to-end.
+- [x] All existing single-stage projects (`_Template2D`, `_Template3D`, `_TemplateInternal3D`, `_TemplateVascular3D`, `TwoTierRing`) run identically with zero breaking changes.
+- [x] `ArchitectureBoundaryTests` confirms `Core/` and `Core/Workflow/` have zero concrete solver or kernel imports.
+- [x] Unit tests cover: metric prefixing, `ReuseMeshFromStageId` (direct + OpenFOAM `IMeshReuseAdapter`), per-stage `RefinementFactorMultiplier`, fail-fast `StageGate` skip + margin recording, `CandidateSelector` (`TopK`, `ParetoFront`, `ParetoKnee`, `ParetoSpread`, `ExplicitIds`), `PauseForApproval` + `--resume` + intra-step `RunJournal`, cross-step `ArtifactJanitor` pinning & multi-stage compaction, `--explain-workflow` (`ascii`/`mermaid`/`json` `workflow-graph.json` emission), `--check`, and both CFD-first and FEM-first step orderings (`18/18` in `ModularWorkflowPipelineTests`, `88/88` targeted suite, `1398/1399` full Windows Debug suite; `0` warnings / `0` errors in WSL Linux Release build).
+- [x] Linux integration test (local WSL Ubuntu-24.04, OpenFOAM v2506 + PicoGK 26.2) ran a real 2-stage OpenFOAM workflow (`BiDirPipe`: `CfdForward` fine 16,512 cells, ΔP = 58.40 Pa, 0.0000% mass balance error + `CfdReverse` coarse 5,363 cells, ΔP = 88.10 Pa, DiodeRatio = 1.5087 + Fine-Mesh Champion Verification `FineVerified = 1`, ranking stable + Level-2 `Select` `pick_best` + `--resume` deterministic skip in 0.1 s) end-to-end in 1m46s.
+
+---
+
+## 6. Execution & Handover Notes (Completed 2026-12-16)
+- **Peer Reviewer Consensus (`APPROVE`):**
+  - Pre-Decision Review refinements adopted: `JsonConfigLoader.LoadForProjectWithOverlay<T>` with explicit `ConfigSchema.Validate` and `stages/<StageId>/<file>` section keys; Core-pure `IMeshReuseAdapter` implemented by `OpenFoamSnappyMesher` for safe `constant/polyMesh` cloning; deduplicated multi-stage `ArtifactJanitor.CompactVariant`; `AbortOnStageFailure` default `true`; pre-run `DownstreamRequiredTopK` propagation before `Optimize`; single-stage calibration filtering (`Calibrate: true`).
+  - Post-Implementation Review findings fixed & regression-tested: `ConfigSchema.Validate` on `workflow.json`, non-mutating `SimulationConfig` clone + `stepContext.Loaded["simulation.json"]` update in `BuildStepProjectContext`, intra-step `RunJournal` wiring in `CliWorkflowControllerFactory.PrepareStepJournal`, and `Patch_*` -> `SurfacePatches` / `geometry.*` -> `NamedGeometries` restoration in seeded `WorkflowController.RunPipelineCore`.
+- **Environment & Gotchas Learned:**
+  - `MeshCalibration.Mode` only accepts `"Manual"` or `"Auto"` (not `"Off"`).
+  - Running `FluidForge` in WSL Release mode requires `libpicogk.26.2.so` and `libpicogk.so` in `src/FluidForge/bin/Release/net9.0/` (copied from `bin/Debug/net9.0/`) plus sourcing `/usr/lib/openfoam/openfoam2506/etc/bashrc`.
+- **Next Milestone (Handover):** Proceed to **Phase 5 — Structural FEM (`CalculiX` + `Gmsh C3D10`), Tested FEM Presets & Overhang-Free 3D Topology Optimization** ([`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md)). Note that `/usr/bin/gmsh` and `/usr/bin/ccx` are already installed in local WSL Ubuntu-24.04 for fast local verification.

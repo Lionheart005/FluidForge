@@ -40,6 +40,11 @@ namespace FluidForge.Composition
         /// </summary>
         public virtual SolverStage[] CreateStages(ProjectContext context)
         {
+            if (context.Simulation.Stages is { Count: > 0 })
+            {
+                return SolverStageFactory.Default.BuildStages(context, context.Simulation.Stages);
+            }
+
             var su2Options = context.LoadSolverOptions<Su2SolverOptions>("su2");
             ConfigureSu2Options(su2Options);
 
