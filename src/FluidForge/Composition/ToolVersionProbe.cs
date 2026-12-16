@@ -48,11 +48,13 @@ namespace FluidForge.Composition
             // Uses the exact same resolution as execution (tilde, MPICH environment, fallbacks),
             // otherwise a different binary might be probed than actually launched.
             string mpi = ExecutableResolver.Resolve(config.MpiRunPath, "mpi", TextWriter.Null);
+            string su2 = ExecutableResolver.Resolve(config.Su2Path, "su2", TextWriter.Null);
+            string gmsh = ExecutableResolver.Resolve(config.GmshPath, "gmsh", TextWriter.Null);
 
             return new Dictionary<string, string>
             {
-                ["SU2"] = Query(config.Su2Path, "", Su2Version, DefaultTimeout),
-                ["Gmsh"] = Query(config.GmshPath, "--version", AnyVersion, DefaultTimeout),
+                ["SU2"] = Query(su2, "", Su2Version, DefaultTimeout),
+                ["Gmsh"] = Query(gmsh, "--version", AnyVersion, DefaultTimeout),
                 ["CalculiX"] = Query("ccx", "-v", AnyVersion, DefaultTimeout),
                 ["mpirun"] = Query(mpi, "--version", AnyVersion, DefaultTimeout),
                 ["MPI-Variant"] = MpiVariant(mpi),

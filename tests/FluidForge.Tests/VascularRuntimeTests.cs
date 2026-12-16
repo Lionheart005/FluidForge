@@ -17,6 +17,23 @@ namespace FluidForge.Tests
         public VascularRuntimeTests(ITestOutputHelper output) => _output = output;
 
         [Fact]
+        public void VariationalSplineOptimizer_StatorReference_EndToEnd_Produces_Reference_Topology()
+        {
+            // Deterministic part of the runtime benchmark below: the reference spec always yields 23 edges.
+            VascularProblemSpec spec = VascularKernelTests.CreateStatorReferenceSpec(CrossSectionProfile.Circular);
+            var synth = new GeodesicBotTopologySynthesizer();
+            var field = new VascularGeodesicField(spec);
+            VascularTopologyGraph gInit = synth.Synthesize(spec, VascularSynthesisOptions.Default, field);
+            VascularTopologyGraph gOpt = VariationalSplineOptimizer.Optimize(gInit, spec, VascularSynthesisOptions.Default);
+            Assert.Equal(23, gOpt.Edges.Count);
+        }
+
+        /// <summary>
+        /// Wall-clock benchmark: depends on CPU speed and on how many tests run in parallel, so it is not a
+        /// deterministic unit test (CONTRIBUTING.md) and runs only in the Integration category.
+        /// </summary>
+        [Fact]
+        [Trait("Category", "Integration")]
         public void VariationalSplineOptimizer_StatorReference_EndToEnd_Runtime_Under_100ms()
         {
             VascularProblemSpec spec = VascularKernelTests.CreateStatorReferenceSpec(CrossSectionProfile.Circular);

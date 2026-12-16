@@ -63,8 +63,16 @@ namespace FluidForge.Solvers.Fem
             }
 
             using var process = new Process { StartInfo = startInfo };
-            if (!process.Start())
-                throw new InvalidOperationException($"Failed to start process '{executable} {arguments}'.");
+            try
+            {
+                if (!process.Start())
+                    throw new InvalidOperationException($"Failed to start process '{executable} {arguments}'.");
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] Tool not found: {executable} ({ex.Message}). Check GmshPath / CalculixPath in solvers/fem.json.", ex);
+            }
 
             process.StandardInput.Close();
 

@@ -52,9 +52,15 @@ namespace FluidForge.Core
                 return expanded;
             }
 
-            // 3. Otherwise check standard server fallback paths under ~
+            // 3. Fallback locations under ~ are searched ONLY when the configured value is the tool's
+            //    default bare name (gmsh, SU2_CFD, mpirun/mpiexec, ccx). An explicit name or path that
+            //    does not exist (typo, missing custom build) is returned unchanged so that execution fails
+            //    with a clear "[CONFIG] Tool not found" instead of silently running a different binary
+            //    (which would also record the wrong tool version in run-info.json).
             string toolIdentifier = toolKind ?? configuredPath;
-            string[]? candidates = GetToolCandidates(toolIdentifier, home);
+            string[]? candidates = IsDefaultBareName(toolIdentifier, expanded)
+                ? GetToolCandidates(toolIdentifier, home)
+                : null;
 
             if (candidates != null)
             {
@@ -138,6 +144,48 @@ namespace FluidForge.Core
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// True when <paramref name="expanded"/> is the default bare command name of the tool identified by
+        /// <paramref name="toolIdentifier"/> (<c>gmsh</c>, <c>SU2_CFD</c>, <c>mpirun</c>/<c>mpiexec</c>, <c>ccx</c>).
+        /// Only then may the resolver substitute a fallback installation.
+        /// </summary>
+        public static bool IsDefaultBareName(string? toolIdentifier, string? expanded)
+        {
+            if (string.IsNullOrWhiteSpace(expanded)) return false;
+            string value = expanded.Trim();
+            if (value.Contains('/') || value.Contains('\\')) return false;
+
+            string kind = (toolIdentifier ?? value).Trim().ToLowerInvariant();
+            string[] defaults = kind switch
+            {
+                "gmsh" => new[] { "gmsh" },
+                "su2" or "su2_cfd" => new[] { "SU2_CFD" },
+                "mpi" or "mpirun" or "mpiexec" => new[] { "mpirun", "mpiexec" },
+                "ccx" or "calculix" => new[] { "ccx" },
+                _ => Array.Empty<string>()
+            };
+
+            foreach (string d in defaults)
+            {
+                if (string.Equals(value, d, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns a <c>[CONFIG] Tool not found</c> message when <paramref name="configuredPath"/> cannot be
+        /// resolved to an executable (neither an existing path, nor on PATH, nor a fallback for a default name);
+        /// otherwise <c>null</c>.
+        /// </summary>
+        public static string? DescribeMissingTool(string? configuredPath, string? toolKind = null, string? homeOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(configuredPath)) return null;
+            string resolved = Resolve(configuredPath, toolKind, TextWriter.Null, homeOverride);
+            bool exists = (resolved.Contains('/') || resolved.Contains('\\')) ? File.Exists(resolved) : FindInPath(resolved) != null;
+            return exists ? null : $"[CONFIG] Tool not found: {configuredPath}";
         }
 
         private static string MpichMpiexec(string home) => Path.Combine(home, "miniconda", "envs", "mpich", "bin", "mpiexec");

@@ -481,8 +481,9 @@ namespace FluidForge.Tests
                 AssertPolylineClear(spec, aStarPaths[k], reqClr - 0.05f, $"Stator A* outlet {k}");
             }
 
-            Assert.True(gridPlusDfMs < 150.0,
-                $"Expected Grid + 12 Dijkstra geodesics < 150 ms, took {gridPlusDfMs:F2} ms.");
+            // The timing (target: Grid + 12 Dijkstra geodesics < 150 ms) is reported above but not asserted:
+            // wall-clock time depends on the machine and on parallel test load, so a unit test may not gate on it
+            // (CONTRIBUTING.md). The runtime budget is checked by the Integration-category benchmark in VascularRuntimeTests.
         }
 
         [Fact]

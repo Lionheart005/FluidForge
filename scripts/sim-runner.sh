@@ -335,6 +335,29 @@ cmd_doctor() {
         problems=$((problems + 1))
     fi
 
+    # Explicitly configured (non-default) tool names/paths are never replaced by a fallback binary
+    # (ExecutableResolver, Phase 5.1 WP11). Report every explicit value that does not resolve.
+    if [ -z "$CONFIG_ERROR" ]; then
+        local cfg_key cfg_val default_names
+        for cfg_key in Su2Path GmshPath MpiRunPath; do
+            cfg_val="$(config_value "$cfg_key")"
+            [ -n "$cfg_val" ] || continue
+            case "$cfg_key" in
+                Su2Path) default_names="SU2_CFD" ;;
+                GmshPath) default_names="gmsh" ;;
+                MpiRunPath) default_names="mpirun mpiexec none" ;;
+            esac
+            case " $default_names " in
+                *" $cfg_val "*) continue ;;
+            esac
+            local expanded_val="${cfg_val/#\~/$HOME}"
+            if ! resolve_tool "$expanded_val" >/dev/null; then
+                fail "[CONFIG] Tool not found: $cfg_val ($cfg_key is set explicitly; no fallback is substituted)"
+                problems=$((problems + 1))
+            fi
+        done
+    fi
+
     local mpich_bin=""
     if [ -x "$HOME/miniconda/envs/mpich/bin/mpiexec" ]; then
         mpich_bin="$HOME/miniconda/envs/mpich/bin/mpiexec"

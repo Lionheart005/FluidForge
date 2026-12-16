@@ -107,7 +107,17 @@ namespace FluidForge.Solvers.Su2
                 if (!string.IsNullOrEmpty(e.Data)) lock (outputLock) { su2Output.AppendLine(e.Data); }
             };
 
-            su2Process.Start();
+            try
+            {
+                su2Process.Start();
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                string? missing = ExecutableResolver.DescribeMissingTool(su2Process.StartInfo.FileName);
+                throw new InvalidOperationException(
+                    $"{missing ?? "[CONFIG] Failed to start"} ({su2Process.StartInfo.FileName}): {ex.Message}. "
+                    + "Check Su2Path / MpiRunPath in simulation.json (or run 'sim.ps1 doctor').", ex);
+            }
             su2Process.BeginOutputReadLine();
             su2Process.BeginErrorReadLine();
             su2Process.WaitForExit();

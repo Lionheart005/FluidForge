@@ -591,7 +591,8 @@ namespace FluidForge.Tests
             };
             var mesher = new GmshCfdMesher(options);
             var config = SimulationConfig.CreateDefault();
-            config.GmshPath = "non_existent_gmsh_binary_12345";
+            // Deterministic failing Gmsh (exit code 1): independent of whether Gmsh is installed on the machine.
+            config.GmshPath = FakeExecutable.CreateExiting(Path.Combine(_dir, "fakebin"), "gmsh_fails", 1);
 
             // Real model 100 x 50 x 30 mm, scaled by 0.5 -> 50 x 25 x 15 in STL
             float scale = 0.5f;
@@ -600,7 +601,7 @@ namespace FluidForge.Tests
 
             var request = new MeshRequest(stlPath, 1, 1, config, scale, _dir, RefinementFactor: 1.0f);
 
-            // GenerateMesh only fails when invoking the non-existent Gmsh binary;
+            // GenerateMesh only fails when invoking the (deterministically failing) Gmsh binary;
             // before that, tunnel STL (with blockage <= 0.3 % & clearances) and .geo were written.
             Assert.ThrowsAny<Exception>(() => mesher.GenerateMesh(request));
 

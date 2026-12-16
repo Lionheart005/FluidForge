@@ -544,7 +544,8 @@ NPOIN= 5
             var options = new GmshMesherOptions { BoundaryLayerMode = "Threshold" };
             var mesher = new GmshCfdMesher(options);
             var config = SimulationConfig.CreateDefault();
-            config.GmshPath = "non_existent_gmsh_binary_12345";
+            // Deterministic failing Gmsh (exit code 1) instead of relying on Gmsh being absent from the machine.
+            config.GmshPath = FakeExecutable.CreateExiting(Path.Combine(_workingDirectory, "fakebin"), "gmsh_fails", 1);
 
             string stlPath = Path.Combine(_workingDirectory, "model_fail.stl");
             var triangles = new[] { new StlTriangle(Vector3.Zero, new Vector3(10, 0, 0), new Vector3(0, 10, 0)) };

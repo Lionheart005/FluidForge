@@ -12,7 +12,7 @@ No CFD solvers or Linux server are required for local development and unit testi
 
 ```powershell
 dotnet build FluidForge.sln
-dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"
+dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5&Category!=FemIntegration&Category!=PythonOpt"
 dotnet run --project src\FluidForge --no-build -- --list-projects
 dotnet run --project src\FluidForge --no-build -- TwoTierRing --print-config
 ```
@@ -32,11 +32,16 @@ dotnet run --project src\FluidForge --no-build -- TwoTierRing --print-config
   1. Regenerate schemas: `dotnet run --project src\FluidForge -- --export-schemas schemas`
   2. Document the key in [`docs/config-reference.md`](docs/config-reference.md) (verified by `HandbookCoverageTests`).
 - **Tests:** Add or update xUnit tests in `tests/FluidForge.Tests/` for every bugfix or feature.
+- **Deterministic, environment-independent unit tests (CI rule):** the unit-test suite (filter above) must be green **both** on a machine without any solvers (e.g. Windows laptop) **and** on the WSL/Linux solver machine with OpenFOAM, SU2, Gmsh, CalculiX, and MPI installed.
+  - Never assert that a tool is *not* installed — that tests the machine, not FluidForge.
+  - Need a failing or fake tool? Use `FakeExecutable.CreateExiting(...)` (a temp script with a fixed exit code) or the `IFemCommandRunner` / `homeOverride` seams instead of relying on a binary being absent.
+  - Anything that needs a real external tool belongs to an integration category (`Integration`, `FemIntegration`, `PythonOpt`) and must skip with a clear message when the tool is missing.
+  - A test must exercise the shipped behavior: do not override the very setting the test claims to verify, and do not check a metric with the same code path that produced it.
 
 ## Pull Request Checklist
 
 - [ ] `dotnet build FluidForge.sln` succeeds with 0 errors.
-- [ ] `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"` passes 100%.
+- [ ] `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5&Category!=FemIntegration&Category!=PythonOpt"` passes 100% on a machine without solvers **and** on the solver machine.
 - [ ] No project-specific logic leaked into `src/FluidForge/` (Core Integrity Rule respected).
 - [ ] JSON schemas (`schemas/`) and [`docs/config-reference.md`](docs/config-reference.md) updated if config models changed.
 - [ ] No absolute local machine paths, secrets, or generated `results/` artifacts committed.

@@ -73,7 +73,9 @@ namespace FluidForge.Solvers.Su2
             catch (Exception ex)
             {
                 CopyGeoToErrorLogs(scriptForErrorLog, workingDirectory, "LaunchError");
-                throw new Exception($"Failed to start Gmsh: {ex.Message}. .geo script copied to {OutputConventions.ErrorLogsDirectory}.", ex);
+                string? missing = ExecutableResolver.DescribeMissingTool(config.GmshPath, "gmsh");
+                string prefix = missing != null ? missing + ". " : string.Empty;
+                throw new Exception($"{prefix}Failed to start Gmsh: {ex.Message}. .geo script copied to {OutputConventions.ErrorLogsDirectory}.", ex);
             }
         }
 

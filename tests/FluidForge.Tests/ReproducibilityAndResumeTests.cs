@@ -259,8 +259,24 @@ namespace FluidForge.Tests
         }
 
         [Fact]
-        public void Probe_Lists_Every_Program_Even_If_None_Is_Installed()
+        public void Probe_Lists_Every_Program_With_A_NonEmpty_Version()
         {
+            var versions = ToolVersionProbe.Probe(SimulationConfig.CreateDefault());
+
+            foreach (string key in new[] { "SU2", "Gmsh", "CalculiX", "mpirun", "MPI-Variant", "PicoGK" })
+            {
+                Assert.True(versions.ContainsKey(key), $"Probe result is missing '{key}'.");
+                Assert.False(string.IsNullOrWhiteSpace(versions[key]), $"Probe returned an empty version for '{key}'.");
+            }
+            Assert.Matches(@"^\d+\.\d+\.\d+$", versions["PicoGK"]);
+        }
+
+        [Fact]
+        public void Probe_Does_Not_Record_A_Substituted_Binary_For_Explicitly_Configured_Missing_Tools()
+        {
+            // Explicit (non-default) names must never be replaced by a fallback binary of the same kind:
+            // otherwise run-info.json would record the version of a program that the configuration does not name.
+            // Deterministic on every machine because the names are random and are not default tool names.
             var config = new SimulationConfig
             {
                 Su2Path = "no_su2_" + Guid.NewGuid().ToString("N"),
@@ -273,7 +289,6 @@ namespace FluidForge.Tests
             Assert.Equal(ToolVersionProbe.Unknown, versions["SU2"]);
             Assert.Equal(ToolVersionProbe.Unknown, versions["Gmsh"]);
             Assert.Equal(ToolVersionProbe.Unknown, versions["mpirun"]);
-            Assert.Matches(@"^\d+\.\d+\.\d+$", versions["PicoGK"]);
         }
     }
 

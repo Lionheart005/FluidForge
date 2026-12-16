@@ -6,6 +6,11 @@ using Xunit;
 
 namespace FluidForge.Tests
 {
+    /// <summary>
+    /// Command construction (direct vs. MPI mode, arguments, OMP threads). The executables are explicit,
+    /// non-default names: since the resolver never substitutes an explicitly configured tool (WP11), the
+    /// configured name is passed through unchanged on every machine, with or without SU2/MPI installed.
+    /// </summary>
     [Collection(ProcessWideStateCollection.Name)]
     public class Su2ProcessRunnerTests
     {
