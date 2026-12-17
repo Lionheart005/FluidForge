@@ -368,7 +368,7 @@ namespace FluidForge.Solvers.Fem
         }
 
         internal static bool ShouldPreRemeshSurface(int facetCount, double surfaceAreaMm2, double targetElementSizeMm)
-            => facetCount > 20_000
+            => facetCount > 100_000
                && surfaceAreaMm2 > 0.0
                && targetElementSizeMm > 0.0
                && facetCount > 4.0 * surfaceAreaMm2 / (0.433 * targetElementSizeMm * targetElementSizeMm);

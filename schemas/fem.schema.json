@@ -391,6 +391,10 @@
       "type": "boolean",
       "default": true
     },
+    "OutputIntegrationPointStress": {
+      "type": "boolean",
+      "default": false
+    },
     "RigidBodyDisplacementMultiplier": {
       "type": "number",
       "default": 10

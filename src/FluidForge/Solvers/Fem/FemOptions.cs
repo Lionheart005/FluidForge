@@ -805,5 +805,13 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Number of equations (3 x nodes) above which <see cref="FemEquationSolver.Auto"/> selects the iterative solver.</summary>
         public int IterativeSolverMinEquations { get; set; } = 300_000;
         public bool KeepRawFrd { get; set; } = false;
+
+        /// <summary>
+        /// Opt-in: emits <c>*EL PRINT, ELSET=EALL</c> (<c>S</c>) to CalculiX <c>job.dat</c> and parses unextrapolated
+        /// Gauss integration-point stresses as <c>Fem_MaxVonMisesIpMPa</c>. Disabled by default because printing all
+        /// integration points on large meshes produces large <c>.dat</c> files. <c>Fem_MaxVonMisesMPa</c> (nodal)
+        /// remains the conservative default for safety factors and gates.
+        /// </summary>
+        public bool OutputIntegrationPointStress { get; set; } = false;
     }
 }

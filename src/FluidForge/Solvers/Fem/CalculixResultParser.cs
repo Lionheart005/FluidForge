@@ -45,6 +45,13 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Peak outside explicit exclusions (<c>ExcludeFromStressEval</c> zones, <c>ClampExclusionRadiusMm</c>) and singularities.</summary>
         public double MaxVonMisesEvalMPa { get; set; }
 
+        /// <summary>
+        /// Opt-in peak von Mises stress evaluated directly at Gauss integration points from CalculiX <c>.dat</c>
+        /// (<c>*EL PRINT, ELSET=EALL</c> <c>S</c>), without element-to-node extrapolation (excluding elements touching
+        /// explicit exclusion zones when active). Null when <see cref="FemOptions.OutputIntegrationPointStress"/> is false.
+        /// </summary>
+        public double? MaxVonMisesIpMPa { get; set; }
+
         /// <summary>Maximum principal stress max(σ_1) over evaluated (non-excluded) nodes in MPa.</summary>
         public double MaxPrincipalStressMPa { get; set; }
 
@@ -123,6 +130,9 @@ namespace FluidForge.Solvers.Fem
             MaxVonMisesRawMPa = all.Max(p => p.MaxVonMisesRawMPa),
             MaxVonMisesMPa = all.Max(p => p.MaxVonMisesMPa),
             MaxVonMisesEvalMPa = all.Max(p => p.MaxVonMisesEvalMPa),
+            MaxVonMisesIpMPa = all.Any(p => p.MaxVonMisesIpMPa.HasValue)
+                ? all.Where(p => p.MaxVonMisesIpMPa.HasValue).Max(p => p.MaxVonMisesIpMPa!.Value)
+                : null,
             MaxPrincipalStressMPa = all.Max(p => p.MaxPrincipalStressMPa),
             MinPrincipalStressMPa = all.Min(p => p.MinPrincipalStressMPa),
             MaxBuildDirStressMPa = all.Max(p => p.MaxBuildDirStressMPa),
@@ -289,9 +299,26 @@ namespace FluidForge.Solvers.Fem
             double vmP99 = WeightedPercentile(weighted, 0.99);
             double pNorm = PMean(weighted, options.StressPNormExponent, maxVmRaw);
 
-            // Parse .dat for total internal energy (N·mm), total volume (mm³) and support reactions
+            // Parse .dat for total internal energy (N·mm), total volume (mm³), support reactions, and opt-in IP stress
             (double? datEnergyNmm, double? datVolumeMm3) = datLines != null ? ParseDatTotals(datLines) : (null, null);
             double[]? reaction = datLines != null ? ParseDatTotalForce(datLines, supportSetName) : null;
+            HashSet<int>? excludedElements = null;
+            if (excludedNodes.Count > 0 && elements is { Count: > 0 })
+            {
+                excludedElements = new HashSet<int>();
+                foreach (FemTetElement el in elements)
+                {
+                    foreach (int nid in el.Nodes)
+                    {
+                        if (excludedNodes.Contains(nid))
+                        {
+                            excludedElements.Add(el.Id);
+                            break;
+                        }
+                    }
+                }
+            }
+            double? maxVmIp = datLines != null ? ParseDatIntegrationPointMaxVonMises(datLines, excludedElements) : null;
 
             double complianceJ;
             if (datEnergyNmm.HasValue && double.IsFinite(datEnergyNmm.Value))
@@ -350,6 +377,7 @@ namespace FluidForge.Solvers.Fem
                 MaxVonMisesRawMPa = maxVmRaw,
                 MaxVonMisesMPa = maxVmRaw,
                 MaxVonMisesEvalMPa = maxEval,
+                MaxVonMisesIpMPa = maxVmIp,
                 MaxPrincipalStressMPa = maxPrincipal,
                 MinPrincipalStressMPa = minPrincipal,
                 MaxBuildDirStressMPa = maxBuildDir,
@@ -893,6 +921,90 @@ namespace FluidForge.Solvers.Fem
             }
 
             return (energy, volume);
+        }
+
+        /// <summary>
+        /// Parses CalculiX <c>.dat</c> integration-point stress blocks written by <c>*EL PRINT, ELSET=EALL</c> (<c>S</c>):
+        /// <c>stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz)</c>. Returns the peak von Mises stress across all
+        /// non-excluded integration points (or all points if exclusions cover every element), or null if no block exists.
+        /// </summary>
+        internal static double? ParseDatIntegrationPointMaxVonMises(
+            IEnumerable<string> datLines,
+            HashSet<int>? excludedElements = null)
+        {
+            bool inStressBlock = false;
+            bool foundAnyBlock = false;
+            double maxAll = 0.0;
+            double maxEval = 0.0;
+            int evalCount = 0;
+
+            foreach (string rawLine in datLines)
+            {
+                string trimmed = rawLine.Trim();
+                if (trimmed.Length == 0)
+                    continue;
+
+                if (trimmed.StartsWith("stresses", StringComparison.OrdinalIgnoreCase)
+                    && trimmed.Contains("integ.pnt", StringComparison.OrdinalIgnoreCase))
+                {
+                    inStressBlock = true;
+                    foundAnyBlock = true;
+                    // A later increment in the same step supersedes an earlier one.
+                    maxAll = 0.0;
+                    maxEval = 0.0;
+                    evalCount = 0;
+                    continue;
+                }
+
+                if (!inStressBlock)
+                    continue;
+
+                string[] parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 8
+                    || !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int elemId)
+                    || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                {
+                    inStressBlock = false;
+                    continue;
+                }
+
+                // Exact CalculiX .dat column order: elem, integ.pnt., sxx, syy, szz, sxy, sxz, syz
+                if (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double sxx)
+                    || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double syy)
+                    || !double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double szz)
+                    || !double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double sxy)
+                    || !double.TryParse(parts[6], NumberStyles.Float, CultureInfo.InvariantCulture, out double sxz)
+                    || !double.TryParse(parts[7], NumberStyles.Float, CultureInfo.InvariantCulture, out double syz))
+                {
+                    throw new FemSolveException(
+                        $"Unparseable integration-point stress value at element {elemId}: '{trimmed}'.",
+                        "FemNonFiniteResult");
+                }
+
+                if (!double.IsFinite(sxx) || !double.IsFinite(syy) || !double.IsFinite(szz)
+                    || !double.IsFinite(sxy) || !double.IsFinite(sxz) || !double.IsFinite(syz))
+                {
+                    throw new FemSolveException(
+                        $"Non-finite integration-point stress detected at element {elemId}.",
+                        "FemNonFiniteResult");
+                }
+
+                double vm = ComputeVonMises(sxx, syy, szz, sxy, syz, sxz);
+                if (vm > maxAll)
+                    maxAll = vm;
+
+                if (excludedElements == null || !excludedElements.Contains(elemId))
+                {
+                    evalCount++;
+                    if (vm > maxEval)
+                        maxEval = vm;
+                }
+            }
+
+            if (!foundAnyBlock)
+                return null;
+
+            return evalCount > 0 ? maxEval : maxAll;
         }
     }
 }

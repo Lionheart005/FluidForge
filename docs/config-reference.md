@@ -600,6 +600,7 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `EquationSolver` | `enum` | `Auto` | CalculiX linear solver: `Auto` (SPOOLES up to `IterativeSolverMinEquations`, iterative Cholesky above; an unconverged iterative solve is rejected by the convergence flag / energy / equilibrium gate and retried with SPOOLES), `Spooles` (direct, single solver thread because multithreaded SPOOLES in ccx 2.21 is non-deterministic), `IterativeCholesky` (PCG, low memory). Measured on the Lamé cylinder: 803k equations SPOOLES > 600 s / > 12 GB vs. iterative 59 s / 1 GB; nodal von Mises within 0.16 % of SPOOLES. |
 | `IterativeSolverMinEquations` | `int` | `300000` | Equation count (3 × nodes) above which `EquationSolver: Auto` uses the iterative solver. |
 | `KeepRawFrd` | `bool` | `false` | When `false` (default) and `ExportVtu = true`, prunes heavy `.frd`/`.cvg`/`.sta`/`.12d` files after parsing and VTU export. |
+| `OutputIntegrationPointStress` | `bool` | `false` | Opt-in: emits `*EL PRINT, ELSET=EALL` (`S`) into `job.dat` and parses unextrapolated Gauss integration-point stresses as `Fem_MaxVonMisesIpMPa` (multi-load envelope: max). Disabled by default to avoid large `.dat` files on big meshes. `Fem_MaxVonMisesMPa` (nodal) remains the conservative default for safety factors and gates. |
 
 ### 8.1 `Material` (`FemMaterialOptions`)
 | Key | Type | Default | Description |

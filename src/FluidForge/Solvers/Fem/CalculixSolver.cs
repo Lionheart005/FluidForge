@@ -120,6 +120,8 @@ namespace FluidForge.Solvers.Fem
                 ["MaterialCondition"] = reported.Material.Condition,
                 ["MaterialSource"] = reported.Material.Source
             };
+            if (parsed.MaxVonMisesIpMPa.HasValue)
+                summary["Fem_MaxVonMisesIpMPa"] = parsed.MaxVonMisesIpMPa.Value;
             if (parsed.MinInterlayerSafetyFactor.HasValue)
                 summary["Fem_MinInterlayerSafetyFactor"] = parsed.MinInterlayerSafetyFactor.Value;
             if (convergence != null)
@@ -155,6 +157,8 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["Fem_MaxVonMisesMPa"] = (float)parsed.MaxVonMisesMPa;
             record.PassiveParameters["Fem_MaxVonMisesRawMPa"] = (float)parsed.MaxVonMisesRawMPa;
             record.PassiveParameters["Fem_MaxVonMisesEvalMPa"] = (float)parsed.MaxVonMisesEvalMPa;
+            if (parsed.MaxVonMisesIpMPa.HasValue)
+                record.PassiveParameters["Fem_MaxVonMisesIpMPa"] = (float)parsed.MaxVonMisesIpMPa.Value;
             record.PassiveParameters["Fem_MaxPrincipalStressMPa"] = (float)parsed.MaxPrincipalStressMPa;
             record.PassiveParameters["Fem_MinPrincipalStressMPa"] = (float)parsed.MinPrincipalStressMPa;
             record.PassiveParameters["Fem_MaxBuildDirStressMPa"] = (float)parsed.MaxBuildDirStressMPa;
@@ -223,6 +227,8 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["ComplianceNmm"] = (float)parsed.ComplianceNmm;
             record.PassiveParameters["StrainEnergyJ"] = (float)parsed.StrainEnergyJ;
             record.PassiveParameters["MaxVonMisesEvalMPa"] = (float)parsed.MaxVonMisesEvalMPa;
+            if (parsed.MaxVonMisesIpMPa.HasValue)
+                record.PassiveParameters["MaxVonMisesIpMPa"] = (float)parsed.MaxVonMisesIpMPa.Value;
             record.PassiveParameters["MaxPrincipalStressMPa"] = (float)parsed.MaxPrincipalStressMPa;
             record.PassiveParameters["MinPrincipalStressMPa"] = (float)parsed.MinPrincipalStressMPa;
             record.PassiveParameters["MaxBuildDirStressMPa"] = (float)parsed.MaxBuildDirStressMPa;
@@ -238,6 +244,8 @@ namespace FluidForge.Solvers.Fem
                 {
                     string prefix = $"Fem_LC_{FemLoadCaseSpec.SafeName(loadCase.Name)}_";
                     record.PassiveParameters[prefix + "MaxVonMisesMPa"] = (float)loadCase.Parsed.MaxVonMisesMPa;
+                    if (loadCase.Parsed.MaxVonMisesIpMPa.HasValue)
+                        record.PassiveParameters[prefix + "MaxVonMisesIpMPa"] = (float)loadCase.Parsed.MaxVonMisesIpMPa.Value;
                     record.PassiveParameters[prefix + "MaxPrincipalStressMPa"] = (float)loadCase.Parsed.MaxPrincipalStressMPa;
                     record.PassiveParameters[prefix + "MinPrincipalStressMPa"] = (float)loadCase.Parsed.MinPrincipalStressMPa;
                     record.PassiveParameters[prefix + "MaxBuildDirStressMPa"] = (float)loadCase.Parsed.MaxBuildDirStressMPa;
@@ -311,6 +319,8 @@ namespace FluidForge.Solvers.Fem
                 ["AppliedResultantN"] = loadCase.Gates.AppliedResultantN,
                 ["ReactionResultantN"] = loadCase.Gates.ReactionResultantN
             };
+            if (p.MaxVonMisesIpMPa.HasValue)
+                summary["MaxVonMisesIpMPa"] = p.MaxVonMisesIpMPa.Value;
             if (p.MinInterlayerSafetyFactor.HasValue)
                 summary["MinInterlayerSafetyFactor"] = p.MinInterlayerSafetyFactor.Value;
             if (coarse != null)

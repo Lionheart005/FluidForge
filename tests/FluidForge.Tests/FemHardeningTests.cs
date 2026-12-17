@@ -604,5 +604,156 @@ namespace FluidForge.Tests
             Assert.Contains("Mesh.MeshSizeExtendFromBoundary = 1;", geoWithoutField);
             Assert.DoesNotContain("Background Field = 1;", geoWithoutField);
         }
+
+        [Fact]
+        public void OutputIntegrationPointStress_Defaults_False_And_Emits_ElPrint_S_Per_Step_When_Enabled()
+        {
+            Assert.False(new FemOptions().OutputIntegrationPointStress);
+
+            var meta = new FemMeshMeta
+            {
+                NodeCount = 4,
+                ElementCount = 1,
+                SupportNodeCount = 1,
+                TotalVolumeMm3 = 1.0,
+                BBoxDiagonalMm = 10.0,
+                ZoneNodes = new Dictionary<string, List<int>>
+                {
+                    ["root"] = new() { 1 },
+                    ["tip"] = new() { 2 }
+                },
+                ZoneForceWeights = new Dictionary<string, Dictionary<int, double>>
+                {
+                    ["tip"] = new() { [2] = 1.0 }
+                }
+            };
+
+            FemOptions MakeOpts(bool ipStress) => new()
+            {
+                OutputIntegrationPointStress = ipStress,
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
+                LoadCases = new List<FemLoadCaseSpec>
+                {
+                    new()
+                    {
+                        Name = "LC1",
+                        BoundaryConditions = new List<FemBoundaryConditionSpec>
+                        {
+                            new() { Zone = "root", Type = FemBoundaryConditionType.Fixed },
+                            new() { Zone = "tip", Type = FemBoundaryConditionType.TotalForce, ForceN = new[] { 10.0, 0.0, 0.0 } }
+                        }
+                    },
+                    new()
+                    {
+                        Name = "LC2",
+                        BoundaryConditions = new List<FemBoundaryConditionSpec>
+                        {
+                            new() { Zone = "root", Type = FemBoundaryConditionType.Fixed },
+                            new() { Zone = "tip", Type = FemBoundaryConditionType.TotalForce, ForceN = new[] { 0.0, 20.0, 0.0 } }
+                        }
+                    }
+                }
+            };
+
+            string dirOff = Path.Combine(_dir, "deck_ip_off");
+            Directory.CreateDirectory(dirOff);
+            string inpOff = File.ReadAllText(CalculixDeckGenerator.Generate(dirOff, "mesh.inp", MakeOpts(false), meta));
+            Assert.DoesNotContain("*EL PRINT, ELSET=EALL\nS", inpOff.Replace("\r\n", "\n"));
+
+            string dirOn = Path.Combine(_dir, "deck_ip_on");
+            Directory.CreateDirectory(dirOn);
+            string inpOn = File.ReadAllText(CalculixDeckGenerator.Generate(dirOn, "mesh.inp", MakeOpts(true), meta)).Replace("\r\n", "\n");
+            int occurrences = inpOn.Split("*EL PRINT, ELSET=EALL\nS\n").Length - 1;
+            Assert.Equal(2, occurrences);
+            Assert.Contains("*EL PRINT, ELSET=EALL, TOTALS=ONLY\nELSE, EVOL", inpOn);
+        }
+
+        [Fact]
+        public void ParseDatIntegrationPointMaxVonMises_Respects_Column_Order_Exclusions_And_MultiStep()
+        {
+            // No stress block -> null
+            Assert.Null(CalculixResultParser.ParseDatIntegrationPointMaxVonMises(new[]
+            {
+                " total internal energy for set EALL and time  0.1000000E+01",
+                "        1.234000E+01"
+            }));
+
+            // Single block with exact CalculiX order: elem, integ.pnt., sxx, syy, szz, sxy, sxz, syz
+            // Element 1 IP 2 has sxz = 100, syz = 0 -> vm = sqrt(3) * 100 = 173.20508...
+            // Element 2 IP 1 has sxx = 300 (excluded when element 2 is excluded)
+            string[] lines =
+            {
+                " stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.1000000E+01",
+                "",
+                "         1   1  1.000000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00",
+                "         1   2  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  1.000000E+02  0.000000E+00",
+                "         2   1  3.000000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00",
+                "",
+                " total internal energy for set EALL and time  0.1000000E+01",
+                "        5.000000E+00"
+            };
+
+            double? peakAll = CalculixResultParser.ParseDatIntegrationPointMaxVonMises(lines);
+            Assert.NotNull(peakAll);
+            Assert.Equal(300.0, peakAll!.Value, 6);
+
+            double? peakExcl = CalculixResultParser.ParseDatIntegrationPointMaxVonMises(lines, new HashSet<int> { 2 });
+            Assert.NotNull(peakExcl);
+            Assert.Equal(Math.Sqrt(3.0) * 100.0, peakExcl!.Value, 6);
+
+            // Multi-step ParseLoadCases + Envelope
+            string frdPath = Path.Combine(_dir, "multi_ip.frd");
+            File.WriteAllText(frdPath, """
+                    1PSTEP                         1           1           1
+                 -4  DISP        4    1
+                 -1         1 0.00000E+00 0.00000E+00 0.00000E+00
+                 -3
+                 -4  STRESS      6    1
+                 -1         1 2.00000E+02 0.00000E+00 0.00000E+00 0.00000E+00 0.00000E+00 0.00000E+00
+                 -3
+                    1PSTEP                         2           1           2
+                 -4  DISP        4    1
+                 -1         1 0.00000E+00 0.00000E+00 0.00000E+00
+                 -3
+                 -4  STRESS      6    1
+                 -1         1 2.50000E+02 0.00000E+00 0.00000E+00 0.00000E+00 0.00000E+00 0.00000E+00
+                 -3
+                """);
+            string datPath = Path.Combine(_dir, "multi_ip.dat");
+            File.WriteAllText(datPath, """
+                 S T E P  1
+                 stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.1000000E+01
+                         1   1  1.800000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+                 total internal energy for set EALL and time  0.1000000E+01
+                        1.000000E+00
+                 S T E P  2
+                 stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.1000000E+01
+                         1   1  2.400000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+                 total internal energy for set EALL and time  0.1000000E+01
+                        2.000000E+00
+                """);
+            var nodes = new Dictionary<int, FemNode> { [1] = new(1, 0, 0, 0) };
+            var meta = new FemMeshMeta { NodeCount = 1, ElementCount = 1, TotalVolumeMm3 = 1.0, BBoxDiagonalMm = 10.0 };
+            var opts = new FemOptions
+            {
+                OutputIntegrationPointStress = true,
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
+                LoadCases = new List<FemLoadCaseSpec>
+                {
+                    new() { Name = "LC1" },
+                    new() { Name = "LC2" }
+                }
+            };
+            IReadOnlyList<FemParseResult> steps = CalculixResultParser.ParseLoadCases(frdPath, datPath, nodes, opts, meta);
+            Assert.Equal(2, steps.Count);
+            Assert.Equal(180.0, steps[0].MaxVonMisesIpMPa!.Value, 6);
+            Assert.Equal(240.0, steps[1].MaxVonMisesIpMPa!.Value, 6);
+            Assert.Equal(200.0, steps[0].MaxVonMisesMPa, 6);
+            Assert.Equal(250.0, steps[1].MaxVonMisesMPa, 6);
+
+            FemParseResult env = FemParseResult.Envelope(steps[1], steps);
+            Assert.Equal(240.0, env.MaxVonMisesIpMPa!.Value, 6);
+            Assert.Equal(250.0, env.MaxVonMisesMPa, 6);
+        }
     }
 }

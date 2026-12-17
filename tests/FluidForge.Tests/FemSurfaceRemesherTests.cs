@@ -99,10 +99,12 @@ namespace FluidForge.Tests
         {
             // 12-facet box: never triggers
             Assert.False(GmshFemMesher.ShouldPreRemeshSurface(12, 10_000, 2.0));
-            // 25k facets on a 10,000 mm^2 surface at h=4.0 mm: ideal ~ 10000/(0.433*16) = 1443 -> 4x = 5774 < 25000 -> triggers
-            Assert.True(GmshFemMesher.ShouldPreRemeshSurface(25_000, 10_000, 4.0));
-            // 25k facets on a 10,000 mm^2 surface at h=0.5 mm: ideal ~ 92,378 -> does NOT trigger
-            Assert.False(GmshFemMesher.ShouldPreRemeshSurface(25_000, 10_000, 0.5));
+            // 25k-facet analytical CAD STL stays native to Gmsh (below 100k pre-emptive threshold)
+            Assert.False(GmshFemMesher.ShouldPreRemeshSurface(25_000, 10_000, 4.0));
+            // 120k facets on a 10,000 mm^2 surface at h=4.0 mm: ideal ~ 10000/(0.433*16) = 1443 -> 4x = 5774 < 120000 -> triggers
+            Assert.True(GmshFemMesher.ShouldPreRemeshSurface(120_000, 10_000, 4.0));
+            // 120k facets on a 10,000 mm^2 surface at h=0.3 mm: ideal ~ 256,608 -> does NOT trigger
+            Assert.False(GmshFemMesher.ShouldPreRemeshSurface(120_000, 10_000, 0.3));
 
             Assert.True(ModelRecord.IsMeshMetadataKey("Fem_UsedSurfaceRemesh"));
             Assert.True(ModelRecord.IsMeshMetadataKey("Fem_SurfaceRemeshMaxDevMm"));
@@ -116,8 +118,8 @@ namespace FluidForge.Tests
         [Trait("Category", "FemIntegration")]
         public void GmshFemMesher_PreRemeshesOverTessellatedSyntheticPart_AndKeepsElementCountConsistent()
         {
-            // 80 x 20 x 20 mm box with 30,000 facets; h = 5.0 mm -> should trigger pre-Gmsh surface remeshing
-            List<StlTriangle> box = BuildSubdividedBox(80f, 20f, 20f, 50, 50, 50);
+            // 80 x 20 x 20 mm box with 108,300 facets (> 100k pre-remesh threshold); h = 5.0 mm -> should trigger pre-Gmsh surface remeshing
+            List<StlTriangle> box = BuildSubdividedBox(80f, 20f, 20f, 95, 95, 95);
             string stlPath = Path.Combine(_dir, "dense_box.stl");
             StlWriter.WriteBinary(stlPath, box);
             byte[] origBytes = File.ReadAllBytes(stlPath);

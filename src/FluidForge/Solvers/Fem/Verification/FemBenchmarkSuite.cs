@@ -59,7 +59,8 @@ namespace FluidForge.Solvers.Fem.Verification
         public static IReadOnlyList<string> CaseNames { get; } = new[]
         {
             "Cantilever", "ThinStrut", "ScaleInvariance", "ThickCylinderLame", "ThinTubePressure",
-            "NafemsLE1", "NafemsLE10", "PlateWithHole", "KirschSmallHole", "LBracketSharp", "LBracketFillet", "UnderConstrained"
+            "NafemsLE1", "NafemsLE10", "PlateWithHole", "KirschSmallHole", "PlateWithHole3D",
+            "LBracketSharp", "LBracketFillet", "UnderConstrained"
         };
 
         /// <summary>Runs the selected cases for the selected presets.</summary>
@@ -153,6 +154,7 @@ namespace FluidForge.Solvers.Fem.Verification
                     "NafemsLE10" => NafemsLE10(preset, dir, threads),
                     "PlateWithHole" => PlateWithHole(preset, dir, threads),
                     "KirschSmallHole" => PlateWithHole(preset, dir, threads, "KirschSmallHole", r: 5),
+                    "PlateWithHole3D" => PlateWithHole3D(preset, dir, threads),
                     "LBracketSharp" => LBracket(preset, dir, threads, sharp: true),
                     "LBracketFillet" => LBracket(preset, dir, threads, sharp: false),
                     "UnderConstrained" => UnderConstrained(preset, dir, threads),
@@ -191,13 +193,15 @@ namespace FluidForge.Solvers.Fem.Verification
             IReadOnlyList<BoundaryZoneSpec> zones,
             IReadOnlyList<FemBoundaryConditionSpec> bcs,
             int threads,
-            FemMaterialOptions? material = null)
+            FemMaterialOptions? material = null,
+            bool outputIntegrationPointStress = false)
         {
             FemOptions options = LoadPresetOptions(preset);
             options.Material = material ?? new FemMaterialOptions { Preset = Material };
             options.GravityMmS2 = null;
             options.Threads = threads;
             options.KeepRawFrd = true; // keep job.frd so reviewers can re-parse the raw CalculiX output
+            options.OutputIntegrationPointStress = outputIntegrationPointStress;
             options.BoundaryConditions = bcs.ToList();
             options.Validate();
 
@@ -503,19 +507,79 @@ namespace FluidForge.Solvers.Fem.Verification
                 new() { Zone = "end", Type = FemBoundaryConditionType.TotalForce, ForceN = new[] { sigma * (W / 2) * t, 0, 0 } }
             };
             var mat = new FemMaterialOptions { Name = "Steel_nu0", YoungsModulusMPa = 200000, PoissonsRatio = 0.0, DensityKgM3 = 7850, YieldStrengthMPa = 1000 };
-            CaseRun run = Solve(preset, dir, stl, zones, bcs, threads, mat);
+            CaseRun run = Solve(preset, dir, stl, zones, bcs, threads, mat, outputIntegrationPointStress: true);
             double dW = 2 * r / W;
             double ktn = 3.000 - 3.140 * dW + 3.667 * dW * dW - 1.527 * dW * dW * dW;
             double sigmaMax = ktn * sigma / (1 - dW);
             var p = run.Record.PassiveParameters;
+            string ipNote = p.TryGetValue("Fem_MaxVonMisesIpMPa", out float ipVm)
+                ? string.Format(CultureInfo.InvariantCulture, "Gauss IP peak Fem_MaxVonMisesIpMPa={0:F2} MPa ({1:+0.00%;-0.00%})", ipVm, (ipVm - sigmaMax) / sigmaMax)
+                : "";
             var checks = new List<FemBenchmarkCheck>
             {
-                Check("Fem_MaxVonMisesMPa vs K_t σ_net [MPa]", p["Fem_MaxVonMisesMPa"], sigmaMax, tol),
+                Check("Fem_MaxVonMisesMPa vs K_t σ_net [MPa]", p["Fem_MaxVonMisesMPa"], sigmaMax, tol, ipNote),
                 Check("σ_xx at hole edge (0, r, t/2) [MPa]", new FemFieldSampler(run.Result).Stress(1e-4, r + 1e-4, t / 2)[0], sigmaMax, tol),
             };
             if (p.TryGetValue("Fem_StressSingularityDetected", out float sing))
                 checks.Add(BoolCheck("No singularity flagged at a resolved concentration", sing < 0.5f, sing, 0, "real stress concentrations converge and stay in the evaluation"));
             return Outcome(name, preset, string.Format(CultureInfo.InvariantCulture, "Peterson/Howland K_tn = {0:F4} (d/W = {1:G3}), ν = 0", ktn, dW), run, checks);
+        }
+
+        /// <summary>
+        /// 3D finite-thickness plate with a central circular hole in tension (1/8 symmetry model: W = 200, halfLength = 400,
+        /// r = 10 -> d/W = 0.1, full thickness t = 20 -> t/d = 1.0, modelled as z in [0, 10] with z = 0 mid-plane symmetry
+        /// and z = 10 free surface; E = 210 GPa, ν = 0.3, σ = 100 MPa).
+        /// Reference: 2D Howland (1930) K_tg,2D = 3.035 for d/W = 0.1 combined with the 3D finite-thickness mid-plane
+        /// triaxiality factor K_t,mid / K_t,2D ≈ 1.030 at t/d = 1.0, ν = 0.3 (Sternberg &amp; Sadowsky 1949; Folias &amp; Wang 1990,
+        /// Int. J. Fracture 44:153-168; Li, Guo &amp; Sternberg 2000) -> K_t,mid ≈ 3.126, σ_xx,mid ≈ 312.6 MPa;
+        /// at the free surface z = t/2, σ_xx,surf &lt; σ_xx,2D and at the mid-plane σ_zz,mid &gt; 0.
+        /// </summary>
+        private static FemBenchmarkOutcome PlateWithHole3D(string preset, string dir, int threads)
+        {
+            double tol = ToleranceFor(preset);
+            const double W = 200, halfLength = 400, r = 10, tFull = 20, tHalf = tFull / 2.0, sigma = 100;
+            var stl = BenchmarkGeometry.QuarterPlateWithHole(halfLength, W / 2, r, 0, tHalf, 48);
+            var zones = new List<BoundaryZoneSpec>
+            {
+                new("sym_x", BoundaryZoneRole.Mount, BoundaryZoneShape.Plane, Origin: Vector3.Zero, Axis: Vector3.UnitX, LengthMm: 0.05f),
+                new("sym_y", BoundaryZoneRole.Mount, BoundaryZoneShape.Plane, Origin: Vector3.Zero, Axis: Vector3.UnitY, LengthMm: 0.05f),
+                new("sym_z", BoundaryZoneRole.Mount, BoundaryZoneShape.Plane, Origin: Vector3.Zero, Axis: Vector3.UnitZ, LengthMm: 0.05f),
+                new("end", BoundaryZoneRole.Load, BoundaryZoneShape.Plane, Origin: new Vector3((float)halfLength, 0, 0), Axis: Vector3.UnitX, LengthMm: 0.05f)
+            };
+            var bcs = new List<FemBoundaryConditionSpec>
+            {
+                new() { Zone = "sym_x", Type = FemBoundaryConditionType.Sliding, SlideNormal = new[] { 1.0, 0, 0 } },
+                new() { Zone = "sym_y", Type = FemBoundaryConditionType.Sliding, SlideNormal = new[] { 0, 1.0, 0 } },
+                new() { Zone = "sym_z", Type = FemBoundaryConditionType.Sliding, SlideNormal = new[] { 0, 0, 1.0 } },
+                new() { Zone = "end", Type = FemBoundaryConditionType.TotalForce, ForceN = new[] { sigma * (W / 2) * tHalf, 0, 0 } }
+            };
+            var steel = new FemMaterialOptions { Name = "Steel_3D_nu03", YoungsModulusMPa = 210000, PoissonsRatio = 0.3, DensityKgM3 = 7850, YieldStrengthMPa = 1000 };
+            CaseRun run = Solve(preset, dir, stl, zones, bcs, threads, steel, outputIntegrationPointStress: true);
+
+            const double kt2D = 3.035;
+            const double ktMid3D = 3.126; // 3.035 * 1.030 (Folias & Wang 1990 / Li, Guo & Sternberg 2000 for t/d = 1.0, nu = 0.3)
+            double sigmaMidRef = ktMid3D * sigma;
+
+            var sampler = new FemFieldSampler(run.Result);
+            double[] sMid = sampler.Stress(1e-4, r + 1e-4, 1e-4);
+            double[] sSurf = sampler.Stress(1e-4, r + 1e-4, tHalf - 1e-4);
+            var p = run.Record.PassiveParameters;
+
+            string peakNote = p.TryGetValue("Fem_MaxVonMisesIpMPa", out float ipVm3d)
+                ? string.Format(CultureInfo.InvariantCulture, "nodal Fem_MaxVonMisesMPa={0:F2} MPa, Gauss IP Fem_MaxVonMisesIpMPa={1:F2} MPa", p["Fem_MaxVonMisesMPa"], ipVm3d)
+                : "";
+
+            var checks = new List<FemBenchmarkCheck>
+            {
+                Check("σ_xx at hole edge mid-plane (0, r, 0) [MPa]", sMid[0], sigmaMidRef, tol, peakNote),
+                BoolCheck("3D triaxiality: σ_xx(mid) > σ_xx(surface)", sMid[0] > sSurf[0], sMid[0], sSurf[0],
+                    string.Format(CultureInfo.InvariantCulture, "mid={0:F2} MPa > surface={1:F2} MPa (2D={2:F1} MPa)", sMid[0], sSurf[0], kt2D * sigma)),
+                BoolCheck("3D triaxiality: σ_zz(mid) > 0 [MPa]", sMid[2] > 0.0, sMid[2], 0.0,
+                    string.Format(CultureInfo.InvariantCulture, "σ_zz(mid)={0:F2} MPa, σ_zz(surface)={1:F2} MPa", sMid[2], sSurf[2]))
+            };
+            if (p.TryGetValue("Fem_StressSingularityDetected", out float sing))
+                checks.Add(BoolCheck("No singularity flagged at a resolved 3D hole", sing < 0.5f, sing, 0, "resolved 3D notch converges"));
+            return Outcome("PlateWithHole3D", preset, "Folias & Wang (1990) / Sternberg & Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, ν = 0.3 (K_t,mid = 3.126)", run, checks);
         }
 
         /// <summary>

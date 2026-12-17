@@ -101,7 +101,7 @@ namespace FluidForge.Solvers.Fem
             {
                 if (loadCases.Count > 1)
                     sb.AppendLine($"** Load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
-                WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, iterativeSolver, multiLoad: loadCases.Count > 1);
+                WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, iterativeSolver, multiLoad: loadCases.Count > 1, options.OutputIntegrationPointStress);
             }
 
             string jobInpPath = Path.Combine(caseDirectory, "job.inp");
@@ -227,7 +227,8 @@ namespace FluidForge.Solvers.Fem
             IReadOnlyList<FemDistributingCoupling> couplings,
             FemMeshMeta meta,
             bool iterativeSolver,
-            bool multiLoad)
+            bool multiLoad,
+            bool outputIntegrationPointStress)
         {
             // Without OP=NEW the supports and loads of the previous step stay active. Every card is therefore written in
             // every step of a multi-load deck, even without data lines (checked with ccx 2.21).
@@ -292,6 +293,12 @@ namespace FluidForge.Solvers.Fem
             // ENER would be the energy *density* per integration point, which ccx 2.21 never totals.
             sb.AppendLine("*EL PRINT, ELSET=EALL, TOTALS=ONLY");
             sb.AppendLine("ELSE, EVOL");
+            if (outputIntegrationPointStress)
+            {
+                // Opt-in unextrapolated Gauss integration-point stresses for Fem_MaxVonMisesIpMPa.
+                sb.AppendLine("*EL PRINT, ELSET=EALL");
+                sb.AppendLine("S");
+            }
             if (supportSet != null)
             {
                 // Equilibrium gate: total internal force (RF = K·u) over the union of all support nodes, global axes.
