@@ -22,7 +22,11 @@ namespace FluidForge.Solvers.OpenFoam
         float LayerCoveragePercent,
         float AvgLayerThicknessM,
         bool CheckMeshPassed,
-        IReadOnlyList<string> FailureReasons);
+        IReadOnlyList<string> FailureReasons)
+    {
+        /// <summary>checkMesh findings that are accepted but logged (e.g. high-aspect-ratio boundary-layer cells).</summary>
+        public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+    }
 
     /// <summary>
     /// Result of evaluating hard quality gates against <see cref="OpenFoamOptions"/>.
@@ -70,6 +74,11 @@ namespace FluidForge.Solvers.OpenFoam
             @"Max aspect ratio\s*=\s*([0-9eE+\-.]+)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // checkMesh error line of the aspect-ratio check (OpenFOAM threshold 1000)
+        private static readonly Regex HighAspectRegex = new(
+            @"\*\*\*\s*High aspect ratio cells found",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly Regex FailedChecksRegex = new(
             @"Failed\s+(\d+)\s+mesh\s+checks",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -111,10 +120,24 @@ namespace FluidForge.Solvers.OpenFoam
             float maxAspect = ParseRegexFloat(AspectRatioRegex, cm);
 
             var failureReasons = new List<string>();
+            var meshWarnings = new List<string>();
             bool meshOkExplicit = cm.Contains("Mesh OK.", StringComparison.OrdinalIgnoreCase);
             Match failedMatch = FailedChecksRegex.Match(cm);
+            int highAspectFailures = HighAspectRegex.Matches(cm).Count;
             bool checkMeshPassed;
-            if (failedMatch.Success)
+            if (failedMatch.Success
+                && int.TryParse(failedMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int failedCount)
+                && failedCount > 0 && failedCount == highAspectFailures)
+            {
+                // Phase 5.1 WP12 gate audit (§0.2): the ONLY failed check is checkMesh's aspect-ratio check (> 1000).
+                // Wall-normal prism layers of wall-resolved meshes reach 3000-7000 and are standard practice; they do not
+                // degrade the discretization, which is governed by non-orthogonality and skewness (explicit gates below).
+                checkMeshPassed = true;
+                meshWarnings.Add(
+                    $"checkMesh: high aspect ratio cells (max {maxAspect.ToString("G4", CultureInfo.InvariantCulture)}) accepted - typical of wall-normal "
+                    + "boundary layers; non-orthogonality and skewness remain hard gates.");
+            }
+            else if (failedMatch.Success)
             {
                 checkMeshPassed = false;
                 failureReasons.Add($"checkMesh reported {failedMatch.Groups[1].Value} failed mesh check(s).");
@@ -126,6 +149,12 @@ namespace FluidForge.Solvers.OpenFoam
             else
             {
                 checkMeshPassed = cells > 0 && !cm.Contains("***", StringComparison.Ordinal);
+                if (!checkMeshPassed && cells > 0 && highAspectFailures > 0
+                    && cm.Split('\n').Count(l => l.Contains("***", StringComparison.Ordinal)) == highAspectFailures)
+                {
+                    checkMeshPassed = true;
+                    meshWarnings.Add("checkMesh: high aspect ratio cells accepted (boundary layers); non-orthogonality and skewness remain hard gates.");
+                }
                 if (!checkMeshPassed)
                     failureReasons.Add("checkMesh did not report 'Mesh OK.'.");
             }
@@ -145,7 +174,10 @@ namespace FluidForge.Solvers.OpenFoam
                 coveragePct,
                 avgThickness,
                 checkMeshPassed,
-                failureReasons);
+                failureReasons)
+            {
+                Warnings = meshWarnings
+            };
         }
 
         /// <summary>
@@ -181,7 +213,7 @@ namespace FluidForge.Solvers.OpenFoam
                     + $"exceeds limit {options.MaxSkewness.ToString("0.00", CultureInfo.InvariantCulture)}.");
             }
 
-            var warnings = new List<string>();
+            var warnings = new List<string>(report.Warnings);
             var reasonCodes = new List<string>();
 
             if (options.AddLayers && float.IsFinite(report.LayerCoveragePercent))

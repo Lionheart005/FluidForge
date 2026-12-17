@@ -375,6 +375,18 @@ wall            5000     5.0      0.0012                  92.5
             var failedReport = OpenFoamMeshQualityParser.Parse(failedChecks, goodSnappy, "wall");
             Assert.False(OpenFoamMeshQualityParser.EvaluateGates(failedReport, opts).Passed);
 
+            // Phase 5.1 gate audit: a wall-resolved mesh whose ONLY failed check is the aspect ratio (prism layers,
+            // AR 3000-7000) is accepted with a warning; the same mesh with an additional failed check is rejected.
+            string highAspect = goodCheckMesh
+                .Replace("Max aspect ratio = 12.4 OK.", "Max aspect ratio = 6850.2\n ***High aspect ratio cells found, Max aspect ratio: 6850.2, number of cells 1200")
+                .Replace("Mesh OK.", "Failed 1 mesh checks.");
+            OpenFoamMeshGateResult arGate = OpenFoamMeshQualityParser.EvaluateGates(OpenFoamMeshQualityParser.Parse(highAspect, goodSnappy, "wall"), opts);
+            Assert.True(arGate.Passed);
+            Assert.Contains(arGate.Warnings!, w => w.Contains("aspect ratio", StringComparison.OrdinalIgnoreCase));
+            string highAspectAndNegative = highAspect
+                .Replace("Failed 1 mesh checks.", " ***Zero or negative cell volume detected.\nFailed 2 mesh checks.");
+            Assert.False(OpenFoamMeshQualityParser.EvaluateGates(OpenFoamMeshQualityParser.Parse(highAspectAndNegative, goodSnappy, "wall"), opts).Passed);
+
             // Non-orthogonality violation
             string badOrtho = goodCheckMesh.Replace("Max: 48.2", "Max: 74.5");
             var orthoReport = OpenFoamMeshQualityParser.Parse(badOrtho, goodSnappy, "wall");

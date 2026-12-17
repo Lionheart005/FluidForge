@@ -87,7 +87,9 @@ The optimizer **always maximizes `record.Fitness`**:
 
 ## 5. Choose a Preset & Verify Locally
 
-Select a preset in `simulation.json` (e.g. `"Preset": "External3D:Turbulent:StandardRans"` or `"External2D:Turbulent:StandardRans"`) and keep only your project-specific overrides in `simulation.json` and `solvers/*.json`.
+Select a preset in `simulation.json` (e.g. `"Preset": "External3D:Turbulent:VerificationFine"`; for FEM stages `"Fem:StaticLinear:VerificationFine"`). **`VerificationFine` is the production default**; use `FastConcept`/`StandardRans` only while developing the pipeline — their results are labelled `Exploration` (see [preset policy](physics-presets.md#0-preset-policy--verificationfine-is-the-production-default-phase-51)). Choose the optimizer budget (`MaxIterations`, `VariantsPerIteration`, `AutoStop`) for your problem; presets do not set it.
+
+Keep only the physics and the load case in your files: fluid properties and result metrics in `solvers/openfoam.json`/`su2.json`; material, supports and loads in `solvers/fem.json`. Mesh sizes, element order and quality gates belong to the preset — an override is reported as `[PRESET-OVERRIDE]` by `--check`/`--print-config` and makes the result `Exploration`. A structural load that follows from the flow can be derived per candidate from an earlier stage's metrics (`LoadFromMetrics`, e.g. drag coefficient × frontal area × ½ρv²γ); document the formula in `fem.json`.
 
 Validate locally before deploying:
 

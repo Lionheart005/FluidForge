@@ -26,7 +26,7 @@ And you immediately get the printable `.stl` model right along with it!
 
 The optimization algorithms and the physics solvers are modular and interchangeable, while the underlying principle stays the same. You can choose between native C# **Bayesian Optimization** (`Bayes`, default) and an **Inverse-Distance-Weighting baseline** (`IdwBaseline`), or hybrid Python optimizers (**`BoTorch`** and **`pymoo`**) for single- and multi-objective Pareto optimization. You can calibrate your complexity level along the classic trade-off: **Speed vs. Accuracy**. Running at lower accuracy saves expensive CFD compute time while still evaluating every candidate with real physics and validating the best results at the end. I try to keep the core framework as problem-independent as possible; it supports 2D and 3D external aerodynamics (`External2D`, `External3D`), 3D internal flow (`Internal3D`), and organic branched-channel **Vascular 3D routing** (showcased by the `TwoTierRing` 1-to-20 distributor ring).
 
-For all the technical details, check out the guides and `.md` files linked below. They cover everything you need to know about configuration and settings. (And hallelujah, there are a lot of them by now — I even lost track myself in a few places, which is why we now have physics presets like `External3D:Turbulent:StandardRans` and `Internal3D:Turbulent:StandardRans` so you can get started with just a handful of settings and only touch the deep knobs when you want to.)
+For all the technical details, check out the guides and `.md` files linked below. They cover everything you need to know about configuration and settings. (And hallelujah, there are a lot of them by now — I even lost track myself in a few places, which is why we now have physics presets like `External3D:Turbulent:VerificationFine` and `Internal3D:Turbulent:VerificationFine` so you can get started with just a handful of settings and only touch the deep knobs when you want to.)
 
 For my work so far, I have used **SU2**, **Gmsh**, and **OpenFOAM** (`Internal3D` / Vascular 3D / `TwoTierRing`) for meshing and CFD simulation. The 3D geometry kernel is **PicoGK** (paired with **`LEAP71_ShapeKernel`** for implicit pipes and ducts and `Kernels.Vascular` for organic branched networks), the 2D kernel is **`Planar2D`**, and optimization supports both native C# (`Bayes`, `IdwBaseline`) and hybrid Python backends (**`BoTorch`** / **`pymoo`**)!
 
@@ -117,7 +117,7 @@ FluidForge does not bundle its own flow solvers, instead interfacing with establ
 - **OpenFOAM** paired with `snappyHexMesh` (and `cfMesh`) — primary solver for `Internal3D` / Vascular 3D and optional `External3D`
 - **SU2** paired with **Gmsh** (2D/3D) — primary solver for `External2D` and `External3D`
 
-Future expansion toward FEM solvers is already accounted for in the architecture.
+- **CalculiX** paired with **Gmsh** (quadratic `C3D10` tetrahedra) — linear static structural FEM, standalone or as a stage after CFD, plus a **Voxel-SIMP topology optimizer** with the Langelaar (2016) overhang filter (Python worker). See the [FEM guide](docs/fem-guide.md) for the verification suite (`--verify-fem`).
 
 ### Optimization Methods
 
@@ -138,9 +138,9 @@ For exploring the parameter space, FluidForge offers both built-in C# algorithms
 
 ## Physics & Workflow Presets
 
-Instead of tuning dozens of solver and meshing knobs manually, `simulation.json` can select a curated Layer 1.5 preset (`Domain:FlowRegime:Accuracy`, e.g. `External3D:Turbulent:StandardRans`; all current presets are `Turbulent`, steady, incompressible and isothermal):
+Instead of tuning dozens of solver and meshing knobs manually, `simulation.json` can select a curated Layer 1.5 preset (`Domain:FlowRegime:Accuracy`, e.g. `External3D:Turbulent:VerificationFine`; all current CFD presets are `Turbulent`, steady, incompressible and isothermal):
 
-> **The presets are still experimental.** Only the highest level (`VerificationFine`) was checked for plausibility against literature. What each preset is valid for: [validity table](docs/physics-presets.md#21-validity).
+> **`VerificationFine` is the production default.** It is the only level checked against literature; the shorthands (`External3D`, `Internal3D`, `Fem`, …) and all templates resolve to it. `FastConcept` and `StandardRans`/`Standard` are for smoke tests and screening: their results are labelled `ResultGrade: "Exploration"` and the run prints an `[PRESET] EXPLORATION ONLY` banner. Presets set accuracy, not the optimizer budget. Validity: [validity table](docs/physics-presets.md#21-validity), policy: [preset policy](docs/physics-presets.md#0-preset-policy--verificationfine-is-the-production-default-phase-51).
 
 | Domain \ Accuracy | `FastConcept` | `StandardRans` | `VerificationFine` |
 |---|---|---|---|
@@ -153,7 +153,7 @@ Instead of tuning dozens of solver and meshing knobs manually, `simulation.json`
 Inspect presets and effective values anytime via CLI:
 ```powershell
 dotnet run --project src\FluidForge -- --dump-preset
-dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:StandardRans
+dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:VerificationFine
 ```
 
 ---
@@ -171,7 +171,7 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Standa
    - Parameters & bounds (`project.json`, Single Source of Truth)
    - Geometry (`<Name>GeometryGenerator.cs`)
    - Objective function (`<Name>FitnessCalculator.cs`, framework maximizes `Fitness`)
-   - Preset & overrides (`simulation.json`, e.g. `"Preset": "External3D:Turbulent:StandardRans"`)
+   - Preset & overrides (`simulation.json`, e.g. `"Preset": "External3D:Turbulent:VerificationFine"`)
 3. **Verify configuration & run unit tests locally (no CFD solvers needed):**
    ```powershell
    dotnet build FluidForge.sln
@@ -208,7 +208,7 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Standa
 FluidForge is in an early, actively evolving stage with several known limitations:
 
 - **Compute time:** Full 3D CFD optimizations remain computationally demanding. Tiered presets and automatic mesh calibration ease the burden, but do not replace an adequate compute budget.
-- **Physical scope:** Currently supports steady-state, incompressible, isothermal flow simulations. Thermal coupling, transient effects, and production-ready FEM integration are not yet implemented.
+- **Physical scope:** Steady-state, incompressible, isothermal flow and linear static structural FEM (solid `C3D10`). Thermal coupling, transient effects, nonlinear materials, buckling, shell elements for large thin-walled parts, and a CFD surface-pressure → FEM field mapping are not implemented (CFD → FEM coupling is via scalar metrics such as a drag coefficient or pressure drop, `LoadFromMetrics`).
 - **Extreme geometries:** Near the boundaries of large search spaces, geometrically invalid or hard-to-mesh variants can still arise and must be caught cleanly.
 - **Problem formulation:** An optimizer always finds whatever the objective function and constraints reward — carefully defining boundary conditions and restrictions remains essential engineering work.
 

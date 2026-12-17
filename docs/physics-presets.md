@@ -8,6 +8,17 @@ FluidForge uses **progressive disclosure**: new projects pick a curated preset i
 
 ---
 
+## 0. Preset Policy — `VerificationFine` Is the Production Default (Phase 5.1)
+
+- **Every real optimization and every reported or exported result uses `*:VerificationFine`.** It is the only level verified against literature (§2.1, [FEM guide §6](fem-guide.md#6-verification-benchmarks)). `FastConcept` and `StandardRans`/`Standard` are for smoke tests, pipeline development and screening only.
+- **Shorthands** `External2D`, `External3D`, `Internal3D` and `Fem` resolve to `…:VerificationFine`; all project templates use `VerificationFine`.
+- **Presets set accuracy, not budget.** `MaxIterations`, `VariantsPerIteration` and `AutoStop` are chosen by the project for its problem; no preset sets them.
+- **`ResultGrade`.** Every run, `results.csv` row, candidate and exported STL (`<stl>.resultgrade.json`) carries `ResultGrade: "Final"` or `"Exploration"`. `Final` requires `VerificationFine` for every stage that produced the reported metrics, no overridden preset-owned numerical key (unless the mesh-convergence check passed), and all gates passed. Runs with a lower level print `[PRESET] EXPLORATION ONLY …` at start-up, in `--check` and in `--print-config`; `WorkflowValidator` warns with `WF_NON_FINAL_PRESET` and `WF_PRESET_OVERRIDDEN`.
+- **Preset-owned keys** (mesh sizing, element order, quality gates, solver tolerances) belong to the preset. A project file that overrides one is reported as `[PRESET-OVERRIDE]` in `--print-config`, `--check` and `effective-config.json` (`PresetOverrides`). Project files should define the load case/physics only (material, supports, loads, fluid properties).
+- **Refinement per physics.** A calibrated mesh factor is inherited only by stages of the same solver family (`InheritCalibration: true` to opt in across families): a CFD factor never scales the FEM element size.
+
+---
+
 ## 1. Configuration Layer Precedence
 
 Values are merged at the `JsonNode` level from general to specific (nested objects merge additively, except the top-level `ResultMetrics` dictionary, which a layer replaces as a whole; scalars and arrays overwrite; unknown keys abort startup with typo suggestions):
@@ -30,24 +41,26 @@ Use `"Preset": ""` or `"Preset": "Custom"` to disable Layer 1.5 completely.
 
 Preset names are `Domain:FlowRegime:Accuracy`. All presets are currently `Turbulent`; laminar presets do not exist. The former two-part names (`Domain:Accuracy`) still work and print a notice once; both names give the same configuration.
 
-> **Experimental:** the presets are still experimental. Only the highest level (`VerificationFine`) was checked for plausibility against literature, see the [validity table](#21-validity). `FastConcept` and `StandardRans` were not.
+> Only the highest level (`VerificationFine`) was checked against literature, see the [validity table](#21-validity) and the [FEM verification suite](fem-guide.md#6-verification-benchmarks). `FastConcept` and `StandardRans`/`Standard` are exploration levels.
 
 | Preset Name | Domain | Accuracy | Calibration & Mesh | SU2 Budget & $y^+$ | Verification |
 |---|---|---|---|---|---|
-| `External2D:Turbulent:FastConcept` | `External2D` | `FastConcept` | `Manual` (`1.5`), 200c farfield | 1500 iters, Cauchy `1e-4`, $y^+=1.5$, AutoStop On (12) | `Off` |
-| `External2D:Turbulent:StandardRans` | `External2D` | `StandardRans` | `Auto` (5% tol), 500c farfield | 3000 iters, Cauchy `5e-5`, $y^+=1.0$, AutoStop On (20) | `FinalTopN` (3, 1 step) |
-| `External2D:Turbulent:VerificationFine` | `External2D` | `VerificationFine` | `Manual` (`0.5`), 500c farfield, BL growth `1.15`, surface cells 0.0015 chord (0.003 × factor 0.5), wake 5 chords | 10000 iters, Cauchy `5e-6` (floor `2e-6`), $y^+=0.8$, `SlopeLimiterFlow: VAN_ALBADA_EDGE` *(parameter-free; `VenkatLimiterCoeff: 0.5` only matters if a Venkatakrishnan limiter is configured)*, `FreestreamNuFactor: 3.0`, AutoStop Off | `Off` |
-| `External3D:Turbulent:FastConcept` | `External3D` | `FastConcept` | `Manual` (`1.5`), Prism, `DetailBox: false` *(OF: 60 cells/$L$, auto layers)* | 2000 iters, Cauchy `1e-4`, $y^+=2.0$ *(OF: $50$, `EndTime` 2000, `ConvergenceCheckInterval` 500, `TrailingWindowFraction` 0.30)*, AutoStop On (12) | `Off` |
-| `External3D:Turbulent:StandardRans` | `External3D` | `StandardRans` | `Auto` (5% tol), Prism, `DetailBox: false` *(OF: 120 cells/$L$, auto layers)* | 3000 iters, Cauchy `5e-5`, $y^+=1.5$ *(OF: $50$, `EndTime` 4000, `ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30)*, AutoStop On (20) | `FinalTopN` (3, 1 step) |
-| `External3D:Turbulent:VerificationFine` | `External3D` | `VerificationFine` | `Manual` (`0.8`), Prism, `DetailBox: true`, `VolumeGrowthRate: 0.15`, BL growth `1.2`, coverage `1.5` *(OF: 200 cells/$L$, auto layers)* | 8000 iters, Cauchy `1e-5` (floor `1e-6`), $y^+=1.0$, `VAN_ALBADA_EDGE` *(OF: $30$, 2nd-order turb., `EndTime` 10000, `ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30)*, AutoStop Off | `Off` |
-| `Internal3D:Turbulent:FastConcept` | `Internal3D` | `FastConcept` | `Manual` (`1.5`), `BaseCellSizeMm: 0` (10 cells/$D_h$), auto layers | `EndTime` 2000 (`ConvergenceCheckInterval` 500, `TrailingWindowFraction` 0.30), `ResidualTarget` `5e-4`, $y^+ \approx 50$, `PressureDrop`, AutoStop On (12) | `Off` |
-| `Internal3D:Turbulent:StandardRans` | `Internal3D` | `StandardRans` | `Auto` (5% tol), `BaseCellSizeMm: 0` (20 cells/$D_h$), auto layers | `EndTime` 4000 (`ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30), `ResidualTarget` `1e-4`, $y^+ \approx 50$, `PressureDrop`, AutoStop On (20) | `FinalTopN` (3, 1 step) |
-| `Internal3D:Turbulent:VerificationFine` | `Internal3D` | `VerificationFine` | `Manual` (`1.0`), `BaseCellSizeMm: 0` (32 cells/$D_h$, at least 12 across the smallest port), auto layers | `EndTime` 10000 (`WriteInterval` 500, `ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30), `ResidualTarget` `5e-5`, surface fully at 32 cells/$D_h$, $y^+ \approx 30$, 2nd-order turb., `PressureDrop`, AutoStop Off | `Off` |
-| `Fem:StaticLinear:FastConcept` | `Fem` | `FastConcept` | `Manual` (`1.0`), `C3D4` (Order 1), `TargetElementSizeMm: 4.0` (`Min: 1.5`, `Max: 12.0`), `OptimizeNetgen: false` | CalculiX static linear, `ClampExclusionMultiplier: 2.0`, AutoStop On (12) | `Off` |
-| `Fem:StaticLinear:Standard` | `Fem` | `Standard` | `Auto` (5% tol), `C3D10` (Order 2), `TargetElementSizeMm: 2.5` (`Min: 0.8`, `Max: 10.0`), `OptimizeNetgen: true` | CalculiX static linear, `ClampExclusionMultiplier: 2.0`, AutoStop On (20) | `FinalTopN` (3, 1 step) |
-| `Fem:StaticLinear:VerificationFine` | `Fem` | `VerificationFine` | `Manual` (`1.0`), `C3D10` (Order 2), `TargetElementSizeMm: 1.5` (`Min: 0.5`, `Max: 6.0`), `OptimizeNetgen: true` | CalculiX static linear, `ClampExclusionMultiplier: 2.0`, AutoStop Off | `Off` |
+| `External2D:Turbulent:FastConcept` | `External2D` | `FastConcept` | `Manual` (`1.5`), 200c farfield | 1500 iters, Cauchy `1e-4`, $y^+=1.5$ | `Off` |
+| `External2D:Turbulent:StandardRans` | `External2D` | `StandardRans` | `Auto` (5% tol), 500c farfield | 3000 iters, Cauchy `5e-5`, $y^+=1.0$ | `FinalTopN` (3, 1 step) |
+| `External2D:Turbulent:VerificationFine` | `External2D` | `VerificationFine` | `Manual` (`0.5`), 500c farfield, BL growth `1.15`, surface cells 0.0015 chord (0.003 × factor 0.5), wake 5 chords | 10000 iters, Cauchy `5e-6` (floor `2e-6`), $y^+=0.8$, `SlopeLimiterFlow: VAN_ALBADA_EDGE` *(parameter-free; `VenkatLimiterCoeff: 0.5` only matters if a Venkatakrishnan limiter is configured)*, `FreestreamNuFactor: 3.0` | `Off` |
+| `External3D:Turbulent:FastConcept` | `External3D` | `FastConcept` | `Manual` (`1.5`), Prism, `DetailBox: false` *(OF: 60 cells/$L$, auto layers)* | 2000 iters, Cauchy `1e-4`, $y^+=2.0$ *(OF: $50$, `EndTime` 2000, `ConvergenceCheckInterval` 500, `TrailingWindowFraction` 0.30)* | `Off` |
+| `External3D:Turbulent:StandardRans` | `External3D` | `StandardRans` | `Auto` (5% tol), Prism, `DetailBox: false` *(OF: 120 cells/$L$, auto layers)* | 3000 iters, Cauchy `5e-5`, $y^+=1.5$ *(OF: $50$, `EndTime` 4000, `ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30)* | `FinalTopN` (3, 1 step) |
+| `External3D:Turbulent:VerificationFine` | `External3D` | `VerificationFine` | `Manual` (`0.8`), Prism, `DetailBox: true`, `VolumeGrowthRate: 0.15`, BL growth `1.2`, coverage `1.5` *(OF: 200 cells/$L$, auto layers)* | 8000 iters, Cauchy `1e-5` (floor `1e-6`), $y^+=1.0$, `VAN_ALBADA_EDGE` *(OF: $30$, 2nd-order turb., `EndTime` 10000, `ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30)* | `Off` |
+| `Internal3D:Turbulent:FastConcept` | `Internal3D` | `FastConcept` | `Manual` (`1.5`), `BaseCellSizeMm: 0` (10 cells/$D_h$), auto layers | `EndTime` 2000 (`ConvergenceCheckInterval` 500, `TrailingWindowFraction` 0.30), `ResidualTarget` `5e-4`, $y^+ \approx 50$, `PressureDrop` | `Off` |
+| `Internal3D:Turbulent:StandardRans` | `Internal3D` | `StandardRans` | `Auto` (5% tol), `BaseCellSizeMm: 0` (20 cells/$D_h$), auto layers | `EndTime` 4000 (`ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30), `ResidualTarget` `1e-4`, $y^+ \approx 50$, `PressureDrop` | `FinalTopN` (3, 1 step) |
+| `Internal3D:Turbulent:VerificationFine` | `Internal3D` | `VerificationFine` | `Manual` (`1.0`), `BaseCellSizeMm: 0` (32 cells/$D_h$, at least 12 across the smallest port), auto layers | `EndTime` 10000 (`WriteInterval` 500, `ConvergenceCheckInterval` 1000, `TrailingWindowFraction` 0.30), `ResidualTarget` `5e-5`, surface fully at 32 cells/$D_h$, $y^+ \approx 30$, 2nd-order turb., `PressureDrop` | `Off` |
+| `Fem:StaticLinear:FastConcept` | `Fem` | `FastConcept` | `Manual` (`1.0`), `C3D10`, relative sizing $h=\min(L/12,\,t_{min}/1)$, curvature 12 per circle, `MaxElements` 300k | CalculiX static linear, equilibrium/energy gates | `Off` |
+| `Fem:StaticLinear:Standard` | `Fem` | `Standard` | `Manual` (`1.0`), `C3D10`, $h=\min(L/25,\,t_{min}/2)$, curvature 24 per circle, `MaxElements` 1M | CalculiX static linear, equilibrium/energy gates | `FinalTopN` (re-check with `VerificationFine`) |
+| `Fem:StaticLinear:VerificationFine` | `Fem` | `VerificationFine` | `Manual` (`1.0`), `C3D10`, $h=\min(L/50,\,t_{min}/3)$, curvature 48 per circle, `MaxElements` 2M, mesh-convergence check $h \to h/1.5$ | CalculiX static linear, equilibrium/energy gates, stress-singularity detection | `Off` |
 
-**Shorthands:** `"External2D"` → `"External2D:Turbulent:StandardRans"`, `"External3D"` → `"External3D:Turbulent:StandardRans"`, `"Internal3D"` → `"Internal3D:Turbulent:StandardRans"`, `"Fem"` → `"Fem:StaticLinear:Standard"`.
+$L$ = bounding-box diagonal, $t_{min}$ = minimum wall thickness (inward ray casting); see the [FEM guide](fem-guide.md).
+
+**Shorthands:** `"External2D"` → `"External2D:Turbulent:VerificationFine"`, `"External3D"` → `"External3D:Turbulent:VerificationFine"`, `"Internal3D"` → `"Internal3D:Turbulent:VerificationFine"`, `"Fem"` → `"Fem:StaticLinear:VerificationFine"` (production default since Phase 5.1).
 
 > **External3D OpenFOAM Overlay:** All `External3D:*` presets also carry a `solvers/openfoam.json` overlay (`DomainMode: "External3D"`, `Drag`/`Lift` metrics, scale-invariant auto-meshing with `CellsPerCharacteristicLength` = 60 / 120 / 200 and automatic `NearfieldBox`/`WakeBox` `refinementRegions`, `TargetYPlus` = 50 / 50 / 30, `SecondOrderTurbulence: true` in `VerificationFine`) so projects using `OpenFoamProjectDefinition` in external mode inherit calibrated defaults automatically.
 >
@@ -93,9 +106,24 @@ The presets use wall functions ($y^+ \approx 30$ / $50$) because they mesh relia
 
 - **$y^+ \approx 0.5$ to $2$ is the least accurate choice**: the official `turbulentFlatPlate` case is 4 to 8 % low in skin friction there; $y^+ \approx 5$ to $10$ is 1 to 6 % high (plate and pipe). Only $y^+ \lesssim 0.1$ reaches about 1 %; wall functions at $y^+$ 30 to 100 are within 1 to 3 % on the plate.
 - **Wall-resolved runs** ($y^+ \approx 0.04$ to $0.1$, about 40 layers, growth 1.2) gave +0.3 % for the straight pipe and +0.1 % for SUBOFF (test cases outside the pipeline). This works on smooth bodies only: on branched channels snappyHexMesh builds less than 60 % of the layers.
-- **What it would take:** `TargetYPlus: 0.1` and `MinFirstLayerToSurfaceCellRatio: 0` in `solvers/openfoam.json`, plus three changes that are **not implemented**: more than 28 layers, relaxed layer quality limits in snappyHexMesh, and an aspect-ratio limit above OpenFOAM's 1000 in the mesh gate (3000 to 7000 occur at the wall). The gate rejects such meshes today.
+- **What it would take:** `TargetYPlus: 0.1` and `MinFirstLayerToSurfaceCellRatio: 0` in `solvers/openfoam.json`, plus two changes that are **not implemented**: more than 28 layers and relaxed layer quality limits in snappyHexMesh. The aspect-ratio rejection of such meshes (3000 to 7000 at the wall, above `checkMesh`'s 1000) was removed in Phase 5.1 (§2.4).
 
-### 2.4 Mesh Calibration for Optimizations
+### 2.4 Gate Audit (Phase 5.1)
+
+A gate must reject physically invalid or unconverged results and must never block a valid computation. Every gate below has a stated reason and is tested on both sides (one case rejected, one accepted). FEM gates are listed in the [FEM guide §4–5](fem-guide.md#4-meshing-node-reordering--quality-gates).
+
+| Gate | Threshold | Why | Two-sided test | Audit result |
+|---|---|---|---|---|
+| `checkMesh` topology/geometry (closed cells, negative volume, …) | any failed check | the finite-volume discretization is invalid | `OpenFoamSolverTests.MeshQualityParser_*` (`Mesh OK` accepted, `Failed 2 mesh checks` rejected) | kept |
+| `checkMesh` aspect ratio | OpenFOAM: 1000 | — | same test: AR 6850 as the only failure accepted with a warning; AR + negative volume rejected | **changed**: was a hard failure; wall-normal prism layers of wall-resolved meshes reach AR 3000–7000 (§2.3) and gave the best literature agreement. Accuracy is governed by non-orthogonality and skewness, which stay hard gates |
+| `MaxNonOrthogonality` | 65° | snappyHexMesh `meshQualityDict` default; beyond ≈ 65–70° the non-orthogonal correction becomes inaccurate/unstable | 48.2° accepted, 74.5° rejected | kept |
+| `MaxSkewness` | 4 | snappyHexMesh `maxInternalSkewness` default; interpolation error grows with skewness | 2.15 accepted, 5.2 rejected | kept |
+| Layer coverage | < `MinLayerCoveragePercent` (50 %) fail; < 85 % fail unless `LayerCoverageGate: Warn`; < 95 % warning | missing layers put $y^+$ outside the wall-function range on that part of the wall (inconsistent wall treatment) | 92.5 % accepted, 18 % rejected (`OpenFoamSolverTests`, `OpenFoamLayerRobustnessTests`) | kept; the mesher **retries** with thicker first layers (1:10, then 1:4 of the surface cell) before failing |
+| Mass balance | `MaxMassBalanceErrorPercent` 1 % | conservation of the converged solution | 0.2 % accepted, 2.5 % rejected (`OpenFoamConvergenceAndPostProcessorTests`) | kept |
+| Convergence | `ResidualTarget`, Cauchy window (SU2), drift check | an unconverged field is not a result | convergence-judge tests | kept |
+| `MaxCells3D`, `MaxGlobalCells`, `MaxLocalCells`, FEM `MaxElements` | resource limits | protect memory and run time — not physics gates | config tests | kept; documented as resource guards (set `0` to disable `MaxCells3D`) |
+
+### 2.5 Mesh Calibration for Optimizations
 
 `MeshCalibration.Mode = "Auto"` (default of all `StandardRans` presets) looks for the **cheapest mesh that still ranks designs like the finest preset**. Optimization needs comparable variants, not absolute accuracy.
 

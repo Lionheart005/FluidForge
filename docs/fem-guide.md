@@ -15,22 +15,31 @@ All FEM inputs, meshes, CalculiX decks, and outputs follow the **SI-mm** convent
 | Stress / Young's Modulus / Pressure | `MPa` (`N/mm²`) | `*ELASTIC`, `*DSLOAD` pressure `P`, and `Fem_*VonMises*MPa`. |
 | Density (config) | `kg/m³` | Configured in `DensityKgM3`; converted internally to `tonne/mm³ = DensityKgM3 * 1e-12` for `*DENSITY`. |
 | Gravity | `mm/s²` | `GravityMmS2` (e.g. `[0, 0, -9810]`); `null` by default for clean analytical benchmarks. |
-| Strain Energy / Compliance | `J` | CalculiX `ENER` (`N·mm = mJ`) is converted to Joules (`* 1e-3`). |
+| Compliance / Strain Energy | `N·mm` / `J` | `Fem_ComplianceNmm` = $f^Tu$; `Fem_StrainEnergyJ` = $\tfrac12 f^Tu$ from CalculiX `ELSE` totals (`N·mm = mJ`, `* 1e-3`). |
 | Mass | `kg` | Computed from mesh/CalculiX volume (`mm³`) × `DensityKgM3 * 1e-9`. |
 
 ---
 
-## 2. Curated FEM Presets
+## 2. Curated FEM Presets (Relative, Thickness-Aware Sizing)
 
-Three curated presets live in `SimulationPresets` (shorthand `"Fem"` maps to `"Fem:StaticLinear:Standard"`):
+All presets use quadratic `C3D10` tetrahedra (linear `C3D4` locks in bending: −33 % / −69 % deflection on a stocky / thin cantilever; `ElementOrder: 1` is an expert option with a warning). The element size is **relative to the part**, so a 10 mm bracket and a 1 m wing get the same accuracy:
 
-| Preset | Element | Target / Min / Max (mm) | Netgen Opt | Clamp Exclusion | Intended Use |
-|---|---|---|---|---|---|
-| `Fem:StaticLinear:FastConcept` | `C3D4` (Order 1) | `4.0 / 1.5 / 12.0` | `false` | `2.0 × h` | Fast screening & smoke tests |
-| `Fem:StaticLinear:Standard` | `C3D10` (Order 2) | `2.5 / 0.8 / 10.0` | `true` | `2.0 × h` | Production optimization (`Auto` calibration, Top-3 verification) |
-| `Fem:StaticLinear:VerificationFine` | `C3D10` (Order 2) | `1.5 / 0.5 / 6.0` | `true` | `2.0 × h` | High-accuracy verification & analytical benchmarks (`Manual`, calibration off) |
+$$h = \min\left(\frac{L_{ref}}{N_L},\ \frac{t_{min}}{n_t}\right),\qquad h_{min} = h/4$$
 
-Per-stage presets can also be set on individual `StageConfigDto` entries via `"Preset": "Fem:StaticLinear:Standard"` in `simulation.json` or `workflow.json`.
+- $L_{ref}$: bounding-box diagonal of the FEM input (or `CharacteristicLengthMm`).
+- $t_{min}$: minimum wall thickness, estimated in C# by inward ray casting from surface samples (area-weighted 5th percentile; or `MinWallThicknessMm`).
+- Curved surfaces get $2\pi r/N_c$ from the STL's dihedral angles (`CurvatureSizeField`, a Gmsh background field clamped to $[h_{min}, h]$). Gmsh's own `MeshSizeFromCurvature` is disabled: on faceted STLs it refined flat faces to $h_{min}$ (quarter cylinder: 1.19 M instead of 83 k tets).
+- The element count is estimated before meshing and checked on the real mesh; above `MaxElements` the run fails with `FemTooManyElements` and a shell-element hint instead of exhausting memory.
+
+| Preset | $N_L$ | $n_t$ | $N_c$ | `MaxElements` | Convergence check | Documented accuracy (§6) | Use |
+|---|---:|---:|---:|---:|---|---|---|
+| `Fem:StaticLinear:FastConcept` | 12 | 1 | 12 | 300 k | – | ≤ 15 % | smoke tests, exploration |
+| `Fem:StaticLinear:Standard` | 25 | 2 | 24 | 1 M | – | ≤ 5 % | screening, exploration |
+| `Fem:StaticLinear:VerificationFine` | 50 | 3 | 48 | 2 M | $h$ vs. $h/1.5$, finer mesh reported | ≤ 2 % | **production default** |
+
+The shorthand `"Fem"` maps to `Fem:StaticLinear:VerificationFine`. Per-stage presets are set on `StageConfigDto` entries (`"Preset": "Fem:StaticLinear:VerificationFine"`). Project `fem.json` files should only define material, supports and loads; overriding a preset-owned numerical key is reported as `[PRESET-OVERRIDE]` and makes the result `Exploration` (see [physics presets §0](physics-presets.md#0-preset-policy--verificationfine-is-the-production-default-phase-51)). `TargetElementSizeMm` / `MinElementSizeMm` remain as expert overrides (`Fem_AbsoluteSizingOverride = 1`); `MaxElementSizeMm` and `ClampExclusionMultiplier` are deprecated.
+
+**Linear solver.** `EquationSolver: Auto` uses direct SPOOLES up to `IterativeSolverMinEquations` (300 k) equations and CalculiX's PCG with incomplete Cholesky above (Lamé cylinder, 803 k equations: SPOOLES > 600 s / > 12 GB, PCG 59 s / 1 GB, nodal von Mises within 0.16 %). A non-converged PCG solve is rejected by its convergence flag or the energy/equilibrium gate and retried with SPOOLES. **SPOOLES always runs with one solver thread**: the multithreaded SPOOLES of the CalculiX 2.21 Ubuntu package returned a wrong displacement field in 2–3 of 16 identical runs with 8 threads (16/16 correct with 1 thread); assembly and stress recovery stay parallel.
 
 ---
 
@@ -64,38 +73,62 @@ Notes:
 
 ## 4. Meshing, Node Reordering & Quality Gates
 
-1. **Gmsh Remeshing:** `GmshFemMesher` first invokes `ClassifySurfaces{40*Pi/180, 1, 1}; CreateGeometry;` to enable fine remeshing even on coarse primitive STLs, with an automatic fallback to direct `Surface Loop(1)={1}; Volume(1)={1};`.
-2. **C3D10 Node Mapping:** Gmsh MSH 2.2 element type `11` stores mid-edge nodes `(9=34, 10=24)`, whereas CalculiX `C3D10` expects `(9=24, 10=34)`. `GmshFemMesher` swaps local nodes 9 and 10 automatically.
-3. **Orientation & Jacobian Check:** Every tetrahedron's signed volume is verified. Negative-volume elements are repaired consistently (swapping vertices `1 <-> 2` and corresponding C3D10 mid-edge nodes `4 <-> 6`, `8 <-> 9`). Any remaining degenerate/inverted element (`scaledJacobian <= 0` or `< MinJacobianThreshold`) aborts with `MeshGenerationException("FemInvertedElement")`.
-4. **Boundary Zones:** Supports all `BoundaryZoneShape` primitives (`Box`, `Cylinder`, `Ring`, `HalfSpace`, `Plane`, `PatchStl`) against exterior surface nodes and tet faces (`S1..S4`). Any BC referencing an empty zone fails fast with `MeshGenerationException("FemZoneEmpty")`.
-5. **Consistent Load Integration:** `TotalForce` on quadratic `C3D10` (T6) faces distributes `0` to corner nodes and `A/3` to each of the 3 mid-edge nodes; on linear `C3D4` (T3) faces it distributes `A/3` to each corner node.
-6. **Rigid-Body & NaN Gates:** Non-finite results fail with `FemNonFiniteResult`; displacements exceeding `RigidBodyDisplacementMultiplier × bboxDiagonal` fail with `FemRigidBody`.
+1. **Gmsh Remeshing:** `GmshFemMesher` invokes `ClassifySurfaces{40*Pi/180, 1, 1}; CreateGeometry;` with an automatic fallback to the direct `Surface Loop`. Poorly shaped input triangles (fans, slivers) spoil the surface parametrization; generate STLs with well-shaped facets.
+2. **C3D10 Node Mapping:** Gmsh MSH 2.2 element type `11` stores mid-edge nodes `(9=34, 10=24)`, whereas CalculiX `C3D10` expects `(9=24, 10=34)`. `GmshFemMesher` swaps local nodes 9 and 10.
+3. **Validity gate (never lowered):** inverted elements are re-oriented consistently; then the scaled Jacobian of every `C3D10` is evaluated at the Gauss points. An element below **0.01** is invalid; `MinJacobianThreshold` may not be lowered (`[CONFIG]` error). Instead of lowering the gate, a **retry ladder** remeshes: (a) preset settings, (b) algorithm swap + `OptimizeThreshold 0.3` + smoothing, (c) $0.7h$; only then `FemInvertedElement`. `Fem_MinJacobian`, `Fem_JacobianP01` and `Fem_SliverFraction` are reported.
+4. **Boundary Zones:** all `BoundaryZoneShape` primitives (`Box`, `Cylinder`, `Ring`, `HalfSpace`, `Plane`, `PatchStl`). A boundary face belongs to a zone when all its corner nodes match; any BC referencing an empty zone fails with `FemZoneEmpty`.
+5. **Consistent loads:** `TotalForce` is distributed with exact consistent area weights (T6: 0 to corners, $A/3$ to mid-edge nodes); `Pressure` uses `*DSLOAD`; gravity `*DLOAD GRAV`. Loads can be derived from metrics of an earlier stage of the same candidate (`LoadFromMetrics`, e.g. a CFD drag coefficient or pressure drop).
 
 ---
 
-## 5. Singularity Exclusion & Reported Metrics
+## 5. Stress Metrics, Physics Gates & Singularities
 
-Fixed/pinned clamp boundaries introduce artificial mathematical stress singularities. `CalculixResultParser` excludes:
-- All nodes in zones with `BoundaryZoneRole.ExcludeFromStressEval`, and
-- All nodes within `effectiveClampExclusionRadiusMm` (`ClampExclusionRadiusMm > 0 ? ClampExclusionRadiusMm : ClampExclusionMultiplier * effectiveTargetElementSizeMm`) of any `Fixed` or `Pinned` support node. `Sliding` symmetry planes are **not** excluded.
+**Stress metrics** (all nodes, volume-weighted where a statistic is taken):
+- `Fem_MaxVonMisesMPa` — **conservative** peak over all nodes except detected singularities; used for gates and `Fem_MinSafetyFactor`.
+- `Fem_MaxVonMisesEvalMPa` — peak without nodes of explicit `ExcludeFromStressEval` zones / `ClampExclusionRadiusMm` (evaluation only; never for gates).
+- `Fem_MaxVonMisesRawMPa`, `Fem_VonMisesP99MPa` (volume-weighted), `Fem_VonMisesPNormMPa` ($p$ = `StressPNormExponent`), `Fem_ExcludedStressVolumeFraction`.
+- `Fem_ComplianceNmm` = $f^T u$ (N·mm) and `Fem_StrainEnergyJ` = $U = \tfrac12 f^T u$ (J) — the same definitions as the SIMP metrics `TopoOpt_ComplianceNmm` / `TopoOpt_StrainEnergyJ`. Strain energy is read from CalculiX `ELSE` totals (`ENER` is a per-integration-point density and is never totalled).
+- `Fem_MaxDisplacementMm`, `Fem_MassKg`, `Fem_Nodes`, `Fem_Elements`, `Fem_TargetElementSizeMm`, `Fem_MinWallThicknessMm`, `Fem_EquationSolver`.
 
-Reported `PassiveParameters`:
-- `Fem_MaxVonMisesMPa` — peak von Mises stress (MPa) outside excluded clamp/singular zones
-- `Fem_MaxVonMisesRawMPa` — raw peak von Mises stress (MPa) across all nodes
-- `Fem_VonMisesP99MPa` — 99th-percentile von Mises stress (MPa) on non-excluded nodes
-- `Fem_MaxDisplacementMm` — maximum nodal displacement magnitude (mm)
-- `Fem_ComplianceJ` — total elastic strain energy (J)
-- `Fem_MassKg` — structural mass (kg)
-- `Fem_MinSafetyFactor` — $\sigma_{\text{yield}} / \max(\sigma_{\text{vM}}, 10^{-6})$
-- `MeshCells`, `Fem_Nodes`, `Fem_Elements`, `Fem_MinJacobian`
+**Physics gates** (every run): **equilibrium** $|\Sigma R + \Sigma F| / \Sigma|F| \le 10^{-3}$ (direct solver; $10^{-2}$ for a PCG solution, whose stopping criterion bounds the residual norm, not the residual sum) (CalculiX `RF` = $Ku$ on the support set includes loads applied to support nodes; these exact consistent loads are subtracted), **energy** $|\tfrac12 f^Tu - U|/U \le 1\,\%$, NaN/rigid-body motion, and a CalculiX log scan (`*ERROR`, zero pivot, singular matrix → fail; `*WARNING` counted in `Fem_SolverWarnings`).
 
-When `ExportVtu = true` (default), `CalculixVtuWriter` writes a native VTK XML `job.vtu` (`VTK_TETRA` / `VTK_QUADRATIC_TETRA`) containing `Displacement_mm` and `VonMises_MPa` with zero external dependencies.
+**Mesh convergence (VerificationFine):** the part is solved on $h$ and $h/1.5$; the finer result is reported with `Fem_MeshConverged`, `Fem_MeshDeltaCompliance`, `Fem_MeshDeltaDisplacement`, `Fem_MeshDeltaPeakStress`.
+
+**Stress-singularity detection (VerificationFine):** fixed supports, re-entrant corners and point-like loads create elastic singularities whose peak grows without bound ($\sigma \sim r^{\lambda-1}$; Williams 1952). On the mesh pair the **local peak** (maximum within one coarse element size) of every high-stress node is compared; growth > `SingularityGrowthThreshold` (10 %) with converged compliance marks the node singular. Only singular nodes plus one element layer are excluded from `Fem_MaxVonMisesMPa`, the location is logged and reported (`Fem_StressSingularityDetected`, `Fem_StressSingularityLocationMm`, `Fem_StressSingularityGrowth`), and the `.vtu` field `StressExcluded` shows the region. Resolved concentrations (fillets, holes) are not flagged and stay in the evaluation. Fix a flagged singularity in the geometry (fillet) or the boundary condition, not by excluding regions.
+
+When `ExportVtu = true` (default), `CalculixVtuWriter` writes `job.vtu` (`VTK_QUADRATIC_TETRA`) with `Displacement_mm`, `VonMises_MPa` and `StressExcluded`.
 
 ---
 
-## 6. Analytical Verification Benchmarks
+## 6. Verification Benchmarks
 
-Verified live against CalculiX 2.21 + Gmsh (`tests/FluidForge.Tests/FemAnalyticalVerificationTests.cs`, trait `Category=FemIntegration`):
+The suite (`Solvers/Fem/Verification/FemBenchmarkSuite.cs`) runs real Gmsh + CalculiX with each preset's own settings — no per-case numerical overrides, no lowered gates. Reproduce with
 
-1. **`CantileverBeam`:** 100 × 10 × 10 mm `AlSi10Mg` cantilever beam (`X=0` Fixed, `X=100` `TotalForce = [0, 0, -100] N`). Tip deflection compared to Timoshenko beam theory $\delta = \frac{FL^3}{3EI} + \frac{FL}{\kappa GA}$ and peak bending stress outside the clamp-exclusion zone compared to $\sigma(x) = \frac{M(x) c}{I}$: **< 2%** (`VerificationFine`) and **< 3%** (`Standard`).
-2. **`PressurizedCylinder`:** Thick-walled pressurized cylinder ($r_i = 20\,\text{mm}, r_o = 35\,\text{mm}, H = 40\,\text{mm}$, internal pressure $p_i = 10\,\text{MPa}$ via `*DSLOAD`, quarter-cylinder symmetry with `Sliding` planes on `X=0`, `Y=0`, `Z=0`). Inner-wall von Mises stress compared to **Lamé's thick-wall solution** ($\sigma_\theta(r_i) = p_i\frac{r_o^2+r_i^2}{r_o^2-r_i^2}$, $\sigma_r(r_i) = -p_i$): **< 2%** (`VerificationFine`) and **< 3%** (`Standard`).
+```bash
+dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:VerificationFine] [--case Cantilever] [--out DIR]
+```
+
+which writes `verification-report.json`. The same cases run as `FemAnalyticalVerificationTests` (`Category=FemIntegration`). Every case additionally checks the equilibrium and energy gates (all runs: equilibrium ≤ 1e-3, energy ≤ 3e-7) and, in `VerificationFine`, mesh convergence $h \to h/1.5$.
+
+Measured 2026-12-17 (Gmsh 4.11, CalculiX 2.21, AlSi10Mg unless stated; relative error vs. reference):
+
+| Case | Reference | Quantity | VerificationFine | Standard | FastConcept |
+|---|---|---|---:|---:|---:|
+| Cantilever 100 × 10 × 10 mm | Timoshenko | tip deflection | −0.87 % | −1.06 % | −1.39 % |
+| | beam theory | σ_xx at L/2 | 0.00 % | −0.01 % | 0.00 % |
+| Thin strut 100 × 4 × 2 mm | Timoshenko | tip deflection | −0.34 % | −0.40 % | −0.55 % |
+| Scale ×0.1 / ×1 / ×10 | — | deflection error change; element count | < 0.002 pp; −1.3 / +0.3 % | < 0.02 pp | < 0.005 pp |
+| Thick cylinder r_i/r_o = 20/35 | Lamé (open ends) | u_r / σ_vM inner wall | −0.03 % / +0.04 % | −0.23 % / −0.80 % | −0.95 % / −2.69 % |
+| Thin tube r_i/r_o = 30/32 | Lamé | u_r / σ_vM inner wall | +0.01 % / +0.30 % | 0.00 % / −0.03 % | +0.05 % / −0.03 % |
+| NAFEMS LE1 elliptic membrane | 92.7 MPa | σ_yy at D | +1.06 % | +1.08 % | +5.30 % |
+| NAFEMS LE10 thick plate | −5.38 MPa | σ_yy at D | −1.04 % | −0.59 % | +0.10 % |
+| Plate with hole, d/W = 0.2, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +1.53 % / **+2.10 %** | +1.35 % / +1.59 % | +4.55 % / +4.69 % |
+| Kirsch plate, d/W = 0.05, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +0.04 % / +1.31 % | **−8.40 %** / +0.82 % | −0.19 % / −0.28 % |
+| L-bracket, sharp re-entrant corner | Williams (1952) | singularity detected at (40, 40) | yes, 0 mm | (VF only) | (VF only) |
+| L-bracket, fillet r = 10 mm | — | no node excluded near the fillet | yes (the clamped support edge is flagged instead, correctly) | | |
+| Mechanism (sliding support only) | — | rejected | `FemRigidBody` | `FemRigidBody` | `FemRigidBody` |
+| Load bookkeeping (cylinders) | π/2·r_i·H | loaded area | −0.01 % | | |
+
+**Documented accuracy.** `VerificationFine` ≤ 2 % on displacements, section and reference-point stresses; nodal **peak** stress at a curved notch up to +2.1 % (conservative: over-predicted). `Standard` ≤ 5 % except point stresses directly on small curved notches (Kirsch hole edge −8.4 % while the peak was +0.8 %). `FastConcept` ≤ 6 %, documented as ≤ 15 %. Peaks at singular points (sharp re-entrant corners, clamped edges) have no converged value; `VerificationFine` detects, excludes and reports them.
+
+**Open point.** The plate with d/W = 0.2 stays +1.5 % (hole edge) / +2.1 % (peak) above the Peterson/Howland value although the mesh is converged (Δ peak 0.4 % for h → h/1.5, unchanged when the curvature resolution was doubled) and the Kirsch case (d/W = 0.05) is exact at the hole edge. Either the finite-width reference (Howland 1930, accuracy not stated) or the nodal stress extrapolation of C3D10 at the curved free edge explains the remaining 1.5–2 %; this is not tuned away.
