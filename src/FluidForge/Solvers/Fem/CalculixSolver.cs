@@ -63,13 +63,12 @@ namespace FluidForge.Solvers.Fem
             {
                 string fineMesh = Path.Combine(primary.CaseDirectory, primary.Meta.ConvergenceMeshInp);
                 FemCaseResult fine = SolveCase(fineMesh);
-                convergence = FemConvergenceReport.Compare(primary, fine, _options.MeshConvergenceTolerance);
-                reported = fine;
                 LastCoarseResult = primary;
-                singularity = FemSingularityDetector.Detect(primary, fine, _options.SingularityGrowthThreshold, convergence.Converged);
-                ApplyStressExclusions(fine, singularity.ExcludedNodes);
-                if (singularity.Detected && !string.IsNullOrWhiteSpace(fine.VtuPath))
-                    CalculixVtuWriter.Write(fine.VtuPath!, fine.Nodes, fine.Elements, fine.Parsed);
+                // Several load cases: the envelope metrics of both meshes are compared
+                convergence = FemConvergenceReport.Compare(primary, fine, _options.MeshConvergenceTolerance);
+                (reported, singularity) = ExcludeSingularities(primary, fine);
+                if (singularity.Detected && !string.IsNullOrWhiteSpace(reported.VtuPath))
+                    CalculixVtuWriter.Write(reported.VtuPath!, reported.Nodes, reported.Elements, reported.Parsed);
             }
             else
             {
@@ -130,6 +129,16 @@ namespace FluidForge.Solvers.Fem
                     summary["Fem_SingularNodeCount"] = singularity.SingularNodeCount;
                     summary["Fem_StressSingularityGrowth"] = singularity.MaxGrowth;
                 }
+            }
+            if (reported.LoadCases.Count > 1)
+            {
+                summary["Fem_LoadCaseCount"] = reported.LoadCases.Count;
+                summary["GoverningLoadCase"] = reported.GoverningLoadCase;
+                summary["LoadCases"] = reported.LoadCases.Select((_, k) => SummarizeLoadCase(reported, convergence != null ? primary : null, k)).ToList();
+            }
+            else if (parsed.ReferenceMotions.Count > 0)
+            {
+                summary["ReferenceMotions"] = SummarizeReferenceMotions(parsed);
             }
             File.WriteAllText(
                 Path.Combine(caseDir, "fem_summary.json"),
@@ -202,6 +211,22 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["MaxVonMisesEvalMPa"] = (float)parsed.MaxVonMisesEvalMPa;
             record.PassiveParameters["MinSafetyFactor"] = (float)parsed.MinSafetyFactor;
 
+            if (reported.LoadCases.Count > 1)
+            {
+                // The metrics above are the worst case over all load cases; these are the individual ones.
+                record.PassiveParameters["Fem_LoadCaseCount"] = reported.LoadCases.Count;
+                foreach (FemLoadCaseResult loadCase in reported.LoadCases)
+                {
+                    string prefix = $"Fem_LC_{FemLoadCaseSpec.SafeName(loadCase.Name)}_";
+                    record.PassiveParameters[prefix + "MaxVonMisesMPa"] = (float)loadCase.Parsed.MaxVonMisesMPa;
+                    record.PassiveParameters[prefix + "MaxDisplacementMm"] = (float)loadCase.Parsed.MaxDisplacementMm;
+                    record.PassiveParameters[prefix + "ComplianceJ"] = (float)loadCase.Parsed.ComplianceJ;
+                    record.PassiveParameters[prefix + "MinSafetyFactor"] = (float)loadCase.Parsed.MinSafetyFactor;
+                }
+                Console.WriteLine(FormattableString.Invariant(
+                    $"[FEM] {reported.LoadCases.Count} load cases solved; governing: '{reported.GoverningLoadCase}' (max von Mises {parsed.MaxVonMisesMPa:G4} MPa, min safety factor {parsed.MinSafetyFactor:G4})."));
+            }
+
             record.Artifacts[FemCaseArtifactKey] = caseDir;
             if (!string.IsNullOrWhiteSpace(reported.VtuPath))
                 record.Artifacts["field.fem.vtu"] = reported.VtuPath!;
@@ -214,6 +239,74 @@ namespace FluidForge.Solvers.Fem
                     PruneRawFiles(reported.CaseDirectory, dryRun: false);
             }
         }
+
+        /// <summary>
+        /// Detects stress singularities in every load case of the mesh pair and excludes them from its peak stress.
+        /// Returns the fine result with the updated envelope and the report of the most highly stressed affected load case.
+        /// </summary>
+        private (FemCaseResult Fine, FemSingularityReport Singularity) ExcludeSingularities(FemCaseResult coarse, FemCaseResult fine)
+        {
+            var reports = new List<FemSingularityReport>();
+            for (int k = 0; k < fine.LoadCases.Count; k++)
+            {
+                FemCaseResult coarseCase = coarse.ForLoadCase(k), fineCase = fine.ForLoadCase(k);
+                bool converged = FemConvergenceReport.Compare(coarseCase, fineCase, _options.MeshConvergenceTolerance).Converged;
+                FemSingularityReport report = FemSingularityDetector.Detect(coarseCase, fineCase, _options.SingularityGrowthThreshold, converged);
+                ApplyStressExclusions(fineCase, report.ExcludedNodes);
+                reports.Add(report);
+            }
+            FemSingularityReport reported = reports
+                .Select((report, k) => (Report: report, Peak: fine.LoadCases[k].Parsed.MaxVonMisesRawMPa))
+                .OrderByDescending(r => r.Report.Detected)
+                .ThenByDescending(r => r.Peak)
+                .First().Report;
+            // The exclusions change the peaks of the load cases and possibly which one governs.
+            return (fine.WithLoadCases(fine.LoadCases), reported);
+        }
+
+        private Dictionary<string, object?> SummarizeLoadCase(FemCaseResult result, FemCaseResult? coarse, int index)
+        {
+            FemLoadCaseResult loadCase = result.LoadCases[index];
+            FemParseResult p = loadCase.Parsed;
+            var summary = new Dictionary<string, object?>
+            {
+                ["Name"] = loadCase.Name,
+                ["MetricPrefix"] = $"Fem_LC_{FemLoadCaseSpec.SafeName(loadCase.Name)}_",
+                ["MaxVonMisesMPa"] = p.MaxVonMisesMPa,
+                ["MaxVonMisesRawMPa"] = p.MaxVonMisesRawMPa,
+                ["MaxVonMisesEvalMPa"] = p.MaxVonMisesEvalMPa,
+                ["VonMisesP99MPa"] = p.VonMisesP99MPa,
+                ["MaxDisplacementMm"] = p.MaxDisplacementMm,
+                ["ComplianceJ"] = p.ComplianceJ,
+                ["MinSafetyFactor"] = p.MinSafetyFactor,
+                ["EquilibriumError"] = loadCase.Gates.EquilibriumError,
+                ["EnergyError"] = loadCase.Gates.EnergyError,
+                ["AppliedResultantN"] = loadCase.Gates.AppliedResultantN,
+                ["ReactionResultantN"] = loadCase.Gates.ReactionResultantN
+            };
+            if (coarse != null)
+            {
+                FemConvergenceReport delta = FemConvergenceReport.Compare(coarse.ForLoadCase(index), result.ForLoadCase(index), _options.MeshConvergenceTolerance);
+                summary["MeshConverged"] = delta.Converged ? 1 : 0;
+                summary["MeshDeltaCompliance"] = delta.DeltaCompliance;
+                summary["MeshDeltaDisplacement"] = delta.DeltaDisplacement;
+                summary["MeshDeltaPeakStress"] = delta.DeltaPeakStress;
+            }
+            if (p.ReferenceMotions.Count > 0)
+                summary["ReferenceMotions"] = SummarizeReferenceMotions(p);
+            return summary;
+        }
+
+        private static List<Dictionary<string, object?>> SummarizeReferenceMotions(FemParseResult parsed)
+            => parsed.ReferenceMotions
+                .Select(m => new Dictionary<string, object?>
+                {
+                    ["Zone"] = m.Zone,
+                    ["ReferencePointMm"] = m.ReferencePointMm,
+                    ["DisplacementMm"] = m.DisplacementMm,
+                    ["RotationRad"] = m.RotationRad
+                })
+                .ToList();
 
         /// <summary>Generates the deck, runs CalculiX, and parses one case directory (mesh.inp + mesh_meta.json).</summary>
         private FemCaseResult SolveCase(string meshPath)
@@ -307,23 +400,26 @@ namespace FluidForge.Solvers.Fem
 
             string frdPath = Path.Combine(caseDir, "job.frd");
             string datPath = Path.Combine(caseDir, "job.dat");
-            FemParseResult parsed = CalculixResultParser.Parse(frdPath, datPath, nodes, _run, meta, elements);
+            IReadOnlyList<FemParseResult> parsed = CalculixResultParser.ParseLoadCases(frdPath, datPath, nodes, _run, meta, elements);
 
-            // Physics gates: equilibrium of reactions vs. all applied loads, Clapeyron energy balance
-            FemGateReport gates = FemPhysicsGates.Evaluate(_run, meta, nodes, elements, parsed, solverWarnings, iterativeSolver: iterative);
+            // Physics gates for every load case: equilibrium of reactions vs. all applied loads, Clapeyron energy balance
+            List<FemLoadCaseResult> loadCases = _run.GetEffectiveLoadCases()
+                .Select((loadCase, k) => new FemLoadCaseResult(
+                    loadCase.Name,
+                    parsed[k],
+                    FemPhysicsGates.Evaluate(_run, meta, nodes, elements, parsed[k], solverWarnings, iterativeSolver: iterative, loadCase: loadCase)))
+                .ToList();
 
-            string? vtuPath = null;
-            if (_run.ExportVtu)
+            string? vtuPath = _run.ExportVtu ? Path.Combine(caseDir, "job.vtu") : null;
+            FemCaseResult result = new FemCaseResult(caseDir, meta, nodes, elements, parsed[0], _run.Material.ResolveEffective(), vtuPath)
             {
-                vtuPath = Path.Combine(caseDir, "job.vtu");
-                CalculixVtuWriter.Write(vtuPath, nodes, elements, parsed);
-            }
-
-            return new FemCaseResult(caseDir, meta, nodes, elements, parsed, _run.Material.ResolveEffective(), vtuPath)
-            {
-                Gates = gates,
                 EquationSolver = iterative ? FemEquationSolver.IterativeCholesky : FemEquationSolver.Spooles
-            };
+            }.WithLoadCases(loadCases);
+
+            // Several load cases: the fields of the governing one
+            if (vtuPath != null)
+                CalculixVtuWriter.Write(vtuPath, nodes, elements, result.Parsed);
+            return result;
         }
 
         /// <summary>

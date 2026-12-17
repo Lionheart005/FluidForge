@@ -7,13 +7,31 @@ using System.Text;
 
 namespace FluidForge.Solvers.Fem
 {
+    /// <summary>Generated input deck: file path and the reference nodes of its distributing couplings.</summary>
+    public sealed record CalculixDeck(string JobInpPath, IReadOnlyList<FemDistributingCoupling> Couplings);
+
     /// <summary>
     /// Generates CalculiX <c>job.inp</c> input decks in consistent SI-mm units
     /// (mm, N, MPa, tonne/mm³) referencing <c>mesh.inp</c> and <see cref="FemMeshMeta"/>.
+    /// Every effective load case becomes one <c>*STEP</c> on the same mesh; with several load cases all supports and
+    /// loads are redefined per step (<c>OP=NEW</c>), so the steps are independent of each other.
     /// </summary>
     public static class CalculixDeckGenerator
     {
+        /// <summary>Node set containing the reference nodes of all distributing couplings.</summary>
+        public const string ReferenceNodeSetName = "N_REF_NODES";
+
+        /// <summary>Writes the deck and returns the path of <c>job.inp</c>.</summary>
         public static string Generate(
+            string caseDirectory,
+            string meshInpFileName,
+            FemOptions options,
+            FemMeshMeta meta,
+            bool iterativeSolver = false)
+            => GenerateDeck(caseDirectory, meshInpFileName, options, meta, iterativeSolver).JobInpPath;
+
+        /// <summary>Writes the deck and returns its path together with the reference-node assignment.</summary>
+        public static CalculixDeck GenerateDeck(
             string caseDirectory,
             string meshInpFileName,
             FemOptions options,
@@ -31,6 +49,10 @@ namespace FluidForge.Solvers.Fem
                     $"FEM AnalysisType '{options.AnalysisType}' is not yet supported in Phase 5a (only StaticLinear is supported).");
             }
 
+            IReadOnlyList<FemLoadCaseSpec> loadCases = options.GetEffectiveLoadCases();
+            List<FemDistributingCoupling> couplings = FemDistributingCoupling.Resolve(options, meta);
+            string?[] supportSets = ResolveSupportSetNames(options, meta);
+
             ResolvedFemMaterial mat = options.Material.ResolveEffective();
             string matName = GmshFemMesher.SanitizeSetName(string.IsNullOrWhiteSpace(mat.Name) ? "MAT1" : mat.Name);
 
@@ -39,122 +61,204 @@ namespace FluidForge.Solvers.Fem
             sb.AppendLine($"*INCLUDE, INPUT={meshInpFileName}");
             sb.AppendLine();
 
-            // Emit *TRANSFORM definitions before *STEP for any oblique Sliding normals
-            var slidingConstraints = new List<(string NsetName, int Dof)>();
-            foreach (FemBoundaryConditionSpec bc in options.BoundaryConditions)
-            {
-                if (bc.Type != FemBoundaryConditionType.Sliding || string.IsNullOrWhiteSpace(bc.Zone))
-                    continue;
-
-                string nset = GmshFemMesher.SanitizeSetName("N_" + bc.Zone);
-                double[] normal = NormalizeVector(bc.SlideNormal, fallback: new[] { 0.0, 0.0, 1.0 });
-
-                if (TryGetAxisAlignedDof(normal, out int axisDof))
-                {
-                    slidingConstraints.Add((nset, axisDof));
-                }
-                else
-                {
-                    double[] e2 = BuildOrthogonalUnitVector(normal);
-                    sb.AppendLine($"*TRANSFORM, NSET={nset}, TYPE=R");
-                    sb.AppendLine(string.Format(
-                        CultureInfo.InvariantCulture,
-                        "{0:G12}, {1:G12}, {2:G12}, {3:G12}, {4:G12}, {5:G12}",
-                        normal[0], normal[1], normal[2], e2[0], e2[1], e2[2]));
-                    slidingConstraints.Add((nset, 1));
-                }
-            }
+            // *TRANSFORM definitions for oblique Sliding normals belong to the model definition (before the first *STEP)
+            List<(string NsetName, int Dof)>[] sliding = WriteSlidingTransforms(sb, loadCases);
+            WriteCouplings(sb, couplings, meta);
+            WriteLoadCaseSupportSets(sb, loadCases, supportSets, meta);
 
             sb.AppendLine($"** Material: {mat.Name} | condition: {mat.Condition} | source: {mat.Source}");
             sb.AppendLine($"*MATERIAL, NAME={matName}");
             sb.AppendLine("*ELASTIC");
-            sb.AppendLine(string.Format(
-                CultureInfo.InvariantCulture,
-                "{0:G12}, {1:G12}",
-                mat.YoungsModulusMPa, mat.PoissonsRatio));
+            sb.AppendLine(Invariant($"{mat.YoungsModulusMPa:G12}, {mat.PoissonsRatio:G12}"));
             sb.AppendLine("*DENSITY");
-            sb.AppendLine(string.Format(
-                CultureInfo.InvariantCulture,
-                "{0:G12}",
-                mat.DensityTonnePerMm3));
+            sb.AppendLine(Invariant($"{mat.DensityTonnePerMm3:G12}"));
             sb.AppendLine($"*SOLID SECTION, ELSET=EALL, MATERIAL={matName}");
             sb.AppendLine();
+
+            for (int k = 0; k < loadCases.Count; k++)
+            {
+                if (loadCases.Count > 1)
+                    sb.AppendLine($"** Load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
+                WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, iterativeSolver, multiLoad: loadCases.Count > 1);
+            }
+
+            string jobInpPath = Path.Combine(caseDirectory, "job.inp");
+            File.WriteAllText(jobInpPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            return new CalculixDeck(jobInpPath, couplings);
+        }
+
+        /// <summary>
+        /// Name of the node set over which the reactions of each load case are totalled: the union set of
+        /// <c>mesh.inp</c> when the load case supports all of its nodes, otherwise a set of its own; null without supports.
+        /// </summary>
+        internal static string?[] ResolveSupportSetNames(FemOptions options, FemMeshMeta meta)
+        {
+            IReadOnlyList<FemLoadCaseSpec> loadCases = options.GetEffectiveLoadCases();
+            if (loadCases.Count == 1)
+                return new[] { meta.SupportNodeCount > 0 ? GmshFemMesher.SupportNodeSetName : null };
+
+            SortedSet<int>[] nodes = loadCases.Select(c => SupportNodes(c, meta)).ToArray();
+            int unionCount = nodes.SelectMany(n => n).Distinct().Count();
+            return nodes
+                .Select((n, k) => n.Count == 0 ? null
+                    : n.Count == unionCount ? GmshFemMesher.SupportNodeSetName
+                    : Invariant($"{GmshFemMesher.SupportNodeSetName}_LC{k}"))
+                .ToArray();
+        }
+
+        /// <summary>All nodes held by a displacement support of the load case.</summary>
+        internal static SortedSet<int> SupportNodes(FemLoadCaseSpec loadCase, FemMeshMeta meta)
+        {
+            var result = new SortedSet<int>();
+            foreach (FemBoundaryConditionSpec bc in loadCase.BoundaryConditions)
+            {
+                if (bc.IsSupport && meta.ZoneNodes.TryGetValue(bc.Zone, out List<int>? zn))
+                    result.UnionWith(zn);
+            }
+            return result;
+        }
+
+        private static List<(string NsetName, int Dof)>[] WriteSlidingTransforms(StringBuilder sb, IReadOnlyList<FemLoadCaseSpec> loadCases)
+        {
+            var constraints = new List<(string NsetName, int Dof)>[loadCases.Count];
+            // First normal per zone: a *TRANSFORM rotates the DOFs of the zone in every step, so a zone with an oblique
+            // normal cannot have a second, different normal (the constraint would silently act in the wrong direction).
+            var zoneNormals = new Dictionary<string, (double[] Normal, bool Oblique)>(StringComparer.Ordinal);
+
+            for (int k = 0; k < loadCases.Count; k++)
+            {
+                constraints[k] = new List<(string NsetName, int Dof)>();
+                foreach (FemBoundaryConditionSpec bc in loadCases[k].BoundaryConditions)
+                {
+                    if (bc.Type != FemBoundaryConditionType.Sliding || string.IsNullOrWhiteSpace(bc.Zone))
+                        continue;
+
+                    string nset = GmshFemMesher.SanitizeSetName("N_" + bc.Zone);
+                    double[] normal = NormalizeVector(bc.SlideNormal, fallback: new[] { 0.0, 0.0, 1.0 });
+                    bool oblique = !TryGetAxisAlignedDof(normal, out int axisDof);
+                    constraints[k].Add((nset, oblique ? 1 : axisDof));
+
+                    if (zoneNormals.TryGetValue(nset, out var first))
+                    {
+                        double dot = first.Normal[0] * normal[0] + first.Normal[1] * normal[1] + first.Normal[2] * normal[2];
+                        if ((oblique || first.Oblique) && Math.Abs(dot) < 1.0 - 1e-9)
+                        {
+                            throw new InvalidOperationException(
+                                $"[CONFIG] FEM zone '{bc.Zone}' has Sliding supports with different normals, at least one of them oblique. "
+                                + "CalculiX allows one local coordinate system per node; use separate zones or axis-aligned normals.");
+                        }
+                        continue;
+                    }
+
+                    zoneNormals[nset] = (normal, oblique);
+                    if (!oblique) continue;
+
+                    double[] e2 = BuildOrthogonalUnitVector(normal);
+                    sb.AppendLine($"*TRANSFORM, NSET={nset}, TYPE=R");
+                    sb.AppendLine(Invariant($"{normal[0]:G12}, {normal[1]:G12}, {normal[2]:G12}, {e2[0]:G12}, {e2[1]:G12}, {e2[2]:G12}"));
+                }
+            }
+            return constraints;
+        }
+
+        private static void WriteCouplings(StringBuilder sb, IReadOnlyList<FemDistributingCoupling> couplings, FemMeshMeta meta)
+        {
+            if (couplings.Count == 0) return;
+
+            sb.AppendLine($"*NODE, NSET={ReferenceNodeSetName}");
+            foreach (FemDistributingCoupling c in couplings)
+                sb.AppendLine(Invariant($"{c.RefNodeId}, {c.ReferencePointMm[0]:G12}, {c.ReferencePointMm[1]:G12}, {c.ReferencePointMm[2]:G12}"));
+
+            foreach (FemDistributingCoupling c in couplings)
+            {
+                if (!meta.ZoneCouplingFaces.TryGetValue(c.Zone, out List<FemZoneFace>? faces) || faces.Count == 0)
+                    throw new InvalidOperationException($"[CONFIG] FEM Moment/RemoteForce zone '{c.Zone}' has no meshed faces to couple. Widen the zone.");
+
+                sb.AppendLine(Invariant($"*SURFACE, NAME=SURF_COUP_{c.Index}, TYPE=ELEMENT"));
+                foreach (FemZoneFace face in faces)
+                    sb.AppendLine(Invariant($"{face.ElementId}, {face.FaceLabel}"));
+                // ccx 2.21 takes the type from the *DISTRIBUTING card and ignores TYPE= with a warning (see FemPhysicsGates.ScanSolverLog).
+                sb.AppendLine(Invariant($"*COUPLING, CONSTRAINT NAME=COUP_{c.Index}, REF NODE={c.RefNodeId}, SURFACE=SURF_COUP_{c.Index}, TYPE=DISTRIBUTING"));
+                // DOFs 1-6: without 4-6 the applied moments would not be coupled.
+                sb.AppendLine("*DISTRIBUTING");
+                sb.AppendLine("1, 6");
+            }
+            sb.AppendLine();
+        }
+
+        private static void WriteLoadCaseSupportSets(StringBuilder sb, IReadOnlyList<FemLoadCaseSpec> loadCases, string?[] supportSets, FemMeshMeta meta)
+        {
+            for (int k = 0; k < loadCases.Count; k++)
+            {
+                if (supportSets[k] == null || supportSets[k] == GmshFemMesher.SupportNodeSetName) continue;
+                sb.AppendLine($"*NSET, NSET={supportSets[k]}");
+                foreach (int[] line in SupportNodes(loadCases[k], meta).Chunk(10))
+                    sb.AppendLine(string.Join(", ", line.Select(id => id.ToString(CultureInfo.InvariantCulture))));
+            }
+        }
+
+        private static void WriteStep(
+            StringBuilder sb,
+            FemLoadCaseSpec loadCase,
+            IReadOnlyList<(string NsetName, int Dof)> sliding,
+            string? supportSet,
+            IReadOnlyList<FemDistributingCoupling> couplings,
+            FemMeshMeta meta,
+            bool iterativeSolver,
+            bool multiLoad)
+        {
+            // Without OP=NEW the supports and loads of the previous step stay active. Every card is therefore written in
+            // every step of a multi-load deck, even without data lines (checked with ccx 2.21).
+            string op = multiLoad ? ", OP=NEW" : "";
 
             sb.AppendLine("*STEP");
             sb.AppendLine(iterativeSolver ? "*STATIC, SOLVER=ITERATIVE CHOLESKY" : "*STATIC");
 
             // Displacement boundary conditions (*BOUNDARY)
-            bool hasBoundary = options.BoundaryConditions.Any(bc =>
-                bc.Type is FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned or FemBoundaryConditionType.Sliding);
-
-            if (hasBoundary)
+            if (multiLoad || loadCase.BoundaryConditions.Exists(bc => bc.IsSupport))
             {
-                sb.AppendLine("*BOUNDARY");
-                foreach (FemBoundaryConditionSpec bc in options.BoundaryConditions)
+                sb.AppendLine("*BOUNDARY" + op);
+                foreach (FemBoundaryConditionSpec bc in loadCase.BoundaryConditions)
                 {
                     if (string.IsNullOrWhiteSpace(bc.Zone)) continue;
-                    string nset = GmshFemMesher.SanitizeSetName("N_" + bc.Zone);
-
                     if (bc.Type is FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned)
-                    {
-                        sb.AppendLine($"{nset}, 1, 3, 0.0");
-                    }
+                        sb.AppendLine($"{GmshFemMesher.SanitizeSetName("N_" + bc.Zone)}, 1, 3, 0.0");
                 }
-                foreach (var (nset, dof) in slidingConstraints)
-                {
-                    sb.AppendLine($"{nset}, {dof}, {dof}, 0.0");
-                }
+                foreach (var (nset, dof) in sliding)
+                    sb.AppendLine(Invariant($"{nset}, {dof}, {dof}, 0.0"));
             }
 
-            // Concentrated nodal loads (*CLOAD) from TotalForce BCs using consistent surface integration weights
-            Dictionary<int, (double Fx, double Fy, double Fz)> nodalLoads = ComputeTotalForceNodalLoads(options, meta);
-
-            if (nodalLoads.Count > 0)
+            // Concentrated loads (*CLOAD): TotalForce on the zone nodes (consistent surface integration weights),
+            // RemoteForce / Moment on the reference nodes (DOFs 1-3 in N, 4-6 in N·mm)
+            Dictionary<int, (double Fx, double Fy, double Fz)> nodalLoads = ComputeTotalForceNodalLoads(loadCase, meta);
+            List<(int Node, double[] Load)> referenceLoads = ComputeReferenceNodeLoads(loadCase, couplings, meta);
+            if (multiLoad || nodalLoads.Count > 0 || referenceLoads.Count > 0)
             {
-                sb.AppendLine("*CLOAD");
-                foreach (var kvp in nodalLoads.OrderBy(k => k.Key))
-                {
-                    int nodeId = kvp.Key;
-                    var (fx, fy, fz) = kvp.Value;
-                    if (Math.Abs(fx) > 1e-15)
-                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, 1, {1:G12}", nodeId, fx));
-                    if (Math.Abs(fy) > 1e-15)
-                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, 2, {1:G12}", nodeId, fy));
-                    if (Math.Abs(fz) > 1e-15)
-                        sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, 3, {1:G12}", nodeId, fz));
-                }
+                sb.AppendLine("*CLOAD" + op);
+                foreach (var (nodeId, (fx, fy, fz)) in nodalLoads.OrderBy(k => k.Key))
+                    WriteCload(sb, nodeId, new[] { fx, fy, fz });
+                foreach (var (nodeId, load) in referenceLoads)
+                    WriteCload(sb, nodeId, load);
             }
 
             // Distributed surface pressure (*DSLOAD)
-            var pressureBcs = options.BoundaryConditions
+            List<FemBoundaryConditionSpec> pressureBcs = loadCase.BoundaryConditions
                 .Where(bc => bc.Type == FemBoundaryConditionType.Pressure && !string.IsNullOrWhiteSpace(bc.Zone))
                 .ToList();
-
-            if (pressureBcs.Count > 0)
+            if (multiLoad || pressureBcs.Count > 0)
             {
-                sb.AppendLine("*DSLOAD");
+                sb.AppendLine("*DSLOAD" + op);
                 foreach (FemBoundaryConditionSpec bc in pressureBcs)
-                {
-                    string surf = GmshFemMesher.SanitizeSetName("SURF_" + bc.Zone);
-                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}, P, {1:G12}", surf, bc.PressureMPa));
-                }
+                    sb.AppendLine(Invariant($"{GmshFemMesher.SanitizeSetName("SURF_" + bc.Zone)}, P, {bc.PressureMPa:G12}"));
             }
 
-            // Body gravity load (*DLOAD, GRAV)
-            if (options.GravityMmS2 != null && options.GravityMmS2.Length == 3)
+            // Body loads (*DLOAD, GRAV / CENTRIF)
+            List<string> bodyLoads = BodyLoadLines(loadCase);
+            if (multiLoad || bodyLoads.Count > 0)
             {
-                double gx = options.GravityMmS2[0];
-                double gy = options.GravityMmS2[1];
-                double gz = options.GravityMmS2[2];
-                double gMag = Math.Sqrt(gx * gx + gy * gy + gz * gz);
-                if (gMag > 1e-12)
-                {
-                    sb.AppendLine("*DLOAD");
-                    sb.AppendLine(string.Format(
-                        CultureInfo.InvariantCulture,
-                        "EALL, GRAV, {0:G12}, {1:G12}, {2:G12}, {3:G12}",
-                        gMag, gx / gMag, gy / gMag, gz / gMag));
-                }
+                sb.AppendLine("*DLOAD" + op);
+                foreach (string line in bodyLoads)
+                    sb.AppendLine(line);
             }
 
             // Outputs
@@ -166,27 +270,94 @@ namespace FluidForge.Solvers.Fem
             // ENER would be the energy *density* per integration point, which ccx 2.21 never totals.
             sb.AppendLine("*EL PRINT, ELSET=EALL, TOTALS=ONLY");
             sb.AppendLine("ELSE, EVOL");
-            if (meta.SupportNodeCount > 0)
+            if (supportSet != null)
             {
                 // Equilibrium gate: total internal force (RF = K·u) over the union of all support nodes, global axes.
-                sb.AppendLine($"*NODE PRINT, NSET={GmshFemMesher.SupportNodeSetName}, TOTALS=ONLY, GLOBAL=YES");
+                sb.AppendLine($"*NODE PRINT, NSET={supportSet}, TOTALS=ONLY, GLOBAL=YES");
                 sb.AppendLine("RF");
             }
+            if (couplings.Count > 0)
+            {
+                // Informational only: ccx 2.21 moves the loads of a distributing reference node to the surface nodes and
+                // always prints U = 0 for it. The energy gate uses FemCouplingDistribution.Motion instead.
+                sb.AppendLine($"*NODE PRINT, NSET={ReferenceNodeSetName}");
+                sb.AppendLine("U");
+            }
             sb.AppendLine("*END STEP");
-
-            string jobInpPath = Path.Combine(caseDirectory, "job.inp");
-            File.WriteAllText(jobInpPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            return jobInpPath;
         }
 
+        private static List<string> BodyLoadLines(FemLoadCaseSpec loadCase)
+        {
+            var lines = new List<string>();
+            if (loadCase.GravityMmS2 is { Length: 3 } g)
+            {
+                double gMag = FemOptions.Norm(g);
+                if (gMag > 1e-12)
+                    lines.Add(Invariant($"EALL, GRAV, {gMag:G12}, {g[0] / gMag:G12}, {g[1] / gMag:G12}, {g[2] / gMag:G12}"));
+            }
+            if (loadCase.Centrifugal is { Rpm: > 0.0 } rot)
+            {
+                // ω² [(rad/s)²], point on the axis, unit direction vector (not a second point on the axis)
+                double[] o = rot.AxisOriginMm, n = rot.GetUnitAxis();
+                lines.Add(Invariant($"EALL, CENTRIF, {rot.ComputeOmegaSquared():G12}, {o[0]:G12}, {o[1]:G12}, {o[2]:G12}, {n[0]:G12}, {n[1]:G12}, {n[2]:G12}"));
+            }
+            return lines;
+        }
+
+        private static void WriteCload(StringBuilder sb, int nodeId, double[] components)
+        {
+            for (int d = 0; d < components.Length; d++)
+            {
+                if (Math.Abs(components[d]) > 1e-15)
+                    sb.AppendLine(Invariant($"{nodeId}, {d + 1}, {components[d]:G12}"));
+            }
+        }
+
+        /// <summary>Resultant [Fx, Fy, Fz (N), Mx, My, Mz (N·mm)] of the load case on every loaded reference node.</summary>
+        private static List<(int Node, double[] Load)> ComputeReferenceNodeLoads(
+            FemLoadCaseSpec loadCase, IReadOnlyList<FemDistributingCoupling> couplings, FemMeshMeta meta)
+        {
+            var loads = new List<(int Node, double[] Load)>();
+            foreach (FemDistributingCoupling coupling in couplings)
+            {
+                double[]? sum = null;
+                foreach (FemCouplingLoad load in coupling.Loads.Where(l => l.LoadCase == loadCase.Name))
+                {
+                    sum ??= new double[6];
+                    (double[] force, double[] momentNmm) = CouplingLoad(load.BoundaryCondition);
+                    for (int d = 0; d < 3; d++)
+                    {
+                        sum[d] += force[d];
+                        sum[3 + d] += momentNmm[d];
+                    }
+                }
+                if (sum != null) loads.Add((coupling.RefNodeId, sum));
+            }
+            return loads;
+        }
+
+        /// <summary>Force (N) and moment (N·mm) of a <c>RemoteForce</c> or <c>Moment</c> at its reference point.</summary>
+        internal static (double[] ForceN, double[] MomentNmm) CouplingLoad(FemBoundaryConditionSpec bc)
+            => bc.Type switch
+            {
+                FemBoundaryConditionType.RemoteForce when bc.ForceN is { Length: 3 } f => (f, new double[3]),
+                FemBoundaryConditionType.Moment when bc.MomentNm is { Length: 3 } m => (new double[3], new[] { m[0] * 1000.0, m[1] * 1000.0, m[2] * 1000.0 }),
+                _ => throw new InvalidOperationException(
+                    $"[CONFIG] FEM {bc.Type} BC on zone '{bc.Zone}' requires {(bc.Type == FemBoundaryConditionType.Moment ? "MomentNm = [Mx, My, Mz]" : "ForceN = [Fx, Fy, Fz]")}.")
+            };
+
         /// <summary>
-        /// Nodal forces (N) written as <c>*CLOAD</c> for all TotalForce BCs: the zone's consistent area weights
-        /// (sum = 1) times the total force vector.
+        /// Nodal forces (N) written as <c>*CLOAD</c> for all TotalForce BCs of a single load case: the zone's consistent
+        /// area weights (sum = 1) times the total force vector.
         /// </summary>
         public static Dictionary<int, (double Fx, double Fy, double Fz)> ComputeTotalForceNodalLoads(FemOptions options, FemMeshMeta meta)
+            => ComputeTotalForceNodalLoads(options.GetEffectiveLoadCases()[0], meta);
+
+        /// <inheritdoc cref="ComputeTotalForceNodalLoads(FemOptions, FemMeshMeta)"/>
+        public static Dictionary<int, (double Fx, double Fy, double Fz)> ComputeTotalForceNodalLoads(FemLoadCaseSpec loadCase, FemMeshMeta meta)
         {
             var nodalLoads = new Dictionary<int, (double Fx, double Fy, double Fz)>();
-            foreach (FemBoundaryConditionSpec bc in options.BoundaryConditions)
+            foreach (FemBoundaryConditionSpec bc in loadCase.BoundaryConditions)
             {
                 if (bc.Type != FemBoundaryConditionType.TotalForce || string.IsNullOrWhiteSpace(bc.Zone))
                     continue;
@@ -217,6 +388,8 @@ namespace FluidForge.Solvers.Fem
             }
             return nodalLoads;
         }
+
+        private static string Invariant(FormattableString text) => FormattableString.Invariant(text);
 
         private static double[] NormalizeVector(double[]? v, double[] fallback)
         {

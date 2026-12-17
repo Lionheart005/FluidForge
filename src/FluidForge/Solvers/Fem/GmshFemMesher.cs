@@ -469,7 +469,7 @@ namespace FluidForge.Solvers.Fem
             var excludeNodes = new HashSet<int>();
 
             var referencedZones = new HashSet<string>(
-                _options.BoundaryConditions
+                _options.AllBoundaryConditions()
                     .Where(bc => !string.IsNullOrWhiteSpace(bc.Zone))
                     .Select(bc => bc.Zone.Trim()),
                 StringComparer.OrdinalIgnoreCase);
@@ -533,8 +533,8 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
-            // Validate all zones referenced by BoundaryConditions are non-empty
-            foreach (FemBoundaryConditionSpec bc in _options.BoundaryConditions)
+            // Validate all zones referenced by the boundary conditions of any load case are non-empty
+            foreach (FemBoundaryConditionSpec bc in _options.AllBoundaryConditions())
             {
                 if (string.IsNullOrWhiteSpace(bc.Zone))
                     continue;
@@ -547,10 +547,10 @@ namespace FluidForge.Solvers.Fem
                 }
 
                 bool noFaces = !zoneFaces.TryGetValue(bc.Zone, out List<FemSurfaceFace>? matchedFaces) || matchedFaces.Count == 0;
-                if (bc.Type == FemBoundaryConditionType.Pressure && noFaces)
+                if ((bc.Type == FemBoundaryConditionType.Pressure || bc.IsCoupling) && noFaces)
                 {
                     throw new MeshGenerationException(
-                        $"Boundary zone '{bc.Zone}' referenced by FEM Pressure condition matched 0 boundary faces.",
+                        $"Boundary zone '{bc.Zone}' referenced by FEM {bc.Type} condition matched 0 boundary faces.",
                         "FemZoneEmpty");
                 }
                 if (bc.Type == FemBoundaryConditionType.TotalForce && noFaces)
@@ -563,7 +563,7 @@ namespace FluidForge.Solvers.Fem
 
             // Consistent nodal area vectors of Pressure zones (exact load bookkeeping for the equilibrium/energy gates)
             var zoneNodalAreaVectors = new Dictionary<string, Dictionary<int, double[]>>(StringComparer.OrdinalIgnoreCase);
-            foreach (FemBoundaryConditionSpec bc in _options.BoundaryConditions)
+            foreach (FemBoundaryConditionSpec bc in _options.AllBoundaryConditions())
             {
                 if (bc.Type != FemBoundaryConditionType.Pressure || !zoneFaces.TryGetValue(bc.Zone, out List<FemSurfaceFace>? pf))
                     continue;
@@ -584,12 +584,30 @@ namespace FluidForge.Solvers.Fem
                 zoneNodalAreaVectors[bc.Zone] = vec;
             }
 
-            // Union of all displacement-support nodes (for the equilibrium gate: one node is counted once)
-            var supportNodes = new SortedSet<int>();
-            foreach (FemBoundaryConditionSpec bc in _options.BoundaryConditions)
+            // Coupling surface and centroid of Moment / RemoteForce zones
+            var zoneCouplingFaces = new Dictionary<string, List<FemZoneFace>>(StringComparer.OrdinalIgnoreCase);
+            var zoneCentroids = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (FemBoundaryConditionSpec bc in _options.AllBoundaryConditions())
             {
-                if (bc.Type is FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned or FemBoundaryConditionType.Sliding
-                    && zoneNodes.TryGetValue(bc.Zone, out List<int>? zn))
+                if (!bc.IsCoupling || zoneCouplingFaces.ContainsKey(bc.Zone) || !zoneFaces.TryGetValue(bc.Zone, out List<FemSurfaceFace>? cf))
+                    continue;
+                zoneCouplingFaces[bc.Zone] = cf.Select(f => new FemZoneFace(f.ElementId, f.FaceLabel)).ToList();
+                // The consistent area weights (sum = 1) reproduce the area centroid of planar facets exactly.
+                var centroid = new double[3];
+                foreach ((int id, double w) in zoneForceWeights[bc.Zone])
+                {
+                    centroid[0] += w * nodes[id].X;
+                    centroid[1] += w * nodes[id].Y;
+                    centroid[2] += w * nodes[id].Z;
+                }
+                zoneCentroids[bc.Zone] = centroid;
+            }
+
+            // Union of all displacement-support nodes over all load cases (for the equilibrium gate: one node is counted once)
+            var supportNodes = new SortedSet<int>();
+            foreach (FemBoundaryConditionSpec bc in _options.AllBoundaryConditions())
+            {
+                if (bc.IsSupport && zoneNodes.TryGetValue(bc.Zone, out List<int>? zn))
                 {
                     foreach (int id in zn) supportNodes.Add(id);
                 }
@@ -619,7 +637,10 @@ namespace FluidForge.Solvers.Fem
                 ZoneNodalAreaVectorsMm2 = zoneNodalAreaVectors,
                 ZoneFaceCounts = zoneFaceCounts,
                 ExcludeFromStressEvalNodes = excludeNodes.OrderBy(id => id).ToList(),
-                SupportNodeCount = supportNodes.Count
+                SupportNodeCount = supportNodes.Count,
+                MaxNodeId = nodes.Keys.Max(),
+                ZoneCouplingFaces = zoneCouplingFaces,
+                ZoneCentroidsMm = zoneCentroids
             };
         }
 

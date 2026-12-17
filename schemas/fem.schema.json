@@ -54,9 +54,21 @@
             ],
             "default": "Fixed"
           },
+          "MomentNm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
           "PressureMPa": {
             "type": "number",
             "default": 0
+          },
+          "ReferencePointMm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
           },
           "SlideNormal": {
             "type": "array",
@@ -71,7 +83,9 @@
               "Pinned",
               "Sliding",
               "TotalForce",
-              "Pressure"
+              "Pressure",
+              "Moment",
+              "RemoteForce"
             ],
             "default": "Fixed"
           },
@@ -86,6 +100,28 @@
     "CalculixPath": {
       "type": "string",
       "default": "ccx"
+    },
+    "Centrifugal": {
+      "type": "object",
+      "properties": {
+        "AxisDirection": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "AxisOriginMm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "Rpm": {
+          "type": "number",
+          "default": 0
+        }
+      },
+      "additionalProperties": false
     },
     "CharacteristicLengthMm": {
       "type": "number"
@@ -147,6 +183,129 @@
     "KeepRawFrd": {
       "type": "boolean",
       "default": false
+    },
+    "LoadCases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "BoundaryConditions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ForceDirection": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "ForceN": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "LoadFromMetrics": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "LoadMetricScale": {
+                  "type": "number",
+                  "default": 1
+                },
+                "LoadSource": {
+                  "type": "string",
+                  "enum": [
+                    "Fixed",
+                    "CfdSurfacePressureField"
+                  ],
+                  "default": "Fixed"
+                },
+                "MomentNm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "PressureMPa": {
+                  "type": "number",
+                  "default": 0
+                },
+                "ReferencePointMm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "SlideNormal": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "Type": {
+                  "type": "string",
+                  "enum": [
+                    "Fixed",
+                    "Pinned",
+                    "Sliding",
+                    "TotalForce",
+                    "Pressure",
+                    "Moment",
+                    "RemoteForce"
+                  ],
+                  "default": "Fixed"
+                },
+                "Zone": {
+                  "type": "string",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "Centrifugal": {
+            "type": "object",
+            "properties": {
+              "AxisDirection": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "AxisOriginMm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "Rpm": {
+                "type": "number",
+                "default": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "GravityMmS2": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "Name": {
+            "type": "string",
+            "default": "Default"
+          },
+          "Weight": {
+            "type": "number",
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
     },
     "Material": {
       "type": "object",

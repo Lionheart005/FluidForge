@@ -21,6 +21,7 @@ for _env_var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "
 import argparse
 import json
 import math
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -1051,7 +1052,13 @@ def _match_nodes_in_zone(
 # ---------------------------------------------------------------------------
 
 class CompactVoxelFEM:
-    """Compacted active-element 3D H8 linear elasticity solver with BSR(3x3) PyAMG PCG."""
+    """
+    Compacted active-element 3D H8 linear elasticity solver with BSR(3x3) PyAMG PCG.
+
+    ``f_global`` is one load vector (n_dof,) or one row per load case (n_cases, n_dof). All load cases share the
+    supports and hence the stiffness matrix: it is assembled and factorized (or its AMG hierarchy is built) once per
+    solve, see ``solve_cases``.
+    """
 
     def __init__(
         self,
@@ -1072,7 +1079,6 @@ class CompactVoxelFEM:
         self.n_dof = 3 * self.n_nodes
         self.K0 = K0
         self.edof = edof
-        self.f_global = f_global
 
         fixed_mask = np.zeros(self.n_dof, dtype=bool)
         if len(fixed_dofs) > 0:
@@ -1083,9 +1089,11 @@ class CompactVoxelFEM:
         if self.n_free == 0:
             raise ValueError("All DOFs are constrained; no free DOFs to solve.")
 
-        self.f_free = f_global[self.free_dofs].copy()
-        if float(np.linalg.norm(self.f_free)) < 1e-18:
-            raise ValueError("Applied load vector on free DOFs is zero.")
+        self._loads = np.atleast_2d(f_global)
+        for k, f_case in enumerate(self._loads):
+            if float(np.linalg.norm(f_case[self.free_dofs])) < 1e-18:
+                where = f" (load case {k + 1} of {len(self._loads)})" if len(self._loads) > 1 else ""
+                raise ValueError(f"Applied load vector on free DOFs is zero{where}.")
 
         self._use_amg = self.n_free >= 6000
 
@@ -1154,8 +1162,6 @@ class CompactVoxelFEM:
                 (np.zeros(self._nnz, dtype=np.float64), uniq_c, indptr),
                 shape=(self.n_dof, self.n_dof),
             )
-            self._f_full = f_global.copy()
-            self._f_full[fixed_mask] = 0.0
 
             # 6 rigid-body near-nullspace modes B for 3D elasticity (zeroed on fixed DOFs)
             center = np.mean(node_coords, axis=0)
@@ -1179,71 +1185,89 @@ class CompactVoxelFEM:
             self._u_prev = None
 
     def set_load(self, f_global: "np.ndarray") -> None:
-        """Replace the load vector (design-dependent self-weight changes it every iteration)."""
-        self.f_global = f_global
-        if not self._use_amg:
-            self.f_free = f_global[self.free_dofs].copy()
-        else:
-            self._f_full = f_global.copy()
-            self._f_full[self._fixed_mask] = 0.0
+        """Replace the load vector(s) (design-dependent self-weight changes them every iteration)."""
+        import numpy as np
 
-    def reactions(self, E_elem: "np.ndarray", u_global: "np.ndarray") -> "np.ndarray":
-        """Support reaction vector r = K u - f on all DOFs (non-zero only on fixed DOFs up to solver tolerance)."""
+        loads = np.atleast_2d(f_global)
+        if loads.shape != self._loads.shape:
+            raise ValueError(f"set_load expects {self._loads.shape[0]} load case(s), got {loads.shape[0]}.")
+        self._loads = loads
+
+    def reactions(self, E_elem: "np.ndarray", u_global: "np.ndarray", case: int = 0) -> "np.ndarray":
+        """Support reaction vector r = K u - f of a load case on all DOFs (non-zero only on fixed DOFs up to solver tolerance)."""
         import numpy as np
 
         ue = u_global[self.edof]
         fe = (ue @ self.K0.T) * E_elem[:, None]
         internal = np.zeros(self.n_dof, dtype=np.float64)
         np.add.at(internal, self.edof.ravel(), fe.ravel())
-        return internal - self.f_global
+        return internal - self._loads[case]
 
     def solve(self, E_elem: "np.ndarray") -> Tuple["np.ndarray", "np.ndarray", float]:
-        """Assemble K, solve K u = f, return (u_global, elem_strain_energy, compliance)."""
+        """Single load case: assemble K, solve K u = f, return (u_global, elem_strain_energy, compliance)."""
+        if len(self._loads) != 1:
+            raise ValueError(f"solve() handles one load case, {len(self._loads)} are set; use solve_cases().")
+        u, ce, compliance = self.solve_cases(E_elem)
+        return u[0], ce[0], float(compliance[0])
+
+    def solve_cases(self, E_elem: "np.ndarray") -> Tuple["np.ndarray", "np.ndarray", "np.ndarray"]:
+        """
+        Assemble and factorize K (or build its AMG preconditioner) once and solve K u_k = f_k for all load cases.
+        Returns (u (n_cases, n_dof), u_e^T k0 u_e per element (n_cases, n_elem), compliance f_k^T u_k (n_cases,)).
+        """
         import numpy as np
-        from scipy.sparse.linalg import cg, spsolve
 
         vals = E_elem[self._elem_kept] * self._k0_kept
 
         if not self._use_amg:
             self._K_ff.data[:] = np.bincount(self._inv_idx, weights=vals, minlength=self._nnz)
-            u_free = spsolve(self._K_ff, self.f_free)
-            u_global = np.zeros(self.n_dof, dtype=np.float64)
-            u_global[self.free_dofs] = u_free
+            u = np.zeros_like(self._loads)
+            u[:, self.free_dofs] = self._solve_direct(self._K_ff, self._loads[:, self.free_dofs])
         else:
-            import pyamg
-
             data = np.bincount(self._inv_idx, weights=vals, minlength=self._nnz)
             data[self._fixed_diag_idx] = self._diag_scale
             self._K_full.data[:] = data
+            rhs = self._loads.copy()
+            rhs[:, self._fixed_mask] = 0.0
+            u = self._solve_amg(rhs)
+            if u is None:
+                u = self._solve_direct(self._K_full, rhs)
+            u[:, self._fixed_mask] = 0.0
+            self._u_prev = u.copy()
+
+        ce = np.empty((len(u), self.n_elem), dtype=np.float64)
+        for k, u_case in enumerate(u):
+            ue = u_case[self.edof]  # (n_elem, 24)
+            ce[k] = np.einsum("ei,ij,ej->e", ue, self.K0, ue)
+        return u, ce, np.array([np.dot(E_elem, c) for c in ce])
+
+    @staticmethod
+    def _solve_direct(K: "scipy.sparse.csr_matrix", rhs: "np.ndarray") -> "np.ndarray":
+        """Sparse LU: one factorization for all right-hand sides (rows of rhs)."""
+        import numpy as np
+        from scipy.sparse.linalg import spsolve
+
+        return np.asarray(spsolve(K, rhs.T)).reshape(rhs.shape[1], len(rhs)).T
+
+    def _solve_amg(self, rhs: "np.ndarray") -> Optional["np.ndarray"]:
+        """PCG with one AMG preconditioner for all right-hand sides; None when a load case does not converge."""
+        import numpy as np
+        import pyamg
+        from scipy.sparse.linalg import cg
+
+        try:
             K_bsr = self._K_full.tobsr(blocksize=(3, 3))
-
-            try:
-                ml = pyamg.smoothed_aggregation_solver(
-                    K_bsr,
-                    B=self._B_full,
-                    symmetry="symmetric",
-                )
-                M = ml.aspreconditioner(cycle="V")
-                u_global, info = cg(
-                    K_bsr,
-                    self._f_full,
-                    x0=self._u_prev,
-                    rtol=1e-5,
-                    maxiter=250,
-                    M=M,
-                )
-                if info != 0 or not np.all(np.isfinite(u_global)):
-                    u_global = spsolve(self._K_full, self._f_full)
-            except Exception:
-                u_global = spsolve(self._K_full, self._f_full)
-
-            u_global[self._fixed_mask] = 0.0
-            self._u_prev = u_global.copy()
-
-        ue = u_global[self.edof]  # (n_elem, 24)
-        ce = np.einsum("ei,ij,ej->e", ue, self.K0, ue)
-        compliance = float(np.dot(E_elem, ce))
-        return u_global, ce, compliance
+            ml = pyamg.smoothed_aggregation_solver(K_bsr, B=self._B_full, symmetry="symmetric")
+            M = ml.aspreconditioner(cycle="V")
+            u = np.empty_like(rhs)
+            for k, b in enumerate(rhs):
+                x0 = None if self._u_prev is None else self._u_prev[k]
+                u[k], info = cg(K_bsr, b, x0=x0, rtol=1e-5, maxiter=250, M=M)
+                if info != 0 or not np.all(np.isfinite(u[k])):
+                    return None
+            return u
+        except Exception:
+            return None
 
 
 def build_compact_mesh(
@@ -1473,6 +1497,93 @@ def simp_interpolation(
         e = xi ** penal
         de = penal * xi ** (penal - 1.0)
     return e_min + e * (1.0 - e_min), de * (1.0 - e_min)
+
+
+def parse_load_cases(fem_cfg: Dict[str, Any], warnings: List[str]) -> List[Dict[str, Any]]:
+    """
+    Load cases of the ``fem`` block: ``loadCases`` (also ``load_cases``; name, weight, boundaryConditions, gravityMmS2)
+    or, without them, the single case given by ``boundaryConditions`` and ``gravityMmS2``.
+    Returns dicts with name, safe_name (for metric keys), weight, bcs and gravity (world frame, mm/s^2).
+    """
+    import numpy as np
+
+    def _loads(cfg: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "bcs": _get(cfg, "boundaryConditions", "BoundaryConditions", "boundary_conditions", default=[]) or [],
+            "gravity": _parse_vec3(_get(cfg, "gravityMmS2", "GravityMmS2", "gravity_mm_s2")),
+        }
+
+    raw_cases = _get(fem_cfg, "loadCases", "LoadCases", "load_cases", default=[]) or []
+    if not raw_cases:
+        return [{"name": "Default", "safe_name": "Default", "weight": 1.0, **_loads(fem_cfg)}]
+
+    top_level = _loads(fem_cfg)
+    if top_level["bcs"] or np.any(top_level["gravity"] != 0.0):
+        warnings.append("LoadCases is set: the top-level BoundaryConditions and GravityMmS2 are ignored.")
+
+    cases: List[Dict[str, Any]] = []
+    seen: Dict[str, str] = {}
+    for k, raw in enumerate(raw_cases):
+        name = str(_get(raw, "name", "Name", default=f"LoadCase{k + 1}")).strip()
+        safe_name = re.sub(r"[^A-Za-z0-9_]", "_", name)
+        if not name or safe_name.lower() in seen:
+            raise ValueError(
+                f"LoadCases names must be non-empty and unique (got '{name}'), also case-insensitively and after "
+                "replacing special characters by '_' (metric names).")
+        seen[safe_name.lower()] = name
+        weight = float(_get(raw, "weight", "Weight", default=1.0))
+        if not math.isfinite(weight) or weight <= 0.0:
+            raise ValueError(f"Load case '{name}': Weight must be finite and > 0, got {weight}.")
+        cases.append({"name": name, "safe_name": safe_name, "weight": weight, **_loads(raw)})
+    return cases
+
+
+def gravity_loads(xi: "np.ndarray", edof: "np.ndarray", n_dof: int, grav_nodes: "np.ndarray") -> "np.ndarray":
+    """
+    Design-dependent self-weight of every load case, (n_cases, n_dof): f_e = rho * g_k * h^3 * xi_e, 1/8 per corner
+    node (exact for H8 with a uniform field). ``grav_nodes`` (n_cases, 3) is the nodal force of one solid voxel.
+    """
+    import numpy as np
+
+    f = np.zeros((len(grav_nodes), n_dof), dtype=np.float64)
+    for f_case, g in zip(f, grav_nodes):
+        if np.any(g != 0.0):
+            for c_idx in range(8):
+                for d in range(3):
+                    np.add.at(f_case, edof[:, 3 * c_idx + d], xi * g[d])
+    return f
+
+
+def evaluate_weighted_compliance(
+    fem_solver: CompactVoxelFEM,
+    xi: "np.ndarray",
+    penal: float,
+    e_min: float,
+    linear_below: Optional[float],
+    f_surface: "np.ndarray",
+    grav_nodes: "np.ndarray",
+    weights: "np.ndarray",
+) -> Dict[str, Any]:
+    """
+    Objective C(xi) = sum_k w_k c_k with c_k = f_k^T u_k, K(xi) u_k = f_k and f_k = f_surface_k + f_gravity_k(xi), and its
+    exact derivative (self-adjoint problem, no additional solve):
+
+        dC/dxi_e = sum_k w_k ( -dE/dxi_e * u_ke^T k0 u_ke + 2 u_k^T df_gravity_k/dxi_e )
+    """
+    import numpy as np
+
+    E_elem, dE_elem = simp_interpolation(xi, penal, e_min, linear_below)
+    if np.any(grav_nodes != 0.0):
+        fem_solver.set_load(f_surface + gravity_loads(xi, fem_solver.edof, fem_solver.n_dof, grav_nodes))
+    u, ce, c = fem_solver.solve_cases(E_elem)
+
+    dC = np.zeros_like(E_elem)
+    for k, w in enumerate(weights):
+        dc = -dE_elem * ce[k]
+        if np.any(grav_nodes[k] != 0.0):
+            dc = dc + 2.0 * np.einsum("enk,k->e", u[k][fem_solver.edof].reshape(-1, 8, 3), grav_nodes[k])
+        dC += w * dc
+    return {"objective": float(np.dot(weights, c)), "compliances": c, "dC_dxi": dC, "u": u, "E": E_elem}
 
 
 def heaviside_projection(x: "np.ndarray", beta: float, eta: float = 0.5) -> Tuple["np.ndarray", "np.ndarray"]:
@@ -1705,31 +1816,35 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         if zname:
             zone_map[zname] = z
 
-    bcs = _get(fem_cfg, "boundaryConditions", "BoundaryConditions", default=[]) or []
-    f_surface, fixed_dofs_list = assemble_surface_loads(
-        bcs, zone_map, node_coords, face_nodes, face_normals, R, h, warnings, face_wetted)
+    load_cases = parse_load_cases(fem_cfg, warnings)
+    weights = np.array([case["weight"] for case in load_cases], dtype=np.float64)
+    f_surface = np.zeros((len(load_cases), n_dof), dtype=np.float64)
+    fixed_dofs = np.array([], dtype=np.int32)
+    for k, case in enumerate(load_cases):
+        case_warnings: List[str] = []
+        f_surface[k], fixed_list = assemble_surface_loads(
+            case["bcs"], zone_map, node_coords, face_nodes, face_normals, R, h, case_warnings, face_wetted)
+        for w in case_warnings:
+            if w not in warnings:
+                warnings.append(w)
+        case_fixed = (
+            np.unique(np.concatenate(fixed_list)).astype(np.int32) if fixed_list else np.array([], dtype=np.int32))
+        if k == 0:
+            fixed_dofs = case_fixed
+        elif not np.array_equal(case_fixed, fixed_dofs):
+            raise ValueError(
+                f"Load case '{case['name']}' has other displacement supports than load case '{load_cases[0]['name']}' "
+                f"({len(case_fixed)} vs. {len(fixed_dofs)} fixed DOFs, {len(np.setxor1d(case_fixed, fixed_dofs))} differ). "
+                "Multi-load SIMP solves all load cases with one stiffness matrix and needs identical "
+                "Fixed/Pinned/Sliding supports in every load case.")
 
-    # Design-dependent self-weight: f_e = rho * g * h^3 * xi_e, 1/8 per corner node (exact for H8, uniform field)
-    gravity_w = _parse_vec3(_get(fem_cfg, "gravityMmS2", "GravityMmS2"))
-    has_gravity = float(np.linalg.norm(gravity_w)) > 1e-12
+    # Design-dependent self-weight: nodal force of one solid voxel per load case (see gravity_loads)
+    gravity_w = np.array([case["gravity"] for case in load_cases])
+    has_gravity = float(np.max(np.linalg.norm(gravity_w, axis=1))) > 1e-12
     rho_mat = float(_get(fem_cfg, "densityTonMm3", "DensityTonMm3", default=0.0))
     if has_gravity and rho_mat <= 0.0:
         raise ValueError("GravityMmS2 is set but the material density (DensityTonMm3) is missing or zero.")
-    grav_node = (rho_mat * h ** 3 / 8.0) * (R @ gravity_w) if has_gravity else np.zeros(3)
-
-    def gravity_load(xi_act: np.ndarray) -> np.ndarray:
-        fg = np.zeros(n_dof, dtype=np.float64)
-        if has_gravity:
-            for c_idx in range(8):
-                for d in range(3):
-                    np.add.at(fg, edof[:, 3 * c_idx + d], xi_act * grav_node[d])
-        return fg
-
-    fixed_dofs = (
-        np.unique(np.concatenate(fixed_dofs_list)).astype(np.int32)
-        if fixed_dofs_list
-        else np.array([], dtype=np.int32)
-    )
+    grav_nodes = np.array([(rho_mat * h ** 3 / 8.0) * (R @ g) for g in gravity_w])
 
     # 4. Build H8 stiffness matrix & compact FEM solver
     E_mpa = float(_get(fem_cfg, "youngsModulusMPa", "YoungsModulusMPa", default=2000.0))
@@ -1744,7 +1859,7 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         h=h,
         K0=K0,
         fixed_dofs=fixed_dofs,
-        f_global=f_surface + gravity_load(xi0_act),
+        f_global=f_surface + gravity_loads(xi0_act, edof, n_dof, grav_nodes),
         node_coords=node_coords,
         edof=edof,
     )
@@ -1816,11 +1931,8 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     p_cur = 1.0 if continuation and penal > 1.0 else penal
 
     converged = False
-    compliance = 0.0
     prev_compliance: Optional[float] = None
     iterations_done = 0
-    u_last = np.zeros(n_dof)
-    E_last = np.ones(len(active_flat))
     rt_grid, xi_grid = forward_density(rho_act)
 
     def schedule_final() -> bool:
@@ -1830,19 +1942,12 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     for it in range(1, max_iter + 1):
         iterations_done = it
         xi_act = np.clip(xi_grid.ravel()[active_flat], 0.0, 1.0)
-        E_elem, dE_elem = simp_interpolation(xi_act, p_cur, E_min, linear_below)
-        if has_gravity:
-            fem_solver.set_load(f_surface + gravity_load(xi_act))
-        u, ce, compliance = fem_solver.solve(E_elem)
-        u_last, E_last = u, E_elem
-
-        # Compliance sensitivity w.r.t. xi: -dE u^T k0 u (+ 2 u^T df/dxi for self-weight)
-        dc_dxi_act = -dE_elem * ce
-        if has_gravity:
-            ue = u[edof].reshape(-1, 8, 3)
-            dc_dxi_act = dc_dxi_act + 2.0 * np.einsum("enk,k->e", ue, grav_node)
+        # Weighted compliance of all load cases and its sensitivity w.r.t. xi (one factorization)
+        state_eq = evaluate_weighted_compliance(
+            fem_solver, xi_act, p_cur, E_min, linear_below, f_surface, grav_nodes, weights)
+        compliance = state_eq["objective"]
         dc_dxi_grid = np.zeros(shape, dtype=np.float64)
-        dc_dxi_grid.ravel()[active_flat] = dc_dxi_act
+        dc_dxi_grid.ravel()[active_flat] = state_eq["dC_dxi"]
         dc_drho_act = adjoint_density(dc_dxi_grid)
 
         dv_dxi_grid = np.zeros(shape, dtype=np.float64)
@@ -1898,18 +2003,33 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
 
     # Final state evaluation on the last physical density field (final penalty)
     xi_act = np.clip(xi_grid.ravel()[active_flat], 0.0, 1.0)
-    E_last, _ = simp_interpolation(xi_act, p_cur, E_min, linear_below)
-    if has_gravity:
-        fem_solver.set_load(f_surface + gravity_load(xi_act))
-    u_last, _, compliance = fem_solver.solve(E_last)
-    reaction = fem_solver.reactions(E_last, u_last)
-    R_T = R.T
-    applied_l = np.array([fem_solver.f_global[d::3].sum() for d in range(3)])
-    surface_l = np.array([f_surface[d::3].sum() for d in range(3)])
-    reaction_l = np.array([reaction[fixed_dofs[fixed_dofs % 3 == d]].sum() for d in range(3)]) if len(fixed_dofs) else np.zeros(3)
-    applied_w, surface_w, reaction_w = R_T @ applied_l, R_T @ surface_l, R_T @ reaction_l
-    scale = max(float(np.abs(fem_solver.f_global).sum()), 1e-300)
-    equilibrium_error = float(np.linalg.norm(applied_l + reaction_l) / scale)
+    final = evaluate_weighted_compliance(
+        fem_solver, xi_act, p_cur, E_min, linear_below, f_surface, grav_nodes, weights)
+    compliance = final["objective"]
+    load_case_compliances = {case["name"]: float(c) for case, c in zip(load_cases, final["compliances"])}
+
+    # Force bookkeeping per load case (world frame). One load case: TopoOpt_*, several: TopoOpt_LC_<Name>_*
+    force_metrics: Dict[str, Any] = {}
+    equilibrium_error = 0.0
+    f_total = f_surface + gravity_loads(xi_act, edof, n_dof, grav_nodes)
+    for k, case in enumerate(load_cases):
+        reaction = fem_solver.reactions(final["E"], final["u"][k], k)
+        applied_l = np.array([f_total[k][d::3].sum() for d in range(3)])
+        surface_l = np.array([f_surface[k][d::3].sum() for d in range(3)])
+        reaction_l = np.array([reaction[fixed_dofs[fixed_dofs % 3 == d]].sum() for d in range(3)]) if len(fixed_dofs) else np.zeros(3)
+        scale = max(float(np.abs(f_total[k]).sum()), 1e-300)
+        equilibrium_error = max(equilibrium_error, float(np.linalg.norm(applied_l + reaction_l) / scale))
+
+        prefix = "TopoOpt_"
+        if len(load_cases) > 1:
+            prefix = f"TopoOpt_LC_{case['safe_name']}_"
+            force_metrics[prefix + "ComplianceNmm"] = float(final["compliances"][k])
+        for label, vec in (("AppliedForce", applied_l), ("SurfaceForce", surface_l), ("Reaction", reaction_l)):
+            world = R.T @ vec
+            for d, axis_name in enumerate("XYZ"):
+                force_metrics[f"{prefix}{label}{axis_name}N"] = float(world[d])
+    if len(load_cases) > 1:
+        force_metrics["TopoOpt_LoadCaseCount"] = len(load_cases)
 
     # 8. Metrics
     xi_free = np.clip(xi_grid[free_mask], 0.0, 1.0)
@@ -1956,9 +2076,13 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         "rawIsoSurfaceStlPath": str(stl_path),
         "densityFieldVtiPath": str(vti_path),
         "densityFieldNpzPath": str(npz_path),
+        # Objective sum_k w_k c_k and the unweighted c_k = f_k^T u_k per load case, N mm
+        "compliance": float(compliance),
+        "load_case_compliances": load_case_compliances,
         "metrics": {
             "TopoOpt_Iterations": int(iterations_done),
             # Unified with CalculiX (Phase 5.1 WP6.6): f^T u in N mm and strain energy U = f^T u / 2 in J
+            # (several load cases: weighted sum over the load cases)
             "TopoOpt_ComplianceNmm": float(compliance),
             "TopoOpt_StrainEnergyJ": float(0.5 * compliance * 1e-3),
             "TopoOpt_VolumeFraction": float(final_volfrac),
@@ -1973,15 +2097,7 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
             "TopoOpt_Converged": bool(converged),
             "TopoOpt_ActiveVoxels": int(n_active),
             "TopoOpt_FreeDesignVoxels": int(n_free_voxels),
-            "TopoOpt_AppliedForceXN": float(applied_w[0]),
-            "TopoOpt_AppliedForceYN": float(applied_w[1]),
-            "TopoOpt_AppliedForceZN": float(applied_w[2]),
-            "TopoOpt_SurfaceForceXN": float(surface_w[0]),
-            "TopoOpt_SurfaceForceYN": float(surface_w[1]),
-            "TopoOpt_SurfaceForceZN": float(surface_w[2]),
-            "TopoOpt_ReactionXN": float(reaction_w[0]),
-            "TopoOpt_ReactionYN": float(reaction_w[1]),
-            "TopoOpt_ReactionZN": float(reaction_w[2]),
+            **force_metrics,
             "TopoOpt_EquilibriumError": equilibrium_error,
         },
     }

@@ -588,6 +588,8 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `Material` | `FemMaterialOptions` | `{}` | Material specification (see section 8.1). |
 | `BoundaryConditions` | `FemBoundaryConditionSpec[]` | `[]` | List of structural boundary conditions bound to named `BoundaryZoneSpec` zones (see section 8.2). |
 | `GravityMmS2` | `double[]?` | `null` | Optional gravity acceleration vector `[gx, gy, gz]` in mm/s² (e.g. `[0, 0, -9810]`); `null` disables gravity. |
+| `Centrifugal` | `FemCentrifugalSpec?` | `null` | Optional centrifugal body load for a part rotating at constant speed (`*DLOAD, CENTRIF`; see section 8.3). `null` disables it. |
+| `LoadCases` | `FemLoadCaseSpec[]?` | `null` | Optional list of independent load cases solved on one mesh (one CalculiX `*STEP` each with `OP=NEW`; see section 8.4). When non-empty, replaces top-level `BoundaryConditions`, `GravityMmS2` and `Centrifugal`. Reported peaks are the worst-case envelope; per-case metrics are published as `Fem_LC_<Name>_*`. |
 | `ClampExclusionRadiusMm` | `double` | `0.0` | Optional explicit radius in **mm** around `Fixed`/`Pinned` support nodes excluded from `Fem_MaxVonMisesEvalMPa` only (e.g. a bolt seat modelled as rigid; document the physical reason in the project). Never affects the conservative `Fem_MaxVonMisesMPa` used by gates and the safety factor. Reported as `Fem_ExcludedStressVolumeFraction` and in the `.vtu` field `StressExcluded`. |
 | `ClampExclusionMultiplier` | `double?` | `null` | **Deprecated, ignored** (prints a warning): stresses are no longer excluded in proportion to the element size. |
 | `MinJacobianThreshold` | `double` | `0.01` | Element **validity** bound on the corner scaled Jacobian (dihedral angles below ~1°: ill-conditioned element stiffness, Shewchuk 2002). Invalid elements trigger the mesher retry ladder (algorithm swap + optimization → 0.7 h refinement → `FemInvertedElement`). Projects may not lower it (`[CONFIG]` error); raising it is allowed. Quality is reported as `Fem_MinJacobian`, `Fem_JacobianP01`, `Fem_SliverFraction` (warning above 0.1 % slivers with scaled Jacobian < 0.05). |
@@ -614,11 +616,29 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `Zone` | `string` | `""` | Name of the `BoundaryZoneSpec` exported by geometry generation (or rehydrated from `zones.manifest`). |
-| `Type` | `FemBoundaryConditionType` | `"Fixed"` | Boundary condition type: `"Fixed"`, `"Pinned"`, `"Sliding"`, `"TotalForce"`, or `"Pressure"`. |
+| `Type` | `FemBoundaryConditionType` | `"Fixed"` | Boundary condition type: `"Fixed"`, `"Pinned"`, `"Sliding"`, `"TotalForce"`, `"Pressure"`, `"Moment"`, or `"RemoteForce"`. |
 | `LoadSource` | `FemLoadSource` | `"Fixed"` | Load source mode. Only `"Fixed"` is implemented. `"CfdSurfacePressureField"` (CFD surface pressure -> FEM load mapping) is reserved and is rejected with a `[CONFIG]` error by stage building and `--check`, because the load would otherwise silently stay zero. |
-| `ForceN` | `double[]?` | `null` | Total force vector `[Fx, Fy, Fz]` in Newtons for `Type = "TotalForce"` (distributed via consistent T6/T3 surface weights). |
+| `ForceN` | `double[]?` | `null` | Force vector `[Fx, Fy, Fz]` in Newtons for `Type = "TotalForce"` (distributed via consistent T6/T3 surface weights) or `Type = "RemoteForce"` (applied at `ReferencePointMm` via distributing coupling). |
 | `PressureMPa` | `double` | `0.0` | Uniform surface pressure in MPa for `Type = "Pressure"` (`*DSLOAD`, positive acts inward into the solid). |
 | `SlideNormal` | `double[]?` | `null` | Normal vector `[nx, ny, nz]` constrained to zero normal displacement for `Type = "Sliding"`. |
+| `MomentNm` | `double[]?` | `null` | Free moment vector `[Mx, My, Mz]` in N·m for `Type = "Moment"` (converted internally to N·mm and applied on DOFs 4–6 of a distributing coupling). |
+| `ReferencePointMm` | `double[]?` | `null` | Reference point `[x, y, z]` in mm for `Type = "RemoteForce"` (point of application) or `Type = "Moment"`. `null` uses the area centroid of the coupled zone faces. |
 | `LoadFromMetrics` | `string[]?` | `null` | Load from metrics of the **same candidate** produced by an earlier stage (e.g. `["CfdWind_Drag", "FrontalArea"]`). `TotalForce`: `ForceN = ForceDirection × LoadMetricScale × Π metrics`. `Pressure`: `PressureMPa + LoadMetricScale × Π metrics`. A missing metric fails the candidate (`FemLoadMetricMissing`); the resolved load is logged. Also honoured by the Voxel-SIMP step. |
 | `LoadMetricScale` | `double` | `1.0` | Constant factor of `LoadFromMetrics` (physics and unit conversion, document it in the project file; e.g. ½ρv²γ·10⁻⁶ for a drag coefficient × area in mm²). |
 | `ForceDirection` | `double[]?` | `null` | Direction of a metric-derived `TotalForce` (normalized internally). |
+
+### 8.3 `Centrifugal` (`FemCentrifugalSpec`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Rpm` | `double` | `0.0` | Rotational speed in revolutions per minute ($\ge 0$; `0` disables the centrifugal load). Converted internally to $\omega^2 = (2\pi \cdot \text{Rpm}/60)^2$ in $(\text{rad/s})^2$. |
+| `AxisOriginMm` | `double[]` | `[0, 0, 0]` | A point `[x, y, z]` in mm lying on the rotation axis. |
+| `AxisDirection` | `double[]` | `[0, 0, 1]` | Direction vector `[dx, dy, dz]` of the rotation axis (normalized internally to a unit vector for CalculiX `*DLOAD, CENTRIF`). |
+
+### 8.4 `LoadCases` (`FemLoadCaseSpec[]`)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Name` | `string` | `"Default"` | Unique load-case name (case-insensitive after sanitizing non-alphanumeric characters to `_`). Used in per-case metrics `Fem_LC_<Name>_*` and `fem_summary.json`. |
+| `Weight` | `double` | `1.0` | Positive weight ($> 0$) of this load case in the multi-load SIMP compliance objective $\sum w_k c_k$. No effect in CalculiX. |
+| `BoundaryConditions` | `FemBoundaryConditionSpec[]` | `[]` | Complete list of supports and loads for this load case (supports are not inherited across load cases). |
+| `GravityMmS2` | `double[]?` | `null` | Optional gravity acceleration vector `[gx, gy, gz]` in mm/s² for this load case. |
+| `Centrifugal` | `FemCentrifugalSpec?` | `null` | Optional centrifugal body load (`FemCentrifugalSpec`) for this load case. |

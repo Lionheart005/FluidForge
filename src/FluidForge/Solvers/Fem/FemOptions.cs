@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 
 namespace FluidForge.Solvers.Fem
@@ -48,7 +49,11 @@ namespace FluidForge.Solvers.Fem
         Pinned,
         Sliding,
         TotalForce,
-        Pressure
+        Pressure,
+        /// <summary>Free moment <see cref="FemBoundaryConditionSpec.MomentNm"/> on the zone faces via a CalculiX distributing coupling.</summary>
+        Moment,
+        /// <summary>Force <see cref="FemBoundaryConditionSpec.ForceN"/> acting at <see cref="FemBoundaryConditionSpec.ReferencePointMm"/>, distributed to the zone faces (distributing coupling).</summary>
+        RemoteForce
     }
 
     /// <summary>What the FEM mesher does when a mesh would exceed <see cref="FemOptions.MaxElements"/>.</summary>
@@ -184,6 +189,15 @@ namespace FluidForge.Solvers.Fem
         public double PressureMPa { get; set; } = 0.0;
         public double[]? SlideNormal { get; set; }
 
+        /// <summary>Moment vector [Mx, My, Mz] in N·m for <see cref="FemBoundaryConditionType.Moment"/> (written as N·mm to the deck).</summary>
+        public double[]? MomentNm { get; set; }
+
+        /// <summary>
+        /// Reference point [x, y, z] in mm of a <see cref="FemBoundaryConditionType.RemoteForce"/> (point of application) or
+        /// <see cref="FemBoundaryConditionType.Moment"/>. Null = area centroid of the zone faces.
+        /// </summary>
+        public double[]? ReferencePointMm { get; set; }
+
         /// <summary>
         /// Load from upstream metrics of the same candidate (Phase 5.1 WP8, e.g. a CFD drag coefficient or pressure drop).
         /// TotalForce: ForceN = <see cref="ForceDirection"/> (normalized) × <see cref="LoadMetricScale"/> × Π metrics.
@@ -197,6 +211,88 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Direction of a metric-derived TotalForce (normalized internally).</summary>
         public double[]? ForceDirection { get; set; }
+
+        /// <summary>True for displacement supports (<c>Fixed</c>, <c>Pinned</c>, <c>Sliding</c>).</summary>
+        internal bool IsSupport
+            => Type is FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned or FemBoundaryConditionType.Sliding;
+
+        /// <summary>True for loads applied through a distributing coupling (<c>Moment</c>, <c>RemoteForce</c>).</summary>
+        internal bool IsCoupling
+            => Type is FemBoundaryConditionType.Moment or FemBoundaryConditionType.RemoteForce;
+    }
+
+    /// <summary>
+    /// Centrifugal body load b(x) = ρ ω² r⊥(x) of a part rotating at constant speed about a fixed axis
+    /// (CalculiX <c>*DLOAD, CENTRIF</c>).
+    /// </summary>
+    public sealed class FemCentrifugalSpec
+    {
+        /// <summary>Rotational speed in revolutions per minute (≥ 0; 0 disables the load).</summary>
+        public double Rpm { get; set; }
+
+        /// <summary>A point on the rotation axis in mm.</summary>
+        public double[] AxisOriginMm { get; set; } = new[] { 0.0, 0.0, 0.0 };
+
+        /// <summary>Direction of the rotation axis (normalized internally).</summary>
+        public double[] AxisDirection { get; set; } = new[] { 0.0, 0.0, 1.0 };
+
+        /// <summary>ω² in (rad/s)² with ω = 2π · Rpm / 60.</summary>
+        public double ComputeOmegaSquared()
+        {
+            double omega = 2.0 * Math.PI * Rpm / 60.0;
+            return omega * omega;
+        }
+
+        /// <summary>Unit vector of <see cref="AxisDirection"/>.</summary>
+        public double[] GetUnitAxis()
+        {
+            double n = FemOptions.Norm(AxisDirection);
+            return new[] { AxisDirection[0] / n, AxisDirection[1] / n, AxisDirection[2] / n };
+        }
+
+        /// <summary>Throws a <c>[CONFIG]</c> error for an invalid speed or axis.</summary>
+        public void Validate(string context)
+        {
+            if (!double.IsFinite(Rpm) || Rpm < 0.0)
+                throw new InvalidOperationException($"[CONFIG] {context}: Centrifugal.Rpm must be finite and >= 0 (got {Rpm}).");
+            if (!FemOptions.IsFiniteVector3(AxisOriginMm))
+                throw new InvalidOperationException($"[CONFIG] {context}: Centrifugal.AxisOriginMm must be a finite vector [x, y, z] in mm.");
+            if (!FemOptions.IsFiniteVector3(AxisDirection) || FemOptions.Norm(AxisDirection) < 1e-12)
+                throw new InvalidOperationException($"[CONFIG] {context}: Centrifugal.AxisDirection must be a finite, non-zero vector [x, y, z].");
+        }
+    }
+
+    /// <summary>
+    /// One load case of <see cref="FemOptions.LoadCases"/>: a complete set of supports and loads. All load cases are
+    /// solved on the same mesh (one CalculiX <c>*STEP</c> each) and are independent of each other (not superposed).
+    /// </summary>
+    public sealed class FemLoadCaseSpec
+    {
+        /// <summary>Unique name; also used in the metric names <c>Fem_LC_&lt;Name&gt;_*</c> (non-alphanumeric characters become <c>_</c>).</summary>
+        public string Name { get; set; } = "Default";
+
+        /// <summary>Weight of the compliance in the multi-load SIMP objective Σ w·c (&gt; 0). No effect in CalculiX.</summary>
+        public double Weight { get; set; } = 1.0;
+
+        public List<FemBoundaryConditionSpec> BoundaryConditions { get; set; } = new();
+
+        /// <summary>Optional gravity vector of this load case in mm/s².</summary>
+        public double[]? GravityMmS2 { get; set; }
+
+        /// <summary>Optional centrifugal body load of this load case.</summary>
+        public FemCentrifugalSpec? Centrifugal { get; set; }
+
+        /// <summary>Metric-safe form of a load-case name: every character except ASCII letters, digits and <c>_</c> becomes <c>_</c>.</summary>
+        public static string SafeName(string name)
+        {
+            var chars = (name ?? string.Empty).Trim().ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                if (!char.IsAsciiLetterOrDigit(chars[i]) && chars[i] != '_')
+                    chars[i] = '_';
+            }
+            return new string(chars);
+        }
     }
 
     /// <summary>
@@ -302,6 +398,16 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Optional gravity vector in mm/s² (e.g. [0, 0, -9810]). Null disables gravity.</summary>
         public double[]? GravityMmS2 { get; set; }
 
+        /// <summary>Optional centrifugal body load (rotating part). Null disables it.</summary>
+        public FemCentrifugalSpec? Centrifugal { get; set; }
+
+        /// <summary>
+        /// Optional load cases solved on one mesh. When set (non-empty), they replace the top-level
+        /// <see cref="BoundaryConditions"/>, <see cref="GravityMmS2"/> and <see cref="Centrifugal"/>: every load case is
+        /// complete on its own (supports and loads). Reported peaks are the worst case over all load cases.
+        /// </summary>
+        public List<FemLoadCaseSpec>? LoadCases { get; set; }
+
         /// <summary>
         /// Optional explicit radius in mm around Fixed/Pinned support nodes excluded from <c>Fem_MaxVonMisesEvalMPa</c>
         /// (e.g. a bolt seat modelled as rigid). 0 = no exclusion (default). Never affects the conservative
@@ -341,7 +447,115 @@ namespace FluidForge.Solvers.Fem
             // Material: unknown preset or incomplete custom material is an error (never silently completed).
             Material.ResolveEffective();
 
-            foreach (FemBoundaryConditionSpec bc in BoundaryConditions)
+            if (HasExplicitLoadCases)
+                ValidateLoadCaseList(warnings);
+
+            foreach (FemLoadCaseSpec loadCase in GetEffectiveLoadCases())
+                ValidateLoads(loadCase, warnings);
+
+            if (MinJacobianThreshold < DefaultMinJacobianThreshold)
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] FEM MinJacobianThreshold = {MinJacobianThreshold} is below the validity bound {DefaultMinJacobianThreshold}. "
+                    + "Gates may not be lowered to get a run through (Phase 5.1 §0.2); the mesher repairs/retries instead. Remove the key.");
+            }
+
+            if (MaxElementSizeMm != null)
+            {
+                warnings.Add("[CONFIG] [WARNING] FEM MaxElementSizeMm is deprecated and ignored (the target size is the maximum element size). Remove the key.");
+            }
+
+            if (ClampExclusionMultiplier != null)
+            {
+                warnings.Add("[CONFIG] [WARNING] FEM ClampExclusionMultiplier is deprecated and ignored: stresses are no longer excluded in proportion to the element size. "
+                    + "Use an explicit ClampExclusionRadiusMm (mm, affects Fem_MaxVonMisesEvalMPa only) or ExcludeFromStressEval zones.");
+            }
+
+            if (TargetElementSizeMm != null)
+            {
+                warnings.Add($"[CONFIG] [WARNING] FEM TargetElementSizeMm = {TargetElementSizeMm} mm overrides the preset's relative sizing (expert option). "
+                    + "Results are graded 'Exploration' unless the mesh-convergence check passes.");
+            }
+
+            if (ElementsPerCharacteristicLength <= 0.0 || ElementsThroughThickness <= 0.0)
+            {
+                throw new InvalidOperationException("[CONFIG] FEM ElementsPerCharacteristicLength and ElementsThroughThickness must be > 0.");
+            }
+
+            if (ElementOrder == 1)
+            {
+                warnings.Add(
+                    "[CONFIG] [WARNING] FEM ElementOrder = 1 (linear C3D4 tetrahedra) is an expert option: C3D4 locks in bending "
+                    + "and is far too stiff (measured -33 % deflection on a stocky and -69 % on a thin cantilever). Results are exploration only.");
+            }
+
+            return warnings;
+        }
+
+        private bool HasExplicitLoadCases => LoadCases is { Count: > 0 };
+
+        /// <summary>
+        /// The load cases to solve: <see cref="LoadCases"/> when set, otherwise one implicit load case built from the
+        /// top-level <see cref="BoundaryConditions"/>, <see cref="GravityMmS2"/> and <see cref="Centrifugal"/>.
+        /// </summary>
+        public IReadOnlyList<FemLoadCaseSpec> GetEffectiveLoadCases()
+            => HasExplicitLoadCases
+                ? LoadCases!
+                : new[]
+                {
+                    new FemLoadCaseSpec { BoundaryConditions = BoundaryConditions, GravityMmS2 = GravityMmS2, Centrifugal = Centrifugal }
+                };
+
+        /// <summary>All boundary conditions of all effective load cases.</summary>
+        internal IEnumerable<FemBoundaryConditionSpec> AllBoundaryConditions()
+            => GetEffectiveLoadCases().SelectMany(c => c.BoundaryConditions);
+
+        internal static bool IsFiniteVector3(double[]? v)
+            => v is { Length: 3 } && double.IsFinite(v[0]) && double.IsFinite(v[1]) && double.IsFinite(v[2]);
+
+        internal static double Norm(double[] v) => Math.Sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+
+        private void ValidateLoadCaseList(List<string> warnings)
+        {
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FemLoadCaseSpec loadCase in LoadCases!)
+            {
+                if (string.IsNullOrWhiteSpace(loadCase.Name))
+                    throw new InvalidOperationException("[CONFIG] Every entry of FEM LoadCases needs a non-empty Name.");
+                // Metric names use the sanitized form, so two names that only differ in special characters would overwrite each other.
+                if (!names.TryAdd(FemLoadCaseSpec.SafeName(loadCase.Name), loadCase.Name))
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM LoadCases names must be unique (also after replacing special characters by '_', case-insensitive): "
+                        + $"'{names[FemLoadCaseSpec.SafeName(loadCase.Name)]}' and '{loadCase.Name}'.");
+                }
+                if (!double.IsFinite(loadCase.Weight) || loadCase.Weight <= 0.0)
+                    throw new InvalidOperationException($"[CONFIG] FEM load case '{loadCase.Name}': Weight must be finite and > 0 (got {loadCase.Weight}).");
+                if (!loadCase.BoundaryConditions.Exists(bc => bc.IsSupport))
+                {
+                    warnings.Add(
+                        $"[CONFIG] [WARNING] FEM load case '{loadCase.Name}' has no displacement support (Fixed/Pinned/Sliding): every load case is "
+                        + "complete on its own, supports are not shared. The solve will be rejected as a mechanism.");
+                }
+            }
+
+            if (BoundaryConditions.Count > 0 || GravityMmS2 != null || Centrifugal != null)
+            {
+                warnings.Add(
+                    "[CONFIG] [WARNING] FEM LoadCases is set: the top-level BoundaryConditions, GravityMmS2 and Centrifugal are ignored. "
+                    + "Move supports and loads into every load case that needs them.");
+            }
+        }
+
+        private void ValidateLoads(FemLoadCaseSpec loadCase, List<string> warnings)
+        {
+            string inCase = HasExplicitLoadCases ? $" (load case '{loadCase.Name}')" : "";
+
+            if (loadCase.GravityMmS2 != null && !IsFiniteVector3(loadCase.GravityMmS2))
+                throw new InvalidOperationException($"[CONFIG] FEM GravityMmS2{inCase} must be a finite vector [gx, gy, gz] in mm/s².");
+            loadCase.Centrifugal?.Validate("FEM" + inCase);
+
+            foreach (FemBoundaryConditionSpec bc in loadCase.BoundaryConditions)
             {
                 if (bc.LoadSource != FemLoadSource.Fixed)
                 {
@@ -383,57 +597,52 @@ namespace FluidForge.Solvers.Fem
                     throw new InvalidOperationException(
                         $"[CONFIG] FEM Pressure BC on zone '{bc.Zone}' has a non-finite PressureMPa.");
                 }
-            }
 
-            if (MinJacobianThreshold < DefaultMinJacobianThreshold)
-            {
-                throw new InvalidOperationException(
-                    $"[CONFIG] FEM MinJacobianThreshold = {MinJacobianThreshold} is below the validity bound {DefaultMinJacobianThreshold}. "
-                    + "Gates may not be lowered to get a run through (Phase 5.1 §0.2); the mesher repairs/retries instead. Remove the key.");
-            }
+                if (bc.Type == FemBoundaryConditionType.Moment && (!IsFiniteVector3(bc.MomentNm) || Norm(bc.MomentNm!) <= 0.0))
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM Moment BC on zone '{bc.Zone}'{inCase} requires a finite, non-zero MomentNm = [Mx, My, Mz] in N·m.");
+                }
 
-            if (MaxElementSizeMm != null)
-            {
-                warnings.Add("[CONFIG] [WARNING] FEM MaxElementSizeMm is deprecated and ignored (the target size is the maximum element size). Remove the key.");
-            }
+                if (bc.Type == FemBoundaryConditionType.RemoteForce && (!IsFiniteVector3(bc.ForceN) || Norm(bc.ForceN!) <= 0.0))
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM RemoteForce BC on zone '{bc.Zone}'{inCase} requires a finite, non-zero ForceN = [Fx, Fy, Fz] in N.");
+                }
 
-            if (ClampExclusionMultiplier != null)
-            {
-                warnings.Add("[CONFIG] [WARNING] FEM ClampExclusionMultiplier is deprecated and ignored: stresses are no longer excluded in proportion to the element size. "
-                    + "Use an explicit ClampExclusionRadiusMm (mm, affects Fem_MaxVonMisesEvalMPa only) or ExcludeFromStressEval zones.");
-            }
+                if (bc.ReferencePointMm != null && !IsFiniteVector3(bc.ReferencePointMm))
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM {bc.Type} BC on zone '{bc.Zone}'{inCase}: ReferencePointMm must be a finite point [x, y, z] in mm.");
+                }
 
-            if (TargetElementSizeMm != null)
-            {
-                warnings.Add($"[CONFIG] [WARNING] FEM TargetElementSizeMm = {TargetElementSizeMm} mm overrides the preset's relative sizing (expert option). "
-                    + "Results are graded 'Exploration' unless the mesh-convergence check passes.");
+                WarnAboutIgnoredCouplingFields(bc, inCase, warnings);
             }
+        }
 
-            if (ElementsPerCharacteristicLength <= 0.0 || ElementsThroughThickness <= 0.0)
-            {
-                throw new InvalidOperationException("[CONFIG] FEM ElementsPerCharacteristicLength and ElementsThroughThickness must be > 0.");
-            }
+        private static void WarnAboutIgnoredCouplingFields(FemBoundaryConditionSpec bc, string inCase, List<string> warnings)
+        {
+            var ignored = new List<string>();
+            if (bc.MomentNm != null && bc.Type != FemBoundaryConditionType.Moment) ignored.Add(nameof(bc.MomentNm));
+            if (bc.ForceN != null && bc.Type == FemBoundaryConditionType.Moment) ignored.Add(nameof(bc.ForceN));
+            if (bc.ReferencePointMm != null && !bc.IsCoupling) ignored.Add(nameof(bc.ReferencePointMm));
+            if (ignored.Count == 0) return;
 
-            if (ElementOrder == 1)
-            {
-                warnings.Add(
-                    "[CONFIG] [WARNING] FEM ElementOrder = 1 (linear C3D4 tetrahedra) is an expert option: C3D4 locks in bending "
-                    + "and is far too stiff (measured -33 % deflection on a stocky and -69 % on a thin cantilever). Results are exploration only.");
-            }
-
-            return warnings;
+            warnings.Add(
+                $"[CONFIG] [WARNING] FEM {bc.Type} BC on zone '{bc.Zone}'{inCase} ignores {string.Join(", ", ignored)}. "
+                + "Use Type 'Moment' for MomentNm and 'RemoteForce' for a ForceN at ReferencePointMm (one boundary condition each).");
         }
 
         /// <summary>
         /// Returns a copy in which every metric-driven load (<see cref="FemBoundaryConditionSpec.LoadFromMetrics"/>) is
-        /// resolved from <paramref name="metrics"/>; returns this instance when there is none.
+        /// resolved from <paramref name="metrics"/> (in every effective load case); returns this instance when there is none.
         /// </summary>
         public FemOptions ResolveMetricLoads(IReadOnlyDictionary<string, float> metrics, Action<string>? log = null)
         {
-            if (!BoundaryConditions.Exists(b => b.LoadFromMetrics is { Length: > 0 }))
+            if (!AllBoundaryConditions().Any(b => b.LoadFromMetrics is { Length: > 0 }))
                 return this;
             FemOptions copy = System.Text.Json.JsonSerializer.Deserialize<FemOptions>(System.Text.Json.JsonSerializer.Serialize(this))!;
-            foreach (FemBoundaryConditionSpec bc in copy.BoundaryConditions)
+            foreach (FemBoundaryConditionSpec bc in copy.AllBoundaryConditions())
             {
                 if (bc.LoadFromMetrics is not { Length: > 0 }) continue;
                 double value = bc.LoadMetricScale;

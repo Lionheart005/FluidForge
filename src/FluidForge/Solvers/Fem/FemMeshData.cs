@@ -117,9 +117,27 @@ namespace FluidForge.Solvers.Fem
         public Dictionary<string, double> ZoneAreasMm2 { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, int> ZoneFaceCounts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public List<int> ExcludeFromStressEvalNodes { get; set; } = new();
+
+        /// <summary>Largest node id of the mesh; reference nodes of distributing couplings are numbered above it.</summary>
+        public int MaxNodeId { get; set; }
+
+        /// <summary>Element faces of every <c>Moment</c> / <c>RemoteForce</c> zone (coupling surface).</summary>
+        public Dictionary<string, List<FemZoneFace>> ZoneCouplingFaces { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Area centroid (mm) of every <c>Moment</c> / <c>RemoteForce</c> zone (default reference point).</summary>
+        public Dictionary<string, double[]> ZoneCentroidsMm { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>Parsed result of one solved FEM case directory.</summary>
+    /// <summary>One element face of a zone in CalculiX notation (element id, <c>S1</c>..<c>S4</c>).</summary>
+    public sealed record FemZoneFace(int ElementId, string FaceLabel);
+
+    /// <summary>Result of one load case on a solved mesh.</summary>
+    public sealed record FemLoadCaseResult(string Name, FemParseResult Parsed, FemGateReport Gates);
+
+    /// <summary>
+    /// Parsed result of one solved FEM case directory. With several load cases <see cref="Parsed"/> is the worst-case
+    /// envelope: nodal fields of the governing load case, scalar metrics = worst value over all load cases.
+    /// </summary>
     public sealed record FemCaseResult(
         string CaseDirectory,
         FemMeshMeta Meta,
@@ -129,8 +147,39 @@ namespace FluidForge.Solvers.Fem
         ResolvedFemMaterial Material,
         string? VtuPath)
     {
-        /// <summary>Physics-gate evaluation of this case (equilibrium, energy, solver warnings).</summary>
+        /// <summary>Physics-gate evaluation of this case (equilibrium, energy, solver warnings); worst error over all load cases.</summary>
         public FemGateReport? Gates { get; init; }
+
+        /// <summary>Results per load case in solve order (one entry for a single load case).</summary>
+        public IReadOnlyList<FemLoadCaseResult> LoadCases { get; init; } = Array.Empty<FemLoadCaseResult>();
+
+        /// <summary>Name of the load case with the highest <c>MaxVonMisesMPa</c>; null for hand-built results.</summary>
+        public string? GoverningLoadCase { get; init; }
+
+        /// <summary>The same solved mesh, restricted to one load case.</summary>
+        public FemCaseResult ForLoadCase(int index) => this with
+        {
+            Parsed = LoadCases[index].Parsed,
+            Gates = LoadCases[index].Gates,
+            LoadCases = new[] { LoadCases[index] },
+            GoverningLoadCase = LoadCases[index].Name
+        };
+
+        /// <summary>
+        /// Combines load-case results: returns this mesh with <see cref="Parsed"/> / <see cref="Gates"/> set to the
+        /// worst-case envelope of <paramref name="loadCases"/> (unchanged case result for a single load case).
+        /// </summary>
+        public FemCaseResult WithLoadCases(IReadOnlyList<FemLoadCaseResult> loadCases)
+        {
+            FemLoadCaseResult governing = loadCases.MaxBy(c => c.Parsed.MaxVonMisesMPa)!;
+            return this with
+            {
+                LoadCases = loadCases,
+                GoverningLoadCase = governing.Name,
+                Parsed = loadCases.Count == 1 ? governing.Parsed : FemParseResult.Envelope(governing.Parsed, loadCases.Select(c => c.Parsed).ToList()),
+                Gates = loadCases.Count == 1 ? governing.Gates : FemGateReport.Envelope(loadCases.Select(c => c.Gates).ToList())
+            };
+        }
 
         /// <summary>CalculiX equation solver that produced this result (<c>Spooles</c> or <c>IterativeCholesky</c>).</summary>
         public FemEquationSolver EquationSolver { get; init; } = FemEquationSolver.Spooles;

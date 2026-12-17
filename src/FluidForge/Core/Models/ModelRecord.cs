@@ -59,8 +59,8 @@ namespace FluidForge.Core
 
         /// <summary>
         /// Mesh metadata keys in <see cref="PassiveParameters"/> (boundary layer metrics, fallback,
-        /// meshing failures, cell limit, element/cell budget flags): not geometry/flow metrics and therefore excluded from
-        /// metric comparisons and log summaries.
+        /// meshing failures, cell limit, element/cell budget flags) and the number of FEM load cases: not geometry/flow
+        /// metrics and therefore excluded from metric comparisons and log summaries.
         /// </summary>
         public static bool IsMeshMetadataKey(string key)
             => key.StartsWith("BoundaryLayer", System.StringComparison.OrdinalIgnoreCase)
@@ -68,6 +68,7 @@ namespace FluidForge.Core
                || key.StartsWith("MeshCells_", System.StringComparison.OrdinalIgnoreCase)
                || key.EndsWith("_BudgetCapped", System.StringComparison.OrdinalIgnoreCase)
                || key.EndsWith("_BudgetScaleFactor", System.StringComparison.OrdinalIgnoreCase)
+               || key.EndsWith("_LoadCaseCount", System.StringComparison.OrdinalIgnoreCase)
                || key.Equals(MeshFailedKey, System.StringComparison.OrdinalIgnoreCase)
                || key.Equals(MeshFallbackKey, System.StringComparison.OrdinalIgnoreCase)
                || key.Equals(CellLimitExceededKey, System.StringComparison.OrdinalIgnoreCase);

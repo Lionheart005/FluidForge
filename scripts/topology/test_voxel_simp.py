@@ -700,5 +700,187 @@ class TestPhase51LoadsAndPrintability(unittest.TestCase):
             self.assertLess(float(np.max(np.abs(xi - xi[:, ::-1, :]))), 1e-4)
 
 
+class TestPhase52MultiLoad(unittest.TestCase):
+    """Phase 5.2 WP5.2.4: several load cases with one stiffness matrix, objective sum_k w_k c_k."""
+
+    WEIGHTS = np.array([1.0, 0.7, 2.0])
+
+    def _problem(self, n=(6, 2, 3)):
+        """Cantilever with three load cases: tip force, pressure + gravity, gravity along another axis only."""
+        active, coords, edof, faces, normals, _ = _box_domain(n)
+        mid = [0.5 * v for v in n]
+        zones = {
+            "root": {"Name": "root", "Shape": "Plane", "Origin": [0.0, mid[1], mid[2]], "Axis": [1.0, 0.0, 0.0]},
+            "tip": {"Name": "tip", "Shape": "Plane", "Origin": [float(n[0]), mid[1], mid[2]], "Axis": [1.0, 0.0, 0.0]},
+            "top": {"Name": "top", "Shape": "Plane", "Origin": [mid[0], mid[1], float(n[2])], "Axis": [0.0, 0.0, 1.0]},
+        }
+        loads = [
+            [{"zone": "tip", "type": "TotalForce", "forceN": [0.0, 60.0, -120.0]}],
+            [{"zone": "top", "type": "Pressure", "pressureMPa": 5.0}],
+            [],
+        ]
+        f_s, fixed = [], None
+        for bcs in loads:
+            f, fx = vsl.assemble_surface_loads(
+                [{"zone": "root", "type": "Fixed"}] + bcs, zones, coords, faces, normals, np.eye(3), 1.0, [])
+            f_s.append(f)
+            fixed = np.unique(np.concatenate(fx)).astype(np.int32)
+        f_s = np.array(f_s)
+        # nodal force of one solid voxel, exaggerated density so that self-weight matters
+        grav = (1e-3 / 8.0) * np.array([[0.0, 0.0, 0.0], [0.0, 0.0, -9810.0], [0.0, 4000.0, -3000.0]])
+        K0 = vsl.compute_h8_element_stiffness(1.0, 1000.0, 0.3, 1.0)
+        f0 = f_s + vsl.gravity_loads(np.full(len(edof), 0.5), edof, f_s.shape[1], grav)
+        fem = vsl.CompactVoxelFEM(active, np.zeros(3), 1.0, K0, fixed, f0, coords, edof)
+        return active, fem, f_s, grav
+
+    @staticmethod
+    def _fd_gradient(objective, x: np.ndarray, eps: float) -> np.ndarray:
+        """4th-order central differences."""
+        grad = np.zeros_like(x)
+        for e in range(len(x)):
+            d = np.zeros_like(x)
+            d[e] = eps
+            grad[e] = (8.0 * (objective(x + d) - objective(x - d))
+                       - (objective(x + 2 * d) - objective(x - 2 * d))) / (12.0 * eps)
+        return grad
+
+    def test_multi_load_adjoint_matches_finite_differences(self) -> None:
+        _, fem, f_s, grav = self._problem()
+
+        def evaluate(xi):
+            return vsl.evaluate_weighted_compliance(fem, xi, 3.0, 1e-6, 0.1, f_s, grav, self.WEIGHTS)
+
+        xi = np.random.default_rng(11).uniform(0.3, 0.9, fem.n_elem)
+        res = evaluate(xi)
+        fd = self._fd_gradient(lambda x: evaluate(x)["objective"], xi, 1e-3)
+        err = float(np.linalg.norm(res["dC_dxi"] - fd) / np.linalg.norm(fd))
+        # every load case must contribute noticeably to the checked gradient
+        shares = self.WEIGHTS * res["compliances"] / res["objective"]
+        print(f"\n[Multi-load] FD relative gradient error dC/dxi = {err:.3e} (shares {np.round(shares, 3)})")
+        self.assertLess(err, 1e-6)
+        self.assertGreater(float(shares.min()), 0.05)
+
+    def test_multi_load_adjoint_through_the_filters_matches_finite_differences(self) -> None:
+        active, fem, f_s, grav = self._problem()
+        H = vsl.build_density_filter(active, 1.5)
+        overhang = vsl.LangelaarOverhangFilter(active.shape, active)
+
+        def physical(rho):
+            return overhang.forward((H @ rho).reshape(active.shape)).ravel()
+
+        def evaluate(rho):
+            return vsl.evaluate_weighted_compliance(fem, physical(rho), 3.0, 1e-6, 0.1, f_s, grav, self.WEIGHTS)
+
+        rho = np.random.default_rng(5).uniform(0.4, 0.9, fem.n_elem)
+        dC_dxi = evaluate(rho)["dC_dxi"]
+        grad = H.T @ overhang.adjoint(dC_dxi.reshape(active.shape)).ravel()
+        fd = self._fd_gradient(lambda r: evaluate(r)["objective"], rho, 1e-4)
+        err = float(np.linalg.norm(grad - fd) / np.linalg.norm(fd))
+        print(f"\n[Multi-load] FD relative gradient error dC/drho (density + overhang filter) = {err:.3e}")
+        self.assertLess(err, 1e-6)
+
+    def test_all_load_cases_are_solved_with_one_factorization(self) -> None:
+        from unittest import mock
+
+        import pyamg
+        import scipy.sparse.linalg as sla
+
+        for n, target, name in (((6, 2, 3), sla, "spsolve"),
+                                ((20, 10, 10), pyamg, "smoothed_aggregation_solver")):
+            _, fem, f_s, grav = self._problem(n)
+            self.assertEqual(fem._use_amg, name != "spsolve")
+            E = np.random.default_rng(3).uniform(0.3, 1.0, fem.n_elem)
+            loads = fem._loads.copy()
+            with mock.patch.object(target, name, wraps=getattr(target, name)) as factorize:
+                u, ce, c = fem.solve_cases(E)
+            self.assertEqual(factorize.call_count, 1)
+            for k, f in enumerate(loads):
+                single = vsl.CompactVoxelFEM(np.ones(n, dtype=bool), np.zeros(3), 1.0, fem.K0,
+                                             np.flatnonzero(fem._fixed_mask).astype(np.int32), f,
+                                             *_box_domain(n)[1:3])
+                u1, _, c1 = single.solve(E)
+                np.testing.assert_allclose(u[k], u1, atol=2e-4 * np.abs(u1).max())
+                self.assertAlmostEqual(c[k] / c1, 1.0, delta=1e-6)
+                self.assertAlmostEqual(c[k] / float(f @ u[k]), 1.0, delta=1e-4)
+
+    @staticmethod
+    def _portal_request(fem: dict, out: str, **config) -> dict:
+        """Block fixed at its base, loaded on the top face."""
+        return {
+            "gridBoxMm": [16.0, 4.0, 12.0],
+            "boundaryZones": [
+                {"Name": "base", "Shape": "Plane", "Origin": [8.0, 2.0, 0.0], "Axis": [0.0, 0.0, 1.0]},
+                {"Name": "top", "Shape": "Box", "Origin": [8.0, 2.0, 12.0], "SizeMm": [2.0, 4.0, 1.0]},
+                {"Name": "side", "Shape": "Plane", "Origin": [0.0, 2.0, 6.0], "Axis": [1.0, 0.0, 0.0]},
+            ],
+            "fem": {"youngsModulusMPa": 2000.0, "poissonsRatio": 0.3, "densityTonMm3": 1.2e-9, **fem},
+            "config": {"voxelSizeMm": 1.0, "targetVolumeFraction": 0.35, "filterRadiusMm": 1.5,
+                       "enableOverhangFilter": True, "maxIterations": 25, "outputDir": out, **config},
+        }
+
+    @staticmethod
+    def _bcs(fx: float, fz: float = -10.0, support: str = "base") -> list:
+        return [{"zone": support, "type": "Fixed"}, {"zone": "top", "type": "TotalForce", "forceN": [fx, 0.0, fz]}]
+
+    def test_mirrored_load_cases_give_a_symmetric_design(self) -> None:
+        def asymmetry(fem: dict) -> tuple:
+            with tempfile.TemporaryDirectory(prefix="simp_multi_") as tmpdir:
+                resp = vsl.solve_request(self._portal_request(fem, tmpdir))
+                xi = np.load(resp["densityFieldNpzPath"])["xi"]
+                return float(np.max(np.abs(xi - xi[::-1, :, :]))), resp
+
+        asym, resp = asymmetry({"loadCases": [
+            {"name": "Push right", "weight": 1.5, "boundaryConditions": self._bcs(10.0)},
+            {"name": "Push left", "weight": 1.5, "boundaryConditions": self._bcs(-10.0)}]})
+        self.assertLess(asym, 1e-4)
+        # one of the two load cases alone gives a clearly one-sided design
+        self.assertGreater(asymmetry({"boundaryConditions": self._bcs(10.0)})[0], 0.5)
+
+        c = resp["load_case_compliances"]
+        self.assertEqual(list(c), ["Push right", "Push left"])
+        self.assertAlmostEqual(c["Push right"] / c["Push left"], 1.0, delta=1e-5)
+        self.assertAlmostEqual(resp["compliance"], 1.5 * sum(c.values()), delta=1e-9 * resp["compliance"])
+        m = resp["metrics"]
+        self.assertEqual(m["TopoOpt_LoadCaseCount"], 2)
+        self.assertEqual(m["TopoOpt_ComplianceNmm"], resp["compliance"])
+        self.assertEqual(m["TopoOpt_LC_Push_right_ComplianceNmm"], c["Push right"])
+        self.assertAlmostEqual(m["TopoOpt_LC_Push_right_SurfaceForceXN"], 10.0, places=9)
+        self.assertAlmostEqual(m["TopoOpt_LC_Push_left_ReactionXN"], 10.0, delta=1e-6)
+        self.assertNotIn("TopoOpt_ReactionXN", m)  # ambiguous with several load cases
+        self.assertLess(m["TopoOpt_EquilibriumError"], 1e-6)
+
+    def test_one_load_case_is_identical_to_the_single_load_request(self) -> None:
+        single = {"boundaryConditions": self._bcs(4.0), "gravityMmS2": [0.0, 0.0, -9810.0]}
+        variants = [
+            single,
+            {"loadCases": [{"name": "Only", "weight": 1.0, **single}]},
+            # snake_case keys of the WP5.2.4 specification
+            {"load_cases": [{"name": "Only", "boundary_conditions": self._bcs(4.0), "gravity_mm_s2": [0.0, 0.0, -9810.0]}]},
+            {"loadCases": [], **single},
+        ]
+        results = []
+        for fem in variants:
+            with tempfile.TemporaryDirectory(prefix="simp_single_") as tmpdir:
+                resp = vsl.solve_request(self._portal_request(fem, tmpdir, maxIterations=8))
+                results.append((np.load(resp["densityFieldNpzPath"])["xi"], resp["metrics"]))
+        for xi, metrics in results[1:]:
+            np.testing.assert_array_equal(xi, results[0][0])
+            self.assertEqual(metrics, results[0][1])
+
+    def test_invalid_load_case_lists_are_rejected(self) -> None:
+        a = {"name": "A", "boundaryConditions": self._bcs(1.0)}
+        bad = [
+            ([a, {"name": "B", "boundaryConditions": self._bcs(1.0, support="side")}], "'B' has other displacement supports than load case 'A'"),
+            ([a, {"name": "B", "boundaryConditions": self._bcs(1.0)[1:]}], "other displacement supports"),
+            ([a, {"name": "a", "boundaryConditions": self._bcs(2.0)}], "unique"),
+            ([a, {"name": "B", "weight": 0.0, "boundaryConditions": self._bcs(2.0)}], "Weight"),
+            ([a, {"name": "B", "boundaryConditions": self._bcs(0.0, 0.0)}], r"zero \(load case 2 of 2\)"),
+        ]
+        for cases, message in bad:
+            with tempfile.TemporaryDirectory(prefix="simp_bad_") as tmpdir:
+                with self.assertRaisesRegex(ValueError, message):
+                    vsl.solve_request(self._portal_request({"loadCases": cases}, tmpdir))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

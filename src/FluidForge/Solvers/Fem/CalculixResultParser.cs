@@ -73,16 +73,65 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Nodes excluded as detected stress singularities (plus one element layer).</summary>
         public HashSet<int> SingularExcludedNodes { get; set; } = new();
+
+        /// <summary>Motion of the reference points of all Moment / RemoteForce loads of this load case.</summary>
+        public IReadOnlyList<FemReferenceMotion> ReferenceMotions { get; init; } = Array.Empty<FemReferenceMotion>();
+
+        /// <summary>
+        /// Worst-case envelope over several load cases: every scalar metric is the worst value over all cases; nodal
+        /// fields, exclusions and reactions are those of the governing load case.
+        /// </summary>
+        public static FemParseResult Envelope(FemParseResult governing, IReadOnlyList<FemParseResult> all) => new()
+        {
+            DisplacementsMm = governing.DisplacementsMm,
+            NodalVonMisesMPa = governing.NodalVonMisesMPa,
+            NodalStressMPa = governing.NodalStressMPa,
+            NodalVolumeMm3 = governing.NodalVolumeMm3,
+            ExplicitlyExcludedNodes = governing.ExplicitlyExcludedNodes,
+            SingularExcludedNodes = governing.SingularExcludedNodes,
+            ExcludedStressNodeCount = governing.ExcludedStressNodeCount,
+            SupportReactionN = governing.SupportReactionN,
+            ReferenceMotions = governing.ReferenceMotions,
+            DatTotalEnergyNmm = governing.DatTotalEnergyNmm,
+            DatTotalVolumeMm3 = governing.DatTotalVolumeMm3,
+            MassKg = governing.MassKg,
+            MaxVonMisesRawMPa = all.Max(p => p.MaxVonMisesRawMPa),
+            MaxVonMisesMPa = all.Max(p => p.MaxVonMisesMPa),
+            MaxVonMisesEvalMPa = all.Max(p => p.MaxVonMisesEvalMPa),
+            VonMisesP99MPa = all.Max(p => p.VonMisesP99MPa),
+            VonMisesPNormMPa = all.Max(p => p.VonMisesPNormMPa),
+            MaxDisplacementMm = all.Max(p => p.MaxDisplacementMm),
+            ComplianceJ = all.Max(p => p.ComplianceJ),
+            MinSafetyFactor = all.Min(p => p.MinSafetyFactor),
+            ExcludedStressVolumeFraction = all.Max(p => p.ExcludedStressVolumeFraction)
+        };
     }
 
     /// <summary>
     /// Parses CalculiX ASCII <c>.frd</c> (DISP, STRESS) and <c>.dat</c> (ELSE, EVOL totals) outputs,
     /// computes von Mises stresses, clamp/singular-zone exclusions, P99, compliance, mass,
     /// safety factor, and enforces hard physical sanity gates (NaN/Inf, RigidBody).
+    /// Every <c>*STEP</c> of the deck is one load case.
     /// </summary>
     public static class CalculixResultParser
     {
+        /// <summary>Parses the result of a single load case.</summary>
         public static FemParseResult Parse(
+            string frdPath,
+            string? datPath,
+            IReadOnlyDictionary<int, FemNode> nodes,
+            FemOptions options,
+            FemMeshMeta meta,
+            IReadOnlyList<FemTetElement>? elements = null)
+        {
+            IReadOnlyList<FemParseResult> results = ParseLoadCases(frdPath, datPath, nodes, options, meta, elements);
+            return results.Count == 1
+                ? results[0]
+                : throw new InvalidOperationException($"The result has {results.Count} load cases; use {nameof(ParseLoadCases)}.");
+        }
+
+        /// <summary>Parses one result per effective load case, in the order of the <c>*STEP</c> blocks.</summary>
+        public static IReadOnlyList<FemParseResult> ParseLoadCases(
             string frdPath,
             string? datPath,
             IReadOnlyDictionary<int, FemNode> nodes,
@@ -100,16 +149,51 @@ namespace FluidForge.Solvers.Fem
                 throw new FemSolveException($"CalculiX result file not found: '{frdPath}'.", "FemMissingFrd");
             }
 
-            var displacements = new Dictionary<int, (double Ux, double Uy, double Uz)>();
-            var vonMisesByNode = new Dictionary<int, double>();
-            var stressByNode = new Dictionary<int, double[]>();
-
-            ParseFrd(frdPath, displacements, vonMisesByNode, stressByNode);
-
-            if (displacements.Count == 0)
+            IReadOnlyList<FemLoadCaseSpec> loadCases = options.GetEffectiveLoadCases();
+            int maxMeshNodeId = nodes.Count > 0 ? nodes.Keys.Max() : int.MaxValue;
+            List<FrdStep> steps = ParseFrd(frdPath, maxMeshNodeId);
+            if (steps.Count == 0 || steps.Exists(s => s.Displacements.Count == 0))
             {
                 throw new FemSolveException($"No DISP records found in '{frdPath}'.", "FemEmptyFrd");
             }
+
+            bool hasDat = !string.IsNullOrWhiteSpace(datPath) && File.Exists(datPath);
+            List<List<string>> datSteps = hasDat ? SplitDatSteps(File.ReadLines(datPath!)) : new List<List<string>>();
+            if (steps.Count != loadCases.Count || (hasDat && datSteps.Count != loadCases.Count))
+            {
+                throw new FemSolveException(
+                    $"CalculiX results are incomplete: {loadCases.Count} load case(s) expected, found {steps.Count} step(s) in the .frd"
+                    + (hasDat ? $" and {datSteps.Count} in the .dat file." : "."),
+                    "FemIncompleteResults");
+            }
+
+            // Lumped nodal volume weights: each element's volume split equally over its nodes
+            Dictionary<int, double> nodalVolume = ComputeNodalVolumes(nodes, elements);
+            string?[] supportSets = CalculixDeckGenerator.ResolveSupportSetNames(options, meta);
+            List<FemDistributingCoupling> couplings = FemDistributingCoupling.Resolve(options, meta);
+
+            return loadCases
+                .Select((loadCase, k) => EvaluateStep(
+                    steps[k], hasDat ? datSteps[k] : null, supportSets[k] ?? GmshFemMesher.SupportNodeSetName,
+                    loadCase, couplings, nodalVolume, nodes, options, meta, elements))
+                .ToList();
+        }
+
+        private static FemParseResult EvaluateStep(
+            FrdStep step,
+            IReadOnlyList<string>? datLines,
+            string supportSetName,
+            FemLoadCaseSpec loadCase,
+            IReadOnlyList<FemDistributingCoupling> couplings,
+            Dictionary<int, double> nodalVolume,
+            IReadOnlyDictionary<int, FemNode> nodes,
+            FemOptions options,
+            FemMeshMeta meta,
+            IReadOnlyList<FemTetElement>? elements)
+        {
+            Dictionary<int, (double Ux, double Uy, double Uz)> displacements = step.Displacements;
+            Dictionary<int, double> vonMisesByNode = step.VonMises;
+            Dictionary<int, double[]> stressByNode = step.Stress;
 
             // NaN / Inf gate & max displacement
             double maxDispMm = 0.0;
@@ -150,11 +234,8 @@ namespace FluidForge.Solvers.Fem
                     maxVmRaw = kvp.Value;
             }
 
-            // Lumped nodal volume weights: each element's volume split equally over its nodes
-            Dictionary<int, double> nodalVolume = ComputeNodalVolumes(nodes, elements);
-
             // Explicit exclusions (ExcludeFromStressEval zones + optional ClampExclusionRadiusMm in mm)
-            HashSet<int> excludedNodes = BuildExcludedStressNodes(nodes, options, meta);
+            HashSet<int> excludedNodes = BuildExcludedStressNodes(nodes, loadCase, options, meta);
 
             double maxEval = 0.0;
             foreach (var kvp in vonMisesByNode)
@@ -178,12 +259,8 @@ namespace FluidForge.Solvers.Fem
             double pNorm = PMean(weighted, options.StressPNormExponent, maxVmRaw);
 
             // Parse .dat for total internal energy (N·mm), total volume (mm³) and support reactions
-            (double? datEnergyNmm, double? datVolumeMm3) = (!string.IsNullOrWhiteSpace(datPath) && File.Exists(datPath))
-                ? ParseDatTotals(datPath)
-                : (null, null);
-            double[]? reaction = (!string.IsNullOrWhiteSpace(datPath) && File.Exists(datPath))
-                ? ParseDatTotalForce(datPath, GmshFemMesher.SupportNodeSetName)
-                : null;
+            (double? datEnergyNmm, double? datVolumeMm3) = datLines != null ? ParseDatTotals(datLines) : (null, null);
+            double[]? reaction = datLines != null ? ParseDatTotalForce(datLines, supportSetName) : null;
 
             double complianceJ;
             if (datEnergyNmm.HasValue && double.IsFinite(datEnergyNmm.Value))
@@ -192,7 +269,9 @@ namespace FluidForge.Solvers.Fem
             }
             else
             {
-                complianceJ = ComputeExternalWorkComplianceJ(options, meta, displacements);
+                Dictionary<int, double[]> loads = FemPhysicsGates.AssembleNodalLoads(
+                    options, loadCase, meta, nodes, elements ?? Array.Empty<FemTetElement>(), out _);
+                complianceJ = 0.5 * FemPhysicsGates.ComputeExternalWork(loads, displacements) * 1e-3;
             }
 
             ResolvedFemMaterial mat = options.Material.ResolveEffective();
@@ -222,7 +301,15 @@ namespace FluidForge.Solvers.Fem
                 ExcludedStressNodeCount = excludedNodes.Count,
                 ExcludedStressVolumeFraction = totalW > 0 ? excludedW / totalW : 0.0,
                 NodalVolumeMm3 = nodalVolume,
-                ExplicitlyExcludedNodes = excludedNodes
+                ExplicitlyExcludedNodes = excludedNodes,
+                ReferenceMotions = couplings
+                    .Where(c => c.Loads.Exists(l => l.LoadCase == loadCase.Name))
+                    .Select(c =>
+                    {
+                        (double[] u, double[] theta) = new FemCouplingDistribution(c.Zone, c.ReferencePointMm, meta.ZoneForceWeights[c.Zone], nodes).Motion(displacements);
+                        return new FemReferenceMotion(c.RefNodeId, c.Zone, c.ReferencePointMm, u, theta);
+                    })
+                    .ToList()
             };
         }
 
@@ -269,9 +356,12 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Reads the <c>total force (fx,fy,fz) for set NAME</c> block written by <c>*NODE PRINT ..., TOTALS=ONLY</c>.</summary>
         internal static double[]? ParseDatTotalForce(string datPath, string setName)
+            => ParseDatTotalForce(File.ReadLines(datPath), setName);
+
+        internal static double[]? ParseDatTotalForce(IEnumerable<string> datLines, string setName)
         {
             bool pending = false;
-            foreach (string raw in File.ReadLines(datPath))
+            foreach (string raw in datLines)
             {
                 string t = raw.Trim();
                 if (t.Length == 0) continue;
@@ -296,12 +386,56 @@ namespace FluidForge.Solvers.Fem
             return null;
         }
 
-        private static void ParseFrd(
-            string frdPath,
-            Dictionary<int, (double Ux, double Uy, double Uz)> displacements,
-            Dictionary<int, double> vonMisesByNode,
-            Dictionary<int, double[]> stressByNode)
+        /// <summary>Nodal fields of one <c>*STEP</c> of the <c>.frd</c> file.</summary>
+        private sealed class FrdStep
         {
+            public Dictionary<int, (double Ux, double Uy, double Uz)> Displacements { get; } = new();
+            public Dictionary<int, double> VonMises { get; } = new();
+            public Dictionary<int, double[]> Stress { get; } = new();
+        }
+
+        /// <summary>
+        /// Splits the lines of a <c>.dat</c> file at the <c>S T E P  n</c> headers (one block per step; later increments
+        /// of the same step stay in its block). A file without headers is a single block.
+        /// </summary>
+        private static List<List<string>> SplitDatSteps(IEnumerable<string> lines)
+        {
+            var steps = new List<List<string>> { new() };
+            string? current = null;
+            foreach (string line in lines)
+            {
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith("S T E P", StringComparison.Ordinal))
+                {
+                    if (current != null && current != trimmed)
+                        steps.Add(new List<string>());
+                    current = trimmed;
+                    continue;
+                }
+                steps[^1].Add(line);
+            }
+            return steps;
+        }
+
+        /// <summary>Step number of a <c>1PSTEP</c> record (counter, increment, step), or null for any other line.</summary>
+        private static int? ParseFrdStepNumber(string line)
+        {
+            int tag = line.IndexOf("1PSTEP", StringComparison.Ordinal);
+            if (tag < 0) return null;
+            string[] parts = line[(tag + 6)..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 3 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int step) ? step : null;
+        }
+
+        /// <summary>
+        /// Reads DISP and STRESS of every step. A new step starts with a DISP block of another step number (or, in files
+        /// without <c>1PSTEP</c> records, with every further DISP block). Synthetic nodes above
+        /// <paramref name="maxMeshNodeId"/> (reference nodes of couplings) are not part of the mesh and are skipped.
+        /// </summary>
+        private static List<FrdStep> ParseFrd(string frdPath, int maxMeshNodeId)
+        {
+            var steps = new List<FrdStep>();
+            int? stepNumber = null;
+            int? currentNumber = null;
             string activeBlock = string.Empty;
 
             foreach (string line in File.ReadLines(frdPath))
@@ -309,10 +443,21 @@ namespace FluidForge.Solvers.Fem
                 if (line.Length < 3)
                     continue;
 
+                if (line.StartsWith("    1P", StringComparison.Ordinal))
+                {
+                    stepNumber = ParseFrdStepNumber(line) ?? stepNumber;
+                    continue;
+                }
+
                 if (line.StartsWith(" -4", StringComparison.Ordinal))
                 {
                     if (line.Contains("DISP", StringComparison.OrdinalIgnoreCase))
+                    {
                         activeBlock = "DISP";
+                        if (steps.Count == 0 || stepNumber == null || stepNumber != currentNumber)
+                            steps.Add(new FrdStep());
+                        currentNumber = stepNumber;
+                    }
                     else if (line.Contains("STRESS", StringComparison.OrdinalIgnoreCase))
                         activeBlock = "STRESS";
                     else
@@ -329,23 +474,28 @@ namespace FluidForge.Solvers.Fem
                 if (!line.StartsWith(" -1", StringComparison.Ordinal) || activeBlock.Length == 0)
                     continue;
 
+                if (steps.Count == 0)
+                    continue;
+                FrdStep step = steps[^1];
+
                 if (activeBlock == "DISP")
                 {
-                    if (TryParseFrdDataLine(line, 3, out int nodeId, out double[] vals))
+                    if (TryParseFrdDataLine(line, 3, out int nodeId, out double[] vals) && nodeId <= maxMeshNodeId)
                     {
-                        displacements[nodeId] = (vals[0], vals[1], vals[2]);
+                        step.Displacements[nodeId] = (vals[0], vals[1], vals[2]);
                     }
                 }
                 else if (activeBlock == "STRESS")
                 {
-                    if (TryParseFrdDataLine(line, 6, out int nodeId, out double[] s))
+                    if (TryParseFrdDataLine(line, 6, out int nodeId, out double[] s) && nodeId <= maxMeshNodeId)
                     {
                         double vm = ComputeVonMises(s[0], s[1], s[2], s[3], s[4], s[5]);
-                        vonMisesByNode[nodeId] = vm;
-                        stressByNode[nodeId] = s;
+                        step.VonMises[nodeId] = vm;
+                        step.Stress[nodeId] = s;
                     }
                 }
             }
+            return steps;
         }
 
         private static bool TryParseFrdDataLine(string line, int expectedCount, out int nodeId, out double[] values)
@@ -408,6 +558,7 @@ namespace FluidForge.Solvers.Fem
 
         private static HashSet<int> BuildExcludedStressNodes(
             IReadOnlyDictionary<int, FemNode> nodes,
+            FemLoadCaseSpec loadCase,
             FemOptions options,
             FemMeshMeta meta)
         {
@@ -419,7 +570,7 @@ namespace FluidForge.Solvers.Fem
                 return excluded;
 
             var clampCoords = new List<FemNode>();
-            foreach (FemBoundaryConditionSpec bc in options.BoundaryConditions)
+            foreach (FemBoundaryConditionSpec bc in loadCase.BoundaryConditions)
             {
                 if (bc.Type is not (FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned))
                     continue;
@@ -489,13 +640,13 @@ namespace FluidForge.Solvers.Fem
             return sortedValues[lo] * (1.0 - frac) + sortedValues[hi] * frac;
         }
 
-        internal static (double? EnergyNmm, double? VolumeMm3) ParseDatTotals(string datPath)
+        internal static (double? EnergyNmm, double? VolumeMm3) ParseDatTotals(IEnumerable<string> datLines)
         {
             double? energy = null;
             double? volume = null;
             string? pendingHeader = null;
 
-            foreach (string rawLine in File.ReadLines(datPath))
+            foreach (string rawLine in datLines)
             {
                 string trimmed = rawLine.Trim();
                 if (string.IsNullOrEmpty(trimmed))
@@ -525,30 +676,6 @@ namespace FluidForge.Solvers.Fem
             }
 
             return (energy, volume);
-        }
-
-        private static double ComputeExternalWorkComplianceJ(
-            FemOptions options,
-            FemMeshMeta meta,
-            IReadOnlyDictionary<int, (double Ux, double Uy, double Uz)> displacements)
-        {
-            double workNmm = 0.0;
-            foreach (FemBoundaryConditionSpec bc in options.BoundaryConditions)
-            {
-                if (bc.Type != FemBoundaryConditionType.TotalForce || bc.ForceN == null || bc.ForceN.Length != 3)
-                    continue;
-                if (!meta.ZoneForceWeights.TryGetValue(bc.Zone, out Dictionary<int, double>? weights))
-                    continue;
-
-                foreach (var kvp in weights)
-                {
-                    if (!displacements.TryGetValue(kvp.Key, out var u))
-                        continue;
-                    double w = kvp.Value;
-                    workNmm += 0.5 * w * (bc.ForceN[0] * u.Ux + bc.ForceN[1] * u.Uy + bc.ForceN[2] * u.Uz);
-                }
-            }
-            return workNmm * 1e-3;
         }
     }
 }

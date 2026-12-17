@@ -67,6 +67,23 @@ namespace FluidForge.Solvers.Fem
         public double DensityTonMm3 { get; set; } = 1.2e-9;
         public double[]? GravityMmS2 { get; set; }
         public List<VoxelSimpBoundaryConditionPayload> BoundaryConditions { get; set; } = new();
+
+        /// <summary>
+        /// Load cases of a multi-load optimization (objective Σ w·c). Null or empty: one load case given by
+        /// <see cref="BoundaryConditions"/> and <see cref="GravityMmS2"/>; otherwise these two are ignored by the worker.
+        /// </summary>
+        public List<VoxelSimpLoadCasePayload>? LoadCases { get; set; }
+    }
+
+    /// <summary>
+    /// One load case of a multi-load optimization. All load cases must have identical displacement supports.
+    /// </summary>
+    public sealed class VoxelSimpLoadCasePayload
+    {
+        public string Name { get; set; } = "Default";
+        public double Weight { get; set; } = 1.0;
+        public List<VoxelSimpBoundaryConditionPayload> BoundaryConditions { get; set; } = new();
+        public double[]? GravityMmS2 { get; set; }
     }
 
     /// <summary>
@@ -92,6 +109,13 @@ namespace FluidForge.Solvers.Fem
         public string? DensityFieldVtiPath { get; set; }
         public string? DensityFieldNpzPath { get; set; }
         public Dictionary<string, JsonElement>? Metrics { get; set; }
+
+        /// <summary>Objective Σ w·c over all load cases (N·mm); with one load case its compliance fᵀu.</summary>
+        public double? Compliance { get; set; }
+
+        /// <summary>Unweighted compliance fᵀu (N·mm) per load-case name.</summary>
+        [JsonPropertyName("load_case_compliances")]
+        public Dictionary<string, double>? LoadCaseCompliances { get; set; }
         public List<string>? Warnings { get; set; }
         public Dictionary<string, string>? VoxelizationPaths { get; set; }
     }
@@ -433,7 +457,9 @@ namespace FluidForge.Solvers.Fem
             FemOptions femOptions = LoadFemOptions(request.ProjectContext, step);
             foreach (string warning in femOptions.Validate())
                 SimulationLog.Warning(warning);
+            RejectUnsupportedLoads(femOptions);
             femOptions = femOptions.ResolveMetricLoads(candidate.Metrics, msg => SimulationLog.Detail(msg));
+            bool multiLoad = femOptions.LoadCases is { Count: > 0 };
             ResolvedFemMaterial material = femOptions.Material.ResolveEffective();
 
             // 2. Resolve geometry & zone artifacts from candidate
@@ -505,15 +531,15 @@ namespace FluidForge.Solvers.Fem
                     YoungsModulusMPa = material.YoungsModulusMPa,
                     PoissonsRatio = material.PoissonsRatio,
                     DensityTonMm3 = material.DensityTonnePerMm3,
-                    GravityMmS2 = femOptions.GravityMmS2,
-                    BoundaryConditions = femOptions.BoundaryConditions
-                        .Select(bc => new VoxelSimpBoundaryConditionPayload
+                    GravityMmS2 = multiLoad ? null : femOptions.GravityMmS2,
+                    BoundaryConditions = multiLoad ? new() : ToPayload(femOptions.BoundaryConditions),
+                    LoadCases = !multiLoad ? null : femOptions.LoadCases!
+                        .Select(loadCase => new VoxelSimpLoadCasePayload
                         {
-                            Zone = bc.Zone,
-                            Type = bc.Type.ToString(),
-                            ForceN = bc.ForceN,
-                            PressureMPa = bc.PressureMPa,
-                            SlideNormal = bc.SlideNormal
+                            Name = loadCase.Name,
+                            Weight = loadCase.Weight,
+                            BoundaryConditions = ToPayload(loadCase.BoundaryConditions),
+                            GravityMmS2 = loadCase.GravityMmS2
                         })
                         .ToList()
                 }
@@ -587,6 +613,8 @@ namespace FluidForge.Solvers.Fem
             }
             foreach (string w in response.Warnings ?? new List<string>())
                 SimulationLog.Warning($"[TOPOPT] {w}");
+            if (multiLoad && response.LoadCaseCompliances is { Count: > 0 } compliances)
+                SimulationLog.Detail($"[TOPOPT] Compliance per load case (N·mm): {string.Join(", ", compliances.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value:G5}")))}");
             if (response.VoxelizationPaths != null && response.VoxelizationPaths.Count > 0)
                 SimulationLog.Detail($"[TOPOPT] Voxelization: {string.Join(", ", response.VoxelizationPaths.Select(kv => $"{kv.Key}={kv.Value}"))}");
             output.Metrics["TopoOpt_VoxelSizeMm"] = (float)voxelSizeMm;
@@ -595,6 +623,38 @@ namespace FluidForge.Solvers.Fem
             output.Metrics["TopoOpt_VoxelSizeGuardViolated"] = voxelGuardViolated ? 1f : 0f;
 
             return output;
+        }
+
+        private static List<VoxelSimpBoundaryConditionPayload> ToPayload(IEnumerable<FemBoundaryConditionSpec> boundaryConditions)
+            => boundaryConditions
+                .Select(bc => new VoxelSimpBoundaryConditionPayload
+                {
+                    Zone = bc.Zone,
+                    Type = bc.Type.ToString(),
+                    ForceN = bc.ForceN,
+                    PressureMPa = bc.PressureMPa,
+                    SlideNormal = bc.SlideNormal
+                })
+                .ToList();
+
+        /// <summary>
+        /// The voxel model has no distributing coupling and no centrifugal load. Optimizing without them would silently
+        /// produce a design for other loads than the CalculiX step checks.
+        /// </summary>
+        private static void RejectUnsupportedLoads(FemOptions femOptions)
+        {
+            foreach (FemLoadCaseSpec loadCase in femOptions.GetEffectiveLoadCases())
+            {
+                string? unsupported = loadCase.Centrifugal is { Rpm: > 0.0 }
+                    ? nameof(FemLoadCaseSpec.Centrifugal)
+                    : loadCase.BoundaryConditions.Find(bc => bc.IsCoupling)?.Type.ToString();
+                if (unsupported != null)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] VoxelSimpTopologyOptimizer does not support the load '{unsupported}' (load case '{loadCase.Name}'); only CalculiX does. "
+                        + "Give the topology step its own FEM options file (LoadCaseRef) with equivalent TotalForce / Pressure / gravity loads.");
+                }
+            }
         }
 
         private FemOptions LoadFemOptions(ProjectContext context, WorkflowStepConfig step)
