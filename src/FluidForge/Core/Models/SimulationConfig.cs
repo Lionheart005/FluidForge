@@ -466,6 +466,13 @@ namespace FluidForge.Core
         public string? InputGeometry { get; set; }
         public string? InputField { get; set; }
         public bool Calibrate { get; set; } = false;
+
+        /// <summary>
+        /// Phase 5.1 WP7: when true, this stage inherits the calibrated mesh refinement factor even if its solver family
+        /// differs from the calibrated stage (default false: e.g. an FEM stage keeps its own preset sizing in a CFD pipeline).
+        /// </summary>
+        public bool InheritCalibration { get; set; } = false;
+
         public StageGateConfig? Gate { get; set; }
     }
 

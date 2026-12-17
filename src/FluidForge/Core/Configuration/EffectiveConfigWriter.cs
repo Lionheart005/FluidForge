@@ -85,8 +85,31 @@ namespace FluidForge.Core
                 });
             }
 
+            // Phase 5.1 WP7/WP10: preset-owned overrides and the result grade of this configuration
+            var overrides = new JsonArray();
+            foreach (Workflow.PresetOverrideSummary ov in Workflow.WorkflowValidator.CollectPresetOverrides(context))
+            {
+                overrides.Add(new JsonObject
+                {
+                    ["Tag"] = "[PRESET-OVERRIDE]",
+                    ["Section"] = ov.Section,
+                    ["Key"] = ov.Key,
+                    ["PresetValue"] = ov.PresetValue,
+                    ["EffectiveValue"] = ov.EffectiveValue,
+                    ["OverriddenBy"] = ov.OverriddenBy,
+                    ["QualityGate"] = ov.IsQualityGateOverride
+                });
+            }
+            ResultGradeReport grade = simContext?.ConfigResultGrade
+                ?? ResultGrading.ForConfiguration(context.Simulation, context.Simulation.Stages, Workflow.WorkflowValidator.CollectPresetOverrides(context));
+            var gradeReasons = new JsonArray();
+            foreach (string r in grade.Reasons) gradeReasons.Add(r);
+
             return new JsonObject
             {
+                ["ResultGrade"] = grade.Grade,
+                ["ResultGradeReasons"] = gradeReasons,
+                ["PresetOverrides"] = overrides,
                 ["Note"] =
                     "Auto-generated. Records the exact settings used by this run -- source "
                     + "config files may have changed since. Do not edit manually; "

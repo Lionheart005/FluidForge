@@ -1,5 +1,5 @@
 {
   // MyProject -- Gmsh 3D Mesher. All meshing defaults come from the active Preset in ../simulation.json.
-  // Override any expert keys here if needed (full list: docs/config-reference.md or `--dump-preset External3D:Turbulent:StandardRans`).
+  // Override any expert keys here if needed (full list: docs/config-reference.md or `--dump-preset External3D:Turbulent:VerificationFine`).
   "$schema": "../../../../schemas/gmsh.schema.json"
 }

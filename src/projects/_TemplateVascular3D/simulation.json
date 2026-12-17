@@ -1,7 +1,7 @@
 {
   // MyVascularProject -- Framework Settings. Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
   "$schema": "../../../schemas/simulation.schema.json",
-  "Preset": "Internal3D:Turbulent:StandardRans",
+  "Preset": "Internal3D:Turbulent:VerificationFine",
   "OptimizationAlgorithm": "BoTorch",
   "ExternalOptimizer": {
     "Acquisition": "qNEHVI",
@@ -11,6 +11,7 @@
   "UseStlSmoothing": false,
   "BaseVoxelResolution": 0.4,
   "AutoVoxelResolution": true,
+  // Optimizer budget belongs to the project (presets set accuracy only): size it for your problem.
   "MaxIterations": 10,
   "VariantsPerIteration": 6,
   "MpiCores": 8

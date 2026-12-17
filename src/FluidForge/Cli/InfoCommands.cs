@@ -87,6 +87,21 @@ namespace FluidForge.Cli
                     PrintProperties(loaded.Value, string.Empty, autoMesh: false, linePrefix: "#   ");
                 }
             }
+
+            // Phase 5.1 WP7 / WP10: preset-owned overrides and result grade
+            var overrides = Core.Workflow.WorkflowValidator.CollectPresetOverrides(context);
+            Console.WriteLine("#");
+            Console.WriteLine("# --- Preset overrides & result grade ---");
+            foreach (var ov in overrides)
+                Console.WriteLine($"# [PRESET-OVERRIDE] [{ov.Section}] {ov.Key}: preset {ov.PresetValue} -> {ov.EffectiveValue} ({ov.OverriddenBy}){(ov.IsQualityGateOverride ? " [QUALITY GATE]" : "")}");
+            ResultGradeReport grade = ResultGrading.ForConfiguration(context.Simulation, context.Simulation.Stages, overrides);
+            Console.WriteLine($"# ResultGrade: {grade.Grade}");
+            if (!grade.IsFinal)
+            {
+                Console.WriteLine("# " + ResultGrading.Banner);
+                foreach (string r in grade.Reasons)
+                    Console.WriteLine($"#   - {r}");
+            }
         }
 
         /// <summary>
@@ -180,8 +195,9 @@ namespace FluidForge.Cli
             }
 
             Console.WriteLine($"=== Preset: {preset.Name} ===");
-            if (preset.IsPlaceholder)
-                Console.WriteLine($"Note: {preset.Description}");
+            Console.WriteLine(preset.Description);
+            if (!SimulationPresets.IsProduction(preset.Name))
+                Console.WriteLine(ResultGrading.Banner);
 
             foreach (KeyValuePair<string, string> entry in files)
             {

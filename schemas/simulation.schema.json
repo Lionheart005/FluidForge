@@ -373,6 +373,10 @@
             "type": "string",
             "default": ""
           },
+          "InheritCalibration": {
+            "type": "boolean",
+            "default": false
+          },
           "InputField": {
             "type": "string"
           },

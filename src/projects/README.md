@@ -132,7 +132,7 @@ Constants for the formula live in `OptimizationTargets` in `project.json`. List 
 
 ### 5. Presets & Minimal Overrides
 
-The templates select a curated `Preset` in `simulation.json` (`"External3D:Turbulent:StandardRans"` or `"External2D:Turbulent:StandardRans"`) and only override project-specific budget, cores, or fluid properties. Use `dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:StandardRans` to inspect all inherited preset values.
+The templates select a curated `Preset` in `simulation.json` (`"External3D:Turbulent:VerificationFine"` or `"External2D:Turbulent:VerificationFine"`) and only override project-specific budget, cores, or fluid properties. Use `dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:VerificationFine` to inspect all inherited preset values.
 
 For details on every JSON key, see [`docs/config-reference.md`](../../docs/config-reference.md) and [`docs/physics-presets.md`](../../docs/physics-presets.md).
 

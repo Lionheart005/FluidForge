@@ -96,7 +96,8 @@ namespace FluidForge.Composition
                         : dto.InputGeometry.Trim(),
                     InputFieldArtifactKey = string.IsNullOrWhiteSpace(dto.InputField) ? null : dto.InputField.Trim(),
                     Gate = dto.Gate,
-                    Calibrate = dto.Calibrate
+                    Calibrate = dto.Calibrate,
+                    InheritCalibration = dto.InheritCalibration
                 };
             }
 

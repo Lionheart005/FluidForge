@@ -205,6 +205,7 @@ namespace FluidForge.Core.Workflow
                             throw new InvalidOperationException($"Unsupported workflow step type: {step.Type}");
                     }
 
+                    AnnotateResultGrades(step, baseContext, output);
                     output.Save(candidatesPath);
                     result.StepOutputs[stepId] = output;
 
@@ -235,6 +236,71 @@ namespace FluidForge.Core.Workflow
             state.OverallStatus = WorkflowStepStatus.Completed;
             state.Save(statePath);
             return result;
+        }
+
+        /// <summary>Metadata key carrying each candidate's result grade (Phase 5.1 WP10).</summary>
+        public const string ResultGradeMetadataKey = "ResultGrade";
+
+        /// <summary>
+        /// Phase 5.1 WP10: grades every candidate. Solver steps grade their own result (presets, overrides, gates,
+        /// FEM convergence); Select / Transform steps keep the upstream grade; topology-optimization output is
+        /// Exploration until it has been validated by a VerificationFine FEM evaluation. Every geometry artifact gets a
+        /// <c>&lt;file&gt;.resultgrade.json</c> sidecar so an exported part always carries its grade.
+        /// </summary>
+        internal static void AnnotateResultGrades(WorkflowStepConfig step, ProjectContext baseContext, CandidateCollection output)
+        {
+            ResultGradeReport? stepGrade = step.Type switch
+            {
+                WorkflowStepType.Optimize or WorkflowStepType.Evaluate => ResultGrading.ForConfiguration(
+                    baseContext.Simulation, step.Stages ?? baseContext.Simulation.Stages, WorkflowValidator.CollectPresetOverrides(baseContext)),
+                WorkflowStepType.TopologyOptimize => new ResultGradeReport(ResultGrading.Exploration,
+                    new[] { $"topology-optimization output of step '{step.Id}' is not yet validated by a VerificationFine FEM evaluation" }),
+                _ => null
+            };
+
+            foreach (CandidateRecord c in output.Candidates)
+            {
+                ResultGradeReport grade;
+                if (stepGrade != null && step.Type is WorkflowStepType.Optimize or WorkflowStepType.Evaluate)
+                    grade = ResultGrading.ForResult(stepGrade, c.Metrics, !c.SimulationFailed, c.Feasible);
+                else if (stepGrade != null)
+                    grade = stepGrade;
+                else
+                    grade = c.Metadata.TryGetValue(ResultGradeMetadataKey, out string? upstream) && upstream == ResultGrading.Final
+                        ? new ResultGradeReport(ResultGrading.Final, Array.Empty<string>())
+                        : new ResultGradeReport(ResultGrading.Exploration,
+                            c.Metadata.TryGetValue(ResultGradeMetadataKey + "Reasons", out string? r) && !string.IsNullOrEmpty(r)
+                                ? r.Split(" | ") : new[] { "upstream result is not graded Final" });
+
+                c.Metadata[ResultGradeMetadataKey] = grade.Grade;
+                c.Metadata[ResultGradeMetadataKey + "Reasons"] = string.Join(" | ", grade.Reasons);
+                c.Metrics[ResultGrading.MetricName] = grade.IsFinal ? 1f : 0f;
+
+                foreach (var art in c.Artifacts)
+                {
+                    if (!art.Key.StartsWith("geometry.", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.IsNullOrWhiteSpace(art.Value) || !File.Exists(art.Value)) continue;
+                    try
+                    {
+                        var sidecar = new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["ResultGrade"] = grade.Grade,
+                            ["Reasons"] = new System.Text.Json.Nodes.JsonArray(grade.Reasons.Select(x => (System.Text.Json.Nodes.JsonNode?)x).ToArray()),
+                            ["Candidate"] = c.CandidateId,
+                            ["Step"] = step.Id,
+                            ["Artifact"] = art.Key,
+                            ["Note"] = grade.IsFinal
+                                ? "Computed at VerificationFine with all gates passed."
+                                : "EXPLORATION ONLY: not a final design. Recompute at *:VerificationFine."
+                        };
+                        File.WriteAllText(art.Value + ".resultgrade.json", sidecar.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                    }
+                    catch (IOException)
+                    {
+                        // Sidecar is informational; never fail the workflow on it.
+                    }
+                }
+            }
         }
 
         private CandidateCollection ExecuteOptimizeStep(

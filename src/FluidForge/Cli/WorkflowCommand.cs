@@ -222,6 +222,15 @@ namespace FluidForge.Cli
                 }
             }
 
+            ResultGradeReport grade = WorkflowResultGrade(workflow, context, validation);
+            Console.WriteLine($"[CHECK] ResultGrade: {grade.Grade}");
+            if (!grade.IsFinal)
+            {
+                Console.WriteLine(ResultGrading.Banner);
+                foreach (string r in grade.Reasons)
+                    Console.WriteLine($"  - {r}");
+            }
+
             var warnings = validation.Warnings.ToList();
             var errors = validation.Errors.ToList();
             foreach (string message in stageConfigErrors.Distinct())
@@ -292,6 +301,18 @@ namespace FluidForge.Cli
             return executionResult!;
         }
 
+        /// <summary>
+        /// Grade of the workflow's final result: the grade of the last step that runs solver stages (the step that
+        /// produces the reported metrics / exported part), plus preset-owned overrides.
+        /// </summary>
+        internal static ResultGradeReport WorkflowResultGrade(WorkflowConfig workflow, ProjectContext context, WorkflowValidationResult validation)
+        {
+            WorkflowStepConfig? last = (validation.TopologicalOrder.Count > 0 ? validation.TopologicalOrder : workflow.Steps ?? new List<WorkflowStepConfig>())
+                .LastOrDefault(s => s != null && (s.Type == WorkflowStepType.Optimize || s.Type == WorkflowStepType.Evaluate));
+            IReadOnlyList<StageConfigDto>? stages = last?.Stages ?? context.Simulation.Stages;
+            return ResultGrading.ForConfiguration(context.Simulation, stages, validation.PresetOverrides);
+        }
+
         private static void TryLoadSolverOptionsBestEffort(IProjectDefinition definition, ProjectContext context, List<string> configErrors)
         {
             try
@@ -355,6 +376,15 @@ namespace FluidForge.Cli
                 ProjectContext stepContext = BuildStepProjectContext(baseContext, step);
                 var simContext = new SimulationContext(stepContext.Simulation, stepContext.Project, stepWorkingDirectory);
                 simContext.EnsureDirectories();
+                simContext.ConfigResultGrade = ResultGrading.ForConfiguration(
+                    stepContext.Simulation,
+                    step.Stages ?? stepContext.Simulation.Stages,
+                    WorkflowValidator.CollectPresetOverrides(stepContext));
+                if (!simContext.ConfigResultGrade.IsFinal)
+                {
+                    Console.WriteLine($"{OutputConventions.SystemTag} Workflow step '{step.Id}':");
+                    OptimizeCommand.PrintGradeBanner(simContext.ConfigResultGrade);
+                }
 
                 IWorkflowProjectDefinition? wfProject = project as IWorkflowProjectDefinition;
 

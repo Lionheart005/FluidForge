@@ -30,6 +30,9 @@ namespace FluidForge.Core
         /// <summary>Optional absolute mesh refinement factor override for this stage.</summary>
         public float? RefinementFactorOverride { get; init; } = null;
 
+        /// <summary>Inherit the calibrated refinement factor across solver families (see <see cref="StageConfigDto.InheritCalibration"/>).</summary>
+        public bool InheritCalibration { get; init; } = false;
+
         /// <summary>Optional maximum solver iteration cap override for this stage.</summary>
         public int? MaxSolverIterationsOverride { get; init; } = null;
 

@@ -138,13 +138,30 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void Presets_Separate_Accuracy_From_Budget_And_Label_Exploration()
+        {
+            // Phase 5.1 WP10: optimizer budget belongs to the project, not to an accuracy preset.
+            foreach (PresetDefinition preset in SimulationPresets.All)
+            {
+                JsonObject sim = preset.SimulationOverrides;
+                Assert.False(sim.ContainsKey("MaxIterations"), $"{preset.Name} must not set MaxIterations.");
+                Assert.False(sim.ContainsKey("VariantsPerIteration"), $"{preset.Name} must not set VariantsPerIteration.");
+                Assert.False(sim.ContainsKey("AutoStop"), $"{preset.Name} must not set AutoStop.");
+
+                bool production = SimulationPresets.IsProduction(preset.Name);
+                Assert.Equal(preset.Accuracy == "VerificationFine", production);
+                Assert.StartsWith(production ? "PRODUCTION DEFAULT" : "EXPLORATION ONLY", preset.Description);
+            }
+        }
+
+        [Fact]
         public void Preset_Overrides_Return_Fresh_DeepClones()
         {
             PresetDefinition preset = SimulationPresets.Resolve("External3D:Turbulent:StandardRans")!;
             JsonObject sim1 = preset.SimulationOverrides;
-            sim1["MaxIterations"] = 999;
+            sim1["Su2MaxIterations"] = 999;
             JsonObject sim2 = preset.SimulationOverrides;
-            Assert.Equal(10, sim2["MaxIterations"]!.GetValue<int>());
+            Assert.Equal(3000, sim2["Su2MaxIterations"]!.GetValue<int>());
 
             JsonObject su2_1 = preset.GetSolverOverrides("SOLVERS\\SU2.JSON")!;
             su2_1["TargetYPlus"] = 99.0f;
@@ -153,10 +170,10 @@ namespace FluidForge.Tests
         }
 
         [Theory]
-        [InlineData("External2D", "External2D:Turbulent:StandardRans")]
-        [InlineData("External3D", "External3D:Turbulent:StandardRans")]
-        [InlineData("Internal3D", "Internal3D:Turbulent:StandardRans")]
-        [InlineData("Fem", "Fem:StaticLinear:Standard")]
+        [InlineData("External2D", "External2D:Turbulent:VerificationFine")]
+        [InlineData("External3D", "External3D:Turbulent:VerificationFine")]
+        [InlineData("Internal3D", "Internal3D:Turbulent:VerificationFine")]
+        [InlineData("Fem", "Fem:StaticLinear:VerificationFine")]
         [InlineData("external3d:turbulent:fastconcept", "External3D:Turbulent:FastConcept")]
         [InlineData("External3D:FastConcept", "External3D:Turbulent:FastConcept")]
         public void Shorthands_And_CaseInsensitive_Names_Resolve_Correctly(string input, string expectedCanonical)

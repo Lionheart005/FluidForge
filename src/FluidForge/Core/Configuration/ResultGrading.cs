@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using FluidForge.Core.Workflow;
+
+namespace FluidForge.Core
+{
+    /// <summary>Result grade with the reasons that led to it.</summary>
+    public sealed record ResultGradeReport(string Grade, IReadOnlyList<string> Reasons)
+    {
+        public bool IsFinal => string.Equals(Grade, ResultGrading.Final, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Phase 5.1 WP10: <c>ResultGrade</c> (<c>"Final"</c> / <c>"Exploration"</c>).
+    /// <para>
+    /// A result is <b>Final</b> only if (1) every stage that produced the reported metrics ran at
+    /// <c>*:VerificationFine</c>, (2) no preset-owned numerical key was overridden — unless the FEM mesh-convergence
+    /// check passed for that result, and (3) all gates passed (solve succeeded, constraints feasible, FEM mesh
+    /// converged). Everything else is <b>Exploration</b>: useful for testing and screening, never a final design.
+    /// </para>
+    /// </summary>
+    public static class ResultGrading
+    {
+        public const string Final = "Final";
+        public const string Exploration = "Exploration";
+
+        /// <summary>Metric name written for every record (1 = Final, 0 = Exploration), e.g. into <c>results.csv</c>.</summary>
+        public const string MetricName = "ResultGradeFinal";
+
+        public const string Banner =
+            "[PRESET] EXPLORATION ONLY — results of FastConcept/Standard presets are for testing and must not be used as a final design. "
+            + "Use *:VerificationFine for real optimizations.";
+
+        /// <summary>Effective preset per stage: the stage's own preset, else the simulation-level preset.</summary>
+        public static IReadOnlyList<(string StageId, string? Preset)> ActivePresets(SimulationConfig simulation, IReadOnlyList<StageConfigDto>? stages)
+        {
+            ArgumentNullException.ThrowIfNull(simulation);
+            string? simPreset = string.IsNullOrWhiteSpace(simulation.Preset) ? null : simulation.Preset.Trim();
+            if (stages == null || stages.Count == 0)
+                return new[] { ("(single stage)", simPreset) };
+            return stages
+                .Where(s => s != null)
+                .Select(s => ((s.Id ?? "").Trim(), string.IsNullOrWhiteSpace(s.Preset) ? simPreset : s.Preset!.Trim()))
+                .ToList();
+        }
+
+        /// <summary>Grade of a configuration (before any result exists).</summary>
+        public static ResultGradeReport ForConfiguration(
+            SimulationConfig simulation,
+            IReadOnlyList<StageConfigDto>? stages,
+            IReadOnlyList<PresetOverrideSummary>? presetOverrides)
+        {
+            var reasons = new List<string>();
+            foreach (var (stageId, preset) in ActivePresets(simulation, stages))
+            {
+                if (preset == null)
+                    reasons.Add($"stage '{stageId}' has no curated preset (Custom)");
+                else if (!SimulationPresets.IsProduction(preset))
+                    reasons.Add($"stage '{stageId}' runs '{preset}' (not VerificationFine)");
+            }
+
+            foreach (PresetOverrideSummary ov in presetOverrides ?? Array.Empty<PresetOverrideSummary>())
+                reasons.Add($"preset-owned key overridden: [{ov.Section}] {ov.Key} = {ov.EffectiveValue} (preset {ov.PresetValue})");
+
+            return new ResultGradeReport(reasons.Count == 0 ? Final : Exploration, reasons);
+        }
+
+        /// <summary>True when every non-production reason is only a preset-owned FEM override (cured by a passed convergence check).</summary>
+        private static bool OnlyFemOverrides(ResultGradeReport config)
+            => config.Reasons.Count > 0
+               && config.Reasons.All(r => r.StartsWith("preset-owned key overridden:", StringComparison.Ordinal)
+                                          && r.Contains("solvers/fem.json", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Grade of one result, given the configuration grade and the result's metrics and gate outcome.</summary>
+        public static ResultGradeReport ForResult(
+            ResultGradeReport config,
+            IReadOnlyDictionary<string, float> metrics,
+            bool solveSucceeded,
+            bool feasible)
+        {
+            ArgumentNullException.ThrowIfNull(config);
+            var reasons = new List<string>();
+            bool converged = metrics.Where(kv => kv.Key.EndsWith("Fem_MeshConverged", StringComparison.Ordinal)).All(kv => kv.Value >= 0.5f)
+                             && metrics.Any(kv => kv.Key.EndsWith("Fem_MeshConverged", StringComparison.Ordinal));
+
+            if (!config.IsFinal && !(OnlyFemOverrides(config) && converged))
+                reasons.AddRange(config.Reasons);
+
+            if (!solveSucceeded) reasons.Add("solve failed or a gate rejected the result");
+            if (!feasible) reasons.Add("constraints/gates not satisfied");
+
+            foreach (var kv in metrics)
+            {
+                if (kv.Key.EndsWith("Fem_MeshConverged", StringComparison.Ordinal) && kv.Value < 0.5f)
+                    reasons.Add($"{kv.Key} = 0 (FEM mesh not converged)");
+                if (kv.Key.EndsWith("Fem_AbsoluteSizingOverride", StringComparison.Ordinal) && kv.Value >= 0.5f && !converged)
+                    reasons.Add($"{kv.Key} = 1 (absolute element size without a passed convergence check)");
+            }
+
+            return new ResultGradeReport(reasons.Count == 0 ? Final : Exploration, reasons.Distinct().ToList());
+        }
+
+        /// <summary>The weaker of two grades (Exploration wins), with the union of reasons.</summary>
+        public static ResultGradeReport Combine(ResultGradeReport a, ResultGradeReport b)
+        {
+            var reasons = a.Reasons.Concat(b.Reasons).Distinct().ToList();
+            return new ResultGradeReport(a.IsFinal && b.IsFinal ? Final : Exploration, reasons);
+        }
+    }
+}

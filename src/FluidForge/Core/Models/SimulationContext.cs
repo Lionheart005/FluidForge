@@ -43,6 +43,13 @@ namespace FluidForge.Core
         public float EffectiveMeshRefinementFactor { get; set; } = 1.0f;
 
         /// <summary>
+        /// Phase 5.1 WP10: grade of this run's configuration (presets, preset-owned overrides). Each record's grade in
+        /// <c>results.csv</c> is derived from it plus the record's own gates and convergence metrics.
+        /// </summary>
+        public ResultGradeReport ConfigResultGrade { get; set; } =
+            new(ResultGrading.Exploration, new[] { "configuration grade not evaluated" });
+
+        /// <summary>
         /// Origin of the effective mesh refinement factor.
         /// Default: <see cref="OutputConventions.ManualMeshSource"/>, or calibrated in auto mode.
         /// </summary>
@@ -156,6 +163,7 @@ namespace FluidForge.Core
             {
                 header += ";" + string.Join(";", constraintNames.Select(n => $"Con_{n}_Margin"));
             }
+            header += ";ResultGrade";
             csvBuilder.AppendLine(header);
 
             // Data rows. Invariant culture ensures "." decimal separators regardless of OS locale.
@@ -193,6 +201,7 @@ namespace FluidForge.Core
                     line += ";" + string.Join(";", conVals);
                 }
 
+                line += ";" + ResultGrading.ForResult(ConfigResultGrade, record.PassiveParameters, !record.SimulationFailed, record.Feasible).Grade;
                 csvBuilder.AppendLine(line);
             }
 

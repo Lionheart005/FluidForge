@@ -67,6 +67,23 @@ namespace FluidForge.Cli
             return context;
         }
 
+        /// <summary>
+        /// Phase 5.1 WP10 startup banner: printed whenever the configuration is not production grade, so an exploration run
+        /// can never be mistaken for a design result.
+        /// </summary>
+        public static void PrintGradeBanner(ResultGradeReport grade)
+        {
+            if (grade.IsFinal)
+            {
+                Console.WriteLine($"{OutputConventions.ConfigTag} ResultGrade: Final (all stages at VerificationFine, no preset-owned overrides).");
+                return;
+            }
+            Console.WriteLine(ResultGrading.Banner);
+            Console.WriteLine($"{OutputConventions.ConfigTag} ResultGrade: Exploration because:");
+            foreach (string r in grade.Reasons)
+                Console.WriteLine($"  - {r}");
+        }
+
         /// <summary>Wires the project components and launches the run inside the geometry kernel.</summary>
         public static void RunOptimization(IProjectDefinition definition, ProjectContext context, string[] args, bool resume)
         {
@@ -81,6 +98,9 @@ namespace FluidForge.Cli
 
             var simulationContext = new SimulationContext(context.Simulation, context.Project);
             simulationContext.EnsureDirectories();
+            simulationContext.ConfigResultGrade = ResultGrading.ForConfiguration(
+                context.Simulation, context.Simulation.Stages, Core.Workflow.WorkflowValidator.CollectPresetOverrides(context));
+            PrintGradeBanner(simulationContext.ConfigResultGrade);
 
             var simulationReport = context.Loaded.FirstOrDefault(l => l.Name == "simulation.json")?.Report;
             MeshCalibration.ValidateConfig(context.Simulation, simulationReport, context.Name);

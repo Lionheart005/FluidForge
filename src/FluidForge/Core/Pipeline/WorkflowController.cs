@@ -15,6 +15,22 @@ namespace FluidForge.Core
     public class WorkflowController
     {
         /// <summary>Variant number used for validation re-simulations.</summary>
+        /// <summary>
+        /// Phase 5.1 WP7: a stage inherits the calibrated refinement factor only from a stage of the same solver family
+        /// (the calibrated stage = first stage with <c>Calibrate</c>, else the first stage), or when it sets
+        /// <c>InheritCalibration</c>. Other families use their own preset sizing (factor 1.0): a CFD-calibrated factor of
+        /// 1.6 must not coarsen the FEM mesh in a mixed pipeline.
+        /// </summary>
+        internal float ResolveInheritedRefinement(SolverStage stage)
+            => InheritsCalibration(_stages, stage) ? _context.EffectiveMeshRefinementFactor : 1f;
+
+        internal static bool InheritsCalibration(IReadOnlyList<SolverStage> stages, SolverStage stage)
+        {
+            if (stage.InheritCalibration || stages.Count == 0) return true;
+            SolverStage calibrated = stages.FirstOrDefault(s => s.Calibrate) ?? stages[0];
+            return string.Equals(calibrated.Solver.Name, stage.Solver.Name, StringComparison.OrdinalIgnoreCase);
+        }
+
         private const int ValidationVariantNumber = 99;
 
         private static readonly JsonSerializerOptions ZonesJsonOptions = new()
@@ -735,7 +751,7 @@ namespace FluidForge.Core
                     string stageGeoPath = ResolveStageGeometryPath(stage, geoResult, record);
 
                     float stageRefinement = stage.RefinementFactorOverride
-                        ?? (_context.EffectiveMeshRefinementFactor * (stage.RefinementFactorMultiplier ?? 1f));
+                        ?? (ResolveInheritedRefinement(stage) * (stage.RefinementFactorMultiplier ?? 1f));
                     int? stageMaxIter = stage.MaxSolverIterationsOverride ?? _context.CurrentMaxSolverIterations;
                     SimulationConfig stageConfig = stageMaxIter.HasValue && stageMaxIter.Value > 0
                         ? effectiveConfig.WithMaxIterationsCap(stageMaxIter.Value)

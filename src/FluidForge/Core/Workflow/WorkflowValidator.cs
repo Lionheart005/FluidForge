@@ -69,8 +69,69 @@ namespace FluidForge.Core.Workflow
             "MaxAspectRatio",
             "CauchyTolerance",
             "IterativeToleranceFraction",
-            "ConvergenceTolerance"
+            "ConvergenceTolerance",
+            "MinJacobianThreshold",
+            "MeshConvergenceTolerance",
+            "SingularityGrowthThreshold",
+            "RigidBodyDisplacementMultiplier"
         };
+
+        /// <summary>
+        /// Phase 5.1 WP7: numerical keys owned by the presets, per configuration file. A project file that sets one of
+        /// them overrides the preset's numerics (even when the preset relies on the code default for that key); this is
+        /// reported as [PRESET-OVERRIDE] / WF_PRESET_OVERRIDDEN and makes the result grade Exploration. Load-case keys
+        /// (material, boundary conditions, gravity, inlet velocity, ...) are never preset-owned.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, HashSet<string>> PresetOwnedKeys = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["solvers/fem.json"] = new(StringComparer.OrdinalIgnoreCase)
+            {
+                "ElementOrder", "ElementsPerCharacteristicLength", "ElementsThroughThickness", "CharacteristicLengthMm",
+                "MinWallThicknessMm", "TargetElementSizeMm", "MinElementSizeMm", "MaxElementSizeMm", "MeshSizeFromCurvature",
+                "MaxElements", "OptimizeNetgen", "SecondOrderLinear", "MeshConvergenceCheck", "MeshConvergenceTolerance",
+                "SingularityGrowthThreshold", "MinJacobianThreshold", "RigidBodyDisplacementMultiplier", "ClampExclusionMultiplier"
+            },
+            ["solvers/openfoam.json"] = new(StringComparer.OrdinalIgnoreCase)
+            {
+                "CellsPerCharacteristicLength", "BaseCellSizeMm", "EndTime", "ResidualTarget", "MaxNonOrthogonality", "MaxSkewness",
+                "MaxAspectRatio", "AddLayers", "BoundaryLayerLayers", "TargetYPlus", "MaxMassBalanceError", "ConvergenceCheckInterval",
+                "TrailingWindowFraction", "SecondOrderTurbulence"
+            },
+            ["simulation.json"] = new(StringComparer.OrdinalIgnoreCase)
+            {
+                "MeshRefinementFactor", "Su2MaxIterations", "CauchyTolerance", "CauchyElements", "CauchyToleranceFloor"
+            }
+        };
+
+        /// <summary>
+        /// Keys that define the physical problem (geometry/symmetry or ground plane, domain, fluid, inflow, reference
+        /// quantities, reported metrics) rather than its numerics. A project sets them even where a preset overlay
+        /// contains a value (e.g. <c>SymmetryPlane: "None"</c>); they are never reported as preset overrides.
+        /// </summary>
+        private static readonly HashSet<string> ProblemDefinitionKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "SymmetryPlane", "DomainMode", "Density", "DynamicViscosity", "KinematicViscosity", "InletVelocity",
+            "InletCondition", "InletVolumetricFlowRate", "InletMassFlowRate", "InletPatchName", "OutletPatchPrefix",
+            "ReferenceLength", "ReferenceArea", "ReferenceAreaMetric", "AngleOfAttackDeg", "MachNumber", "ExportVtk",
+            "ResultMetrics"
+        };
+
+        /// <summary>True for a problem-definition key (see <see cref="ProblemDefinitionKeys"/>), including nested paths such as <c>ResultMetrics.Drag</c>.</summary>
+        public static bool IsProblemDefinitionKey(string keyPath)
+        {
+            if (string.IsNullOrWhiteSpace(keyPath)) return false;
+            int dot = keyPath.IndexOf('.');
+            return ProblemDefinitionKeys.Contains(dot >= 0 ? keyPath.Substring(0, dot) : keyPath);
+        }
+
+        public static bool IsPresetOwnedKey(string sectionName, string keyPath)
+        {
+            if (string.IsNullOrWhiteSpace(sectionName) || string.IsNullOrWhiteSpace(keyPath)) return false;
+            string file = sectionName.Replace('\\', '/');
+            int idx = file.IndexOf("solvers/", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0) file = file.Substring(idx);
+            return PresetOwnedKeys.TryGetValue(file, out HashSet<string>? keys) && keys.Contains(keyPath);
+        }
 
         public static WorkflowValidationResult Validate(
             WorkflowConfig workflow,
@@ -274,6 +335,37 @@ namespace FluidForge.Core.Workflow
                 }
 
                 availableArtifactsByStep[stepId] = outgoingArtifacts;
+            }
+
+            // Phase 5.1 WP7: every preset-owned override is visible as a warning.
+            foreach (PresetOverrideSummary ov in result.PresetOverrides)
+            {
+                result.Diagnostics.Add(new WorkflowDiagnostic(
+                    WorkflowDiagnosticSeverity.Warning,
+                    "WF_PRESET_OVERRIDDEN",
+                    null,
+                    $"[PRESET-OVERRIDE] [{ov.Section}] {ov.Key}: preset {ov.PresetValue} -> {ov.EffectiveValue} ({ov.OverriddenBy}). "
+                    + "Numerics belong to the preset; results are graded 'Exploration' (FEM: unless the mesh-convergence check passes)."));
+            }
+
+            // Phase 5.1 WP10: the step that produces the reported metrics / exported part must run VerificationFine.
+            WorkflowStepConfig? finalStep = result.TopologicalOrder
+                .LastOrDefault(st => st.Type is WorkflowStepType.Evaluate or WorkflowStepType.Optimize);
+            if (finalStep != null)
+            {
+                List<StageConfigDto>? stages = finalStep.Stages ?? projectContext.Simulation.Stages;
+                foreach (var (stageId, preset) in ResultGrading.ActivePresets(projectContext.Simulation, stages))
+                {
+                    if (!SimulationPresets.IsProduction(preset))
+                    {
+                        result.Diagnostics.Add(new WorkflowDiagnostic(
+                            WorkflowDiagnosticSeverity.Warning,
+                            "WF_NON_FINAL_PRESET",
+                            finalStep.Id,
+                            $"Step '{finalStep.Id}' produces the reported results, but stage '{stageId}' runs '{preset ?? "Custom"}' instead of *:VerificationFine. "
+                            + "Results will be graded 'Exploration' and must not be used as a final design."));
+                    }
+                }
             }
 
             return result;
@@ -695,6 +787,51 @@ namespace FluidForge.Core.Workflow
 
         public static List<PresetOverrideSummary> CollectPresetOverrides(ProjectContext context)
         {
+            List<PresetOverrideSummary> summaries = CollectPresetOverlayOverrides(context);
+
+            // Preset-owned keys that the preset leaves at the code default but a project/machine/inline layer sets.
+            bool anyPreset = !string.IsNullOrWhiteSpace(context.Simulation.Preset)
+                             || (context.Simulation.Stages?.Any(st => !string.IsNullOrWhiteSpace(st.Preset)) ?? false)
+                             || context.Loaded.Any(l => l.Report.Origins.Values.Any(o => o.StartsWith("preset:", StringComparison.Ordinal)));
+            if (!anyPreset) return summaries;
+
+            foreach (LoadedConfiguration loaded in context.Loaded)
+            {
+                foreach (KeyValuePair<string, string> origin in loaded.Report.Origins)
+                {
+                    if (origin.Value.StartsWith("preset:", StringComparison.Ordinal)) continue;
+                    if (!IsPresetOwnedKey(loaded.Name, origin.Key)) continue;
+                    if (summaries.Any(x => x.Section == loaded.Name && string.Equals(x.Key, origin.Key, StringComparison.OrdinalIgnoreCase))) continue;
+                    summaries.Add(new PresetOverrideSummary(
+                        loaded.Name,
+                        origin.Key,
+                        "preset (code default)",
+                        origin.Value,
+                        "(preset default)",
+                        ReadValue(loaded.Value, origin.Key),
+                        IsQualityGateKey(origin.Key)));
+                }
+            }
+            return summaries;
+        }
+
+        private static string ReadValue(object value, string keyPath)
+        {
+            try
+            {
+                JsonNode? node = JsonSerializer.SerializeToNode(value, value.GetType());
+                foreach (string part in keyPath.Split('.'))
+                    node = node?[part];
+                return node?.ToJsonString() ?? "(null)";
+            }
+            catch
+            {
+                return "(set)";
+            }
+        }
+
+        private static List<PresetOverrideSummary> CollectPresetOverlayOverrides(ProjectContext context)
+        {
             var summaries = new List<PresetOverrideSummary>();
             PresetDefinition? preset = SimulationPresets.Resolve(context.Simulation.Preset);
 
@@ -704,6 +841,7 @@ namespace FluidForge.Core.Workflow
                 {
                     foreach (PresetOverride ov in loaded.Report.PresetOverrides)
                     {
+                        if (IsProblemDefinitionKey(ov.Key)) continue;
                         summaries.Add(new PresetOverrideSummary(
                             loaded.Name,
                             ov.Key,
@@ -723,7 +861,8 @@ namespace FluidForge.Core.Workflow
 
                 foreach (var (key, presetVal) in FlattenLeafKeys(presetOverlay, string.Empty))
                 {
-                    if (loaded.Report.Origins.TryGetValue(key, out string? origin)
+                    if (!IsProblemDefinitionKey(key)
+                        && loaded.Report.Origins.TryGetValue(key, out string? origin)
                         && !origin.StartsWith("preset:", StringComparison.Ordinal))
                     {
                         summaries.Add(new PresetOverrideSummary(
