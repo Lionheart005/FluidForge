@@ -662,6 +662,42 @@ namespace FluidForge.Tests
             Assert.True(ov.IsQualityGateOverride);
         }
 
+        [Fact]
+        public void Preset_Override_Detection_Ignores_A_Project_That_Repeats_The_Preset_Value()
+        {
+            // TwoTierRing case: top-level Internal3D VerificationFine preset, simulation.json repeats
+            // UseStlSmoothing / UseRubberBandScaler = false (the preset's values). The merge reports no override,
+            // and the fallback must not invent one (it used to flag every key the project sets -> Exploration).
+            var simConfig = SimulationConfig.CreateDefault();
+            simConfig.Preset = "Internal3D:Turbulent:VerificationFine";
+            simConfig.UseStlSmoothing = false;
+            simConfig.UseRubberBandScaler = false;
+            var context = new ProjectContext("Repeat", null, null, simConfig, new ProjectConfig());
+            var report = new ConfigLoadReport();
+            report.Origins["UseStlSmoothing"] = "src/projects/Repeat/simulation.json";
+            report.Origins["UseRubberBandScaler"] = "src/projects/Repeat/simulation.json";
+            context.Loaded.Add(new LoadedConfiguration("simulation.json", simConfig, report));
+
+            Assert.Empty(WorkflowValidator.CollectPresetOverrides(context));
+
+            // A differing value still is an override, with the effective value reported.
+            simConfig.UseStlSmoothing = true;
+            PresetOverrideSummary ov = Assert.Single(WorkflowValidator.CollectPresetOverrides(context));
+            Assert.Equal("UseStlSmoothing", ov.Key);
+            Assert.Equal("false", ov.PresetValue);
+            Assert.Equal("true", ov.EffectiveValue);
+        }
+
+        [Theory]
+        [InlineData("0.8", "0.800000011920929", true)]
+        [InlineData("false", "false", true)]
+        [InlineData("false", "true", false)]
+        [InlineData("\"Manual\"", "\"manual\"", true)]
+        [InlineData("1.5", "1.0", false)]
+        [InlineData("\"1e-5\"", "\"1e-5\"", true)]
+        public void Json_Leaf_Values_Compare_Numerically_And_Case_Insensitively(string a, string b, bool equal)
+            => Assert.Equal(equal, WorkflowValidator.JsonLeafValuesEqual(a, b));
+
         // ===================================================================
         // 9. WorkflowOrchestrator — Both Physics Orderings End-to-End
         // ===================================================================

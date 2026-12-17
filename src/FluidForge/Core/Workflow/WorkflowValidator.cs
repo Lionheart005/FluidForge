@@ -859,19 +859,24 @@ namespace FluidForge.Core.Workflow
                 JsonObject? presetOverlay = ResolvePresetOverlayForSection(preset, loaded.Name);
                 if (presetOverlay == null) continue;
 
+                // This path also runs when the merge found no override at all (Report.PresetOverrides is empty then),
+                // so a project that repeats the preset's value (e.g. UseStlSmoothing: false) must not be reported:
+                // only a differing effective value is an override.
                 foreach (var (key, presetVal) in FlattenLeafKeys(presetOverlay, string.Empty))
                 {
                     if (!IsProblemDefinitionKey(key)
                         && loaded.Report.Origins.TryGetValue(key, out string? origin)
                         && !origin.StartsWith("preset:", StringComparison.Ordinal))
                     {
+                        string effective = ReadValue(loaded.Value, key);
+                        if (JsonLeafValuesEqual(presetVal, effective)) continue;
                         summaries.Add(new PresetOverrideSummary(
                             loaded.Name,
                             key,
                             $"preset:{preset.Name}",
                             origin,
                             presetVal,
-                            "(overridden)",
+                            effective,
                             IsQualityGateKey(key)));
                     }
                 }
@@ -890,6 +895,37 @@ namespace FluidForge.Core.Workflow
                 return preset.GetSolverOverrides(sectionName.Substring(solversIdx));
 
             return null;
+        }
+
+        /// <summary>
+        /// Compares two JSON leaf values as written by <see cref="FlattenLeafKeys"/> / <see cref="ReadValue"/>:
+        /// numbers numerically (relative 1e-6, so 0.8f and 0.800000011920929 match), strings case-insensitively
+        /// (enum names), everything else structurally. Unreadable values never compare equal.
+        /// </summary>
+        internal static bool JsonLeafValuesEqual(string a, string b)
+        {
+            JsonNode? na, nb;
+            try
+            {
+                na = JsonNode.Parse(a);
+                nb = JsonNode.Parse(b);
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+            if (na is null || nb is null) return na is null && nb is null;
+            if (na is JsonValue va && nb is JsonValue vb)
+            {
+                if (va.GetValueKind() == JsonValueKind.Number && vb.GetValueKind() == JsonValueKind.Number)
+                {
+                    double x = va.GetValue<double>(), y = vb.GetValue<double>();
+                    return Math.Abs(x - y) <= 1e-6 * Math.Max(1.0, Math.Max(Math.Abs(x), Math.Abs(y)));
+                }
+                if (va.GetValueKind() == JsonValueKind.String && vb.GetValueKind() == JsonValueKind.String)
+                    return string.Equals(va.GetValue<string>(), vb.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+            }
+            return JsonNode.DeepEquals(na, nb);
         }
 
         private static IEnumerable<(string Key, string Value)> FlattenLeafKeys(JsonObject obj, string prefix)

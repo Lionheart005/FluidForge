@@ -101,6 +101,62 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void OpenFoam_Refinement_Boxes_Of_A_Mast_On_A_Ground_Plane_Cover_The_Whole_Mast_And_Stay_Slender()
+        {
+            // WindTower-like mast: chord 60 mm (X), thickness 21.6 mm (Y), height 160 mm on the Z0 ground plane.
+            var bodyMin = new Vector3(-0.030f, -0.0108f, 0f);
+            var bodyMax = new Vector3(0.030f, 0.0108f, 0.160f);
+            var domainMin = new Vector3(-0.33f, -0.5f, 0f);
+            var domainMax = new Vector3(0.93f, 0.5f, 0.96f);
+
+            (Vector3 nearMin, Vector3 nearMax, Vector3 wakeMin, Vector3 wakeMax) =
+                FluidForge.Solvers.OpenFoam.OpenFoamCaseGenerator.ComputeRefinementBoxes(
+                    bodyMin, bodyMax, SymmetryAxis.Z0, domainMin, domainMax);
+
+            // Section scale l = max(min(21.6, 2 x 160), 0.5 x 60) = 30 mm: near margin 3 mm, wake margin 30 mm.
+            Assert.Equal(0f, nearMin.Z, 6);                       // starts at the ground plane
+            Assert.Equal(0.163f, nearMax.Z, 5);                   // covers the whole mast (+ 3 mm), not 0.6 x height
+            Assert.Equal(-0.0138f, nearMin.Y, 5);
+            Assert.Equal(0.0138f, nearMax.Y, 5);                  // thin direction: thickness + margin, not +- height
+            Assert.Equal(-0.045f, nearMin.X, 5);
+            Assert.Equal(0.075f, nearMax.X, 5);
+            Assert.Equal(0.190f, wakeMax.Z, 5);
+            Assert.Equal(0.0408f, wakeMax.Y, 5);
+            Assert.Equal(0.210f, wakeMax.X, 5);
+            Assert.Equal(0f, wakeMin.Z, 6);
+        }
+
+        [Fact]
+        public void OpenFoam_Refinement_Boxes_Of_A_Compact_Body_Keep_The_Centre_Plus_Minus_0_6_And_1_5_Size_Rule()
+        {
+            var bodyMin = new Vector3(-0.05f, -0.05f, -0.05f); // sphere-like, D = 0.1 m
+            var bodyMax = new Vector3(0.05f, 0.05f, 0.05f);
+            (Vector3 nearMin, Vector3 nearMax, Vector3 wakeMin, Vector3 wakeMax) =
+                FluidForge.Solvers.OpenFoam.OpenFoamCaseGenerator.ComputeRefinementBoxes(
+                    bodyMin, bodyMax, SymmetryAxis.None, new Vector3(-10f), new Vector3(10f));
+            Assert.Equal(-0.06f, nearMin.Y, 5);
+            Assert.Equal(0.06f, nearMax.Z, 5);
+            Assert.Equal(-0.15f, wakeMin.Z, 5);
+            Assert.Equal(0.15f, wakeMax.Y, 5);
+            Assert.Equal(-0.075f, nearMin.X, 5);
+            Assert.Equal(0.35f, wakeMax.X, 5);
+        }
+
+        [Fact]
+        public void OpenFoam_Refinement_Boxes_Of_A_Half_Model_Are_Those_Of_The_Mirrored_Whole_Clipped_At_The_Plane()
+        {
+            // Half of a sphere-like body (D = 0.1 m) on the Y0 symmetry plane.
+            (Vector3 nearMin, Vector3 nearMax, _, Vector3 wakeMax) =
+                FluidForge.Solvers.OpenFoam.OpenFoamCaseGenerator.ComputeRefinementBoxes(
+                    new Vector3(-0.05f, 0f, -0.05f), new Vector3(0.05f, 0.05f, 0.05f), SymmetryAxis.Y0,
+                    new Vector3(-10f, 0f, -10f), new Vector3(10f));
+            Assert.Equal(0f, nearMin.Y, 6);
+            Assert.Equal(0.06f, nearMax.Y, 5);
+            Assert.Equal(0.06f, nearMax.Z, 5);
+            Assert.Equal(0.15f, wakeMax.Y, 5);
+        }
+
+        [Fact]
         public void GmshTunnelBuilder_SymmetryY0_Starts_At_Zero_With_Equal_Blockage_And_Cylinder_Fallback()
         {
             var fullOptions = new GmshMesherOptions

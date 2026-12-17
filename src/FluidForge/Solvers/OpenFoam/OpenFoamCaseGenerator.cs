@@ -1592,6 +1592,48 @@ namespace FluidForge.Solvers.OpenFoam
             WriteDictionaryWithOverrides(caseDir, "system/surfaceFeatureExtractDict", sb.ToString(), options);
         }
 
+        /// <summary>
+        /// Near-field and wake refinement boxes of an external body (flow along +X).
+        /// Streamwise: near box 0.25 L upstream to 0.75 L downstream, wake box 0.5 L upstream to 3 L downstream
+        /// (L = body length along X). Cross-flow, each axis on its own: the body extent in that axis plus a margin
+        /// of 0.1 l (near) and 1.0 l (wake), where l = max(smaller cross-flow extent, 0.5 L) is the section scale
+        /// that sets the width of the disturbed flow. A body cut by the symmetry plane is measured as its mirrored
+        /// whole; the boxes then start at the plane. For a compact body (cross-flow extents equal, at least 0.5 L)
+        /// this reproduces the former centre ± 0.6 / 1.5 × size boxes. The former rule used the largest cross-flow
+        /// extent for both axes and centred the box on the symmetry plane, so a tall slender mast on a ground plane
+        /// got a box ± its height wide in the thin direction (24 M cells at VerificationFine) that still ended at
+        /// 0.6 × its height.
+        /// </summary>
+        internal static (Vector3 NearMin, Vector3 NearMax, Vector3 WakeMin, Vector3 WakeMax) ComputeRefinementBoxes(
+            Vector3 bodyMin, Vector3 bodyMax, SymmetryAxis symAxis, Vector3 domainMin, Vector3 domainMax)
+        {
+            Vector3 size = bodyMax - bodyMin;
+            float lenX = MathF.Max(size.X, 1e-3f);
+            float spanY = symAxis == SymmetryAxis.Y0
+                ? 2f * MathF.Max(MathF.Abs(bodyMin.Y), MathF.Abs(bodyMax.Y))
+                : size.Y;
+            float spanZ = symAxis == SymmetryAxis.Z0
+                ? 2f * MathF.Max(MathF.Abs(bodyMin.Z), MathF.Abs(bodyMax.Z))
+                : size.Z;
+            float sectionScale = MathF.Max(MathF.Min(spanY, spanZ), 0.5f * lenX);
+            float nearMargin = 0.1f * sectionScale;
+            float wakeMargin = 1.0f * sectionScale;
+
+            Vector3 nearMin = Vector3.Clamp(
+                new Vector3(bodyMin.X - 0.25f * lenX, bodyMin.Y - nearMargin, bodyMin.Z - nearMargin),
+                domainMin, domainMax);
+            Vector3 nearMax = Vector3.Clamp(
+                new Vector3(bodyMax.X + 0.75f * lenX, bodyMax.Y + nearMargin, bodyMax.Z + nearMargin),
+                domainMin, domainMax);
+            Vector3 wakeMin = Vector3.Clamp(
+                new Vector3(bodyMin.X - 0.5f * lenX, bodyMin.Y - wakeMargin, bodyMin.Z - wakeMargin),
+                domainMin, domainMax);
+            Vector3 wakeMax = Vector3.Clamp(
+                new Vector3(bodyMax.X + 3.0f * lenX, bodyMax.Y + wakeMargin, bodyMax.Z + wakeMargin),
+                domainMin, domainMax);
+            return (nearMin, nearMax, wakeMin, wakeMax);
+        }
+
         private static void WriteSnappyHexMeshDict(
             string caseDir,
             OpenFoamOptions options,
@@ -1618,24 +1660,8 @@ namespace FluidForge.Solvers.OpenFoam
 
             (Vector3 boxMin, Vector3 boxMax) = ComputeBlockMeshBounds(
                 options, isExternal, symAxis, bodyMin, bodyMax, diagM, plan.BaseCellSizeM);
-            Vector3 size = bodyMax - bodyMin;
-            float lenX = MathF.Max(size.X, 1e-3f);
-            float latRef = MathF.Max(MathF.Max(size.Y, size.Z), 0.25f * lenX);
-            float centerY = symAxis == SymmetryAxis.Y0 ? 0f : 0.5f * (bodyMin.Y + bodyMax.Y);
-            float centerZ = symAxis == SymmetryAxis.Z0 ? 0f : 0.5f * (bodyMin.Z + bodyMax.Z);
-
-            Vector3 wakeMin = Vector3.Clamp(
-                new Vector3(bodyMin.X - 0.5f * lenX, centerY - 1.5f * latRef, centerZ - 1.5f * latRef),
-                boxMin, boxMax);
-            Vector3 wakeMax = Vector3.Clamp(
-                new Vector3(bodyMax.X + 3.0f * lenX, centerY + 1.5f * latRef, centerZ + 1.5f * latRef),
-                boxMin, boxMax);
-            Vector3 nearMin = Vector3.Clamp(
-                new Vector3(bodyMin.X - 0.25f * lenX, centerY - 0.6f * latRef, centerZ - 0.6f * latRef),
-                boxMin, boxMax);
-            Vector3 nearMax = Vector3.Clamp(
-                new Vector3(bodyMax.X + 0.75f * lenX, centerY + 0.6f * latRef, centerZ + 0.6f * latRef),
-                boxMin, boxMax);
+            (Vector3 nearMin, Vector3 nearMax, Vector3 wakeMin, Vector3 wakeMax) =
+                ComputeRefinementBoxes(bodyMin, bodyMax, symAxis, boxMin, boxMax);
 
             int wakeLevel = Math.Max(1, levelMin - 2);
             int nearLevel = Math.Max(1, levelMin - 1);

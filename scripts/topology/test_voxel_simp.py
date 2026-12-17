@@ -27,6 +27,13 @@ if str(SCRIPT_DIR) not in sys.path:
 import voxel_simp_langelaar as vsl  # noqa: E402
 
 
+def mock_rtree_absent():
+    """Context in which 'import rtree' / 'import embreex' fail, as in the shipped worker env."""
+    from unittest import mock
+
+    return mock.patch.dict(sys.modules, {"rtree": None, "embreex": None})
+
+
 class TestVoxelSimpLangelaar(unittest.TestCase):
     """Comprehensive verification suite for voxel_simp_langelaar.py."""
 
@@ -554,6 +561,89 @@ class TestPhase51LoadsAndPrintability(unittest.TestCase):
         paths: dict = {}
         vsl.voxelize_mesh_on_grid(box, np.array([-2.0, -2.0, -2.0]), 1.0, (4, 4, 4), "Box", paths)
         self.assertIn(paths["Box"], ("box", "contains"))
+
+    @staticmethod
+    def _rotation(ax: float, ay: float, az: float) -> np.ndarray:
+        cx_, sx_ = np.cos(ax), np.sin(ax)
+        cy_, sy_ = np.cos(ay), np.sin(ay)
+        cz_, sz_ = np.cos(az), np.sin(az)
+        rx = np.array([[1, 0, 0], [0, cx_, -sx_], [0, sx_, cx_]])
+        ry = np.array([[cy_, 0, sy_], [0, 1, 0], [-sy_, 0, cy_]])
+        rz = np.array([[cz_, -sz_, 0], [sz_, cz_, 0], [0, 0, 1]])
+        return rz @ ry @ rx
+
+    def test_parity_voxelization_is_exact_and_needs_no_rtree(self) -> None:
+        """Watertight meshes are voxelized by the exact ray-parity test, even without rtree."""
+        from unittest import mock
+
+        rot = self._rotation(0.3, -0.5, 0.7)
+        box = trimesh.creation.box(extents=(6.0, 4.0, 3.0))
+        box.vertices = np.asarray(box.vertices) @ rot.T  # rotated: not the axis-aligned fast path
+        ring = trimesh.creation.annulus(r_min=2.0, r_max=5.0, height=4.0, sections=128)
+        h, n = 0.37, 32
+        origin = np.array([-6.0, -6.0, -6.0])
+        c = origin[0] + (np.arange(n) + 0.5) * h
+        gx, gy, gz = np.meshgrid(c, c, c, indexing="ij")
+        pts = np.column_stack([gx.ravel(), gy.ravel(), gz.ravel()])
+
+        with mock.patch.dict(sys.modules, {"rtree": None, "embreex": None}):
+            paths: dict = {}
+            m_box = vsl.voxelize_mesh_on_grid(box, origin, h, (n, n, n), "RotBox", paths).ravel()
+            m_ring = vsl.voxelize_mesh_on_grid(ring, origin, h, (n, n, n), "Ring", paths).ravel()
+        self.assertEqual(paths["RotBox"], "contains")
+        self.assertEqual(paths["Ring"], "contains")
+
+        q = pts @ rot  # back into the box frame (rot is orthonormal)
+        exact_box = np.all(np.abs(q) <= np.array([3.0, 2.0, 1.5]), axis=1)
+        np.testing.assert_array_equal(m_box, exact_box)
+
+        # Annulus: polygonal (128 sections) vs. analytic circle; ignore the chord band.
+        r = np.hypot(pts[:, 0], pts[:, 1])
+        chord = 5.0 * (1.0 - np.cos(np.pi / 128)) + 1e-9
+        exact_ring = (r >= 2.0) & (r <= 5.0) & (np.abs(pts[:, 2]) <= 2.0)
+        clear = (np.abs(r - 2.0) > chord) & (np.abs(r - 5.0) > chord)
+        np.testing.assert_array_equal(m_ring[clear], exact_ring[clear])
+        self.assertGreater(int(np.sum(exact_ring)), 1000)
+        self.assertFalse(np.any(m_ring[r < 1.9]))  # the hole stays empty (non-convex shape)
+
+    def test_point_to_mesh_distance_matches_the_analytic_box_distance(self) -> None:
+        rot = self._rotation(-0.2, 0.4, 1.1)
+        half = np.array([3.0, 2.0, 1.0])
+        box = trimesh.creation.box(extents=2.0 * half)
+        box.vertices = np.asarray(box.vertices) @ rot.T
+        rng = np.random.default_rng(7)
+        pts = rng.uniform(-5.0, 5.0, size=(4000, 3))
+        q = np.abs(pts @ rot) - half
+        outside = np.linalg.norm(np.maximum(q, 0.0), axis=1)
+        inside = -np.minimum(np.max(q, axis=1), 0.0)
+        exact = outside + inside
+        tris = np.asarray(box.vertices)[np.asarray(box.faces)]
+        with mock_rtree_absent():
+            d = vsl._points_to_mesh_distance(tris, pts, max_dist=0.8)
+        near = exact <= 0.8
+        self.assertGreater(int(np.sum(near)), 200)
+        np.testing.assert_allclose(d[near], exact[near], atol=1e-9)
+        self.assertTrue(np.all(d[~near] > 0.8 - 1e-9))
+
+    def test_patch_stl_zone_selects_the_nodes_within_one_voxel_of_the_patch(self) -> None:
+        # A 10 x 6 mm patch in the plane z = 2 (two triangles), nodes on a 1 mm lattice.
+        verts = np.array([[0.0, 0.0, 2.0], [10.0, 0.0, 2.0], [10.0, 6.0, 2.0], [0.0, 6.0, 2.0]])
+        patch = trimesh.Trimesh(vertices=verts, faces=[[0, 1, 2], [0, 2, 3]], process=False)
+        g = np.arange(-2.0, 13.0, 1.0)
+        gx, gy, gz = np.meshgrid(g, np.arange(-2.0, 9.0, 1.0), np.arange(0.25, 5.0, 1.0), indexing="ij")
+        nodes = np.column_stack([gx.ravel(), gy.ravel(), gz.ravel()])
+        h = 1.0
+        dx = np.maximum(np.maximum(0.0 - nodes[:, 0], nodes[:, 0] - 10.0), 0.0)
+        dy = np.maximum(np.maximum(0.0 - nodes[:, 1], nodes[:, 1] - 6.0), 0.0)
+        exact = np.sqrt(dx ** 2 + dy ** 2 + (nodes[:, 2] - 2.0) ** 2) <= h
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stl = Path(tmpdir) / "patch.stl"
+            patch.export(stl)
+            with mock_rtree_absent():
+                got = vsl._match_nodes_in_zone(
+                    {"shape": "PatchStl", "patchStlPath": str(stl)}, nodes, np.eye(3), h)
+        np.testing.assert_array_equal(got, exact)
+        self.assertEqual(int(np.sum(got)), int(np.sum(exact)))
 
     def test_self_weight_compliance_sensitivity_matches_finite_differences(self) -> None:
         active, coords, edof, faces, normals, _ = _box_domain((6, 2, 3))

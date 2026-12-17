@@ -147,6 +147,85 @@ def _make_box_mesh_local(grid_box: Any, R: "np.ndarray") -> "trimesh.Trimesh":
     return mesh
 
 
+def _parity_inside_on_grid(
+    triangles: "np.ndarray",
+    cx: "np.ndarray",
+    cy: "np.ndarray",
+    cz: "np.ndarray",
+    chunk_pairs: int = 4_000_000,
+) -> "np.ndarray":
+    """Inside test of a closed triangle surface at the grid points (cx x cy x cz), ray parity along +z.
+
+    For every grid column (x_i, y_j) the vertical line is intersected with all triangles; a grid
+    point is inside when an odd number of crossings lies below it (Jordan curve theorem). This is
+    exact for watertight meshes and needs neither rtree nor embree. Columns are shifted by a tiny
+    irrational fraction of the spacing for the crossing test only, so a line never runs exactly
+    through a shared edge or vertex (which would count a crossing twice or not at all).
+    """
+    import numpy as np
+
+    ni, nj, nk = len(cx), len(cy), len(cz)
+    counts = np.zeros((ni, nj, nk + 1), dtype=np.int32)
+    if ni == 0 or nj == 0 or nk == 0 or len(triangles) == 0:
+        return np.zeros((ni, nj, nk), dtype=bool)
+
+    hx = float(cx[1] - cx[0]) if ni > 1 else 1.0
+    hy = float(cy[1] - cy[0]) if nj > 1 else 1.0
+    x0 = float(cx[0]) + hx * 1e-6 * (math.sqrt(2.0) - 1.0)
+    y0 = float(cy[0]) + hy * 1e-6 * (math.sqrt(3.0) - 1.0)
+
+    tris = np.asarray(triangles, dtype=np.float64)
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    area2 = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    keep = np.abs(area2) > 1e-14 * max(hx, hy) ** 2  # triangles parallel to z are never crossed
+    a, b, c, area2 = a[keep], b[keep], c[keep], area2[keep]
+    xmin = np.minimum(np.minimum(a[:, 0], b[:, 0]), c[:, 0])
+    xmax = np.maximum(np.maximum(a[:, 0], b[:, 0]), c[:, 0])
+    ymin = np.minimum(np.minimum(a[:, 1], b[:, 1]), c[:, 1])
+    ymax = np.maximum(np.maximum(a[:, 1], b[:, 1]), c[:, 1])
+    ilo = np.clip(np.ceil((xmin - x0) / hx).astype(np.int64), 0, ni)
+    ihi = np.clip(np.floor((xmax - x0) / hx).astype(np.int64), -1, ni - 1)
+    jlo = np.clip(np.ceil((ymin - y0) / hy).astype(np.int64), 0, nj)
+    jhi = np.clip(np.floor((ymax - y0) / hy).astype(np.int64), -1, nj - 1)
+    ncol_i = np.maximum(ihi - ilo + 1, 0)
+    ncol_j = np.maximum(jhi - jlo + 1, 0)
+    ncols = ncol_i * ncol_j
+    tri_ids = np.nonzero(ncols > 0)[0]
+    if len(tri_ids) == 0:
+        return np.zeros((ni, nj, nk), dtype=bool)
+
+    # Process triangles in chunks so the (triangle, column) pair arrays stay bounded.
+    cum = np.cumsum(ncols[tri_ids])
+    start = 0
+    while start < len(tri_ids):
+        base = cum[start - 1] if start > 0 else 0
+        stop = int(np.searchsorted(cum, base + chunk_pairs, side="right"))
+        stop = max(stop, start + 1)
+        t = tri_ids[start:stop]
+        n_per = ncols[t]
+        tt = np.repeat(t, n_per)
+        offs = np.arange(len(tt)) - np.repeat(np.cumsum(n_per) - n_per, n_per)
+        ii = ilo[tt] + offs // ncol_j[tt]
+        jj = jlo[tt] + offs % ncol_j[tt]
+        px = x0 + ii * hx
+        py = y0 + jj * hy
+        ax_, ay_ = a[tt, 0], a[tt, 1]
+        bx_, by_ = b[tt, 0], b[tt, 1]
+        cx_, cy_ = c[tt, 0], c[tt, 1]
+        w0 = ((bx_ - px) * (cy_ - py) - (by_ - py) * (cx_ - px)) / area2[tt]
+        w1 = ((cx_ - px) * (ay_ - py) - (cy_ - py) * (ax_ - px)) / area2[tt]
+        w2 = 1.0 - w0 - w1
+        hit = (w0 >= 0.0) & (w1 >= 0.0) & (w2 >= 0.0)
+        if np.any(hit):
+            z = w0[hit] * a[tt[hit], 2] + w1[hit] * b[tt[hit], 2] + w2[hit] * c[tt[hit], 2]
+            k = np.searchsorted(cz, z, side="right")  # first grid point above the crossing
+            np.add.at(counts, (ii[hit], jj[hit], k), 1)
+        start = stop
+
+    crossings_below = np.cumsum(counts, axis=2)[:, :, :nk]
+    return (crossings_below % 2) == 1
+
+
 def voxelize_mesh_on_grid(
     mesh: "trimesh.Trimesh",
     origin: "np.ndarray",
@@ -213,14 +292,13 @@ def voxelize_mesh_on_grid(
     inside: Optional[np.ndarray] = None
     contains_error: Optional[str] = None
     if mesh.is_watertight:
+        # Exact ray-parity inside test at the voxel centers (no rtree/embree dependency;
+        # trimesh's mesh.contains needs rtree and would silently drop to the fill fallback).
         try:
-            chunk_size = 50000
-            inside = np.zeros(len(pts), dtype=bool)
-            for start in range(0, len(pts), chunk_size):
-                end = min(start + chunk_size, len(pts))
-                inside[start:end] = mesh.contains(pts[start:end])
+            tris = np.asarray(mesh.vertices, dtype=np.float64)[np.asarray(mesh.faces, dtype=np.int64)]
+            inside = _parity_inside_on_grid(tris, cx, cy, cz).ravel()
             _record("contains")
-        except Exception as exc:  # pragma: no cover - depends on trimesh backends
+        except Exception as exc:  # pragma: no cover - defensive
             inside = None
             contains_error = f"{type(exc).__name__}: {exc}"
 
@@ -744,6 +822,122 @@ def _load_zones(req: Dict[str, Any]) -> List[Dict[str, Any]]:
     return zones
 
 
+def _point_triangle_distance(
+    p: "np.ndarray", a: "np.ndarray", b: "np.ndarray", c: "np.ndarray"
+) -> "np.ndarray":
+    """Exact Euclidean distance from points p[i] to triangles (a[i], b[i], c[i]), row-wise.
+
+    Vectorized closest-point-on-triangle by Voronoi regions (Ericson, Real-Time Collision
+    Detection, 2005, Sec. 5.1.5). Degenerate triangles fall back to their vertices/edges.
+    """
+    import numpy as np
+
+    ab = b - a
+    ac = c - a
+    ap = p - a
+    d1 = np.einsum("ij,ij->i", ab, ap)
+    d2 = np.einsum("ij,ij->i", ac, ap)
+    bp = p - b
+    d3 = np.einsum("ij,ij->i", ab, bp)
+    d4 = np.einsum("ij,ij->i", ac, bp)
+    cp = p - c
+    d5 = np.einsum("ij,ij->i", ab, cp)
+    d6 = np.einsum("ij,ij->i", ac, cp)
+    va = d3 * d6 - d5 * d4
+    vb = d5 * d2 - d1 * d6
+    vc = d1 * d4 - d3 * d2
+
+    def _safe_div(num: "np.ndarray", den: "np.ndarray") -> "np.ndarray":
+        out = np.zeros_like(num)
+        ok = np.abs(den) > 1e-300
+        out[ok] = num[ok] / den[ok]
+        return np.clip(out, 0.0, 1.0)
+
+    closest = np.empty_like(p)
+    done = np.zeros(len(p), dtype=bool)
+
+    m = (d1 <= 0.0) & (d2 <= 0.0)  # vertex A
+    closest[m] = a[m]
+    done |= m
+    m = ~done & (d3 >= 0.0) & (d4 <= d3)  # vertex B
+    closest[m] = b[m]
+    done |= m
+    m = ~done & (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)  # edge AB
+    t = _safe_div(d1, d1 - d3)
+    closest[m] = a[m] + t[m, None] * ab[m]
+    done |= m
+    m = ~done & (d6 >= 0.0) & (d5 <= d6)  # vertex C
+    closest[m] = c[m]
+    done |= m
+    m = ~done & (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)  # edge AC
+    t = _safe_div(d2, d2 - d6)
+    closest[m] = a[m] + t[m, None] * ac[m]
+    done |= m
+    m = ~done & (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0)  # edge BC
+    t = _safe_div(d4 - d3, (d4 - d3) + (d5 - d6))
+    closest[m] = b[m] + t[m, None] * (c[m] - b[m])
+    done |= m
+    m = ~done  # face interior
+    if np.any(m):
+        denom = va[m] + vb[m] + vc[m]
+        good = np.abs(denom) > 1e-300
+        v = np.where(good, vb[m] / np.where(good, denom, 1.0), 0.0)
+        w = np.where(good, vc[m] / np.where(good, denom, 1.0), 0.0)
+        closest[m] = a[m] + v[:, None] * ab[m] + w[:, None] * ac[m]
+    return np.linalg.norm(p - closest, axis=1)
+
+
+def _points_to_mesh_distance(
+    triangles: "np.ndarray", points: "np.ndarray", max_dist: float, chunk_pairs: int = 2_000_000
+) -> "np.ndarray":
+    """Unsigned distance from each point to a triangle soup (T x 3 x 3), exact up to max_dist.
+
+    Points farther than max_dist from every triangle get +inf. Candidate pairs come from a
+    k-d tree over the points queried per triangle with radius max_dist + (triangle bounding
+    radius about its centroid), so no triangle within max_dist of a point is ever missed.
+    """
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    points = np.asarray(points, dtype=np.float64)
+    result = np.full(len(points), np.inf, dtype=np.float64)
+    if len(points) == 0 or len(triangles) == 0:
+        return result
+
+    tris = np.asarray(triangles, dtype=np.float64)
+    centroids = tris.mean(axis=1)
+    r_tri = np.max(np.linalg.norm(tris - centroids[:, None, :], axis=2), axis=1)
+    tree = cKDTree(points)
+    neighbours = tree.query_ball_point(centroids, r=r_tri + float(max_dist))
+
+    tri_idx_parts: List[Any] = []
+    pt_idx_parts: List[Any] = []
+    pending = 0
+
+    def _flush() -> None:
+        if not tri_idx_parts:
+            return
+        ti = np.concatenate(tri_idx_parts)
+        pi = np.concatenate(pt_idx_parts)
+        d = _point_triangle_distance(points[pi], tris[ti, 0], tris[ti, 1], tris[ti, 2])
+        np.minimum.at(result, pi, d)
+        tri_idx_parts.clear()
+        pt_idx_parts.clear()
+
+    for t, idx in enumerate(neighbours):
+        if not idx:
+            continue
+        arr = np.asarray(idx, dtype=np.int64)
+        tri_idx_parts.append(np.full(len(arr), t, dtype=np.int64))
+        pt_idx_parts.append(arr)
+        pending += len(arr)
+        if pending >= chunk_pairs:
+            _flush()
+            pending = 0
+    _flush()
+    return result
+
+
 def _match_nodes_in_zone(
     zone: Dict[str, Any],
     node_coords_local: "np.ndarray",
@@ -839,9 +1033,13 @@ def _match_nodes_in_zone(
         )
         out = np.zeros(len(node_coords_local), dtype=bool)
         if np.any(cand_mask):
-            import trimesh
-
-            _, dists, _ = trimesh.proximity.closest_point(mesh, node_coords_local[cand_mask])
+            # Exact point-to-surface distance without trimesh.proximity (that needs the optional
+            # 'rtree' package, which the worker environment does not ship).
+            dists = _points_to_mesh_distance(
+                np.asarray(mesh.vertices, dtype=np.float64)[np.asarray(mesh.faces, dtype=np.int64)],
+                node_coords_local[cand_mask],
+                max_dist=h,
+            )
             out[cand_mask] = dists <= h
         return out
 
