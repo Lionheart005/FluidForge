@@ -59,6 +59,22 @@ namespace FluidForge.Solvers.Fem
             }
             sw.WriteLine("        </DataArray>");
 
+            sw.WriteLine("        <DataArray type=\"Float64\" Name=\"MaxPrincipal_MPa\" NumberOfComponents=\"1\" format=\"ascii\">");
+            foreach (FemNode n in orderedNodes)
+            {
+                double s1 = result.NodalMaxPrincipalMPa.TryGetValue(n.Id, out double v) ? v : 0.0;
+                sw.WriteLine(string.Format(CultureInfo.InvariantCulture, "          {0:G9}", s1));
+            }
+            sw.WriteLine("        </DataArray>");
+
+            sw.WriteLine("        <DataArray type=\"Float64\" Name=\"BuildDirStress_MPa\" NumberOfComponents=\"1\" format=\"ascii\">");
+            foreach (FemNode n in orderedNodes)
+            {
+                double sb = result.NodalBuildDirStressMPa.TryGetValue(n.Id, out double v) ? v : 0.0;
+                sw.WriteLine(string.Format(CultureInfo.InvariantCulture, "          {0:G9}", sb));
+            }
+            sw.WriteLine("        </DataArray>");
+
             // 0 = evaluated, 1 = explicit exclusion (zone / ClampExclusionRadiusMm), 2 = detected stress singularity
             sw.WriteLine("        <DataArray type=\"Int32\" Name=\"StressExcluded\" NumberOfComponents=\"1\" format=\"ascii\">");
             foreach (FemNode n in orderedNodes)

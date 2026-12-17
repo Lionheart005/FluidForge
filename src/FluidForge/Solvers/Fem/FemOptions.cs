@@ -70,8 +70,10 @@ namespace FluidForge.Solvers.Fem
     }
 
     /// <summary>
-    /// Effective resolved isotropic linear-elastic material properties in SI-mm units
-    /// (MPa, kg/m³), with the provenance of the values.
+    /// Effective resolved linear-elastic material properties in SI-mm units
+    /// (MPa, kg/m³), supporting both isotropic (<see cref="FemMaterialModel.IsotropicLinear"/>) and
+    /// transversely isotropic FDM orthotropic (<see cref="FemMaterialModel.OrthotropicFdm"/>) models,
+    /// with the provenance of the values.
     /// </summary>
     public sealed record ResolvedFemMaterial(
         string Name,
@@ -89,6 +91,24 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Datasheet/standard the values come from; "user-defined" for custom values.</summary>
         public string Source { get; init; } = "user-defined";
+
+        /// <summary>Build-direction (local 3-axis) Young's modulus E_z in MPa (required for <see cref="FemMaterialModel.OrthotropicFdm"/>).</summary>
+        public double? YoungsModulusZMPa { get; init; }
+
+        /// <summary>Out-of-plane interlayer shear modulus G_xz = G_yz in MPa (required for <see cref="FemMaterialModel.OrthotropicFdm"/>).</summary>
+        public double? ShearModulusXZMPa { get; init; }
+
+        /// <summary>Out-of-plane Poisson's ratio ν_xz = ν_yz (required for <see cref="FemMaterialModel.OrthotropicFdm"/>).</summary>
+        public double? PoissonsRatioXZ { get; init; }
+
+        /// <summary>In-plane shear modulus G_12 = E_1 / (2 (1 + ν_12)) in MPa (populated for <see cref="FemMaterialModel.OrthotropicFdm"/>).</summary>
+        public double? ShearModulusXYMPa { get; init; }
+
+        /// <summary>Normalized unit build direction vector (local 3-axis); defaults to [0, 0, 1].</summary>
+        public double[] BuildDirection { get; init; } = new[] { 0.0, 0.0, 1.0 };
+
+        /// <summary>Optional build-direction (interlayer) tensile design strength in MPa for <c>Fem_MinInterlayerSafetyFactor</c>.</summary>
+        public double? YieldStrengthZMPa { get; init; }
     }
 
     /// <summary>
@@ -110,14 +130,31 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>
         /// Design strength in MPa used for the safety factor (0.2 % proof stress for metals; for polymers a design
-        /// tensile strength — FDM anisotropy is not modelled by the isotropic solid, see docs/fem-guide.md).
+        /// tensile strength — see <see cref="YieldStrengthZMPa"/> and <see cref="FemMaterialModel.OrthotropicFdm"/> for FDM anisotropy).
         /// </summary>
         public double? YieldStrengthMPa { get; set; }
 
+        /// <summary>Optional build-direction (Z / local 3-axis) Young's modulus E_z in MPa (required when <see cref="Model"/> is <see cref="FemMaterialModel.OrthotropicFdm"/> and not provided by the preset).</summary>
+        public double? YoungsModulusZMPa { get; set; }
+
+        /// <summary>Optional out-of-plane interlayer shear modulus G_xz = G_yz in MPa (required when <see cref="Model"/> is <see cref="FemMaterialModel.OrthotropicFdm"/> and not provided by the preset).</summary>
+        public double? ShearModulusXZMPa { get; set; }
+
+        /// <summary>Optional out-of-plane Poisson's ratio ν_xz = ν_yz (required when <see cref="Model"/> is <see cref="FemMaterialModel.OrthotropicFdm"/> and not provided by the preset).</summary>
+        public double? PoissonsRatioXZ { get; set; }
+
+        /// <summary>Optional build direction vector [bx, by, bz] (normalized internally; defaults to [0, 0, 1]). Defines local 3-axis for <see cref="FemMaterialModel.OrthotropicFdm"/> and normal direction for <c>Fem_MaxBuildDirStressMPa</c>.</summary>
+        public double[]? BuildDirection { get; set; }
+
+        /// <summary>Optional build-direction (interlayer) tensile design strength in MPa used for <c>Fem_MinInterlayerSafetyFactor</c>.</summary>
+        public double? YieldStrengthZMPa { get; set; }
+
         /// <summary>
         /// Resolves effective material properties by starting from <see cref="Preset"/> and applying any explicit
-        /// numeric overrides. Without a preset all four properties must be given; a missing property is a
+        /// numeric overrides. Without a preset all four base properties must be given; a missing property is a
         /// <c>[CONFIG]</c> error (it is never silently completed with another material's value).
+        /// For <see cref="FemMaterialModel.OrthotropicFdm"/>, enforces thermodynamic positive-definiteness of the
+        /// transversely isotropic stiffness tensor.
         /// </summary>
         public ResolvedFemMaterial ResolveEffective()
         {
@@ -158,21 +195,98 @@ namespace FluidForge.Solvers.Fem
 
             if (!double.IsFinite(e) || e <= 0.0)
                 throw new InvalidOperationException($"[CONFIG] Material YoungsModulusMPa must be > 0 (got {e}).");
-            if (!double.IsFinite(nu) || nu < 0.0 || nu >= 0.5)
-                throw new InvalidOperationException($"[CONFIG] Material PoissonsRatio must be in [0, 0.5) (got {nu}).");
             if (!double.IsFinite(rho) || rho <= 0.0)
                 throw new InvalidOperationException($"[CONFIG] Material DensityKgM3 must be > 0 (got {rho}).");
             if (!double.IsFinite(yield) || yield <= 0.0)
                 throw new InvalidOperationException($"[CONFIG] Material YieldStrengthMPa must be > 0 (got {yield}).");
 
-            bool anyOverride = YoungsModulusMPa != null || PoissonsRatio != null || DensityKgM3 != null || YieldStrengthMPa != null;
+            double[] unitBuildDir;
+            if (BuildDirection != null)
+            {
+                if (!FemOptions.IsFiniteVector3(BuildDirection))
+                    throw new InvalidOperationException($"[CONFIG] Material '{effectiveName}': BuildDirection must be a finite vector [bx, by, bz].");
+                double norm = FemOptions.Norm(BuildDirection);
+                if (norm < 1e-12)
+                    throw new InvalidOperationException($"[CONFIG] Material '{effectiveName}': BuildDirection must be non-zero.");
+                unitBuildDir = new[] { BuildDirection[0] / norm, BuildDirection[1] / norm, BuildDirection[2] / norm };
+            }
+            else
+            {
+                unitBuildDir = new[] { 0.0, 0.0, 1.0 };
+            }
+
+            double? yieldZ = YieldStrengthZMPa ?? baseSpec?.YieldStrengthZMPa;
+            if (yieldZ.HasValue && (!double.IsFinite(yieldZ.Value) || yieldZ.Value <= 0.0))
+                throw new InvalidOperationException($"[CONFIG] Material YieldStrengthZMPa must be finite and > 0 (got {yieldZ.Value}).");
+
+            double? ez = YoungsModulusZMPa ?? baseSpec?.YoungsModulusZMPa;
+            double? gxz = ShearModulusXZMPa ?? baseSpec?.ShearModulusXZMPa;
+            double? nuxz = PoissonsRatioXZ ?? baseSpec?.PoissonsRatioXZ;
+            double? g12 = null;
+
+            if (Model == FemMaterialModel.OrthotropicFdm)
+            {
+                var missingOrtho = new List<string>();
+                if (!ez.HasValue) missingOrtho.Add(nameof(YoungsModulusZMPa));
+                if (!gxz.HasValue) missingOrtho.Add(nameof(ShearModulusXZMPa));
+                if (!nuxz.HasValue) missingOrtho.Add(nameof(PoissonsRatioXZ));
+                if (missingOrtho.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] OrthotropicFdm material '{effectiveName}' is missing required orthotropic properties: {string.Join(", ", missingOrtho)}.");
+                }
+
+                double e3 = ez!.Value;
+                double g13 = gxz!.Value;
+                double nu13 = nuxz!.Value;
+
+                if (!double.IsFinite(e3) || e3 <= 0.0)
+                    throw new InvalidOperationException($"[CONFIG] Material YoungsModulusZMPa must be finite and > 0 (got {e3}).");
+                if (!double.IsFinite(g13) || g13 <= 0.0)
+                    throw new InvalidOperationException($"[CONFIG] Material ShearModulusXZMPa must be finite and > 0 (got {g13}).");
+                if (!double.IsFinite(nu) || Math.Abs(nu) >= 1.0)
+                    throw new InvalidOperationException($"[CONFIG] OrthotropicFdm Material PoissonsRatio (nu12) must satisfy |nu12| < 1 (got {nu}).");
+                if (!double.IsFinite(nu13))
+                    throw new InvalidOperationException($"[CONFIG] Material PoissonsRatioXZ must be finite (got {nu13}).");
+
+                double g12Val = e / (2.0 * (1.0 + nu));
+                if (!double.IsFinite(g12Val) || g12Val <= 0.0)
+                    throw new InvalidOperationException($"[CONFIG] OrthotropicFdm Material in-plane shear modulus G12 must be > 0 (got {g12Val}).");
+                g12 = g12Val;
+
+                // Exact thermodynamic positive-definiteness condition for a transversely isotropic stiffness tensor:
+                // E1 > 0, E3 > 0, G12 > 0, G13 > 0, |nu12| < 1, and 1 - nu12 - 2 * nu13 * nu31 > 0 with nu31 = nu13 * (E3 / E1).
+                double nu31 = nu13 * (e3 / e);
+                double detFactor = 1.0 - nu - 2.0 * nu13 * nu31;
+                if (!double.IsFinite(detFactor) || detFactor <= 0.0)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] OrthotropicFdm material '{effectiveName}' violates thermodynamic positive-definiteness: "
+                        + FormattableString.Invariant($"1 - nu12 - 2*nu13*nu31 = {detFactor:G6} <= 0 ")
+                        + FormattableString.Invariant($"(E1={e:G6}, E3={e3:G6}, nu12={nu:G6}, nu13={nu13:G6}, nu31={nu31:G6})."));
+                }
+            }
+            else
+            {
+                if (!double.IsFinite(nu) || nu < 0.0 || nu >= 0.5)
+                    throw new InvalidOperationException($"[CONFIG] Material PoissonsRatio must be in [0, 0.5) (got {nu}).");
+            }
+
+            bool anyOverride = YoungsModulusMPa != null || PoissonsRatio != null || DensityKgM3 != null || YieldStrengthMPa != null
+                || YoungsModulusZMPa != null || ShearModulusXZMPa != null || PoissonsRatioXZ != null || YieldStrengthZMPa != null || BuildDirection != null;
             string condition = baseSpec == null ? "Custom" : (anyOverride ? baseSpec.Condition + " (with user overrides)" : baseSpec.Condition);
             string source = baseSpec == null ? "user-defined" : (anyOverride ? baseSpec.Source + "; overridden by user values" : baseSpec.Source);
 
             return new ResolvedFemMaterial(effectiveName, Model, e, nu, rho, yield)
             {
                 Condition = condition,
-                Source = source
+                Source = source,
+                YoungsModulusZMPa = ez,
+                ShearModulusXZMPa = gxz,
+                PoissonsRatioXZ = nuxz,
+                ShearModulusXYMPa = g12,
+                BuildDirection = unitBuildDir,
+                YieldStrengthZMPa = yieldZ
             };
         }
     }

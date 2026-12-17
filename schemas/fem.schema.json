@@ -310,6 +310,12 @@
     "Material": {
       "type": "object",
       "properties": {
+        "BuildDirection": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
         "DensityKgM3": {
           "type": "number"
         },
@@ -328,13 +334,25 @@
         "PoissonsRatio": {
           "type": "number"
         },
+        "PoissonsRatioXZ": {
+          "type": "number"
+        },
         "Preset": {
           "type": "string"
+        },
+        "ShearModulusXZMPa": {
+          "type": "number"
         },
         "YieldStrengthMPa": {
           "type": "number"
         },
+        "YieldStrengthZMPa": {
+          "type": "number"
+        },
         "YoungsModulusMPa": {
+          "type": "number"
+        },
+        "YoungsModulusZMPa": {
           "type": "number"
         }
       },

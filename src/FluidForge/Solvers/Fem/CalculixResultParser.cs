@@ -23,6 +23,16 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Nodal stress tensor (Sxx, Syy, Szz, Sxy, Syz, Szx) in MPa as written by CalculiX (extrapolated, averaged).</summary>
         public Dictionary<int, double[]> NodalStressMPa { get; init; } = new();
+
+        /// <summary>Nodal maximum principal stress σ_1 (MPa, Rankine tension criterion).</summary>
+        public Dictionary<int, double> NodalMaxPrincipalMPa { get; init; } = new();
+
+        /// <summary>Nodal minimum principal stress σ_3 (MPa, maximum compression).</summary>
+        public Dictionary<int, double> NodalMinPrincipalMPa { get; init; } = new();
+
+        /// <summary>Nodal normal stress along the normalized build direction b^T · σ · b (MPa, interlayer tension/compression).</summary>
+        public Dictionary<int, double> NodalBuildDirStressMPa { get; init; } = new();
+
         /// <summary>Peak von Mises over all nodes (no exclusion at all).</summary>
         public double MaxVonMisesRawMPa { get; init; }
 
@@ -34,6 +44,18 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Peak outside explicit exclusions (<c>ExcludeFromStressEval</c> zones, <c>ClampExclusionRadiusMm</c>) and singularities.</summary>
         public double MaxVonMisesEvalMPa { get; set; }
+
+        /// <summary>Maximum principal stress max(σ_1) over evaluated (non-excluded) nodes in MPa.</summary>
+        public double MaxPrincipalStressMPa { get; set; }
+
+        /// <summary>Minimum principal stress min(σ_3) over evaluated (non-excluded) nodes in MPa.</summary>
+        public double MinPrincipalStressMPa { get; set; }
+
+        /// <summary>Maximum build-direction normal stress max(b^T · σ · b) over evaluated (non-excluded) nodes in MPa.</summary>
+        public double MaxBuildDirStressMPa { get; set; }
+
+        /// <summary>Interlayer safety factor YieldStrengthZMPa / max(MaxBuildDirStressMPa, 1e-6) when YieldStrengthZMPa is configured; otherwise null.</summary>
+        public double? MinInterlayerSafetyFactor { get; set; }
 
         /// <summary>Volume-weighted 99th percentile of the nodal von Mises stress.</summary>
         public double VonMisesP99MPa { get; init; }
@@ -86,6 +108,9 @@ namespace FluidForge.Solvers.Fem
             DisplacementsMm = governing.DisplacementsMm,
             NodalVonMisesMPa = governing.NodalVonMisesMPa,
             NodalStressMPa = governing.NodalStressMPa,
+            NodalMaxPrincipalMPa = governing.NodalMaxPrincipalMPa,
+            NodalMinPrincipalMPa = governing.NodalMinPrincipalMPa,
+            NodalBuildDirStressMPa = governing.NodalBuildDirStressMPa,
             NodalVolumeMm3 = governing.NodalVolumeMm3,
             ExplicitlyExcludedNodes = governing.ExplicitlyExcludedNodes,
             SingularExcludedNodes = governing.SingularExcludedNodes,
@@ -98,6 +123,12 @@ namespace FluidForge.Solvers.Fem
             MaxVonMisesRawMPa = all.Max(p => p.MaxVonMisesRawMPa),
             MaxVonMisesMPa = all.Max(p => p.MaxVonMisesMPa),
             MaxVonMisesEvalMPa = all.Max(p => p.MaxVonMisesEvalMPa),
+            MaxPrincipalStressMPa = all.Max(p => p.MaxPrincipalStressMPa),
+            MinPrincipalStressMPa = all.Min(p => p.MinPrincipalStressMPa),
+            MaxBuildDirStressMPa = all.Max(p => p.MaxBuildDirStressMPa),
+            MinInterlayerSafetyFactor = all.All(p => p.MinInterlayerSafetyFactor.HasValue)
+                ? all.Min(p => p.MinInterlayerSafetyFactor!.Value)
+                : null,
             VonMisesP99MPa = all.Max(p => p.VonMisesP99MPa),
             VonMisesPNormMPa = all.Max(p => p.VonMisesPNormMPa),
             MaxDisplacementMm = all.Max(p => p.MaxDisplacementMm),
@@ -281,14 +312,48 @@ namespace FluidForge.Solvers.Fem
             double massKg = volumeMm3 * mat.DensityKgM3 * 1e-9;
             double minSafetyFactor = mat.YieldStrengthMPa / Math.Max(maxVmRaw, 1e-6);
 
+            // Per-node principal stresses (3x3 symmetric eigensolver) and build-direction normal stress b^T * sigma * b
+            var nodalMaxPrincipal = new Dictionary<int, double>(stressByNode.Count);
+            var nodalMinPrincipal = new Dictionary<int, double>(stressByNode.Count);
+            var nodalBuildDirStress = new Dictionary<int, double>(stressByNode.Count);
+            foreach (var kvp in stressByNode)
+            {
+                double[] s = kvp.Value;
+                for (int c = 0; c < 6; c++)
+                {
+                    if (!double.IsFinite(s[c]))
+                    {
+                        throw new FemSolveException(
+                            $"Non-finite stress tensor component detected at node {kvp.Key}.",
+                            "FemNonFiniteResult");
+                    }
+                }
+                (double s1, _, double s3) = ComputePrincipalStresses(s[0], s[1], s[2], s[3], s[4], s[5]);
+                double sb = ComputeBuildDirStress(s[0], s[1], s[2], s[3], s[4], s[5], mat.BuildDirection);
+                nodalMaxPrincipal[kvp.Key] = s1;
+                nodalMinPrincipal[kvp.Key] = s3;
+                nodalBuildDirStress[kvp.Key] = sb;
+            }
+
+            (double maxPrincipal, double minPrincipal, double maxBuildDir) = ComputeEvaluatedPrincipalAndBuildDirExtremes(
+                nodalMaxPrincipal, nodalMinPrincipal, nodalBuildDirStress, excludedNodes, singularExcluded: null);
+            double? minInterlayerSf = ComputeInterlayerSafetyFactor(mat.YieldStrengthZMPa, maxBuildDir);
+
             return new FemParseResult
             {
                 DisplacementsMm = displacements,
                 NodalVonMisesMPa = vonMisesByNode,
                 NodalStressMPa = stressByNode,
+                NodalMaxPrincipalMPa = nodalMaxPrincipal,
+                NodalMinPrincipalMPa = nodalMinPrincipal,
+                NodalBuildDirStressMPa = nodalBuildDirStress,
                 MaxVonMisesRawMPa = maxVmRaw,
                 MaxVonMisesMPa = maxVmRaw,
                 MaxVonMisesEvalMPa = maxEval,
+                MaxPrincipalStressMPa = maxPrincipal,
+                MinPrincipalStressMPa = minPrincipal,
+                MaxBuildDirStressMPa = maxBuildDir,
+                MinInterlayerSafetyFactor = minInterlayerSf,
                 VonMisesP99MPa = vmP99,
                 VonMisesPNormMPa = pNorm,
                 MaxDisplacementMm = maxDispMm,
@@ -554,6 +619,158 @@ namespace FluidForge.Solvers.Fem
             double d3 = szz - sxx;
             double term = 0.5 * (d1 * d1 + d2 * d2 + d3 * d3) + 3.0 * (sxy * sxy + syz * syz + szx * szx);
             return term > 0.0 ? Math.Sqrt(term) : 0.0;
+        }
+
+        /// <summary>
+        /// Exact 3x3 real symmetric eigenvalue solver (cyclic Jacobi with scaling) for the 6-component Cauchy stress
+        /// tensor <c>(sxx, syy, szz, sxy, syz, szx)</c>. Returns principal stresses sorted descending:
+        /// <c>Sigma1 &gt;= Sigma2 &gt;= Sigma3</c>.
+        /// </summary>
+        internal static (double Sigma1, double Sigma2, double Sigma3) ComputePrincipalStresses(
+            double sxx, double syy, double szz, double sxy, double syz, double szx)
+        {
+            double scale = Math.Max(
+                Math.Max(Math.Abs(sxx), Math.Max(Math.Abs(syy), Math.Abs(szz))),
+                Math.Max(Math.Abs(sxy), Math.Max(Math.Abs(syz), Math.Abs(szx))));
+            if (scale == 0.0)
+                return (0.0, 0.0, 0.0);
+
+            double a00 = sxx / scale;
+            double a11 = syy / scale;
+            double a22 = szz / scale;
+            double a01 = sxy / scale;
+            double a12 = syz / scale;
+            double a02 = szx / scale;
+
+            const double tol = 1e-15;
+            for (int sweep = 0; sweep < 50; sweep++)
+            {
+                if (Math.Abs(a01) + Math.Abs(a02) + Math.Abs(a12) <= tol)
+                    break;
+
+                // Rotate (0, 1) with third index r = 2
+                if (Math.Abs(a01) > tol)
+                {
+                    double tau = (a11 - a00) / (2.0 * a01);
+                    double t = tau >= 0.0
+                        ? 1.0 / (tau + Math.Sqrt(1.0 + tau * tau))
+                        : -1.0 / (-tau + Math.Sqrt(1.0 + tau * tau));
+                    double c = 1.0 / Math.Sqrt(1.0 + t * t);
+                    double s = t * c;
+                    a00 -= t * a01;
+                    a11 += t * a01;
+                    a01 = 0.0;
+                    double r0 = a02, r1 = a12;
+                    a02 = c * r0 - s * r1;
+                    a12 = s * r0 + c * r1;
+                }
+
+                // Rotate (0, 2) with third index r = 1
+                if (Math.Abs(a02) > tol)
+                {
+                    double tau = (a22 - a00) / (2.0 * a02);
+                    double t = tau >= 0.0
+                        ? 1.0 / (tau + Math.Sqrt(1.0 + tau * tau))
+                        : -1.0 / (-tau + Math.Sqrt(1.0 + tau * tau));
+                    double c = 1.0 / Math.Sqrt(1.0 + t * t);
+                    double s = t * c;
+                    a00 -= t * a02;
+                    a22 += t * a02;
+                    a02 = 0.0;
+                    double r0 = a01, r2 = a12;
+                    a01 = c * r0 - s * r2;
+                    a12 = s * r0 + c * r2;
+                }
+
+                // Rotate (1, 2) with third index r = 0
+                if (Math.Abs(a12) > tol)
+                {
+                    double tau = (a22 - a11) / (2.0 * a12);
+                    double t = tau >= 0.0
+                        ? 1.0 / (tau + Math.Sqrt(1.0 + tau * tau))
+                        : -1.0 / (-tau + Math.Sqrt(1.0 + tau * tau));
+                    double c = 1.0 / Math.Sqrt(1.0 + t * t);
+                    double s = t * c;
+                    a11 -= t * a12;
+                    a22 += t * a12;
+                    a12 = 0.0;
+                    double r1 = a01, r2 = a02;
+                    a01 = c * r1 - s * r2;
+                    a02 = s * r1 + c * r2;
+                }
+            }
+
+            double e1 = a00 * scale;
+            double e2 = a11 * scale;
+            double e3 = a22 * scale;
+
+            // Sort descending: e1 >= e2 >= e3
+            if (e1 < e2) (e1, e2) = (e2, e1);
+            if (e2 < e3) (e2, e3) = (e3, e2);
+            if (e1 < e2) (e1, e2) = (e2, e1);
+
+            return (e1, e2, e3);
+        }
+
+        /// <summary>Normal stress along unit build direction <paramref name="b"/>: <c>b^T · σ · b</c>.</summary>
+        internal static double ComputeBuildDirStress(
+            double sxx, double syy, double szz, double sxy, double syz, double szx, double[] b)
+        {
+            double bx = b[0], by = b[1], bz = b[2];
+            return bx * bx * sxx
+                 + by * by * syy
+                 + bz * bz * szz
+                 + 2.0 * (bx * by * sxy + by * bz * syz + bz * bx * szx);
+        }
+
+        internal static (double MaxPrincipal, double MinPrincipal, double MaxBuildDir) ComputeEvaluatedPrincipalAndBuildDirExtremes(
+            IReadOnlyDictionary<int, double> nodalMaxPrincipal,
+            IReadOnlyDictionary<int, double> nodalMinPrincipal,
+            IReadOnlyDictionary<int, double> nodalBuildDirStress,
+            HashSet<int> explicitlyExcluded,
+            HashSet<int>? singularExcluded)
+        {
+            if (nodalMaxPrincipal.Count == 0)
+                return (0.0, 0.0, 0.0);
+
+            double maxS1 = double.NegativeInfinity;
+            double minS3 = double.PositiveInfinity;
+            double maxSb = double.NegativeInfinity;
+            int evaluatedCount = 0;
+
+            foreach (var kvp in nodalMaxPrincipal)
+            {
+                int id = kvp.Key;
+                if (explicitlyExcluded.Contains(id) || (singularExcluded != null && singularExcluded.Contains(id)))
+                    continue;
+                evaluatedCount++;
+                if (kvp.Value > maxS1) maxS1 = kvp.Value;
+                if (nodalMinPrincipal.TryGetValue(id, out double s3) && s3 < minS3) minS3 = s3;
+                if (nodalBuildDirStress.TryGetValue(id, out double sb) && sb > maxSb) maxSb = sb;
+            }
+
+            if (evaluatedCount == 0)
+            {
+                // Fallback to all nodes if exclusions cover the entire mesh (consistent with MaxVonMisesEvalMPa).
+                foreach (var kvp in nodalMaxPrincipal)
+                {
+                    if (kvp.Value > maxS1) maxS1 = kvp.Value;
+                    if (nodalMinPrincipal.TryGetValue(kvp.Key, out double s3) && s3 < minS3) minS3 = s3;
+                    if (nodalBuildDirStress.TryGetValue(kvp.Key, out double sb) && sb > maxSb) maxSb = sb;
+                }
+            }
+
+            return (
+                double.IsFinite(maxS1) ? maxS1 : 0.0,
+                double.IsFinite(minS3) ? minS3 : 0.0,
+                double.IsFinite(maxSb) ? maxSb : 0.0);
+        }
+
+        internal static double? ComputeInterlayerSafetyFactor(double? yieldStrengthZMPa, double maxBuildDirStressMPa)
+        {
+            if (yieldStrengthZMPa is not > 0.0)
+                return null;
+            return yieldStrengthZMPa.Value / Math.Max(maxBuildDirStressMPa, 1e-6);
         }
 
         private static HashSet<int> BuildExcludedStressNodes(

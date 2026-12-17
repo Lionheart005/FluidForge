@@ -81,7 +81,7 @@ Select an entry with `Material.Preset` (case-insensitive). Explicit numeric fiel
 
 Notes:
 - Poisson's ratio of the polymers, density of AlSi10Mg, and $E$ of LPBF 316L are not given in the cited sheets; typical handbook values are used and marked in the `Source` string of the library entry.
-- **Polymers:** `YieldStrengthMPa` is a *design strength*. FDM parts are strongly anisotropic (Z strength ≈ 60 % of XY for PLA, ≈ 40 % for CPE). The isotropic solid does **not** model this; use the `_Z` entry whenever the critical stress crosses layer interfaces. SIMP covers stiffness anisotropy only partly via `FdmZStiffnessRatio`.
+- **Polymers & Orthotropic FDM (`OrthotropicFdm`):** `YieldStrengthMPa` is a *design strength*. FDM parts are strongly anisotropic (Z strength ≈ 60 % of XY for PLA, ≈ 40 % for CPE). With `Model: "IsotropicLinear"` (default), use the `_Z` entry whenever the critical stress crosses layer interfaces. For full transversely isotropic FDM elasticity, set `Model: "OrthotropicFdm"` with `YoungsModulusZMPa` ($E_3 = E_z$), `ShearModulusXZMPa` ($G_{13} = G_{23} = G_{xz}$), `PoissonsRatioXZ` ($\nu_{13} = \nu_{23} = \nu_{xz}$), optional `BuildDirection` (default `[0, 0, 1]`, local 3-axis), and optional `YieldStrengthZMPa` (FDM presets `PLA_FDM_*` and `CPE_FDM_*` also carry default orthotropic values). FluidForge validates thermodynamic positive-definiteness ($E_1, E_3, G_{12}, G_{13} > 0$, $|\nu_{12}| < 1$, $1 - \nu_{12} - 2\nu_{13}\nu_{31} > 0$ with $\nu_{31} = \nu_{13} E_3/E_1$) and writes `*ORIENTATION, NAME=ORI_BUILD`, `*ELASTIC, TYPE=ENGINEERING CONSTANTS`, and `*SOLID SECTION, ..., ORIENTATION=ORI_BUILD` to `job.inp`. SIMP covers stiffness anisotropy only partly via `FdmZStiffnessRatio`.
 - **Former names** (`PLA`, `PETG`, `AlSi10Mg`, `Steel_316L`, `Ti6Al4V`) still resolve, with a one-time `[CONFIG] [WARNING]`, to the **conservative** entry of the family (`PLA_FDM_Z`, `CPE_FDM_Z`, `AlSi10Mg_LPBF_StressRelieved`, `Steel_316L_Wrought`, `Ti6Al4V_LPBF`).
 - Datasheet values are typical/lower-bound values of one machine and parameter set. For a final design, use the values of your own process qualification as an explicit override.
 
@@ -109,6 +109,7 @@ Notes:
 - `Fem_MaxVonMisesMPa` — **conservative** peak over all nodes except detected singularities; used for gates and `Fem_MinSafetyFactor`.
 - `Fem_MaxVonMisesEvalMPa` — peak without nodes of explicit `ExcludeFromStressEval` zones / `ClampExclusionRadiusMm` (evaluation only; never for gates).
 - `Fem_MaxVonMisesRawMPa`, `Fem_VonMisesP99MPa` (volume-weighted), `Fem_VonMisesPNormMPa` ($p$ = `StressPNormExponent`), `Fem_ExcludedStressVolumeFraction`.
+- `Fem_MaxPrincipalStressMPa` ($\max \sigma_1$, Rankine tensile criterion from exact 3×3 symmetric eigensolve), `Fem_MinPrincipalStressMPa` ($\min \sigma_3$, maximum compression), `Fem_MaxBuildDirStressMPa` ($\max b^T \sigma b$, interlayer tensile stress along normalized `BuildDirection` $b$), and `Fem_MinInterlayerSafetyFactor` (`YieldStrengthZMPa / max(Fem_MaxBuildDirStressMPa, 1e-6)` when `YieldStrengthZMPa` is set) — evaluated over non-excluded nodes and aggregated as worst-case envelopes across `LoadCases`.
 - `Fem_ComplianceNmm` = $f^T u$ (N·mm) and `Fem_StrainEnergyJ` = $U = \tfrac12 f^T u$ (J) — the same definitions as the SIMP metrics `TopoOpt_ComplianceNmm` / `TopoOpt_StrainEnergyJ`. Strain energy is read from CalculiX `ELSE` totals (`ENER` is a per-integration-point density and is never totalled).
 - `Fem_MaxDisplacementMm`, `Fem_MassKg`, `Fem_Nodes`, `Fem_Elements`, `Fem_TargetElementSizeMm`, `Fem_MinWallThicknessMm`, `Fem_EquationSolver`.
 
@@ -118,7 +119,7 @@ Notes:
 
 **Stress-singularity detection (VerificationFine):** fixed supports, re-entrant corners and point-like loads create elastic singularities whose peak grows without bound ($\sigma \sim r^{\lambda-1}$; Williams 1952). On the mesh pair the **local peak** (maximum within one coarse element size) of every high-stress node is compared; growth > `SingularityGrowthThreshold` (10 %) with converged compliance marks the node singular. Only singular nodes plus one element layer are excluded from `Fem_MaxVonMisesMPa`, the location is logged and reported (`Fem_StressSingularityDetected`, `Fem_StressSingularityLocationMm`, `Fem_StressSingularityGrowth`), and the `.vtu` field `StressExcluded` shows the region. Resolved concentrations (fillets, holes) are not flagged and stay in the evaluation. Fix a flagged singularity in the geometry (fillet) or the boundary condition, not by excluding regions.
 
-When `ExportVtu = true` (default), `CalculixVtuWriter` writes `job.vtu` (`VTK_QUADRATIC_TETRA`) with `Displacement_mm`, `VonMises_MPa` and `StressExcluded`.
+When `ExportVtu = true` (default), `CalculixVtuWriter` writes `job.vtu` (`VTK_QUADRATIC_TETRA`) with `Displacement_mm`, `VonMises_MPa`, `MaxPrincipal_MPa`, `BuildDirStress_MPa` and `StressExcluded`.
 
 ---
 

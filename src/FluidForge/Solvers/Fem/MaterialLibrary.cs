@@ -24,7 +24,20 @@ namespace FluidForge.Solvers.Fem
         double YieldStrengthMPa,
         string Description,
         string Condition,
-        string Source);
+        string Source)
+    {
+        /// <summary>Optional build-direction (Z) Young's modulus in MPa for <see cref="FemMaterialModel.OrthotropicFdm"/>.</summary>
+        public double? YoungsModulusZMPa { get; init; }
+
+        /// <summary>Optional out-of-plane (XZ / YZ) interlayer shear modulus in MPa for <see cref="FemMaterialModel.OrthotropicFdm"/>.</summary>
+        public double? ShearModulusXZMPa { get; init; }
+
+        /// <summary>Optional out-of-plane Poisson's ratio ν_xz (= ν_yz) for <see cref="FemMaterialModel.OrthotropicFdm"/>.</summary>
+        public double? PoissonsRatioXZ { get; init; }
+
+        /// <summary>Optional build-direction (Z) interlayer tensile design strength in MPa (for <c>Fem_MinInterlayerSafetyFactor</c>).</summary>
+        public double? YieldStrengthZMPa { get; init; }
+    }
 
     /// <summary>
     /// Built-in curated structural material library for additive and machined engineering materials.
@@ -46,10 +59,34 @@ namespace FluidForge.Solvers.Fem
 
         private static readonly IReadOnlyList<MaterialSpec> Catalog = new MaterialSpec[]
         {
-            new("PLA_FDM_XY", 3250.0, 0.36, 1240.0, 52.5, "PLA, FDM, loaded in the build plane (XY flat)", "FDM XY", UltimakerPla),
-            new("PLA_FDM_Z", 3071.0, 0.36, 1240.0, 33.1, "PLA, FDM, loaded across layers (Z, no yield: stress at break)", "FDM Z", UltimakerPla),
-            new("CPE_FDM_XY", 1863.0, 0.38, 1270.0, 45.3, "Co-polyester (PETG-type, Ultimaker CPE), FDM, build plane (XY flat)", "FDM XY", UltimakerCpe),
-            new("CPE_FDM_Z", 1632.0, 0.38, 1270.0, 18.4, "Co-polyester (PETG-type, Ultimaker CPE), FDM, across layers (Z, no yield: stress at break)", "FDM Z", UltimakerCpe),
+            new("PLA_FDM_XY", 3250.0, 0.36, 1240.0, 52.5, "PLA, FDM, loaded in the build plane (XY flat)", "FDM XY", UltimakerPla)
+            {
+                YoungsModulusZMPa = 3071.0,
+                ShearModulusXZMPa = 1000.0,
+                PoissonsRatioXZ = 0.36,
+                YieldStrengthZMPa = 33.1
+            },
+            new("PLA_FDM_Z", 3071.0, 0.36, 1240.0, 33.1, "PLA, FDM, loaded across layers (Z, no yield: stress at break)", "FDM Z", UltimakerPla)
+            {
+                YoungsModulusZMPa = 3071.0,
+                ShearModulusXZMPa = 1000.0,
+                PoissonsRatioXZ = 0.36,
+                YieldStrengthZMPa = 33.1
+            },
+            new("CPE_FDM_XY", 1863.0, 0.38, 1270.0, 45.3, "Co-polyester (PETG-type, Ultimaker CPE), FDM, build plane (XY flat)", "FDM XY", UltimakerCpe)
+            {
+                YoungsModulusZMPa = 1632.0,
+                ShearModulusXZMPa = 550.0,
+                PoissonsRatioXZ = 0.38,
+                YieldStrengthZMPa = 18.4
+            },
+            new("CPE_FDM_Z", 1632.0, 0.38, 1270.0, 18.4, "Co-polyester (PETG-type, Ultimaker CPE), FDM, across layers (Z, no yield: stress at break)", "FDM Z", UltimakerCpe)
+            {
+                YoungsModulusZMPa = 1632.0,
+                ShearModulusXZMPa = 550.0,
+                PoissonsRatioXZ = 0.38,
+                YieldStrengthZMPa = 18.4
+            },
             new("PA12_SLS", 1650.0, 0.40, 930.0, 42.0, "Polyamide 12 (SLS, EOS PA 2200), design strength = Z value", "SLS as-sintered (min over X/Y/Z)", EosPa2200),
             new("AlSi10Mg_LPBF_AsBuilt", 68000.0, 0.33, 2670.0, 205.0, "AlSi10Mg, laser powder bed fusion, as-built", "LPBF as-built", ColibriumAlSi10Mg),
             new("AlSi10Mg_LPBF_StressRelieved", 66000.0, 0.33, 2670.0, 165.0, "AlSi10Mg, LPBF, stress relieved SR1 (295 C / 2 h)", "LPBF stress relieved (SR1)", ColibriumAlSi10Mg),

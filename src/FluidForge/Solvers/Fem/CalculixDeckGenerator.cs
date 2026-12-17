@@ -67,12 +67,34 @@ namespace FluidForge.Solvers.Fem
             WriteLoadCaseSupportSets(sb, loadCases, supportSets, meta);
 
             sb.AppendLine($"** Material: {mat.Name} | condition: {mat.Condition} | source: {mat.Source}");
-            sb.AppendLine($"*MATERIAL, NAME={matName}");
-            sb.AppendLine("*ELASTIC");
-            sb.AppendLine(Invariant($"{mat.YoungsModulusMPa:G12}, {mat.PoissonsRatio:G12}"));
-            sb.AppendLine("*DENSITY");
-            sb.AppendLine(Invariant($"{mat.DensityTonnePerMm3:G12}"));
-            sb.AppendLine($"*SOLID SECTION, ELSET=EALL, MATERIAL={matName}");
+            if (mat.Model == FemMaterialModel.OrthotropicFdm)
+            {
+                (double[] e1, double[] e2, _) = BuildMaterialOrientationBasis(mat.BuildDirection);
+                sb.AppendLine("*ORIENTATION, NAME=ORI_BUILD");
+                sb.AppendLine(Invariant($"{e1[0]:G12}, {e1[1]:G12}, {e1[2]:G12}, {e2[0]:G12}, {e2[1]:G12}, {e2[2]:G12}"));
+                sb.AppendLine($"*MATERIAL, NAME={matName}");
+                sb.AppendLine("*ELASTIC, TYPE=ENGINEERING CONSTANTS");
+                double eXy = mat.YoungsModulusMPa;
+                double eZ = mat.YoungsModulusZMPa!.Value;
+                double nuXy = mat.PoissonsRatio;
+                double nuXz = mat.PoissonsRatioXZ!.Value;
+                double gXy = mat.ShearModulusXYMPa ?? (eXy / (2.0 * (1.0 + nuXy)));
+                double gXz = mat.ShearModulusXZMPa!.Value;
+                sb.AppendLine(Invariant($"{eXy:G12}, {eXy:G12}, {eZ:G12}, {nuXy:G12}, {nuXz:G12}, {nuXz:G12}, {gXy:G12}, {gXz:G12}"));
+                sb.AppendLine(Invariant($"{gXz:G12}"));
+                sb.AppendLine("*DENSITY");
+                sb.AppendLine(Invariant($"{mat.DensityTonnePerMm3:G12}"));
+                sb.AppendLine($"*SOLID SECTION, ELSET=EALL, MATERIAL={matName}, ORIENTATION=ORI_BUILD");
+            }
+            else
+            {
+                sb.AppendLine($"*MATERIAL, NAME={matName}");
+                sb.AppendLine("*ELASTIC");
+                sb.AppendLine(Invariant($"{mat.YoungsModulusMPa:G12}, {mat.PoissonsRatio:G12}"));
+                sb.AppendLine("*DENSITY");
+                sb.AppendLine(Invariant($"{mat.DensityTonnePerMm3:G12}"));
+                sb.AppendLine($"*SOLID SECTION, ELSET=EALL, MATERIAL={matName}");
+            }
             sb.AppendLine();
 
             for (int k = 0; k < loadCases.Count; k++)
@@ -430,6 +452,37 @@ namespace FluidForge.Solvers.Fem
             double[] ortho = { refVec[0] - dot * n[0], refVec[1] - dot * n[1], refVec[2] - dot * n[2] };
             double len = Math.Sqrt(ortho[0] * ortho[0] + ortho[1] * ortho[1] + ortho[2] * ortho[2]);
             return new[] { ortho[0] / len, ortho[1] / len, ortho[2] / len };
+        }
+
+        /// <summary>
+        /// Builds a deterministic right-handed orthonormal basis <c>(e1, e2, e3)</c> where <c>e3 = normalize(buildDirection)</c>,
+        /// <c>e1 = normalize(aux × e3)</c>, and <c>e2 = e3 × e1</c>. For <c>[0, 0, 1]</c> this yields the canonical basis
+        /// <c>e1 = [1, 0, 0]</c>, <c>e2 = [0, 1, 0]</c>, <c>e3 = [0, 0, 1]</c>.
+        /// </summary>
+        internal static (double[] E1, double[] E2, double[] E3) BuildMaterialOrientationBasis(double[] buildDirection)
+        {
+            double[] e3 = NormalizeVector(buildDirection, fallback: new[] { 0.0, 0.0, 1.0 });
+            double[] aux = Math.Abs(e3[1]) < 0.9 ? new[] { 0.0, 1.0, 0.0 } : new[] { 1.0, 0.0, 0.0 };
+
+            // e1 = normalize(aux x e3)
+            double[] rawE1 =
+            {
+                aux[1] * e3[2] - aux[2] * e3[1],
+                aux[2] * e3[0] - aux[0] * e3[2],
+                aux[0] * e3[1] - aux[1] * e3[0]
+            };
+            double lenE1 = Math.Sqrt(rawE1[0] * rawE1[0] + rawE1[1] * rawE1[1] + rawE1[2] * rawE1[2]);
+            double[] e1 = { rawE1[0] / lenE1, rawE1[1] / lenE1, rawE1[2] / lenE1 };
+
+            // e2 = e3 x e1 (already unit length because e3 and e1 are orthonormal)
+            double[] e2 =
+            {
+                e3[1] * e1[2] - e3[2] * e1[1],
+                e3[2] * e1[0] - e3[0] * e1[2],
+                e3[0] * e1[1] - e3[1] * e1[0]
+            };
+
+            return (e1, e2, e3);
         }
     }
 }

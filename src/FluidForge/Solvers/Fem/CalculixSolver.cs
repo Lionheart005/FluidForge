@@ -86,6 +86,9 @@ namespace FluidForge.Solvers.Fem
                 ["Fem_MaxVonMisesMPa"] = parsed.MaxVonMisesMPa,
                 ["Fem_MaxVonMisesRawMPa"] = parsed.MaxVonMisesRawMPa,
                 ["Fem_MaxVonMisesEvalMPa"] = parsed.MaxVonMisesEvalMPa,
+                ["Fem_MaxPrincipalStressMPa"] = parsed.MaxPrincipalStressMPa,
+                ["Fem_MinPrincipalStressMPa"] = parsed.MinPrincipalStressMPa,
+                ["Fem_MaxBuildDirStressMPa"] = parsed.MaxBuildDirStressMPa,
                 ["Fem_VonMisesP99MPa"] = parsed.VonMisesP99MPa,
                 ["Fem_VonMisesPNormMPa"] = parsed.VonMisesPNormMPa,
                 ["Fem_ComplianceNmm"] = parsed.ComplianceNmm,
@@ -115,6 +118,8 @@ namespace FluidForge.Solvers.Fem
                 ["MaterialCondition"] = reported.Material.Condition,
                 ["MaterialSource"] = reported.Material.Source
             };
+            if (parsed.MinInterlayerSafetyFactor.HasValue)
+                summary["Fem_MinInterlayerSafetyFactor"] = parsed.MinInterlayerSafetyFactor.Value;
             if (convergence != null)
             {
                 summary["Fem_MeshConverged"] = convergence.Converged ? 1 : 0;
@@ -148,6 +153,11 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["Fem_MaxVonMisesMPa"] = (float)parsed.MaxVonMisesMPa;
             record.PassiveParameters["Fem_MaxVonMisesRawMPa"] = (float)parsed.MaxVonMisesRawMPa;
             record.PassiveParameters["Fem_MaxVonMisesEvalMPa"] = (float)parsed.MaxVonMisesEvalMPa;
+            record.PassiveParameters["Fem_MaxPrincipalStressMPa"] = (float)parsed.MaxPrincipalStressMPa;
+            record.PassiveParameters["Fem_MinPrincipalStressMPa"] = (float)parsed.MinPrincipalStressMPa;
+            record.PassiveParameters["Fem_MaxBuildDirStressMPa"] = (float)parsed.MaxBuildDirStressMPa;
+            if (parsed.MinInterlayerSafetyFactor.HasValue)
+                record.PassiveParameters["Fem_MinInterlayerSafetyFactor"] = (float)parsed.MinInterlayerSafetyFactor.Value;
             record.PassiveParameters["Fem_VonMisesP99MPa"] = (float)parsed.VonMisesP99MPa;
             record.PassiveParameters["Fem_VonMisesPNormMPa"] = (float)parsed.VonMisesPNormMPa;
             record.PassiveParameters["Fem_ComplianceNmm"] = (float)parsed.ComplianceNmm;
@@ -209,7 +219,12 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["ComplianceNmm"] = (float)parsed.ComplianceNmm;
             record.PassiveParameters["StrainEnergyJ"] = (float)parsed.StrainEnergyJ;
             record.PassiveParameters["MaxVonMisesEvalMPa"] = (float)parsed.MaxVonMisesEvalMPa;
+            record.PassiveParameters["MaxPrincipalStressMPa"] = (float)parsed.MaxPrincipalStressMPa;
+            record.PassiveParameters["MinPrincipalStressMPa"] = (float)parsed.MinPrincipalStressMPa;
+            record.PassiveParameters["MaxBuildDirStressMPa"] = (float)parsed.MaxBuildDirStressMPa;
             record.PassiveParameters["MinSafetyFactor"] = (float)parsed.MinSafetyFactor;
+            if (parsed.MinInterlayerSafetyFactor.HasValue)
+                record.PassiveParameters["MinInterlayerSafetyFactor"] = (float)parsed.MinInterlayerSafetyFactor.Value;
 
             if (reported.LoadCases.Count > 1)
             {
@@ -219,9 +234,14 @@ namespace FluidForge.Solvers.Fem
                 {
                     string prefix = $"Fem_LC_{FemLoadCaseSpec.SafeName(loadCase.Name)}_";
                     record.PassiveParameters[prefix + "MaxVonMisesMPa"] = (float)loadCase.Parsed.MaxVonMisesMPa;
+                    record.PassiveParameters[prefix + "MaxPrincipalStressMPa"] = (float)loadCase.Parsed.MaxPrincipalStressMPa;
+                    record.PassiveParameters[prefix + "MinPrincipalStressMPa"] = (float)loadCase.Parsed.MinPrincipalStressMPa;
+                    record.PassiveParameters[prefix + "MaxBuildDirStressMPa"] = (float)loadCase.Parsed.MaxBuildDirStressMPa;
                     record.PassiveParameters[prefix + "MaxDisplacementMm"] = (float)loadCase.Parsed.MaxDisplacementMm;
                     record.PassiveParameters[prefix + "ComplianceJ"] = (float)loadCase.Parsed.ComplianceJ;
                     record.PassiveParameters[prefix + "MinSafetyFactor"] = (float)loadCase.Parsed.MinSafetyFactor;
+                    if (loadCase.Parsed.MinInterlayerSafetyFactor.HasValue)
+                        record.PassiveParameters[prefix + "MinInterlayerSafetyFactor"] = (float)loadCase.Parsed.MinInterlayerSafetyFactor.Value;
                 }
                 Console.WriteLine(FormattableString.Invariant(
                     $"[FEM] {reported.LoadCases.Count} load cases solved; governing: '{reported.GoverningLoadCase}' (max von Mises {parsed.MaxVonMisesMPa:G4} MPa, min safety factor {parsed.MinSafetyFactor:G4})."));
@@ -275,6 +295,9 @@ namespace FluidForge.Solvers.Fem
                 ["MaxVonMisesMPa"] = p.MaxVonMisesMPa,
                 ["MaxVonMisesRawMPa"] = p.MaxVonMisesRawMPa,
                 ["MaxVonMisesEvalMPa"] = p.MaxVonMisesEvalMPa,
+                ["MaxPrincipalStressMPa"] = p.MaxPrincipalStressMPa,
+                ["MinPrincipalStressMPa"] = p.MinPrincipalStressMPa,
+                ["MaxBuildDirStressMPa"] = p.MaxBuildDirStressMPa,
                 ["VonMisesP99MPa"] = p.VonMisesP99MPa,
                 ["MaxDisplacementMm"] = p.MaxDisplacementMm,
                 ["ComplianceJ"] = p.ComplianceJ,
@@ -284,6 +307,8 @@ namespace FluidForge.Solvers.Fem
                 ["AppliedResultantN"] = loadCase.Gates.AppliedResultantN,
                 ["ReactionResultantN"] = loadCase.Gates.ReactionResultantN
             };
+            if (p.MinInterlayerSafetyFactor.HasValue)
+                summary["MinInterlayerSafetyFactor"] = p.MinInterlayerSafetyFactor.Value;
             if (coarse != null)
             {
                 FemConvergenceReport delta = FemConvergenceReport.Compare(coarse.ForLoadCase(index), result.ForLoadCase(index), _options.MeshConvergenceTolerance);
@@ -448,6 +473,13 @@ namespace FluidForge.Solvers.Fem
             p.ExcludedStressNodeCount = p.ExplicitlyExcludedNodes.Union(singularExcluded).Count();
             p.ExcludedStressVolumeFraction = totalW > 0 ? exclW / totalW : 0.0;
             p.MinSafetyFactor = result.Material.YieldStrengthMPa / Math.Max(maxCons, 1e-6);
+
+            (double maxPrincipal, double minPrincipal, double maxBuildDir) = CalculixResultParser.ComputeEvaluatedPrincipalAndBuildDirExtremes(
+                p.NodalMaxPrincipalMPa, p.NodalMinPrincipalMPa, p.NodalBuildDirStressMPa, p.ExplicitlyExcludedNodes, singularExcluded);
+            p.MaxPrincipalStressMPa = maxPrincipal;
+            p.MinPrincipalStressMPa = minPrincipal;
+            p.MaxBuildDirStressMPa = maxBuildDir;
+            p.MinInterlayerSafetyFactor = CalculixResultParser.ComputeInterlayerSafetyFactor(result.Material.YieldStrengthZMPa, maxBuildDir);
         }
 
         public CompactionResult Compact(ModelRecord record, StorageConfig storage, bool dryRun = false)
