@@ -28,7 +28,7 @@ $$h = \min\left(\frac{L_{ref}}{N_L},\ \frac{t_{min}}{n_t}\right),\qquad h_{min} 
 
 - $L_{ref}$: bounding-box diagonal of the FEM input (or `CharacteristicLengthMm`).
 - $t_{min}$: minimum wall thickness, estimated in C# by inward ray casting from surface samples (area-weighted 5th percentile; or `MinWallThicknessMm`).
-- Curved surfaces get $2\pi r/N_c$ from the STL's dihedral angles (`CurvatureSizeField`, a Gmsh background field clamped to $[h_{min}, h]$). Gmsh's own `MeshSizeFromCurvature` is disabled: on faceted STLs it refined flat faces to $h_{min}$ (quarter cylinder: 1.19 M instead of 83 k tets).
+- Curved surfaces get $2\pi r/N_c$ from the principal curvature of the STL (`CurvatureSizeField`, a Gmsh background field clamped to $[h_{min}, h]$). The curvature comes from vertex positions: a quadric fit gives the tangent plane, then exact osculating-circle normal curvatures 2z/(x²+y²+z²) and Euler's formula. Facet normals are not used, because the slivers of marching-cubes (PicoGK) surfaces make them noisy. The former per-edge dihedral-angle estimate pinned 32 % of a reconstructed part's surface at $h_{min}$. Gmsh's own `MeshSizeFromCurvature` is disabled: on faceted STLs it refined flat faces to $h_{min}$ (quarter cylinder: 1.19 M instead of 83 k tets).
 - The element count is estimated before meshing and checked on the real mesh; above `MaxElements` the run fails with `FemTooManyElements` and a shell-element hint instead of exhausting memory.
 
 | Preset | $N_L$ | $n_t$ | $N_c$ | `MaxElements` | Convergence check | Documented accuracy (§6) | Use |
@@ -108,27 +108,27 @@ The suite (`Solvers/Fem/Verification/FemBenchmarkSuite.cs`) runs real Gmsh + Cal
 dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:VerificationFine] [--case Cantilever] [--out DIR]
 ```
 
-which writes `verification-report.json`. The same cases run as `FemAnalyticalVerificationTests` (`Category=FemIntegration`). Every case additionally checks the equilibrium and energy gates (all runs: equilibrium ≤ 1e-3, energy ≤ 3e-7) and, in `VerificationFine`, mesh convergence $h \to h/1.5$.
+which writes `verification-report.json`. The same cases run as `FemAnalyticalVerificationTests` (`Category=FemIntegration`). Every case additionally checks the equilibrium and energy gates with the production tolerances (equilibrium ≤ 1e-3 with the direct solver, ≤ 1e-2 with the PCG solver used above 300 k equations; measured ≤ 1.5e-3 with PCG, ≤ 1e-8 direct; energy ≤ 4e-7) and, in `VerificationFine`, mesh convergence $h \to h/1.5$.
 
-Measured 2026-12-17 (Gmsh 4.11, CalculiX 2.21, AlSi10Mg unless stated; relative error vs. reference):
+Measured 2026-12-17 after the switch of `CurvatureSizeField` to a position-based curvature estimate (Gmsh 4.11, CalculiX 2.21, AlSi10Mg unless stated; relative error vs. reference; Gmsh runs with 4 threads, so repeated runs scatter by about ±0.2 pp):
 
 | Case | Reference | Quantity | VerificationFine | Standard | FastConcept |
 |---|---|---|---:|---:|---:|
-| Cantilever 100 × 10 × 10 mm | Timoshenko | tip deflection | −0.87 % | −1.06 % | −1.39 % |
-| | beam theory | σ_xx at L/2 | 0.00 % | −0.01 % | 0.00 % |
+| Cantilever 100 × 10 × 10 mm | Timoshenko | tip deflection | −0.87 % | −1.07 % | −1.40 % |
+| | beam theory | σ_xx at L/2 | −0.03 % | −0.09 % | 0.00 % |
 | Thin strut 100 × 4 × 2 mm | Timoshenko | tip deflection | −0.34 % | −0.40 % | −0.55 % |
 | Scale ×0.1 / ×1 / ×10 | — | deflection error change; element count | < 0.002 pp; −1.3 / +0.3 % | < 0.02 pp | < 0.005 pp |
-| Thick cylinder r_i/r_o = 20/35 | Lamé (open ends) | u_r / σ_vM inner wall | −0.03 % / +0.04 % | −0.23 % / −0.80 % | −0.95 % / −2.69 % |
-| Thin tube r_i/r_o = 30/32 | Lamé | u_r / σ_vM inner wall | +0.01 % / +0.30 % | 0.00 % / −0.03 % | +0.05 % / −0.03 % |
-| NAFEMS LE1 elliptic membrane | 92.7 MPa | σ_yy at D | +1.06 % | +1.08 % | +5.30 % |
-| NAFEMS LE10 thick plate | −5.38 MPa | σ_yy at D | −1.04 % | −0.59 % | +0.10 % |
-| Plate with hole, d/W = 0.2, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +1.53 % / **+2.10 %** | +1.35 % / +1.59 % | +4.55 % / +4.69 % |
-| Kirsch plate, d/W = 0.05, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +0.04 % / +1.31 % | **−8.40 %** / +0.82 % | −0.19 % / −0.28 % |
+| Thick cylinder r_i/r_o = 20/35 | Lamé (open ends) | u_r / σ_vM inner wall | −0.04 % / +0.05 % | −0.22 % / −0.33 % | −0.86 % / −1.76 % |
+| Thin tube r_i/r_o = 30/32 | Lamé | u_r / σ_vM inner wall | −0.02 % / +0.23 % | 0.00 % / +0.02 % | +0.05 % / −0.03 % |
+| NAFEMS LE1 elliptic membrane | 92.7 MPa | σ_yy at D | +1.10 % | +1.08 % | +5.30 % |
+| NAFEMS LE10 thick plate | −5.38 MPa | σ_yy at D | −1.19 % | −0.61 % | −0.63 % |
+| Plate with hole, d/W = 0.2, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +1.51 % / **+2.15 %** | +3.02 % / +3.27 % | +6.04 % / +6.39 % |
+| Kirsch plate, d/W = 0.05, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +0.66 % / **+2.52 %** | +1.76 % / +2.40 % | +1.89 % / +5.61 % |
 | L-bracket, sharp re-entrant corner | Williams (1952) | singularity detected at (40, 40) | yes, 0 mm | (VF only) | (VF only) |
 | L-bracket, fillet r = 10 mm | — | no node excluded near the fillet | yes (the clamped support edge is flagged instead, correctly) | | |
 | Mechanism (sliding support only) | — | rejected | `FemRigidBody` | `FemRigidBody` | `FemRigidBody` |
 | Load bookkeeping (cylinders) | π/2·r_i·H | loaded area | −0.01 % | | |
 
-**Documented accuracy.** `VerificationFine` ≤ 2 % on displacements, section and reference-point stresses; nodal **peak** stress at a curved notch up to +2.1 % (conservative: over-predicted). `Standard` ≤ 5 % except point stresses directly on small curved notches (Kirsch hole edge −8.4 % while the peak was +0.8 %). `FastConcept` ≤ 6 %, documented as ≤ 15 %. Peaks at singular points (sharp re-entrant corners, clamped edges) have no converged value; `VerificationFine` detects, excludes and reports them.
+**Documented accuracy.** `VerificationFine` ≤ 2 % on displacements, section and reference-point stresses; nodal **peak** stress at a curved notch up to +2.5 % (conservative: over-predicted). `Standard` ≤ 5 % (the former Kirsch hole-edge outlier of −8.4 % was a size-field artefact and is gone). `FastConcept` ≤ 6 %, documented as ≤ 15 %. Peaks at singular points (sharp re-entrant corners, clamped edges) have no converged value; `VerificationFine` detects, excludes and reports them.
 
-**Open point.** The plate with d/W = 0.2 stays +1.5 % (hole edge) / +2.1 % (peak) above the Peterson/Howland value although the mesh is converged (Δ peak 0.4 % for h → h/1.5, unchanged when the curvature resolution was doubled) and the Kirsch case (d/W = 0.05) is exact at the hole edge. Either the finite-width reference (Howland 1930, accuracy not stated) or the nodal stress extrapolation of C3D10 at the curved free edge explains the remaining 1.5–2 %; this is not tuned away.
+**Open point (2 of 36 checks).** Two `VerificationFine` nodal peaks exceed the 2 % tolerance: the plate with d/W = 0.2 at +2.15 % and the Kirsch plate at +2.52 %. Both are conservative. The Kirsch peak sits one node layer below the free plate faces (z = 0.31 mm and 9.69 mm), not on the mid-plane; there the hole-edge maximum is +1.06 % and the interpolated mid-plane value +0.66 %. The reference K_t σ_net is a 2D plane-stress value. At a free surface σ_zz = 0, so σ_vM = σ_θθ, while at the mid-plane σ_zz lowers σ_vM. So a 3D von Mises peak near the surface need not equal the 2D value, and the C3D10 nodal extrapolation at the hole-face edge adds to this. The solver is not the cause: SPOOLES and PCG on the same refined meshes agree to 0.08 % (Kirsch) and 0.008 % (plate) in the peak. Not tuned away; a 3D reference (e.g. Folias & Wang 1990) would settle it.

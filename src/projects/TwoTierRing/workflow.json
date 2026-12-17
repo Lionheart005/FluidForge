@@ -55,9 +55,12 @@
       "FluidVoidArtifact": "geometry.fluid_void",
       "LoadCaseRef": "fem",
       "Options": {
-        // WP6.4: the 1.8 mm non-design walls would need VoxelSizeMm <= 0.9 mm (> 1 M active voxels, beyond the
-        // memory of the Python voxel solver on a workstation). 2 mm is therefore an EXPLORATION topology result
+        // WP6.4: the 1.8 mm non-design walls would need VoxelSizeMm <= 0.9 mm. Measured at 2 mm: 186 k active voxels,
+        // 11.2 GB peak, 17 min for 45 iterations; 0.9 mm means ~11x more voxels (~2 M, > 100 GB), beyond the
+        // memory of the Python voxel solver on a workstation. 2 mm is therefore an EXPLORATION topology result
         // (VoxelSizeGuard Warn -> TopoOpt_VoxelSizeGuardViolated = 1); the CalculiX validation below is VerificationFine.
+        // TimeoutSeconds is a run budget (the 600 s default is shorter than the measured 17 min), not a numerical setting.
+        "TimeoutSeconds": 3600,
         "VoxelSizeMm": 2.0,
         "VoxelSizeGuard": "Warn",
         "PenaltyExponent": 3.0,

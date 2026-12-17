@@ -356,8 +356,8 @@ One work package per commit, each with its verification evidence (commands + mea
 - [x] WP5: material name bug fixed; incomplete custom materials rejected; sources/conditions documented. *(commit `4bab1bb`)*
 - [x] WP6: independent printability metric; floating starts reported before and after repair; filter radius in mm; voxelization never silently fills the bounding box; unified compliance units.
 - [x] WP7: preset overrides visible in `--check`; FEM refinement independent of CFD calibration.
-- [ ] WP8: both scenarios have physically justified, consistent load cases and run at `VerificationFine` without overrides.
-- [x] WP9: `verification-report.json` with all benchmarks; documented accuracy for all presets (`docs/fem-guide.md` §6). `VerificationFine` ≤ 2 % everywhere **except** the PlateWithHole nodal peak (+2.10 %, conservative; open point documented, not tuned).
+- [ ] WP8: both scenarios have physically justified, consistent load cases and run at `VerificationFine` without overrides. *(Status 2026-12-17 10:35, see §6.6/§6.7: load cases implemented and coupled. TwoTierRing CFD/SIMP/reconstruction ran at VF with plausible loads. The CalculiX validation of the reconstructed part is not feasible (element budget; surface-remeshing work package). The WindTower VF run with 1 variant is running, at about 4 h per 1000 CFD iterations.)*
+- [x] WP9: `verification-report.json` with all benchmarks; documented accuracy for all presets (`docs/fem-guide.md` §6). `VerificationFine` ≤ 2 % everywhere **except** the nodal peaks of the two hole plates (+2.15 % / +2.52 %, conservative, near the free surface vs. a 2D reference; open point documented, not tuned). Re-verified after the curvature-field fix (§6.6).
 - [x] WP10: shorthands/templates → `VerificationFine`; `ResultGrade`, banner, and validator warning implemented; budgets separated from presets; policy stated in all docs.
 - [x] WP12: README/docs/plans updated; gate audit done (`docs/physics-presets.md` §2.4).
 
@@ -461,6 +461,77 @@ The first WP8 runs (03:55–06:53) failed in both scenarios; neither failure was
 | TwoTierRing: SIMP stage aborted | `ModuleNotFoundError: No module named 'rtree'` in `trimesh.proximity.closest_point` (`PatchStl` zone `fluid_wetted`; first project using a PatchStl zone in SIMP) | Exact point-to-triangle distance (Ericson 2005 §5.1.5), candidate pairs from a scipy k-d tree. Needs neither rtree nor embree. Test against the analytic box distance with rtree blocked. |
 | SIMP voxelization never used its exact path | `mesh.contains` also needs rtree. In this environment every watertight mesh silently fell back to `voxelized().fill()`, which counts surface voxels as solid (up to h/2 inflation). | Exact ray-parity inside test along +z per grid column (Jordan; columns shifted by an irrational 1e-6 h so a ray never runs through an edge). Tests: rotated box (exact equality) and annulus (non-convex, chord band excluded), with rtree blocked. |
 | TwoTierRing graded `Exploration` for `UseStlSmoothing`/`UseRubberBandScaler` | The project repeats the preset values (`false`). The fallback in `WorkflowValidator.CollectPresetOverlayOverrides` runs exactly when the merge found **no** override, and it reported every key the project sets. | Fallback compares values (`JsonLeafValuesEqual`: numbers relative 1e-6, strings case-insensitive). Test: repeated value → no override; differing value → override with effective value. |
-| TwoTierRing SIMP > 600 s | Default process timeout `max(600, Fem TimeoutSeconds)` | measured run time → see below |
+| TwoTierRing SIMP > 600 s | Default process timeout `max(600, Fem TimeoutSeconds)`. Direct worker run: 17 min 22 s, 11.2 GB peak, 186 k active voxels, 45 iterations | `TimeoutSeconds: 3600` in the `topopt_am` options (run budget, documented in `config-reference.md`) |
 
-Evidence: Python 19/19 (3 new). C# filtered suites 59/59 + 173/173; full suite see §6.5 update. Resume: `dotnet <bin> TwoTierRing --resume` skips the completed CFD (2 h 9 min for 2 VF variants).
+Evidence: Python 19/19 (3 new); unit suite WSL **1515/1515**. Committed as `884b79e` (author Leonardo Pleißner, no trailer). Resume: `dotnet <bin> TwoTierRing --resume` skips the completed CFD (2 h 9 min for 2 VF variants).
+
+**SIMP direct run (TwoTierRing, base candidate Gen1_Var2, 2 mm voxels):**
+- Load: applied force (174.0, 64.4, −149.5) N = pressure resultant (174.0, 64.4, +167.5) N + 300 N hex load − 17.0 N self-weight. Reaction = −applied to 2·10⁻⁴ N; equilibrium error 9·10⁻⁹.
+- The pressure resultant |F| = 250 N corresponds to an unbalanced area of 155 mm² at 1.61 MPa. A closed cavity gives 0, so this is the open-port thrust plus voxel-discretization error. The horizontal part (185 N) is not expected from a symmetric outlet ring; it is checked against the CalculiX resultant of the validation step.
+- Design: volume fraction 0.349, grayness 14.3 %, overhang violation 0.16 %, not converged after 45 iterations (expected for a plausibility budget).
+- Voxelization: `DesignEnvelope` and `FluidVoid` use the exact path. `NonDesign` uses the approximate fill path because its STL is not watertight; the response reports this as a warning.
+
+**WindTower at VerificationFine with the fixed boxes (variant 1, base design):**
+- snappyHexMesh: 11 372 130 cells, max non-orthogonality 65.0°, layer coverage 95.1 %. It took 40 min on 8 ranks with 15.5–18.6 GB in use (the previous attempt was SIGKILLed with more than 24 M cells).
+- simpleFoam (k-ω SST, second order, 8 ranks, 14.6 GB): **14.7 s per iteration**, i.e. about 4 h per 1000-iteration convergence block. `EndTime` 10 000 would mean at most ~41 h per variant.
+- The run was stopped at iteration ~30 so that TwoTierRing could use the memory (the two scenarios do not fit into 23 GB together).
+- Next: rerun WindTower with **1 variant** (`simulation.local.json` VariantsPerIteration 1), detached, until the convergence judge stops it. The run time is information for the user, not a reason to lower the preset.
+
+**TwoTierRing FEM validation (reconstructed part, 650 cm³, t_min 4.23 mm):**
+- At `VerificationFine` the step is rejected by the element budget before meshing: an estimated 2.32 M C3D10 elements (h = t_min/3 = 1.41 mm) against a maximum of 2 M. The h/1.5 convergence mesh would need about 7.8 M. Not feasible on this machine; documented, not tuned.
+- Plausibility check at `Standard` mesh numerics instead, through a gitignored `solvers/fem.local.json`. The override is visible and the result is graded `Exploration`.
+- First attempt: Gmsh's direct and repaired meshing of the PicoGK STL (1.9 M facets) failed with "Wrong topology of boundary mesh". The ray-parity resample fallback then hit the 600 s Gmsh timeout three times. The mesher budget was raised with `TimeoutSeconds` 3600 in `fem.local.json` (a run budget).
+- Second attempt: Gmsh created 1.57 M nodes (about 9 M linear tets) instead of about 0.7 M elements. **Root cause: `CurvatureSizeField`.** Its per-edge estimate r = d/θ treats the facet-normal noise of marching-cubes slivers as curvature: 32 % of the surface vertices sat at h_min, median 1.14 mm against h = 2.11 mm.
+- Fix: curvature from vertex **positions**.
+  - Per smooth sheet, neighbours within ρ = max(h_min, 2 × longest incident edge) take part if their area-weighted vertex normal is within the feature angle.
+  - A quadric fit gives the tangent plane.
+  - Exact osculating-circle normal curvatures κ_q = 2z/(x²+y²+z²), then a least-squares fit of Euler's formula gives the principal curvatures.
+  - Tests:
+    - a cylinder's side gets 2πr/N within −3 % / +5 % and its flat caps stay at h;
+    - a sliver-split icosphere gets 2πR/N within 7 % everywhere (the old estimator: h_min);
+    - a 1 mm thin plate and a sharp box get no refinement.
+  - On the real part: share at h_min 32 % → 16 % (left: genuine radii < 2 mm, i.e. channels and holes), median 1.14 → 1.87 mm; 12 s for 1.9 M facets.
+- `--verify-fem` repeated with the new field (all presets, report in `docs/verification/`). **34/36 checks pass, as before, but a different pair fails:**
+  - Kirsch Standard hole edge: −8.40 % → +1.76 % (now passes; the old value was a size-field artefact).
+  - VF nodal peaks: plate +2.10 % → +2.15 %, Kirsch +1.31 % → **+2.52 %**. Both are conservative.
+  - The Kirsch peak sits one node layer below the free plate faces; the mid-plane hole-edge maximum is +1.06 %, the interpolated value +0.66 %. A 2D plane-stress K_t versus a 3D von Mises peak near a free surface: documented in `docs/fem-guide.md` §6 as the open point, not tuned.
+  - All other values are unchanged within the run-to-run scatter of Gmsh with 4 threads (±0.2 pp).
+- **Benchmark check fixed:** the suite's equilibrium check used 1e-3 even when the production gate correctly uses 1e-2 for PCG. It failed four VF cases whose h/1.5 meshes (~800 k equations) are solved by PCG (residual 0.12–0.15 %). It now mirrors `FemPhysicsGates`. Evidence that PCG is not the cause of any stress difference: the same refined decks re-solved with SPOOLES agree in the peak to −0.08 % (Kirsch) / −0.008 % (plate) and nodally within 0.22 % / 0.09 % (3 min, 6 GB each).
+- **TwoTierRing FEM at Standard numerics with the new field: still 6.49 M elements (budget 1 M) → aborted, correctly.** The remaining driver is not the size field.
+  - Gmsh cannot reparametrize the PicoGK STL ("Wrong topology of boundary mesh").
+  - The ray-parity resample fallback (pitch 0.4 h = 0.85 mm) is then meshed as a discrete surface whose triangulation is kept 1:1 as the boundary mesh. Its 0.85 mm triangles, not h = 2.11 mm, set the element count.
+  - **Open work package:** remesh the surface of reconstructed parts to the target size before Gmsh (e.g. fTetWild, or decimation/isotropic remeshing of the PicoGK mesh, or exporting the PicoGK voxel field at a coarser voxel size for FEM). Until then, `VerificationFine` CalculiX validation of SIMP/PicoGK parts of this size is not feasible on a workstation.
+
+### 6.7 Status at 10:35 (2026-12-17) and next steps
+
+**Plausibility results so far (VerificationFine unless stated):**
+
+| Scenario | Quantity | Value | Check |
+|---|---|---|---|
+| TwoTierRing | CFD Δp (base candidate, 2 VF variants, 2 h 9 min) | 73.8 kPa; flow-distribution CV 32 % | plausible for 20 outlets; the poor balance is a design result, not a load issue |
+| TwoTierRing | design pressure on `fluid_wetted` | 1.5 MPa + 1.5·10⁻⁶ · 73 824 Pa = **1.611 MPa** | = (1.0 MPa + Δp) · 1.5 ✓ |
+| TwoTierRing | SIMP (2 mm voxels, Exploration by design) | applied (174.0, 64.4, −149.5) N = pressure (174.0, 64.4, +167.5) N + 300 N hex + self-weight −17.0 N; reaction = −applied to 2·10⁻⁴ N | equilibrium 9·10⁻⁹ ✓; horizontal pressure resultant 185 N to be explained (port asymmetry vs. voxel discretization), see the open item below |
+| TwoTierRing | reconstruction | floating starts 5 → 0 after repair; facet overhang violation 5.15 % (5 773 mm²) vs. 0.16 % voxel-stencil violation | both reported, as WP6 requires |
+| TwoTierRing | CalculiX validation | **not feasible**: VF estimate 2.32 M elements (budget 2 M, convergence mesh ~7.8 M); even Standard numerics give 6.49 M because the resampled surface triangulation sets the size | open work package: surface remeshing of PicoGK parts |
+| TwoTierRing | `ResultGrade` | Exploration (topology voxel guard; no FEM validation) | correct |
+| WindTower | VF mesh (base design) | 11.37 M cells, non-ortho 65.0°, layer coverage 95.1 % | ✓ (before the box fix: OOM at > 24 M) |
+| WindTower | CFD run time | 14.7 s/iteration on 8 cores | ~4 h per 1000-iteration block |
+
+**Running (started 10:31, detached in a minimized Windows console, survives this session):** WindTower, VerificationFine, 1 iteration × 1 variant (base design). It was started by `wsl.exe` → `scratchpad/wt_long.sh`, with `simulation.local.json` set to VariantsPerIteration 1 and a timeout of 48 h. Files:
+- log: `/tmp/wp8/WindTower_long.log`
+- progress: `/tmp/wp8/status.txt` ("=== WindTower long exit …")
+- memory: `/tmp/wp8/wt_long_mem.log`
+- results: `results/WindTower/workflow/opt/` (CFD iterations: `OpenFoamCase_Gen1_Var1_CfdWind/postProcessing/forceCoeffs/0/coefficient.dat`)
+
+Stop it if needed with `wsl -d Ubuntu-24.04 -- pkill -f ffbin_wt/FluidForge.dll` (or close the minimized window).
+
+**Next (in this order):**
+1. When the WindTower run has finished, extract:
+   - from the CFD: `CfdWind_Drag` (C_D) and FrontalArea;
+   - the log line `[FEM] TotalForce on 'wind_surface' = …` and check it equals C_D · A · 1.47·10⁻³ N along +X;
+   - from the FEM: `FemStatic_MaxVonMisesMPa`, `FemStatic_MinSafetyFactor`, the singularity report (clamped base edge expected) and `ResultGrade`.
+   - Hand estimate for the base design: F ≈ 1.3 N for C_D ≈ 0.3; root moment ≈ 100 N·mm; hollow elliptic section I_y ≈ 1.35·10⁵ mm⁴; bending stress ≈ 0.02 MPa; self-weight ≈ 2 N. So stresses are tiny and the safety factor is huge: a 16 cm mast at 40 m/s is lightly loaded, which is the physically consistent outcome of the user's load-case choice.
+   - Record the values in §6 and in `src/projects/WindTower/README.md`, then delete `src/projects/WindTower/simulation.local.json` and commit.
+2. TwoTierRing open item: explain the 185 N horizontal pressure resultant of the SIMP load. Compute Σ p·A·n over the open port cross-sections from the CFD port STLs and compare.
+3. New work package (Phase 5.2 or later): surface remeshing of PicoGK/SIMP parts to the FEM target size before Gmsh, so that the CalculiX validation of reconstructed parts becomes feasible. Until then WP8 stays open for the TwoTierRing FEM validation.
+4. Open verification point: a 3D reference for the hole-plate nodal peaks near the free surface (§6.6).

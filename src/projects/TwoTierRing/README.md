@@ -31,12 +31,26 @@ The same zones and loads drive the SIMP step and the CalculiX validation (identi
 ## Known limitation: the topology step is an exploration result
 
 The non-design channel walls are 1.8 mm thick; the voxel grid must resolve them with ≥ 2 voxels
-(`VoxelSizeMm ≤ 0.9 mm`), i.e. more than 1 M active voxels for this 150 × 150 × 60 mm part — beyond the memory of the
-Python voxel solver on a workstation (> 20 GB). The topology step therefore runs at `VoxelSizeMm: 2.0` with
+(`VoxelSizeMm ≤ 0.9 mm`). Measured at 2 mm: 186 k active voxels, 11.2 GB peak memory, 17 min for 45 iterations.
+0.9 mm means about 11 × more voxels (~2 M) and memory beyond 100 GB, far more than the Python voxel solver has on a
+workstation. The topology step therefore runs at `VoxelSizeMm: 2.0` with
 `VoxelSizeGuard: Warn` (`TopoOpt_VoxelSizeGuardViolated = 1`). The reconstructed part is still validated at
 `VerificationFine` with CalculiX, so its stresses are design results for that geometry; the topology itself is not
 mesh-converged. Remedy (later work package): a matrix-free/GPU voxel solver or local grid refinement.
 
-## Plausibility run (Phase 5.1)
+## Plausibility run (Phase 5.1, 2026-12-17, 1 iteration × 2 variants)
 
-See `.plans/plan_phase5_1_physics_hardening.md` §6 for the recorded loads, stresses, safety factor and result grade.
+| Step | Result |
+|---|---|
+| CFD (`VerificationFine`, 2 variants, 2 h 9 min) | Δp = 73.8 kPa for the selected candidate; flow-distribution CV 32 % |
+| Design pressure | 1.5 MPa + 1.5·10⁻⁶ · 73 824 Pa = 1.611 MPa on `fluid_wetted` (= (1.0 MPa + Δp) · 1.5) |
+| Voxel-SIMP (2 mm voxels, 17 min, 11.2 GB) | applied force (174.0, 64.4, −149.5) N; reaction = −applied to 2·10⁻⁴ N; volume fraction 0.349; voxel overhang violation 0.16 % |
+| Reconstruction | floating starts 5 before / 0 after repair; facet overhang violation 5.15 % |
+| CalculiX validation | **not feasible**: see below |
+
+The CalculiX validation of the reconstructed part does not run:
+
+- **`VerificationFine`:** about 2.3 M C3D10 elements (budget 2 M), and the h/1.5 convergence mesh would need about 7.8 M.
+- **`Standard` numerics** (as a check): 6.5 M elements. Gmsh cannot reparametrize the PicoGK surface, and the resampled surface triangulation (0.85 mm) becomes the boundary mesh.
+
+Surface remeshing of reconstructed parts to the FEM target size is an open work package. Details: `.plans/plan_phase5_1_physics_hardening.md` §6.6–6.7.

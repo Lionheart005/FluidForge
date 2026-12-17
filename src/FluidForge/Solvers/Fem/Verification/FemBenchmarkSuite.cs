@@ -245,7 +245,16 @@ namespace FluidForge.Solvers.Fem.Verification
         {
             var p = run.Record.PassiveParameters;
             if (p.TryGetValue("Fem_EquilibriumError", out float eq))
-                yield return new FemBenchmarkCheck("Equilibrium |ΣRF+ΣF|/|F|", eq, 0.0, eq, 1e-3, eq <= 1e-3);
+            {
+                // Same tolerance as the production gate (FemPhysicsGates): 1e-3 for the direct solver, 1e-2 for the
+                // preconditioned CG used above 300 k equations (its residual is a solver tolerance, not a model error;
+                // PCG vs. SPOOLES on the Lamé cylinder: energy 6e-7, nodal von Mises within 0.16 %).
+                bool iterative = p.TryGetValue("Fem_IterativeSolver", out float it) && it >= 0.5f;
+                double tol = iterative ? FemPhysicsGates.IterativeEquilibriumTolerance : FemPhysicsGates.EquilibriumTolerance;
+                yield return new FemBenchmarkCheck(
+                    iterative ? "Equilibrium |ΣRF+ΣF|/|F| (iterative solver)" : "Equilibrium |ΣRF+ΣF|/|F|",
+                    eq, 0.0, eq, tol, eq <= tol);
+            }
             if (p.TryGetValue("Fem_EnergyError", out float en))
                 yield return new FemBenchmarkCheck("Energy |½fᵀu−U|/U", en, 0.0, en, 0.01, en <= 0.01);
             if (IsVerificationFine(preset))
