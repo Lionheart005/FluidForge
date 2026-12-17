@@ -29,6 +29,18 @@ namespace FluidForge.Solvers.Fem
         CfdSurfacePressureField
     }
 
+    /// <summary>Linear equation solver of CalculiX (<c>*STATIC, SOLVER=...</c>).</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public enum FemEquationSolver
+    {
+        /// <summary>SPOOLES up to <see cref="FemOptions.IterativeSolverMinEquations"/> equations, iterative Cholesky above (falls back to SPOOLES if it does not converge).</summary>
+        Auto,
+        /// <summary>Direct sparse SPOOLES (single solver thread; memory and time grow strongly with model size).</summary>
+        Spooles,
+        /// <summary>Preconditioned conjugate gradients with incomplete Cholesky (low memory; ccx-internal tolerance).</summary>
+        IterativeCholesky
+    }
+
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum FemBoundaryConditionType
     {
@@ -158,6 +170,20 @@ namespace FluidForge.Solvers.Fem
         public double[]? ForceN { get; set; }
         public double PressureMPa { get; set; } = 0.0;
         public double[]? SlideNormal { get; set; }
+
+        /// <summary>
+        /// Load from upstream metrics of the same candidate (Phase 5.1 WP8, e.g. a CFD drag coefficient or pressure drop).
+        /// TotalForce: ForceN = <see cref="ForceDirection"/> (normalized) × <see cref="LoadMetricScale"/> × Π metrics.
+        /// Pressure: PressureMPa (constant part) + <see cref="LoadMetricScale"/> × Π metrics.
+        /// A missing or non-finite metric is an error (the stage that produces it must run first).
+        /// </summary>
+        public string[]? LoadFromMetrics { get; set; }
+
+        /// <summary>Constant factor of <see cref="LoadFromMetrics"/> (documented physics and unit conversion).</summary>
+        public double LoadMetricScale { get; set; } = 1.0;
+
+        /// <summary>Direction of a metric-derived TotalForce (normalized internally).</summary>
+        public double[]? ForceDirection { get; set; }
     }
 
     /// <summary>
@@ -174,20 +200,81 @@ namespace FluidForge.Solvers.Fem
         public string CalculixPath { get; set; } = "ccx";
         public string GmshPath { get; set; } = "gmsh";
 
-        /// <summary>1 = linear tetrahedra (C3D4), 2 = quadratic tetrahedra (C3D10).</summary>
+        /// <summary>
+        /// 2 = quadratic tetrahedra (C3D10, default in every preset). 1 = linear C3D4 is an expert option only:
+        /// C3D4 locks in bending (measured -33 % deflection on a stocky, -69 % on a thin cantilever).
+        /// </summary>
         public int ElementOrder { get; set; } = 2;
 
-        public double TargetElementSizeMm { get; set; } = 2.5;
-        public double MinElementSizeMm { get; set; } = 0.8;
-        public double MaxElementSizeMm { get; set; } = 10.0;
-        public int MeshSizeFromCurvature { get; set; } = 12;
+        // --- Relative, thickness-aware sizing (Phase 5.1 WP1) -------------------------------------------------
+        // h_target = min(L_ref / ElementsPerCharacteristicLength, t_min / ElementsThroughThickness)
+        // h_min    = h_target / 4 (lower bound for curvature refinement)
+        // L_ref    = CharacteristicLengthMm ?? bounding-box diagonal of the FEM input geometry
+        // t_min    = MinWallThicknessMm ?? area-weighted 5th percentile of inward ray-cast wall thickness
+
+        /// <summary>N_L: elements along the characteristic length (bounding-box diagonal).</summary>
+        public double ElementsPerCharacteristicLength { get; set; } = 25.0;
+
+        /// <summary>n_t: quadratic elements through the minimum wall thickness.</summary>
+        public double ElementsThroughThickness { get; set; } = 2.0;
+
+        /// <summary>Optional explicit characteristic length L_ref in mm (default: bounding-box diagonal).</summary>
+        public double? CharacteristicLengthMm { get; set; }
+
+        /// <summary>Optional explicit minimum wall thickness t_min in mm (default: ray-cast estimate from the STL).</summary>
+        public double? MinWallThicknessMm { get; set; }
+
+        /// <summary>
+        /// Expert override: absolute target element size in mm. Replaces the relative sizing; the result grade is
+        /// <c>Exploration</c> unless the run also passes the mesh-convergence check.
+        /// </summary>
+        public double? TargetElementSizeMm { get; set; }
+
+        /// <summary>Expert override: absolute minimum element size in mm for curvature refinement (default h_target / 4).</summary>
+        public double? MinElementSizeMm { get; set; }
+
+        /// <summary>
+        /// Deprecated and ignored: the target size is already the largest element size Gmsh produces
+        /// (<c>Mesh.CharacteristicLengthMax</c>), so a separate maximum never had an effect. Setting it prints a warning.
+        /// </summary>
+        public double? MaxElementSizeMm { get; set; }
+
+        /// <summary>Curvature refinement: elements per full circle (<c>Mesh.MeshSizeFromCurvature</c>); 0 disables it.</summary>
+        public int MeshSizeFromCurvature { get; set; } = 16;
+
+        /// <summary>
+        /// Element-count guard. The mesher estimates the element count from volume and h_target before calling Gmsh
+        /// and fails fast (<c>FemTooManyElements</c>) instead of starting an unrunnable solve.
+        /// </summary>
+        public int MaxElements { get; set; } = 1_000_000;
+
         public bool OptimizeNetgen { get; set; } = true;
 
         /// <summary>
-        /// When true, keeps C3D10 mid-edge nodes at linear edge midpoints (<c>Mesh.SecondOrderLinear = 1</c>),
-        /// preventing curved mid-edge nodes from inverting Gauss-point Jacobians on voxel/marching-cubes STLs.
+        /// Keeps C3D10 mid-edge nodes at straight edge midpoints (<c>Mesh.SecondOrderLinear = 1</c>). Default true:
+        /// STL input is planar-faceted, so curving mid-nodes adds no geometric accuracy but can invert Gauss-point
+        /// Jacobians. When false, Gmsh's high-order optimizer (<c>Mesh.HighOrderOptimize = 2</c>) is enabled.
         /// </summary>
-        public bool SecondOrderLinear { get; set; } = false;
+        public bool SecondOrderLinear { get; set; } = true;
+
+        /// <summary>
+        /// WP2.5: solve a second mesh at h / 1.5 and report the relative change of compliance, displacement and peak
+        /// stress (<c>Fem_MeshConverged</c>); also enables stress-singularity detection. On in <c>VerificationFine</c>.
+        /// </summary>
+        public bool MeshConvergenceCheck { get; set; } = false;
+
+        /// <summary>Maximum relative change of compliance / max displacement between h and h/1.5 for <c>Fem_MeshConverged = 1</c>.</summary>
+        public double MeshConvergenceTolerance { get; set; } = 0.02;
+
+        /// <summary>
+        /// Relative growth of the local von Mises stress between h and h/1.5 above which a node is flagged as a stress
+        /// singularity (only when compliance and displacement are converged). A re-entrant 90° corner grows by
+        /// ~1.5^0.46 - 1 = 20 %, a clamped free edge (nu = 0.3) by ~1.5^0.29 - 1 = 12 %; resolved concentrations change by a few percent.
+        /// </summary>
+        public double SingularityGrowthThreshold { get; set; } = 0.10;
+
+        /// <summary>Exponent p of the volume-normalized p-mean stress aggregate <c>Fem_VonMisesPNormMPa</c>.</summary>
+        public double StressPNormExponent { get; set; } = 8.0;
 
         public FemMaterialOptions Material { get; set; } = new();
         public List<FemBoundaryConditionSpec> BoundaryConditions { get; set; } = new();
@@ -196,20 +283,29 @@ namespace FluidForge.Solvers.Fem
         public double[]? GravityMmS2 { get; set; }
 
         /// <summary>
-        /// Explicit radius (mm) around Fixed/Pinned support nodes excluded from peak von Mises evaluation.
-        /// 0 = auto (<see cref="ClampExclusionMultiplier"/> × effective target element size).
+        /// Optional explicit radius in mm around Fixed/Pinned support nodes excluded from <c>Fem_MaxVonMisesEvalMPa</c>
+        /// (e.g. a bolt seat modelled as rigid). 0 = no exclusion (default). Never affects the conservative
+        /// <c>Fem_MaxVonMisesMPa</c> used by gates and the safety factor.
         /// </summary>
         public double ClampExclusionRadiusMm { get; set; } = 0.0;
 
-        /// <summary>Multiplier applied to effective target element size when <see cref="ClampExclusionRadiusMm"/> is 0.</summary>
-        public double ClampExclusionMultiplier { get; set; } = 2.0;
-
-        /// <summary>Minimum acceptable scaled Jacobian for tetrahedral elements after orientation repair.</summary>
-        public double MinJacobianThreshold { get; set; } = 0.05;
+        /// <summary>Deprecated and ignored: the stress exclusion is no longer scaled with the element size (Phase 5.1 WP3).</summary>
+        public double? ClampExclusionMultiplier { get; set; }
 
         /// <summary>
-        /// Rigid-body motion gate: if max displacement exceeds this multiple of the mesh bounding-box diagonal,
-        /// the solve fails with reason <c>FemRigidBody</c>.
+        /// Element validity bound on the corner scaled Jacobian. Elements below it are invalid and trigger the mesher
+        /// retry ladder; they are never accepted. 0.01 corresponds to dihedral angles below ~1°, where the element
+        /// stiffness matrix becomes ill-conditioned (Shewchuk 2002) and curved C3D10 Gauss-point Jacobians can turn
+        /// negative. Projects may not lower it (a [CONFIG] error); raising it only makes meshing stricter.
+        /// </summary>
+        public double MinJacobianThreshold { get; set; } = DefaultMinJacobianThreshold;
+
+        /// <summary>Default and lowest allowed <see cref="MinJacobianThreshold"/>.</summary>
+        public const double DefaultMinJacobianThreshold = 0.01;
+
+        /// <summary>
+        /// Last-resort sanity bound only: max displacement above this multiple of the bounding-box diagonal fails with
+        /// <c>FemRigidBody</c>. Mechanisms are primarily caught by the equilibrium/energy gates.
         /// </summary>
         public double RigidBodyDisplacementMultiplier { get; set; } = 10.0;
 
@@ -242,7 +338,21 @@ namespace FluidForge.Solvers.Fem
                         + "translational DOFs, so 'Pinned' is identical to 'Fixed' (all three translations = 0). Use 'Fixed' or 'Sliding'.");
                 }
 
-                if (bc.Type == FemBoundaryConditionType.TotalForce && (bc.ForceN == null || bc.ForceN.Length != 3))
+                if (bc.LoadFromMetrics is { Length: > 0 })
+                {
+                    if (bc.Type is not (FemBoundaryConditionType.TotalForce or FemBoundaryConditionType.Pressure))
+                        throw new InvalidOperationException($"[CONFIG] FEM BC on zone '{bc.Zone}': LoadFromMetrics is only valid for TotalForce or Pressure.");
+                    if (!double.IsFinite(bc.LoadMetricScale))
+                        throw new InvalidOperationException($"[CONFIG] FEM BC on zone '{bc.Zone}': LoadMetricScale must be finite.");
+                    if (bc.Type == FemBoundaryConditionType.TotalForce)
+                    {
+                        if (bc.ForceN != null)
+                            throw new InvalidOperationException($"[CONFIG] FEM TotalForce BC on zone '{bc.Zone}' sets both ForceN and LoadFromMetrics; use one.");
+                        if (bc.ForceDirection is not { Length: 3 } dir || Math.Sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]) < 1e-12)
+                            throw new InvalidOperationException($"[CONFIG] FEM TotalForce BC on zone '{bc.Zone}': LoadFromMetrics needs a non-zero ForceDirection [x, y, z].");
+                    }
+                }
+                else if (bc.Type == FemBoundaryConditionType.TotalForce && (bc.ForceN == null || bc.ForceN.Length != 3))
                 {
                     throw new InvalidOperationException(
                         $"[CONFIG] FEM TotalForce BC on zone '{bc.Zone}' requires ForceN = [Fx, Fy, Fz] in N.");
@@ -255,6 +365,35 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
+            if (MinJacobianThreshold < DefaultMinJacobianThreshold)
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] FEM MinJacobianThreshold = {MinJacobianThreshold} is below the validity bound {DefaultMinJacobianThreshold}. "
+                    + "Gates may not be lowered to get a run through (Phase 5.1 §0.2); the mesher repairs/retries instead. Remove the key.");
+            }
+
+            if (MaxElementSizeMm != null)
+            {
+                warnings.Add("[CONFIG] [WARNING] FEM MaxElementSizeMm is deprecated and ignored (the target size is the maximum element size). Remove the key.");
+            }
+
+            if (ClampExclusionMultiplier != null)
+            {
+                warnings.Add("[CONFIG] [WARNING] FEM ClampExclusionMultiplier is deprecated and ignored: stresses are no longer excluded in proportion to the element size. "
+                    + "Use an explicit ClampExclusionRadiusMm (mm, affects Fem_MaxVonMisesEvalMPa only) or ExcludeFromStressEval zones.");
+            }
+
+            if (TargetElementSizeMm != null)
+            {
+                warnings.Add($"[CONFIG] [WARNING] FEM TargetElementSizeMm = {TargetElementSizeMm} mm overrides the preset's relative sizing (expert option). "
+                    + "Results are graded 'Exploration' unless the mesh-convergence check passes.");
+            }
+
+            if (ElementsPerCharacteristicLength <= 0.0 || ElementsThroughThickness <= 0.0)
+            {
+                throw new InvalidOperationException("[CONFIG] FEM ElementsPerCharacteristicLength and ElementsThroughThickness must be > 0.");
+            }
+
             if (ElementOrder == 1)
             {
                 warnings.Add(
@@ -265,9 +404,63 @@ namespace FluidForge.Solvers.Fem
             return warnings;
         }
 
+        /// <summary>
+        /// Returns a copy in which every metric-driven load (<see cref="FemBoundaryConditionSpec.LoadFromMetrics"/>) is
+        /// resolved from <paramref name="metrics"/>; returns this instance when there is none.
+        /// </summary>
+        public FemOptions ResolveMetricLoads(IReadOnlyDictionary<string, float> metrics, Action<string>? log = null)
+        {
+            if (!BoundaryConditions.Exists(b => b.LoadFromMetrics is { Length: > 0 }))
+                return this;
+            FemOptions copy = System.Text.Json.JsonSerializer.Deserialize<FemOptions>(System.Text.Json.JsonSerializer.Serialize(this))!;
+            foreach (FemBoundaryConditionSpec bc in copy.BoundaryConditions)
+            {
+                if (bc.LoadFromMetrics is not { Length: > 0 }) continue;
+                double value = bc.LoadMetricScale;
+                foreach (string name in bc.LoadFromMetrics)
+                {
+                    if (!metrics.TryGetValue(name, out float v) || !float.IsFinite(v))
+                    {
+                        throw new FemSolveException(
+                            $"FEM {bc.Type} on zone '{bc.Zone}' needs metric '{name}' (LoadFromMetrics), which this candidate does not have. "
+                            + "Run the stage that produces it before the FEM stage.", "FemLoadMetricMissing");
+                    }
+                    value *= v;
+                }
+                string from = $"{string.Join(" x ", bc.LoadFromMetrics)} x {bc.LoadMetricScale:G6}";
+                if (bc.Type == FemBoundaryConditionType.TotalForce)
+                {
+                    double[] d = bc.ForceDirection!;
+                    double n = Math.Sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    bc.ForceN = new[] { value * d[0] / n, value * d[1] / n, value * d[2] / n };
+                    log?.Invoke($"[FEM] TotalForce on '{bc.Zone}' = {from} = {value:G6} N along ({d[0] / n:G3}, {d[1] / n:G3}, {d[2] / n:G3}).");
+                }
+                else
+                {
+                    double baseP = bc.PressureMPa;
+                    bc.PressureMPa = baseP + value;
+                    log?.Invoke($"[FEM] Pressure on '{bc.Zone}' = {baseP:G6} MPa + {from} = {bc.PressureMPa:G6} MPa.");
+                }
+                bc.LoadFromMetrics = null;
+            }
+            return copy;
+        }
+
         public bool ExportVtu { get; set; } = true;
         public int Threads { get; set; } = 4;
         public int TimeoutSeconds { get; set; } = 600;
+
+        /// <summary>
+        /// CalculiX linear equation solver. <c>Auto</c> (default) uses direct SPOOLES for models up to
+        /// <see cref="IterativeSolverMinEquations"/> equations and the iterative Cholesky solver above. Measured on the
+        /// Lame thick cylinder (Phase 5.1): 258k equations SPOOLES 76 s / ~5 GB vs. iterative 12 s / 0.3 GB, strain energy
+        /// equal to 6e-7, nodal von Mises within 0.16 %; 803k equations SPOOLES &gt; 600 s / &gt; 12 GB vs. iterative 59 s / 1 GB.
+        /// The energy and equilibrium gates reject an unconverged iterative solution; <c>Auto</c> then retries with SPOOLES.
+        /// </summary>
+        public FemEquationSolver EquationSolver { get; set; } = FemEquationSolver.Auto;
+
+        /// <summary>Number of equations (3 x nodes) above which <see cref="FemEquationSolver.Auto"/> selects the iterative solver.</summary>
+        public int IterativeSolverMinEquations { get; set; } = 300_000;
         public bool KeepRawFrd { get; set; } = false;
     }
 }

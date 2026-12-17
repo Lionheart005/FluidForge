@@ -218,14 +218,22 @@ namespace FluidForge.Tests
 
             var fastMesher = Assert.IsType<GmshFemMesher>(stages[0].Mesher);
             Assert.IsType<CalculixSolver>(stages[0].Solver);
-            Assert.Equal(1, fastMesher.Options.ElementOrder);
-            Assert.Equal(4.0, fastMesher.Options.TargetElementSizeMm, 6);
+            // Every FEM preset uses quadratic C3D10 and relative sizing (no absolute millimetres).
+            Assert.Equal(2, fastMesher.Options.ElementOrder);
+            Assert.Null(fastMesher.Options.TargetElementSizeMm);
+            Assert.Equal(12.0, fastMesher.Options.ElementsPerCharacteristicLength, 6);
+            Assert.Equal(1.0, fastMesher.Options.ElementsThroughThickness, 6);
+            Assert.False(fastMesher.Options.MeshConvergenceCheck);
             Assert.False(fastMesher.Options.OptimizeNetgen);
 
             var fineMesher = Assert.IsType<GmshFemMesher>(stages[1].Mesher);
             Assert.IsType<CalculixSolver>(stages[1].Solver);
             Assert.Equal(2, fineMesher.Options.ElementOrder);
-            Assert.Equal(1.5, fineMesher.Options.TargetElementSizeMm, 6);
+            Assert.Null(fineMesher.Options.TargetElementSizeMm);
+            Assert.Equal(50.0, fineMesher.Options.ElementsPerCharacteristicLength, 6);
+            Assert.Equal(3.0, fineMesher.Options.ElementsThroughThickness, 6);
+            Assert.Equal(48, fineMesher.Options.MeshSizeFromCurvature);
+            Assert.True(fineMesher.Options.MeshConvergenceCheck);
             Assert.True(fineMesher.Options.OptimizeNetgen);
         }
 
@@ -435,10 +443,16 @@ namespace FluidForge.Tests
             Assert.Contains("SURF_BORE, P, 10", deck);
             Assert.Contains("EALL, GRAV, 9810, 0, 0, -1", deck);
             Assert.Contains("*EL PRINT, ELSET=EALL, TOTALS=ONLY", deck);
+            // ELSE (element energy) is totalled by ccx; ENER is a per-integration-point density and never totalled.
+            Assert.Contains("ELSE, EVOL", deck);
+            Assert.Contains("*STATIC" + Environment.NewLine, deck);
+
+            string iterDeck = File.ReadAllText(CalculixDeckGenerator.Generate(dir, "mesh.inp", options, meta, iterativeSolver: true));
+            Assert.Contains("*STATIC, SOLVER=ITERATIVE CHOLESKY", iterDeck);
         }
 
         [Fact]
-        public void CalculixResultParser_Handles_ClampExclusion_P99_DatEnergy_And_Gates()
+        public void CalculixResultParser_Conservative_Peak_Explicit_Exclusion_DatEnergy_And_Gates()
         {
             string dir = Path.Combine(_tempRoot, "parse");
             Directory.CreateDirectory(dir);
@@ -499,13 +513,21 @@ namespace FluidForge.Tests
 
             FemParseResult res = CalculixResultParser.Parse(frdPath, datPath, nodes, options, meta);
 
+            // Conservative peak (gates, safety factor) covers ALL nodes: an explicit exclusion never hides the
+            // critical section; the explicit 5 mm exclusion only affects the evaluated peak.
             Assert.Equal(500.0, res.MaxVonMisesRawMPa, 3);
-            Assert.Equal(80.0, res.MaxVonMisesMPa, 3);
-            Assert.True(res.VonMisesP99MPa <= 80.0 && res.VonMisesP99MPa >= 79.0);
+            Assert.Equal(500.0, res.MaxVonMisesMPa, 3);
+            Assert.Equal(80.0, res.MaxVonMisesEvalMPa, 3);
+            Assert.Equal(2, res.ExcludedStressNodeCount);
+            Assert.Equal(0.5, res.ExcludedStressVolumeFraction, 6); // no elements given -> node-count weights
+            Assert.Equal(500.0, res.VonMisesP99MPa, 3);
+            Assert.True(res.VonMisesPNormMPa > 0.0 && res.VonMisesPNormMPa < 500.0);
             Assert.Equal(Math.Sqrt(0.02 * 0.02 + 0.01 * 0.01 + 0.575 * 0.575), res.MaxDisplacementMm, 5);
             Assert.Equal(0.02875, res.ComplianceJ, 6);
+            Assert.Equal(0.02875, res.StrainEnergyJ, 6);
+            Assert.Equal(57.5, res.ComplianceNmm, 6); // f^T u = 2U in N·mm
             Assert.Equal(10000.0 * 2670.0 * 1e-9, res.MassKg, 6);
-            Assert.Equal(165.0 / 80.0, res.MinSafetyFactor, 4);
+            Assert.Equal(165.0 / 500.0, res.MinSafetyFactor, 4);
 
             // Rigid-body gate
             string rigidFrd = Path.Combine(dir, "rigid.frd");
@@ -587,6 +609,8 @@ namespace FluidForge.Tests
             Assert.True(record.PassiveParameters.ContainsKey("Fem_ComplianceJ"));
             Assert.True(record.PassiveParameters.ContainsKey("Fem_MassKg"));
             Assert.True(record.PassiveParameters.ContainsKey("Fem_MinSafetyFactor"));
+            Assert.True(record.PassiveParameters["Fem_EquilibriumError"] < 1e-6f);
+            Assert.True(record.PassiveParameters["Fem_EnergyError"] < 1e-6f);
             Assert.True(record.Artifacts.TryGetValue("case.fem", out string? caseDir));
             Assert.True(record.Artifacts.TryGetValue("field.fem.vtu", out string? vtuPath));
             Assert.True(File.Exists(vtuPath));
@@ -596,6 +620,7 @@ namespace FluidForge.Tests
             Assert.Equal("VTKFile", vtuXml.Root?.Name.LocalName);
             Assert.Contains("Displacement_mm", File.ReadAllText(vtuPath!));
             Assert.Contains("VonMises_MPa", File.ReadAllText(vtuPath!));
+            Assert.Contains("StressExcluded", File.ReadAllText(vtuPath!));
             Assert.Contains("24", vtuXml.Descendants("DataArray").First(e => (string?)e.Attribute("Name") == "types").Value);
 
             // Test ISolverArtifactCompactor prunes .frd/.cvg/.sta/.12d and retains .vtu & summary
@@ -658,8 +683,13 @@ namespace FluidForge.Tests
                 // CalculiX mock
                 var frd = new StringBuilder();
                 frd.AppendLine(" -4  DISP        4    1");
+                // Physically consistent mock: supported base nodes (z = 0) do not move, the loaded apex moves -0.01 mm,
+                // mid-height nodes -0.005 mm; reactions balance the -10 N load and 1/2 f^T u equals the strain energy.
                 for (int i = 1; i <= 10; i++)
-                    frd.AppendLine(string.Format(CultureInfo.InvariantCulture, " -1{0,10} 0.00000E+00 0.00000E+00-1.00000E-02", i));
+                {
+                    double uz = i is 1 or 2 or 3 or 5 or 6 or 7 ? 0.0 : (i == 4 ? -0.01 : -0.005);
+                    frd.AppendLine(string.Format(CultureInfo.InvariantCulture, " -1{0,10} 0.00000E+00 0.00000E+00{1,12}", i, uz.ToString("0.00000E+00", CultureInfo.InvariantCulture)));
+                }
                 frd.AppendLine(" -3");
                 frd.AppendLine(" -4  STRESS      6    1");
                 for (int i = 1; i <= 10; i++)
@@ -675,6 +705,10 @@ namespace FluidForge.Tests
                      total volume for set EALL and time  0.1000000E+01
 
                             1.666667E+02
+
+                     total force (fx,fy,fz) for set N_FF_SUPPORTS and time  0.1000000E+01
+
+                            0.000000E+00  0.000000E+00  1.000000E+01
                     """);
 
                 return new FemCommandResult(0, "ccx ok", "", false, TimeSpan.FromMilliseconds(5));

@@ -110,11 +110,28 @@ namespace FluidForge.Core
         private static readonly ConcurrentDictionary<string, bool> ReportedLegacyNames = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, string> Shorthands = new(StringComparer.OrdinalIgnoreCase)
         {
-            ["External2D"] = "External2D:Turbulent:StandardRans",
-            ["External3D"] = "External3D:Turbulent:StandardRans",
-            ["Internal3D"] = "Internal3D:Turbulent:StandardRans",
-            ["Fem"] = "Fem:StaticLinear:Standard"
+            // Phase 5.1 WP10: shorthands resolve to the production preset. FastConcept / Standard(Rans) must be named
+            // explicitly and are for trying things out only.
+            ["External2D"] = "External2D:Turbulent:VerificationFine",
+            ["External3D"] = "External3D:Turbulent:VerificationFine",
+            ["Internal3D"] = "Internal3D:Turbulent:VerificationFine",
+            ["Fem"] = "Fem:StaticLinear:VerificationFine"
         };
+
+        /// <summary>Accuracy tier of production runs. Only results computed with it may be called a design result.</summary>
+        public const string ProductionAccuracy = "VerificationFine";
+
+        /// <summary>Prefix of every non-production preset description.</summary>
+        public const string ExplorationNote = "EXPLORATION ONLY (testing, smoke runs, parameter-space exploration; never a final design; recompute at VerificationFine). ";
+
+        /// <summary>Prefix of every production preset description.</summary>
+        public const string ProductionNote = "PRODUCTION DEFAULT (results may be used as a design result if all gates pass). ";
+
+        /// <summary>True for the production tier (<c>*:VerificationFine</c>).</summary>
+        public static bool IsProduction(string? presetName)
+            => !string.IsNullOrWhiteSpace(presetName)
+               && TryGet(presetName, out PresetDefinition? p)
+               && string.Equals(p!.Accuracy, ProductionAccuracy, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>All curated presets in canonical matrix order.</summary>
         public static IReadOnlyList<PresetDefinition> All => Catalog;
@@ -161,7 +178,7 @@ namespace FluidForge.Core
             throw new InvalidOperationException(
                 $"{OutputConventions.ConfigTag} Unknown Preset '{name}'. "
                 + $"Valid presets are: {validList} "
-                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:StandardRans' and 'Fem' maps to 'Fem:StaticLinear:Standard').");
+                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:VerificationFine' and 'Fem' maps to 'Fem:StaticLinear:VerificationFine').");
         }
 
         private static Dictionary<string, PresetDefinition> BuildLookup(IReadOnlyList<PresetDefinition> items)
@@ -180,18 +197,10 @@ namespace FluidForge.Core
                 domain: "External2D",
                 flowRegime: "Turbulent",
                 accuracy: "FastConcept",
-                description: "Fast 2D aerodynamic screening with coarse manual mesh (1.5x), relaxed SU2 budget, and verification off.",
+                description: ExplorationNote + "Fast 2D aerodynamic screening with coarse manual mesh (1.5x), relaxed SU2 budget, and verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
-                    ["MaxIterations"] = 5,
-                    ["VariantsPerIteration"] = 6,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 12
-                    },
                     ["Su2MaxIterations"] = 1500,
                     ["CauchyElements"] = 200,
                     ["CauchyTolerance"] = "1e-4",
@@ -226,18 +235,10 @@ namespace FluidForge.Core
                 domain: "External2D",
                 flowRegime: "Turbulent",
                 accuracy: "StandardRans",
-                description: "Balanced 2D RANS optimization with auto mesh calibration (5%), y+ ~ 1.0, 500c farfield, and Top-3 verification.",
+                description: ExplorationNote + "Balanced 2D RANS optimization with auto mesh calibration (5%), y+ ~ 1.0, 500c farfield, and Top-3 verification.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 10,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 20
-                    },
                     ["Su2MaxIterations"] = 3000,
                     ["CauchyElements"] = 300,
                     ["CauchyTolerance"] = "5e-5",
@@ -273,16 +274,10 @@ namespace FluidForge.Core
                 domain: "External2D",
                 flowRegime: "Turbulent",
                 accuracy: "VerificationFine",
-                description: "High-accuracy 2D RANS (NASA-TMR aligned) with manual fine 0.5x mesh (surface cells 0.0015 chord), calibration & verification off, y+ ~ 0.8, BL growth 1.15, SlopeLimiterFlow VAN_ALBADA_EDGE (parameter-free; VenkatLimiterCoeff 0.5), SA nu_tilde/nu=3, 10k iters (Cauchy 5e-6 / floor 2e-6), AutoStop off.",
+                description: ProductionNote + "High-accuracy 2D RANS (NASA-TMR aligned) with manual fine 0.5x mesh (surface cells 0.0015 chord), calibration & verification off, y+ ~ 0.8, BL growth 1.15, SlopeLimiterFlow VAN_ALBADA_EDGE (parameter-free; VenkatLimiterCoeff 0.5), SA nu_tilde/nu=3, 10k iters (Cauchy 5e-6 / floor 2e-6). Optimizer budget (MaxIterations, VariantsPerIteration, AutoStop) is set by the project, not the preset.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 10,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "Off"
-                    },
                     ["Su2MaxIterations"] = 10000,
                     ["CauchyElements"] = 500,
                     ["CauchyTolerance"] = "5e-6",
@@ -334,18 +329,10 @@ namespace FluidForge.Core
                 domain: "External3D",
                 flowRegime: "Turbulent",
                 accuracy: "FastConcept",
-                description: "Fast 3D external CFD smoke-test/concept run with manual 1.5x mesh, prism y+ ~ 2.0 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 2k iters in 500-iter blocks, 30% trailing window), DetailBox off, and verification off.",
+                description: ExplorationNote + "Fast 3D external CFD smoke-test/concept run with manual 1.5x mesh, prism y+ ~ 2.0 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 2k iters in 500-iter blocks, 30% trailing window), DetailBox off, and verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
-                    ["MaxIterations"] = 5,
-                    ["VariantsPerIteration"] = 6,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 12
-                    },
                     ["Su2MaxIterations"] = 2000,
                     ["CauchyElements"] = 200,
                     ["CauchyTolerance"] = "1e-4",
@@ -403,18 +390,10 @@ namespace FluidForge.Core
                 domain: "External3D",
                 flowRegime: "Turbulent",
                 accuracy: "StandardRans",
-                description: "Production 3D external RANS optimization with auto mesh calibration (5%), prism y+ ~ 1.5 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 4k iters in 1k blocks, 30% trailing window), and Top-3 verification.",
+                description: ExplorationNote + "Balanced 3D external RANS optimization with auto mesh calibration (5%), prism y+ ~ 1.5 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 4k iters in 1k blocks, 30% trailing window), and Top-3 verification.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 8,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 20
-                    },
                     ["Su2MaxIterations"] = 3000,
                     ["CauchyElements"] = 300,
                     ["CauchyTolerance"] = "5e-5",
@@ -473,16 +452,10 @@ namespace FluidForge.Core
                 domain: "External3D",
                 flowRegime: "Turbulent",
                 accuracy: "VerificationFine",
-                description: "High-accuracy 3D external RANS with manual fine 0.8x mesh, calibration & verification off, prism y+ ~ 1.0, smooth off-body growth (0.15), VAN_ALBADA_EDGE limiter, DetailBox on, 8k SU2 iterations (Cauchy 1e-5 / floor 1e-6), and up to 10k OpenFOAM iterations in 1k blocks with 30% trailing window.",
+                description: ProductionNote + "High-accuracy 3D external RANS with manual fine 0.8x mesh, calibration & verification off, prism y+ ~ 1.0, smooth off-body growth (0.15), VAN_ALBADA_EDGE limiter, DetailBox on, 8k SU2 iterations (Cauchy 1e-5 / floor 1e-6), and up to 10k OpenFOAM iterations in 1k blocks with 30% trailing window.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 10,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "Off"
-                    },
                     ["Su2MaxIterations"] = 8000,
                     ["CauchyElements"] = 500,
                     ["CauchyTolerance"] = "1e-5",
@@ -547,20 +520,12 @@ namespace FluidForge.Core
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
                 accuracy: "FastConcept",
-                description: "Fast 3D internal OpenFOAM screening with manual 1.5x mesh, automatic wall layers, wall functions at y+ ~ 50, up to 2k simpleFoam iterations in 500-iter convergence blocks, 30% trailing window, and verification off.",
+                description: ExplorationNote + "Fast 3D internal OpenFOAM screening with manual 1.5x mesh, automatic wall layers, wall functions at y+ ~ 50, up to 2k simpleFoam iterations in 500-iter convergence blocks, 30% trailing window, and verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
                     ["UseRubberBandScaler"] = false,
                     ["UseStlSmoothing"] = false,
-                    ["MaxIterations"] = 5,
-                    ["VariantsPerIteration"] = 6,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 12
-                    },
                     ["MeshRefinementFactor"] = 1.5f,
                     ["MeshCalibration"] = new JsonObject
                     {
@@ -604,20 +569,12 @@ namespace FluidForge.Core
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
                 accuracy: "StandardRans",
-                description: "Production 3D internal OpenFOAM RANS optimization with auto mesh calibration (5%), automatic wall layers, wall functions at y+ ~ 50, up to 4k simpleFoam iterations in 1k convergence blocks, 30% trailing window, and Top-3 verification.",
+                description: ExplorationNote + "Balanced 3D internal OpenFOAM RANS optimization with auto mesh calibration (5%), automatic wall layers, wall functions at y+ ~ 50, up to 4k simpleFoam iterations in 1k convergence blocks, 30% trailing window, and Top-3 verification.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
                     ["UseRubberBandScaler"] = false,
                     ["UseStlSmoothing"] = false,
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 8,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 20
-                    },
                     ["MeshCalibration"] = new JsonObject
                     {
                         ["Mode"] = "Auto",
@@ -662,18 +619,12 @@ namespace FluidForge.Core
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
                 accuracy: "VerificationFine",
-                description: "High-accuracy 3D internal OpenFOAM RANS with manual fine 1.0x mesh (32 wall cells per inlet diameter, at least 12 across the smallest port, automatic wall layers, wall functions at y+ ~ 30, 2nd-order turbulence, up to 10k simpleFoam iterations in 1k convergence blocks, 30% trailing window), calibration & verification off.",
+                description: ProductionNote + "High-accuracy 3D internal OpenFOAM RANS with manual fine 1.0x mesh (32 wall cells per inlet diameter, at least 12 across the smallest port, automatic wall layers, wall functions at y+ ~ 30, 2nd-order turbulence, up to 10k simpleFoam iterations in 1k convergence blocks, 30% trailing window), calibration & verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
                     ["UseRubberBandScaler"] = false,
                     ["UseStlSmoothing"] = false,
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 10,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "Off"
-                    },
                     ["MeshRefinementFactor"] = 1.0f,
                     ["MeshCalibration"] = new JsonObject
                     {
@@ -719,20 +670,12 @@ namespace FluidForge.Core
                 domain: "Fem",
                 flowRegime: "StaticLinear",
                 accuracy: "FastConcept",
-                description: "Fast 3D linear static FEM screening with linear C3D4 tetrahedra (4.0 mm target), Netgen optimization off, manual 1.0x mesh, and verification off.",
+                description: ExplorationNote + "Fast 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/12, t_min/1), curvature 12 per circle, element budget 300k, no convergence check. Documented accuracy (WP9 suite): <= 15 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
                     ["UseRubberBandScaler"] = false,
                     ["UseStlSmoothing"] = false,
-                    ["MaxIterations"] = 5,
-                    ["VariantsPerIteration"] = 6,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 12
-                    },
                     ["MeshRefinementFactor"] = 1.0f,
                     ["MeshCalibration"] = new JsonObject
                     {
@@ -748,11 +691,12 @@ namespace FluidForge.Core
                 {
                     ["solvers/fem.json"] = new JsonObject
                     {
-                        ["ElementOrder"] = 1,
-                        ["TargetElementSizeMm"] = 4.0,
-                        ["MinElementSizeMm"] = 1.5,
-                        ["MaxElementSizeMm"] = 12.0,
-                        ["ClampExclusionMultiplier"] = 2.0,
+                        ["ElementOrder"] = 2,
+                        ["ElementsPerCharacteristicLength"] = 12.0,
+                        ["ElementsThroughThickness"] = 1.0,
+                        ["MeshSizeFromCurvature"] = 12,
+                        ["MaxElements"] = 300000,
+                        ["MeshConvergenceCheck"] = false,
                         ["OptimizeNetgen"] = false
                     }
                 }),
@@ -762,23 +706,16 @@ namespace FluidForge.Core
                 domain: "Fem",
                 flowRegime: "StaticLinear",
                 accuracy: "Standard",
-                description: "Production 3D linear static FEM with quadratic C3D10 tetrahedra (2.5 mm target), Netgen optimization on, auto mesh calibration (5%), and Top-3 verification.",
+                description: ExplorationNote + "Balanced 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/25, t_min/2), curvature 24 per circle, element budget 1M, no convergence check. Documented accuracy (WP9 suite): <= 5 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
                     ["UseRubberBandScaler"] = false,
                     ["UseStlSmoothing"] = false,
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 8,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "On",
-                        ["MinImprovement"] = 0.01f,
-                        ["WindowVariants"] = 20
-                    },
+                    ["MeshRefinementFactor"] = 1.0f,
                     ["MeshCalibration"] = new JsonObject
                     {
-                        ["Mode"] = "Auto",
+                        ["Mode"] = "Manual", // FEM sizing is relative to the geometry; mesh adequacy is checked by the VerificationFine convergence check
                         ["Tolerance"] = 0.05f
                     },
                     ["ChampionVerification"] = new JsonObject
@@ -793,10 +730,11 @@ namespace FluidForge.Core
                     ["solvers/fem.json"] = new JsonObject
                     {
                         ["ElementOrder"] = 2,
-                        ["TargetElementSizeMm"] = 2.5,
-                        ["MinElementSizeMm"] = 0.8,
-                        ["MaxElementSizeMm"] = 10.0,
-                        ["ClampExclusionMultiplier"] = 2.0,
+                        ["ElementsPerCharacteristicLength"] = 25.0,
+                        ["ElementsThroughThickness"] = 2.0,
+                        ["MeshSizeFromCurvature"] = 24,
+                        ["MaxElements"] = 1000000,
+                        ["MeshConvergenceCheck"] = false,
                         ["OptimizeNetgen"] = true
                     }
                 }),
@@ -806,18 +744,12 @@ namespace FluidForge.Core
                 domain: "Fem",
                 flowRegime: "StaticLinear",
                 accuracy: "VerificationFine",
-                description: "High-accuracy 3D linear static FEM with fine quadratic C3D10 tetrahedra (1.5 mm target, min 0.5 mm, max 6.0 mm), Netgen optimization on, manual 1.0x mesh, calibration & verification off.",
+                description: ProductionNote + "3D linear static FEM: quadratic C3D10, relative sizing h = min(L/50, t_min/3), curvature 48 per circle, element budget 2M, mesh-convergence check at h/1.5 with stress-singularity detection, equilibrium/energy gates. Verified (WP9 suite): <= 2 % on every benchmark incl. thin-walled and x0.1/x10 scaled parts.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
                     ["UseRubberBandScaler"] = false,
                     ["UseStlSmoothing"] = false,
-                    ["MaxIterations"] = 10,
-                    ["VariantsPerIteration"] = 10,
-                    ["AutoStop"] = new JsonObject
-                    {
-                        ["Mode"] = "Off"
-                    },
                     ["MeshRefinementFactor"] = 1.0f,
                     ["MeshCalibration"] = new JsonObject
                     {
@@ -834,10 +766,11 @@ namespace FluidForge.Core
                     ["solvers/fem.json"] = new JsonObject
                     {
                         ["ElementOrder"] = 2,
-                        ["TargetElementSizeMm"] = 1.5,
-                        ["MinElementSizeMm"] = 0.5,
-                        ["MaxElementSizeMm"] = 6.0,
-                        ["ClampExclusionMultiplier"] = 2.0,
+                        ["ElementsPerCharacteristicLength"] = 50.0,
+                        ["ElementsThroughThickness"] = 3.0,
+                        ["MeshSizeFromCurvature"] = 48,
+                        ["MaxElements"] = 2000000,
+                        ["MeshConvergenceCheck"] = true,
                         ["OptimizeNetgen"] = true
                     }
                 })

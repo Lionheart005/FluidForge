@@ -17,7 +17,8 @@ namespace FluidForge.Solvers.Fem
             string caseDirectory,
             string meshInpFileName,
             FemOptions options,
-            FemMeshMeta meta)
+            FemMeshMeta meta,
+            bool iterativeSolver = false)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(caseDirectory);
             ArgumentException.ThrowIfNullOrWhiteSpace(meshInpFileName);
@@ -80,7 +81,7 @@ namespace FluidForge.Solvers.Fem
             sb.AppendLine();
 
             sb.AppendLine("*STEP");
-            sb.AppendLine("*STATIC");
+            sb.AppendLine(iterativeSolver ? "*STATIC, SOLVER=ITERATIVE CHOLESKY" : "*STATIC");
 
             // Displacement boundary conditions (*BOUNDARY)
             bool hasBoundary = options.BoundaryConditions.Any(bc =>
@@ -106,40 +107,7 @@ namespace FluidForge.Solvers.Fem
             }
 
             // Concentrated nodal loads (*CLOAD) from TotalForce BCs using consistent surface integration weights
-            var nodalLoads = new Dictionary<int, (double Fx, double Fy, double Fz)>();
-            foreach (FemBoundaryConditionSpec bc in options.BoundaryConditions)
-            {
-                if (bc.Type != FemBoundaryConditionType.TotalForce || string.IsNullOrWhiteSpace(bc.Zone))
-                    continue;
-
-                if (bc.ForceN == null || bc.ForceN.Length != 3)
-                {
-                    throw new InvalidOperationException(
-                        $"[CONFIG] FEM TotalForce BC on zone '{bc.Zone}' requires ForceN = [Fx, Fy, Fz].");
-                }
-
-                if (!meta.ZoneForceWeights.TryGetValue(bc.Zone, out Dictionary<int, double>? weights) || weights.Count == 0)
-                {
-                    if (!meta.ZoneNodes.TryGetValue(bc.Zone, out List<int>? zNodes) || zNodes.Count == 0)
-                        continue;
-
-                    double uniform = 1.0 / zNodes.Count;
-                    weights = zNodes.ToDictionary(id => id, _ => uniform);
-                }
-
-                double fxTotal = bc.ForceN[0];
-                double fyTotal = bc.ForceN[1];
-                double fzTotal = bc.ForceN[2];
-
-                foreach (var kvp in weights)
-                {
-                    double w = kvp.Value;
-                    if (Math.Abs(w) < 1e-15) continue;
-
-                    var prev = nodalLoads.GetValueOrDefault(kvp.Key);
-                    nodalLoads[kvp.Key] = (prev.Fx + w * fxTotal, prev.Fy + w * fyTotal, prev.Fz + w * fzTotal);
-                }
-            }
+            Dictionary<int, (double Fx, double Fy, double Fz)> nodalLoads = ComputeTotalForceNodalLoads(options, meta);
 
             if (nodalLoads.Count > 0)
             {
@@ -194,13 +162,60 @@ namespace FluidForge.Solvers.Fem
             sb.AppendLine("U");
             sb.AppendLine("*EL FILE");
             sb.AppendLine("S, E, ENER");
+            // ELSE = internal (strain) energy per element; with TOTALS=ONLY ccx prints "total internal energy".
+            // ENER would be the energy *density* per integration point, which ccx 2.21 never totals.
             sb.AppendLine("*EL PRINT, ELSET=EALL, TOTALS=ONLY");
-            sb.AppendLine("ENER, EVOL");
+            sb.AppendLine("ELSE, EVOL");
+            if (meta.SupportNodeCount > 0)
+            {
+                // Equilibrium gate: total internal force (RF = K·u) over the union of all support nodes, global axes.
+                sb.AppendLine($"*NODE PRINT, NSET={GmshFemMesher.SupportNodeSetName}, TOTALS=ONLY, GLOBAL=YES");
+                sb.AppendLine("RF");
+            }
             sb.AppendLine("*END STEP");
 
             string jobInpPath = Path.Combine(caseDirectory, "job.inp");
             File.WriteAllText(jobInpPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             return jobInpPath;
+        }
+
+        /// <summary>
+        /// Nodal forces (N) written as <c>*CLOAD</c> for all TotalForce BCs: the zone's consistent area weights
+        /// (sum = 1) times the total force vector.
+        /// </summary>
+        public static Dictionary<int, (double Fx, double Fy, double Fz)> ComputeTotalForceNodalLoads(FemOptions options, FemMeshMeta meta)
+        {
+            var nodalLoads = new Dictionary<int, (double Fx, double Fy, double Fz)>();
+            foreach (FemBoundaryConditionSpec bc in options.BoundaryConditions)
+            {
+                if (bc.Type != FemBoundaryConditionType.TotalForce || string.IsNullOrWhiteSpace(bc.Zone))
+                    continue;
+
+                if (bc.ForceN == null || bc.ForceN.Length != 3)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM TotalForce BC on zone '{bc.Zone}' requires ForceN = [Fx, Fy, Fz].");
+                }
+
+                if (!meta.ZoneForceWeights.TryGetValue(bc.Zone, out Dictionary<int, double>? weights) || weights.Count == 0)
+                {
+                    if (!meta.ZoneNodes.TryGetValue(bc.Zone, out List<int>? zNodes) || zNodes.Count == 0)
+                        continue;
+
+                    double uniform = 1.0 / zNodes.Count;
+                    weights = zNodes.ToDictionary(id => id, _ => uniform);
+                }
+
+                foreach (var kvp in weights)
+                {
+                    double w = kvp.Value;
+                    if (Math.Abs(w) < 1e-15) continue;
+
+                    var prev = nodalLoads.GetValueOrDefault(kvp.Key);
+                    nodalLoads[kvp.Key] = (prev.Fx + w * bc.ForceN[0], prev.Fy + w * bc.ForceN[1], prev.Fz + w * bc.ForceN[2]);
+                }
+            }
+            return nodalLoads;
         }
 
         private static double[] NormalizeVector(double[]? v, double[] fallback)

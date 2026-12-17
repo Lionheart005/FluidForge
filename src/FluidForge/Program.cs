@@ -28,6 +28,9 @@ namespace FluidForge
         {
             try
             {
+                if (VerifyFemCommand.IsRequested(args))
+                    return VerifyFemCommand.Run(args);
+
                 CliArguments cli = CliArguments.Parse(args);
                 var registry = ProjectRegistry.Discover();
 

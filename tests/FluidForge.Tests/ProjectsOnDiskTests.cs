@@ -117,7 +117,10 @@ namespace FluidForge.Tests
                     {
                         ResolvedFemMaterial mat = femSolver.Options.Material.ResolveEffective();
                         Assert.True(mat.YoungsModulusMPa > 0.0, $"{name}: FEM YoungsModulusMPa must be > 0.");
-                        Assert.True(femSolver.Options.TargetElementSizeMm > 0.0, $"{name}: FEM TargetElementSizeMm must be > 0.");
+                        Assert.True(femSolver.Options.ElementsPerCharacteristicLength > 0.0 && femSolver.Options.ElementsThroughThickness > 0.0,
+                            $"{name}: FEM relative sizing (ElementsPerCharacteristicLength, ElementsThroughThickness) must be > 0.");
+                        Assert.True(femSolver.Options.MinJacobianThreshold >= FemOptions.DefaultMinJacobianThreshold,
+                            $"{name}: FEM MinJacobianThreshold may not be lowered below the validity bound.");
                     }
                 }
                 return;

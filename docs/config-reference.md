@@ -179,6 +179,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `InputGeometry` | `string?` | `null` | Optional named geometry key from `GeometryResult.NamedGeometries` to feed into this stage. |
 | `InputField` | `string?` | `null` | Optional upstream field artifact key passed into this stage (e.g. for sequential FSI/CHT coupling). |
 | `Calibrate` | `bool` | `false` | Marks this stage as the calibration target for `MeshCalibration` when `Stages` has multiple entries. |
+| `InheritCalibration` | `bool` | `false` | Phase 5.1 WP7: a stage inherits the calibrated mesh refinement factor only from a stage of the **same solver family** (calibrated stage = first with `Calibrate`, else the first stage). Set `true` to inherit across families. Default: e.g. an FEM stage in a CFD pipeline keeps its own preset sizing (factor 1.0 × `RefinementFactorMultiplier`). |
 | `Gate` | `StageGateConfig?` | `null` | Optional fail-fast gate evaluated immediately after this stage completes (see section 1.6a). |
 
 #### 1.6a `Gate` (`StageGateConfig`)
@@ -381,7 +382,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `InletDirection` | `float[]` | `[]` | Explicit inlet velocity direction `[dx, dy, dz]` (`[]` = auto-derived from negated area-weighted inlet STL normal, or `AngleOfAttackDeg` for `External3D`). |
 | `OutletPressure` | `float` | `0.0` | Fixed kinematic outlet pressure $p/\rho$ in $\text{m}^2/\text{s}^2$. |
 | `AngleOfAttackDeg` | `float` | `0.0` | Angle of attack in degrees for `External3D` runs (rotated in the XZ plane). |
-| `SymmetryPlane` | `string` | `"None"` | Half-model symmetry plane for `External3D`: `"None"`, `"Y0"`, or `"Z0"`. |
+| `SymmetryPlane` | `string` | `"None"` | Half-model symmetry plane for `External3D`: `"None"`, `"Y0"`, or `"Z0"`. The reference area is halved only when the plane actually cuts the body (half model of a symmetric body); a body lying entirely on one side — e.g. a mast standing on a `Z0` slip ground plane — keeps its full reference area, so its coefficients refer to the real body. |
 | `ReferenceLength` | `float` | `0.1` | Reference length in meters for Reynolds number and `forceCoeffs`. |
 | `ReferenceArea` | `float` | `0.0` | Explicit reference area in $\text{m}^2$ for `forceCoeffs` (`0` = read from `ReferenceAreaMetric`). |
 | `ReferenceAreaMetric` | `string` | `"FrontalArea"` | Geometry metric name (in $\text{mm}^2$) used as fallback $A_{\text{ref}}$ for `External3D`. |
@@ -521,6 +522,30 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 | `NonDesignArtifact` | `string?` | `null` | Optional artifact key for the non-design (preserved) solid region. |
 | `FluidVoidArtifact` | `string?` | `null` | Optional artifact key for the fluid void (keep-out) region. |
 
+`MaxOverhangDeg` must be 45 for the `VoxelSimpLangelaar` backend: on cubic voxels only 45° is exact, other angles are rejected instead of being silently quantized (anisotropic voxels are a later work package).
+
+##### `VoxelSimpLangelaar` `Options` (Phase 5.1 WP4/WP6)
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `VoxelSizeMm` | `double` | `2.0` | Cubic voxel edge length. Must be ≤ t_min(non-design) / 2 (estimated by inward ray casting on the non-design STL). |
+| `VoxelSizeGuard` | `string` | `"Error"` | `Error`: a too-coarse voxel grid aborts the step. `Warn`: warning + metric `TopoOpt_VoxelSizeGuardViolated = 1` (exploration only). |
+| `FilterRadiusMm` | `double?` | 1.5 × `VoxelSizeMm` (with warning) | Physical density-filter radius; the minimum member size is ≈ 2 × radius, independent of the voxel size. |
+| `FilterRadiusVoxels` | `double?` | — | **Deprecated** alias (design depends on the voxel size); converted to mm with a warning. |
+| `OverhangStencil` | `string` | `"Cross5"` | `Cross5`: Langelaar (2016, Additive Manufacturing 12:60–70, Eq. 1) support region = element below + 4 face neighbours → 45° axial, 35.3° diagonal (conservative). `Moore9`: 3 × 3 region → 45° axial but 54.7° diagonal. |
+| `PenaltyExponent` | `double` | `3.0` | Final SIMP penalty p. |
+| `PenaltyContinuation` | `bool` | `true` | Raises p from 1 to `PenaltyExponent` in steps of 0.5 every `ContinuationInterval` iterations (or earlier when the stage has settled). Convergence is only declared at the final p (and β). |
+| `ContinuationInterval` | `int` | `10` | Iterations per continuation stage. |
+| `Projection` | `string` | `"None"` | `Heaviside`: tanh projection (η = 0.5) after the density filter, β doubled from 1 to `BetaMax` after p has reached its final value. |
+| `BetaMax` | `double` | `16` | Final projection sharpness. |
+| `MaxIterations` / `ConvergenceTol` | `int` / `double` | `60` / `0.01` | Iteration limit; convergence = max design change **and** relative compliance change ≤ tol at the final continuation stage. |
+| `EnableOverhangFilter`, `SupportNonDesignOverhangs`, `FdmZStiffnessRatio` | | | As before. |
+
+Loads use the CalculiX semantics: a boundary face belongs to a zone when all 4 corner nodes match; `Pressure` acts with p · h² on every zone face along −n_out (a closed cavity has zero net force); `TotalForce` is area-weighted over the zone faces; `Sliding` normals must be aligned with a voxel axis in the build frame (oblique normals are rejected); `GravityMmS2` gives a design-dependent self-weight ρ g h³ ξ_e with exact sensitivity and the Bruyneel & Duysinx (2005) linear stiffness law below ξ = 0.1 (no parasitic void loading). The worker rejects a non-watertight mesh whose fill fallback fails (the bounding box is never treated as solid) and reports the voxelization path per domain.
+
+Reported metrics: `TopoOpt_ComplianceNmm` (fᵀu, N·mm) and `TopoOpt_StrainEnergyJ` (½fᵀu, J) — the same definitions as `Fem_ComplianceNmm` / `Fem_StrainEnergyJ` (the former `TopoOpt_FinalCompliance` was removed); `TopoOpt_AppliedForce{X,Y,Z}N`, `TopoOpt_SurfaceForce{X,Y,Z}N`, `TopoOpt_Reaction{X,Y,Z}N`, `TopoOpt_EquilibriumError`; `TopoOpt_OverhangStencilSize`, `TopoOpt_OverhangAngle{Axial,Diagonal}Deg`, `TopoOpt_FilterRadiusMm`, `TopoOpt_FinalPenalty`, `TopoOpt_FinalBeta`, `TopoOpt_VoxelSizeMm`, `TopoOpt_NonDesignMinWallMm`, `TopoOpt_VoxelSizeGuardViolated`.
+
+`PicoGkSimpReconstruct` additionally reports `Reconstructed_FloatingStartsBeforeRepair` (before any pillar repair), `Reconstructed_FloatingStartsFixed`, `Reconstructed_FloatingStarts` (after repair), and the stencil-independent facet check `Reconstructed_OverhangAreaViolationPercent` / `…Mm2` (downward facets steeper than `MaxOverhangDeg` option, default 45°, excluding the build-plate contact; % of the total surface).
+
 #### `Evaluate` Output Fields
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -540,23 +565,34 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `AnalysisType` | `FemAnalysisType` | `"StaticLinear"` | Analysis type: `"StaticLinear"`, `"Buckling"`, `"Frequency"`, `"Thermal"`, or `"ThermoMechanical"`. |
 | `CalculixPath` | `string` | `"ccx"` | CalculiX executable name or path. |
 | `GmshPath` | `string` | `"gmsh"` | Gmsh executable name or path used for 3D tetrahedral meshing. |
-| `ElementOrder` | `int` | `2` | Tetrahedral element order: `1` (`C3D4` linear) or `2` (`C3D10` quadratic). |
-| `TargetElementSizeMm` | `double` | `2.5` | Target 3D tetrahedral element size in millimeters (scaled by `MeshRefinementFactor`). |
-| `MinElementSizeMm` | `double` | `0.8` | Minimum tetrahedral element size in millimeters. |
-| `MaxElementSizeMm` | `double` | `10.0` | Maximum tetrahedral element size in millimeters. |
-| `MeshSizeFromCurvature` | `int` | `12` | Minimum elements per $2\pi$ radians of surface curvature (`0` disables curvature sizing). |
+| `ElementOrder` | `int` | `2` | `2` = quadratic `C3D10` (every preset). `1` = linear `C3D4` is an expert option only and prints a warning: C3D4 locks in bending (−33 % / −69 % deflection on stocky / thin cantilevers). |
+| `ElementsPerCharacteristicLength` | `double` | `25.0` | $N_L$ of the relative sizing $h = \min(L_{ref}/N_L,\ t_{min}/n_t)$ (preset-owned: 12 / 25 / 50 for FastConcept / Standard / VerificationFine). |
+| `ElementsThroughThickness` | `double` | `2.0` | $n_t$: quadratic elements through the minimum wall thickness $t_{min}$ (preset-owned: 1 / 2 / 3). |
+| `CharacteristicLengthMm` | `double?` | `null` | Optional explicit $L_{ref}$ in mm (default: bounding-box diagonal of the FEM input geometry). |
+| `MinWallThicknessMm` | `double?` | `null` | Optional explicit $t_{min}$ in mm (default: area-weighted 5th percentile of inward ray-cast wall thickness of the STL). |
+| `TargetElementSizeMm` | `double?` | `null` | Expert override: absolute element size in mm instead of the relative sizing. Prints a warning; results are graded `Exploration` unless the mesh-convergence check passes. |
+| `MinElementSizeMm` | `double?` | `null` | Expert override: absolute minimum element size for curvature refinement (default $h/4$). |
+| `MaxElementSizeMm` | `double?` | `null` | **Deprecated, ignored** (prints a warning): the target size already is the largest element size Gmsh produces. |
+| `MeshSizeFromCurvature` | `int` | `16` | Curvature refinement in elements per full circle (12 / 24 / 48 per preset; 48 in VerificationFine resolves a hole stress concentration to ~0.1 r, measured on the Kirsch plate: 24 gave +2...3 % on K_t): local size $2\pi r/N$ from the STL's dihedral angles, clamped to $[h/4, h]$, passed to Gmsh as a background field. Gmsh's own discrete-curvature sizing is disabled (it refined flat faces of faceted STLs to $h_{min}$). `0` disables refinement. |
+| `MaxElements` | `int` | `1000000` | Element budget (300k / 1M / 2M per preset). Checked from $V/h^3$ before Gmsh runs and on the actual mesh; fails fast with `FemTooManyElements` (thin-walled shells need shell elements, not supported yet). |
 | `OptimizeNetgen` | `bool` | `true` | Enables Gmsh Netgen 3D tetrahedral quality optimization (`-optimize_netgen`). |
-| `SecondOrderLinear` | `bool` | `false` | Keeps `C3D10` mid-edge nodes at linear edge midpoints (`Mesh.SecondOrderLinear = 1`) to avoid Gauss-point Jacobian inversions on noisy voxel/marching-cubes STLs. |
+| `SecondOrderLinear` | `bool` | `true` | Keeps `C3D10` mid-edge nodes at straight edge midpoints (`Mesh.SecondOrderLinear = 1`); STL input is planar-faceted, so curved mid-nodes add no accuracy but can invert Gauss-point Jacobians. When `false`, `Mesh.HighOrderOptimize = 2` is used. |
+| `MeshConvergenceCheck` | `bool` | `false` | WP2.5: solves a second mesh at $h/1.5$ (on in `VerificationFine`), reports `Fem_MeshDeltaCompliance`, `Fem_MeshDeltaDisplacement`, `Fem_MeshDeltaPeakStress`, `Fem_MeshConverged`, reports the finer mesh, and enables stress-singularity detection. |
+| `MeshConvergenceTolerance` | `double` | `0.02` | Maximum relative change of compliance and max displacement between $h$ and $h/1.5$ for `Fem_MeshConverged = 1`. |
+| `SingularityGrowthThreshold` | `double` | `0.10` | Relative growth of the local von Mises stress between $h$ and $h/1.5$ (with converged compliance) above which a node is flagged as a non-converging stress singularity (re-entrant 90° corner ≈ +20 %, clamped free edge ≈ +12 %, resolved concentrations a few %). |
+| `StressPNormExponent` | `double` | `8.0` | Exponent $p$ of the volume-normalised p-mean aggregate `Fem_VonMisesPNormMPa`. |
 | `Material` | `FemMaterialOptions` | `{}` | Material specification (see section 8.1). |
 | `BoundaryConditions` | `FemBoundaryConditionSpec[]` | `[]` | List of structural boundary conditions bound to named `BoundaryZoneSpec` zones (see section 8.2). |
 | `GravityMmS2` | `double[]?` | `null` | Optional gravity acceleration vector `[gx, gy, gz]` in mm/s² (e.g. `[0, 0, -9810]`); `null` disables gravity. |
-| `ClampExclusionRadiusMm` | `double` | `0.0` | Explicit exclusion radius (mm) around `Fixed`/`Pinned` support nodes for peak von Mises evaluation (`0.0` = auto `ClampExclusionMultiplier * effectiveTargetElementSizeMm`). |
-| `ClampExclusionMultiplier` | `double` | `2.0` | Multiplier on effective target element size used when `ClampExclusionRadiusMm = 0.0`. |
-| `MinJacobianThreshold` | `double` | `0.05` | Minimum acceptable scaled Jacobian for tetrahedral elements after orientation repair. |
-| `RigidBodyDisplacementMultiplier` | `double` | `10.0` | Rigid-body failure gate: fails with `FemRigidBody` if `Fem_MaxDisplacementMm` exceeds this multiple of the mesh bounding-box diagonal. |
-| `ExportVtu` | `bool` | `true` | Exports native VTK XML `job.vtu` (`Displacement_mm`, `VonMises_MPa`). |
-| `Threads` | `int` | `4` | OpenMP thread count for Gmsh and CalculiX (`OMP_NUM_THREADS`). |
+| `ClampExclusionRadiusMm` | `double` | `0.0` | Optional explicit radius in **mm** around `Fixed`/`Pinned` support nodes excluded from `Fem_MaxVonMisesEvalMPa` only (e.g. a bolt seat modelled as rigid; document the physical reason in the project). Never affects the conservative `Fem_MaxVonMisesMPa` used by gates and the safety factor. Reported as `Fem_ExcludedStressVolumeFraction` and in the `.vtu` field `StressExcluded`. |
+| `ClampExclusionMultiplier` | `double?` | `null` | **Deprecated, ignored** (prints a warning): stresses are no longer excluded in proportion to the element size. |
+| `MinJacobianThreshold` | `double` | `0.01` | Element **validity** bound on the corner scaled Jacobian (dihedral angles below ~1°: ill-conditioned element stiffness, Shewchuk 2002). Invalid elements trigger the mesher retry ladder (algorithm swap + optimization → 0.7 h refinement → `FemInvertedElement`). Projects may not lower it (`[CONFIG]` error); raising it is allowed. Quality is reported as `Fem_MinJacobian`, `Fem_JacobianP01`, `Fem_SliverFraction` (warning above 0.1 % slivers with scaled Jacobian < 0.05). |
+| `RigidBodyDisplacementMultiplier` | `double` | `10.0` | Last-resort sanity bound only (`FemRigidBody`). Mechanisms, solver failures and lost loads are caught by the physics gates: equilibrium of support reactions vs. all applied loads (`Fem_EquilibriumError` < 1e-3, `FemEquilibrium`), Clapeyron energy balance ½fᵀu = U (`Fem_EnergyError` < 1 %, `FemEnergy`), and the CalculiX log scan (`*ERROR`, singular/zero pivot, non-positive Jacobian → `FemSolverError`). |
+| `ExportVtu` | `bool` | `true` | Exports native VTK XML `job.vtu` (`Displacement_mm`, `VonMises_MPa`, `StressExcluded`: 0 evaluated / 1 explicit exclusion / 2 detected singularity). |
+| `Threads` | `int` | `4` | OpenMP thread count for Gmsh and CalculiX assembly/stress recovery (`OMP_NUM_THREADS`, `CCX_NPROC_STIFFNESS`). The CalculiX SPOOLES equation solver always runs single-threaded: multithreaded SPOOLES (ccx 2.21) returned wrong displacement fields in 2–3 of 16 identical runs. |
 | `TimeoutSeconds` | `int` | `600` | Process timeout in seconds for each Gmsh / CalculiX invocation. |
+| `EquationSolver` | `enum` | `Auto` | CalculiX linear solver: `Auto` (SPOOLES up to `IterativeSolverMinEquations`, iterative Cholesky above; an unconverged iterative solve is rejected by the convergence flag / energy / equilibrium gate and retried with SPOOLES), `Spooles` (direct, single solver thread because multithreaded SPOOLES in ccx 2.21 is non-deterministic), `IterativeCholesky` (PCG, low memory). Measured on the Lamé cylinder: 803k equations SPOOLES > 600 s / > 12 GB vs. iterative 59 s / 1 GB; nodal von Mises within 0.16 % of SPOOLES. |
+| `IterativeSolverMinEquations` | `int` | `300000` | Equation count (3 × nodes) above which `EquationSolver: Auto` uses the iterative solver. |
 | `KeepRawFrd` | `bool` | `false` | When `false` (default) and `ExportVtu = true`, prunes heavy `.frd`/`.cvg`/`.sta`/`.12d` files after parsing and VTU export. |
 
 ### 8.1 `Material` (`FemMaterialOptions`)
@@ -579,3 +615,6 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `ForceN` | `double[]?` | `null` | Total force vector `[Fx, Fy, Fz]` in Newtons for `Type = "TotalForce"` (distributed via consistent T6/T3 surface weights). |
 | `PressureMPa` | `double` | `0.0` | Uniform surface pressure in MPa for `Type = "Pressure"` (`*DSLOAD`, positive acts inward into the solid). |
 | `SlideNormal` | `double[]?` | `null` | Normal vector `[nx, ny, nz]` constrained to zero normal displacement for `Type = "Sliding"`. |
+| `LoadFromMetrics` | `string[]?` | `null` | Load from metrics of the **same candidate** produced by an earlier stage (e.g. `["CfdWind_Drag", "FrontalArea"]`). `TotalForce`: `ForceN = ForceDirection × LoadMetricScale × Π metrics`. `Pressure`: `PressureMPa + LoadMetricScale × Π metrics`. A missing metric fails the candidate (`FemLoadMetricMissing`); the resolved load is logged. Also honoured by the Voxel-SIMP step. |
+| `LoadMetricScale` | `double` | `1.0` | Constant factor of `LoadFromMetrics` (physics and unit conversion, document it in the project file; e.g. ½ρv²γ·10⁻⁶ for a drag coefficient × area in mm²). |
+| `ForceDirection` | `double[]?` | `null` | Direction of a metric-derived `TotalForce` (normalized internally). |

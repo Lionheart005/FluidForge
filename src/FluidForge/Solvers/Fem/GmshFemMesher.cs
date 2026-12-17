@@ -36,7 +36,53 @@ namespace FluidForge.Solvers.Fem
 
         public IReadOnlyDictionary<string, float> LastMeshMetrics => _lastMeshMetrics;
 
-        public float TargetSurfaceCellSizeMm => (float)Math.Max(0.1, _options.TargetElementSizeMm);
+        /// <summary>
+        /// Absolute FEM size only when an expert <see cref="FemOptions.TargetElementSizeMm"/> is set; relative sizing
+        /// depends on the geometry and therefore does not constrain the geometry kernel's voxel resolution (0).
+        /// </summary>
+        public float TargetSurfaceCellSizeMm => _options.TargetElementSizeMm is double h && h > 0 ? (float)h : 0f;
+
+        /// <summary>Refinement ratio of the WP2.5 mesh-convergence mesh (h_fine = h / 1.5).</summary>
+        public const double ConvergenceRefinementRatio = 1.5;
+
+        /// <summary>
+        /// Empirical element-count constant: Gmsh Delaunay/HXT tetrahedra with target edge length h fill a volume V
+        /// with about <c>C · V / h³</c> elements (a regular tetrahedron has volume h³/(6√2) ≈ 0.118 h³; Delaunay meshes
+        /// average ~0.1 h³ per element). Used only for the fail-fast element budget guard.
+        /// </summary>
+        public const double ElementCountConstant = 10.0;
+
+        /// <summary>Scaled-Jacobian bound below which an element counts as a sliver for the reported sliver fraction.</summary>
+        public const double SliverJacobian = 0.05;
+
+        /// <summary>Sliver fraction above which a quality warning is printed (0.1 %).</summary>
+        public const double SliverWarningFraction = 0.001;
+
+        public static long EstimateElementCount(double volumeMm3, double hMm)
+            => hMm <= 0.0 ? long.MaxValue : (long)Math.Ceiling(ElementCountConstant * volumeMm3 / (hMm * hMm * hMm));
+
+        /// <summary>
+        /// Resolves the effective element sizes (Phase 5.1 WP1):
+        /// h_target = min(L_ref / N_L, t_min / n_t) (or the expert absolute override), h_min = h_target / 4.
+        /// </summary>
+        public FemSizing ResolveSizing(SurfaceGeometryStats stats, double refinement = 1.0)
+        {
+            double lRef = _options.CharacteristicLengthMm is double l && l > 0 ? l : stats.BBoxDiagonalMm;
+            double tMin = _options.MinWallThicknessMm is double t && t > 0
+                ? t
+                : (stats.MinWallThicknessMm > 0 ? stats.MinWallThicknessMm : lRef);
+            double hLength = lRef / Math.Max(1e-9, _options.ElementsPerCharacteristicLength);
+            double hThickness = tMin / Math.Max(1e-9, _options.ElementsThroughThickness);
+            bool absolute = _options.TargetElementSizeMm is double abs && abs > 0;
+            double h = absolute ? _options.TargetElementSizeMm!.Value : Math.Min(hLength, hThickness);
+            string governedBy = absolute ? "TargetElementSizeMm (expert override)" : (hThickness < hLength ? "wall thickness" : "characteristic length");
+            double r = refinement > 0 && double.IsFinite(refinement) ? refinement : 1.0;
+            h *= r;
+            double hMin = _options.MinElementSizeMm is double m && m > 0 ? m * r : h / 4.0;
+            hMin = Math.Min(hMin, h);
+            return new FemSizing(h, hMin, lRef, tMin, absolute ? "Absolute" : "Relative", governedBy,
+                EstimateElementCount(stats.VolumeMm3, h));
+        }
 
         public string GenerateMesh(MeshRequest request)
         {
@@ -50,39 +96,195 @@ namespace FluidForge.Solvers.Fem
 
             int order = _options.ElementOrder == 1 ? 1 : 2;
             double refinement = request.RefinementFactor > 0f ? request.RefinementFactor : 1.0;
-            double targetSize = Math.Max(0.05, _options.TargetElementSizeMm * refinement);
-            double minSize = Math.Max(0.02, _options.MinElementSizeMm * refinement);
-            double maxSize = Math.Max(targetSize, _options.MaxElementSizeMm * refinement);
 
             string caseDir = Path.Combine(request.WorkingDirectory, $"FemCase_{request.BaseSuffix}");
             Directory.CreateDirectory(caseDir);
 
-            // 1. Prepare physical-mm STL
+            // 1. Prepare physical-mm STL and geometry statistics (L_ref, t_min, V)
             string scaledStlPath = Path.Combine(caseDir, "input_mm.stl");
             PreparePhysicalMmStl(request, scaledStlPath);
+            SurfaceGeometryStats stats = WallThicknessEstimator.Analyze(ReadStlTriangles(scaledStlPath));
 
-            // 2. Run Gmsh (first try ClassifySurfaces + CreateGeometry for clean remeshing; fallback to direct surface loop)
+            // 2. Relative, thickness-aware sizing + fail-fast element budget
+            FemSizing sizing = ResolveSizing(stats, refinement);
+            EnsureElementBudget(sizing, stats, "primary");
+            FemSizing? fineSizing = null;
+            if (_options.MeshConvergenceCheck)
+            {
+                fineSizing = sizing with
+                {
+                    TargetMm = sizing.TargetMm / ConvergenceRefinementRatio,
+                    MinMm = sizing.MinMm / ConvergenceRefinementRatio,
+                    EstimatedElements = EstimateElementCount(stats.VolumeMm3, sizing.TargetMm / ConvergenceRefinementRatio)
+                };
+                EnsureElementBudget(fineSizing, stats, "mesh-convergence (h/1.5)");
+            }
+
+            // 3. Primary mesh (retry ladder inside)
+            (FemMeshMeta meta, FemMeshQuality quality, bool usedResample) =
+                BuildCase(request, caseDir, scaledStlPath, order, sizing, stats);
+
+            // 4. WP2.5 convergence mesh at h / 1.5 in a sub-folder
+            FemMeshQuality? fineQuality = null;
+            if (fineSizing != null)
+            {
+                string fineDir = Path.Combine(caseDir, "refined");
+                Directory.CreateDirectory(fineDir);
+                string fineStl = Path.Combine(fineDir, "input_mm.stl");
+                File.Copy(scaledStlPath, fineStl, overwrite: true);
+                (FemMeshMeta fineMeta, FemMeshQuality fq, _) = BuildCase(request, fineDir, fineStl, order, fineSizing, stats);
+                File.WriteAllText(Path.Combine(fineDir, "mesh_meta.json"), JsonSerializer.Serialize(fineMeta, MetaJsonOptions));
+                meta.ConvergenceMeshInp = Path.Combine("refined", "mesh.inp");
+                fineQuality = fq;
+            }
+
+            File.WriteAllText(Path.Combine(caseDir, "mesh_meta.json"), JsonSerializer.Serialize(meta, MetaJsonOptions));
+
+            // 5. Publish mesh metrics
+            _lastMeshMetrics.Clear();
+            _lastMeshMetrics["MeshCells"] = meta.ElementCount;
+            _lastMeshMetrics["Fem_Nodes"] = meta.NodeCount;
+            _lastMeshMetrics["Fem_Elements"] = meta.ElementCount;
+            _lastMeshMetrics["Fem_MinJacobian"] = (float)quality.MinScaledJacobian;
+            _lastMeshMetrics["Fem_JacobianP01"] = (float)quality.JacobianP01;
+            _lastMeshMetrics["Fem_SliverFraction"] = (float)quality.SliverFraction;
+            _lastMeshMetrics["Fem_MeshAttempts"] = meta.MeshAttempts;
+            _lastMeshMetrics["Fem_TargetElementSizeMm"] = (float)sizing.TargetMm;
+            _lastMeshMetrics["Fem_CharacteristicLengthMm"] = (float)sizing.CharacteristicLengthMm;
+            _lastMeshMetrics["Fem_MinWallThicknessMm"] = (float)sizing.MinWallThicknessMm;
+            _lastMeshMetrics["Fem_ElementsThroughThickness"] = (float)(sizing.MinWallThicknessMm / sizing.TargetMm);
+            _lastMeshMetrics["Fem_UsedResampleFallback"] = usedResample ? 1f : 0f;
+            _lastMeshMetrics["Fem_AbsoluteSizingOverride"] = sizing.Mode == "Absolute" ? 1f : 0f;
+            if (fineQuality != null)
+                _lastMeshMetrics["Fem_ConvergenceMeshMinJacobian"] = (float)fineQuality.MinScaledJacobian;
+
+            SimulationLog.Detail(
+                $"{OutputConventions.MeshTag} FEM sizing ({sizing.Mode}): L_ref={sizing.CharacteristicLengthMm:G4} mm, t_min={sizing.MinWallThicknessMm:G4} mm, "
+                + $"h={sizing.TargetMm:G4} mm (governed by {sizing.GovernedBy}), elements={meta.ElementCount}, minJac={quality.MinScaledJacobian:F3}, "
+                + $"P01={quality.JacobianP01:F3}, slivers={quality.SliverFraction * 100.0:F3}%, attempts={meta.MeshAttempts}.");
+
+            return Path.Combine(caseDir, "mesh.inp");
+        }
+
+        private void EnsureElementBudget(FemSizing sizing, SurfaceGeometryStats stats, string label)
+        {
+            if (sizing.EstimatedElements <= _options.MaxElements)
+                return;
+
+            double ratio = sizing.CharacteristicLengthMm > 0 ? sizing.MinWallThicknessMm / sizing.CharacteristicLengthMm : 1.0;
+            string shellHint = ratio < 0.02
+                ? " The geometry is thin-walled (t_min/L_ref = " + ratio.ToString("G3", CultureInfo.InvariantCulture)
+                  + "): thin-walled shell structures (e.g. wings, large panels) need shell elements (CalculiX S6/S8R), which are not supported yet."
+                : " Reduce the part size or ElementsPerCharacteristicLength / ElementsThroughThickness only for exploration runs.";
+            throw new MeshGenerationException(
+                $"FEM {label} mesh would need ~{sizing.EstimatedElements:N0} elements (V={stats.VolumeMm3:G4} mm³, h={sizing.TargetMm:G4} mm "
+                + $"for {_options.ElementsThroughThickness:G3} elements through t_min={sizing.MinWallThicknessMm:G4} mm), above MaxElements={_options.MaxElements:N0}."
+                + shellHint,
+                "FemTooManyElements");
+        }
+
+        /// <summary>
+        /// Meshes one case directory with the WP2 retry ladder:
+        /// (a) preset settings -> (b) other 3D algorithm, OptimizeThreshold 0.3, smoothing -> (c) 0.7 × h -> fail.
+        /// Only invalid elements (non-positive volume / Gauss-point Jacobian or scaled Jacobian below the validity bound)
+        /// trigger a retry; slivers above the bound are reported as distribution metrics.
+        /// </summary>
+        private (FemMeshMeta Meta, FemMeshQuality Quality, bool UsedResample) BuildCase(
+            MeshRequest request, string caseDir, string scaledStlPath, int order, FemSizing sizing, SurfaceGeometryStats stats)
+        {
+            var attempts = new List<GmshAttempt>
+            {
+                new("a", sizing.TargetMm, sizing.MinMm, SwapAlgorithm: false, OptimizeThreshold: 0.5, Smoothing: 0),
+                new("b", sizing.TargetMm, sizing.MinMm, SwapAlgorithm: true, OptimizeThreshold: 0.3, Smoothing: 5),
+            };
+            double refinedH = 0.7 * sizing.TargetMm;
+            if (EstimateElementCount(stats.VolumeMm3, refinedH) <= _options.MaxElements)
+                attempts.Add(new("c", refinedH, Math.Min(sizing.MinMm, refinedH), SwapAlgorithm: true, OptimizeThreshold: 0.3, Smoothing: 5));
+
+            // Curvature size field from the STL (Gmsh's discrete-curvature sizing is unreliable on STL input)
+            IReadOnlyList<StlTriangle> surface = ReadStlTriangles(scaledStlPath);
+            for (int i = 0; i < attempts.Count; i++)
+            {
+                CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, _options.MeshSizeFromCurvature);
+                if (field.RefinedVertexCount == 0) continue;
+                string posName = $"size_field_{attempts[i].Label}.pos";
+                CurvatureSizeField.WritePos(Path.Combine(caseDir, posName), surface, field);
+                attempts[i] = attempts[i] with { SizeFieldPos = posName };
+            }
+
             string mshPath = Path.Combine(caseDir, "mesh.msh");
-            bool usedResampleFallback = RunGmshVolumeMeshing(request, caseDir, scaledStlPath, mshPath, order, minSize, maxSize, targetSize);
+            var failures = new List<string>();
+            for (int i = 0; i < attempts.Count; i++)
+            {
+                GmshAttempt attempt = attempts[i];
+                bool usedResample;
+                try
+                {
+                    usedResample = RunGmshVolumeMeshing(request, caseDir, scaledStlPath, mshPath, order, attempt);
+                }
+                catch (MeshGenerationException ex) when (i < attempts.Count - 1 && ex.ReasonCode != "FemGmshTimeout")
+                {
+                    failures.Add($"attempt {attempt.Label}: {ex.ReasonCode}");
+                    continue;
+                }
 
-            // 3. Parse MSH 2.2, reorder C3D10 nodes 9<->10, validate & repair element orientations/Jacobians
-            (Dictionary<int, FemNode> nodes, List<FemTetElement> elements, double minJacobian, double totalVolumeMm3) =
-                ParseAndValidateMsh2(mshPath, order, _options.MinJacobianThreshold);
+                (Dictionary<int, FemNode> nodes, List<FemTetElement> elements) = ParseMsh2(mshPath);
+                if (elements.Count > _options.MaxElements)
+                {
+                    throw new MeshGenerationException(
+                        $"FEM mesh has {elements.Count:N0} elements (curvature refinement included), above MaxElements={_options.MaxElements:N0}. "
+                        + "The geometry has more fine features than the element budget allows; simplify small features or use an exploration preset.",
+                        "FemTooManyElements");
+                }
+                FemMeshQuality quality = EvaluateAndRepair(nodes, elements, _options.MinJacobianThreshold);
+                if (quality.InvalidElementCount > 0)
+                {
+                    failures.Add($"attempt {attempt.Label} (h={attempt.TargetMm:G4} mm): {quality.InvalidElementCount} invalid element(s), "
+                        + $"worst #{quality.FirstInvalidElementId} ({quality.FirstInvalidReason})");
+                    SimulationLog.Warning($"{OutputConventions.MeshTag} FEM mesh {failures[^1]} -> retrying.");
+                    continue;
+                }
 
-            // 4. Compute bounding box diagonal
+                if (quality.SliverFraction > SliverWarningFraction)
+                {
+                    SimulationLog.Warning(
+                        $"{OutputConventions.MeshTag} FEM mesh has {quality.SliverFraction * 100.0:F2}% slivers (scaled Jacobian < {SliverJacobian}); "
+                        + "elements are valid, results are kept, but check Fem_JacobianP01.");
+                }
+
+                FemMeshMeta meta = WriteCase(request, caseDir, nodes, elements, order, sizing with { TargetMm = attempt.TargetMm }, quality);
+                meta.MeshAttempts = i + 1;
+                return (meta, quality, usedResample);
+            }
+
+            throw new MeshGenerationException(
+                $"FEM mesh could not be made valid after {attempts.Count} attempts (retry ladder: algorithm swap + optimization, 0.7 × h refinement): "
+                + string.Join("; ", failures) + ".",
+                "FemInvertedElement");
+        }
+
+        private FemMeshMeta WriteCase(
+            MeshRequest request,
+            string caseDir,
+            Dictionary<int, FemNode> nodes,
+            List<FemTetElement> elements,
+            int order,
+            FemSizing sizing,
+            FemMeshQuality quality)
+        {
             double bboxDiagMm = ComputeBBoxDiagonal(nodes.Values);
 
-            // 5. Extract exterior boundary faces (with CalculiX S1..S4 labels & mid-edge nodes)
+            // Exterior boundary faces (with CalculiX S1..S4 labels, mid-edge nodes and outward normals)
             List<FemSurfaceFace> boundaryFaces = ExtractBoundaryFaces(nodes, elements);
             HashSet<int> surfaceNodeIds = CollectSurfaceNodeIds(boundaryFaces);
 
-            // 6. Match BoundaryZones against surface nodes and boundary faces
             IReadOnlyList<BoundaryZoneSpec> zones = request.Geometry?.BoundaryZones ?? (IReadOnlyList<BoundaryZoneSpec>)Array.Empty<BoundaryZoneSpec>();
             var zoneNodes = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
             var zoneFaces = new Dictionary<string, List<FemSurfaceFace>>(StringComparer.OrdinalIgnoreCase);
             var zoneForceWeights = new Dictionary<string, Dictionary<int, double>>(StringComparer.OrdinalIgnoreCase);
             var zoneAreas = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             var zoneFaceCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var zoneAreaVectors = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
             var excludeNodes = new HashSet<int>();
 
             var referencedZones = new HashSet<string>(
@@ -135,6 +337,12 @@ namespace FluidForge.Solvers.Fem
                 zoneFaces[zone.Name] = matchedFaces;
                 zoneFaceCounts[zone.Name] = matchedFaces.Count;
                 zoneAreas[zone.Name] = matchedFaces.Sum(f => f.AreaMm2);
+                zoneAreaVectors[zone.Name] = new[]
+                {
+                    matchedFaces.Sum(f => f.AreaMm2 * f.OutwardNormal.ElementAtOrDefault(0)),
+                    matchedFaces.Sum(f => f.AreaMm2 * f.OutwardNormal.ElementAtOrDefault(1)),
+                    matchedFaces.Sum(f => f.AreaMm2 * f.OutwardNormal.ElementAtOrDefault(2))
+                };
                 zoneForceWeights[zone.Name] = ComputeConsistentForceWeights(sortedNodes, matchedFaces, order);
 
                 if (zone.Role == BoundaryZoneRole.ExcludeFromStressEval)
@@ -144,7 +352,7 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
-            // 7. Validate all zones referenced by BoundaryConditions are non-empty
+            // Validate all zones referenced by BoundaryConditions are non-empty
             foreach (FemBoundaryConditionSpec bc in _options.BoundaryConditions)
             {
                 if (string.IsNullOrWhiteSpace(bc.Zone))
@@ -157,46 +365,81 @@ namespace FluidForge.Solvers.Fem
                         "FemZoneEmpty");
                 }
 
-                if (bc.Type == FemBoundaryConditionType.Pressure
-                    && (!zoneFaces.TryGetValue(bc.Zone, out List<FemSurfaceFace>? matchedFaces) || matchedFaces.Count == 0))
+                bool noFaces = !zoneFaces.TryGetValue(bc.Zone, out List<FemSurfaceFace>? matchedFaces) || matchedFaces.Count == 0;
+                if (bc.Type == FemBoundaryConditionType.Pressure && noFaces)
                 {
                     throw new MeshGenerationException(
                         $"Boundary zone '{bc.Zone}' referenced by FEM Pressure condition matched 0 boundary faces.",
                         "FemZoneEmpty");
                 }
+                if (bc.Type == FemBoundaryConditionType.TotalForce && noFaces)
+                {
+                    SimulationLog.Warning(
+                        $"{OutputConventions.MeshTag} FEM TotalForce zone '{bc.Zone}' matched nodes but no complete boundary face: "
+                        + "the force is spread uniformly over the matched nodes (not an area-weighted traction). Widen the zone.");
+                }
             }
 
-            // 8. Write CalculiX mesh.inp
-            string meshInpPath = Path.Combine(caseDir, "mesh.inp");
-            WriteCalculixMeshInp(meshInpPath, nodes, elements, order, zoneNodes, zoneFaces);
+            // Consistent nodal area vectors of Pressure zones (exact load bookkeeping for the equilibrium/energy gates)
+            var zoneNodalAreaVectors = new Dictionary<string, Dictionary<int, double[]>>(StringComparer.OrdinalIgnoreCase);
+            foreach (FemBoundaryConditionSpec bc in _options.BoundaryConditions)
+            {
+                if (bc.Type != FemBoundaryConditionType.Pressure || !zoneFaces.TryGetValue(bc.Zone, out List<FemSurfaceFace>? pf))
+                    continue;
+                var vec = new Dictionary<int, double[]>();
+                foreach (FemSurfaceFace f in pf)
+                {
+                    if (f.OutwardNormal.Length != 3) continue;
+                    int[] loaded = order == 2 && f.MidEdgeNodes.Length == 3 ? f.MidEdgeNodes : new[] { f.C0, f.C1, f.C2 };
+                    double w = f.AreaMm2 / 3.0;
+                    foreach (int n in loaded)
+                    {
+                        double[] v = vec.TryGetValue(n, out double[]? e) ? e : (vec[n] = new double[3]);
+                        v[0] += w * f.OutwardNormal[0];
+                        v[1] += w * f.OutwardNormal[1];
+                        v[2] += w * f.OutwardNormal[2];
+                    }
+                }
+                zoneNodalAreaVectors[bc.Zone] = vec;
+            }
 
-            // 9. Write mesh_meta.json
-            var meta = new FemMeshMeta
+            // Union of all displacement-support nodes (for the equilibrium gate: one node is counted once)
+            var supportNodes = new SortedSet<int>();
+            foreach (FemBoundaryConditionSpec bc in _options.BoundaryConditions)
+            {
+                if (bc.Type is FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned or FemBoundaryConditionType.Sliding
+                    && zoneNodes.TryGetValue(bc.Zone, out List<int>? zn))
+                {
+                    foreach (int id in zn) supportNodes.Add(id);
+                }
+            }
+
+            string meshInpPath = Path.Combine(caseDir, "mesh.inp");
+            WriteCalculixMeshInp(meshInpPath, nodes, elements, order, zoneNodes, zoneFaces, supportNodes.ToList());
+
+            return new FemMeshMeta
             {
                 ElementOrder = order,
                 NodeCount = nodes.Count,
                 ElementCount = elements.Count,
-                MinJacobian = minJacobian,
-                TotalVolumeMm3 = totalVolumeMm3,
+                MinJacobian = quality.MinScaledJacobian,
+                JacobianP01 = quality.JacobianP01,
+                SliverFraction = quality.SliverFraction,
+                TotalVolumeMm3 = quality.TotalVolumeMm3,
                 BBoxDiagonalMm = bboxDiagMm,
-                EffectiveTargetElementSizeMm = targetSize,
+                EffectiveTargetElementSizeMm = sizing.TargetMm,
+                CharacteristicLengthMm = sizing.CharacteristicLengthMm,
+                MinWallThicknessMm = sizing.MinWallThicknessMm,
+                SizingMode = sizing.Mode,
                 ZoneNodes = zoneNodes,
                 ZoneForceWeights = zoneForceWeights,
                 ZoneAreasMm2 = zoneAreas,
+                ZoneAreaVectorsMm2 = zoneAreaVectors,
+                ZoneNodalAreaVectorsMm2 = zoneNodalAreaVectors,
                 ZoneFaceCounts = zoneFaceCounts,
-                ExcludeFromStressEvalNodes = excludeNodes.OrderBy(id => id).ToList()
+                ExcludeFromStressEvalNodes = excludeNodes.OrderBy(id => id).ToList(),
+                SupportNodeCount = supportNodes.Count
             };
-            File.WriteAllText(Path.Combine(caseDir, "mesh_meta.json"), JsonSerializer.Serialize(meta, MetaJsonOptions));
-
-            // 10. Publish mesh metrics
-            _lastMeshMetrics.Clear();
-            _lastMeshMetrics["MeshCells"] = elements.Count;
-            _lastMeshMetrics["Fem_Nodes"] = nodes.Count;
-            _lastMeshMetrics["Fem_Elements"] = elements.Count;
-            _lastMeshMetrics["Fem_MinJacobian"] = (float)minJacobian;
-            _lastMeshMetrics["Fem_UsedResampleFallback"] = usedResampleFallback ? 1f : 0f;
-
-            return meshInpPath;
         }
 
         private void PreparePhysicalMmStl(MeshRequest request, string outputStlPath)
@@ -339,9 +582,7 @@ namespace FluidForge.Solvers.Fem
             string stlPath,
             string mshPath,
             int order,
-            double minSize,
-            double maxSize,
-            double targetSize)
+            GmshAttempt attempt)
         {
             string gmshExe = !string.IsNullOrWhiteSpace(_options.GmshPath)
                 ? _options.GmshPath
@@ -361,7 +602,7 @@ namespace FluidForge.Solvers.Fem
             FemCommandResult lastRes = default!;
             if (!skipClassify)
             {
-                lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, minSize, maxSize, targetSize, threads, env, classifySurfaces: true, useNetgen: useNetgen, logName: "gmsh.log");
+                lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: true, useNetgen: useNetgen, logName: "gmsh.log");
                 if (IsGmshSuccess(lastRes, mshPath))
                     return false;
 
@@ -369,20 +610,20 @@ namespace FluidForge.Solvers.Fem
                 if (useNetgen && IsNetgenUnavailable(lastRes))
                 {
                     useNetgen = false;
-                    lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, minSize, maxSize, targetSize, threads, env, classifySurfaces: true, useNetgen: false, logName: "gmsh_nonetgen.log");
+                    lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: true, useNetgen: false, logName: "gmsh_nonetgen.log");
                     if (IsGmshSuccess(lastRes, mshPath))
                         return false;
                 }
             }
 
             // Fallback: Direct Surface Loop without ClassifySurfaces/CreateGeometry
-            lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, minSize, maxSize, targetSize, threads, env, classifySurfaces: false, useNetgen: useNetgen, logName: "gmsh_fallback.log");
+            lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: useNetgen, logName: "gmsh_fallback.log");
             if (IsGmshSuccess(lastRes, mshPath))
                 return false;
 
             if (useNetgen && IsNetgenUnavailable(lastRes))
             {
-                lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, minSize, maxSize, targetSize, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_fallback_nonetgen.log");
+                lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_fallback_nonetgen.log");
                 if (IsGmshSuccess(lastRes, mshPath))
                     return false;
             }
@@ -401,7 +642,7 @@ namespace FluidForge.Solvers.Fem
                     if (cleanedRepaired.Count >= 4)
                     {
                         StlWriter.WriteBinary(repairedPath, cleanedRepaired);
-                        lastRes = TryRunGmsh(gmshExe, caseDir, repairedFileName, mshFileName, mshPath, order, minSize, maxSize, targetSize, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_repaired.log");
+                        lastRes = TryRunGmsh(gmshExe, caseDir, repairedFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_repaired.log");
                         if (IsGmshSuccess(lastRes, mshPath))
                             return false;
                     }
@@ -415,12 +656,8 @@ namespace FluidForge.Solvers.Fem
                 {
                     string resampledFileName = "input_mm_resampled.stl";
                     string resampledPath = Path.Combine(caseDir, resampledFileName);
-                    double initialPitch = Math.Clamp(targetSize * 0.4, 1.0, 2.2);
-                    double[] candidatePitches = new[] { initialPitch, 1.5, 1.0, 0.75, 0.5 }
-                        .Where(p => p <= initialPitch + 1e-6)
-                        .Distinct()
-                        .OrderByDescending(p => p)
-                        .ToArray();
+                    // Relative to the element size (scale-independent): 0.4 h, 0.3 h, 0.2 h
+                    double[] candidatePitches = new[] { 0.4, 0.3, 0.2 }.Select(f => f * attempt.TargetMm).ToArray();
 
                     foreach (double pitchMm in candidatePitches)
                     {
@@ -429,7 +666,7 @@ namespace FluidForge.Solvers.Fem
                             SimulationLog.Warning(
                                 $"{OutputConventions.MeshTag} Gmsh FEM used cavity-preserving ray-parity resample fallback " +
                                 $"(pitch={pitchMm:F2} mm, V_orig={origVolMm3:F1} mm³, V_new={newVolMm3:F1} mm³, relErr={relErr * 100.0:F2}%).");
-                            lastRes = TryRunGmsh(gmshExe, caseDir, resampledFileName, mshFileName, mshPath, order, minSize, maxSize, targetSize, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_resampled.log");
+                            lastRes = TryRunGmsh(gmshExe, caseDir, resampledFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_resampled.log");
                             if (IsGmshSuccess(lastRes, mshPath))
                                 return true;
                         }
@@ -456,9 +693,7 @@ namespace FluidForge.Solvers.Fem
             string mshFileName,
             string mshPath,
             int order,
-            double minSize,
-            double maxSize,
-            double targetSize,
+            GmshAttempt attempt,
             int threads,
             IReadOnlyDictionary<string, string> env,
             bool classifySurfaces,
@@ -471,14 +706,14 @@ namespace FluidForge.Solvers.Fem
             }
 
             string geoFileName = classifySurfaces
-                ? (useNetgen ? "mesh_remesh.geo" : "mesh_remesh_opt.geo")
-                : (useNetgen ? "mesh_direct.geo" : "mesh_direct_opt.geo");
+                ? (useNetgen ? $"mesh_remesh_{attempt.Label}.geo" : $"mesh_remesh_opt_{attempt.Label}.geo")
+                : (useNetgen ? $"mesh_direct_{attempt.Label}.geo" : $"mesh_direct_opt_{attempt.Label}.geo");
             string geoPath = Path.Combine(caseDir, geoFileName);
-            File.WriteAllText(geoPath, BuildGmshGeo(stlFileName, minSize, maxSize, targetSize, classifySurfaces, useNetgen));
+            File.WriteAllText(geoPath, BuildGmshGeo(stlFileName, attempt, classifySurfaces, useNetgen));
 
             string args = BuildGmshArguments(geoFileName, mshFileName, order, threads, useNetgen);
             FemCommandResult res = _runner.Run(gmshExe, args, caseDir, env, _options.TimeoutSeconds);
-            File.WriteAllText(Path.Combine(caseDir, logName), res.StdOut + Environment.NewLine + res.StdErr);
+            File.WriteAllText(Path.Combine(caseDir, logName.Replace(".log", $"_{attempt.Label}.log")), res.StdOut + Environment.NewLine + res.StdErr);
             return res;
         }
 
@@ -655,27 +890,36 @@ rm.export(out_stl)
             }
         }
 
-        private string BuildGmshGeo(string stlFileName, double minSize, double maxSize, double targetSize, bool classifySurfaces, bool useNetgen)
+        private string BuildGmshGeo(string stlFileName, GmshAttempt attempt, bool classifySurfaces, bool useNetgen)
         {
             var sb = new StringBuilder();
             if (!classifySurfaces)
                 sb.AppendLine("Mesh.StlRemoveDuplicateTriangles = 1;");
             sb.AppendLine($"Merge \"{stlFileName}\";");
             sb.AppendLine("Mesh.Algorithm = 6;"); // Frontal-Delaunay 2D
-            sb.AppendLine(classifySurfaces ? "Mesh.Algorithm3D = 10;" : "Mesh.Algorithm3D = 1;"); // HXT 3D (sliver exudation) with Delaunay fallback
+            // Retry ladder (b)/(c) swaps the 3D algorithm: HXT (10) <-> Delaunay (1)
+            bool hxt = classifySurfaces ^ attempt.SwapAlgorithm;
+            sb.AppendLine(hxt ? "Mesh.Algorithm3D = 10;" : "Mesh.Algorithm3D = 1;");
             sb.AppendLine("Mesh.RandomSeed = 1;");
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMin = {0:G9};", minSize));
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMax = {0:G9};", Math.Min(maxSize, targetSize)));
-            if (_options.MeshSizeFromCurvature > 0)
-            {
-                sb.AppendLine($"Mesh.MeshSizeFromCurvature = {_options.MeshSizeFromCurvature};");
-            }
+            // The target size is the largest element size: Gmsh uses CharacteristicLengthMax wherever no finer
+            // constraint (curvature) applies. CharacteristicLengthMin bounds curvature refinement at h/4.
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMin = {0:G9};", attempt.MinMm));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMax = {0:G9};", attempt.TargetMm));
+            // Gmsh's own curvature sizing is disabled: on discrete STL geometry it refines even flat faces to h_min.
+            // Curvature refinement comes from CurvatureSizeField (MeshSizeFromCurvature elements per full circle).
+            sb.AppendLine("Mesh.MeshSizeFromCurvature = 0;");
             sb.AppendLine("Mesh.MeshSizeExtendFromBoundary = 1;");
             sb.AppendLine("Mesh.Optimize = 1;");
-            sb.AppendLine("Mesh.OptimizeThreshold = 0.5;");
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.OptimizeThreshold = {0:G3};", attempt.OptimizeThreshold));
+            if (attempt.Smoothing > 0)
+                sb.AppendLine($"Mesh.Smoothing = {attempt.Smoothing};");
             if (_options.SecondOrderLinear)
             {
                 sb.AppendLine("Mesh.SecondOrderLinear = 1;");
+            }
+            else if (_options.ElementOrder == 2)
+            {
+                sb.AppendLine("Mesh.HighOrderOptimize = 2;");
             }
             sb.AppendLine(useNetgen ? "Mesh.OptimizeNetgen = 1;" : "Mesh.OptimizeNetgen = 0;");
 
@@ -693,6 +937,14 @@ rm.export(out_stl)
                 sb.AppendLine("Volume(1) = {1};");
             }
 
+            if (!string.IsNullOrWhiteSpace(attempt.SizeFieldPos))
+            {
+                sb.AppendLine($"Merge \"{attempt.SizeFieldPos}\";");
+                sb.AppendLine("Field[1] = PostView;");
+                sb.AppendLine("Field[1].ViewIndex = 0;");
+                sb.AppendLine("Background Field = 1;");
+            }
+
             return sb.ToString();
         }
 
@@ -703,11 +955,29 @@ rm.export(out_stl)
         }
 
         /// <summary>
-        /// Parses Gmsh MSH 2.2 ASCII file, maps C3D10 nodes (swapping 9 and 10 from Gmsh to CalculiX),
-        /// repairs inverted tetrahedra, and validates minimum scaled Jacobian.
+        /// Parses Gmsh MSH 2.2, repairs orientation and validates element quality; throws
+        /// <c>FemInvertedElement</c> if any element is invalid (kept for callers that need a single-shot check;
+        /// the mesher itself uses <see cref="EvaluateAndRepair"/> with its retry ladder).
         /// </summary>
         internal static (Dictionary<int, FemNode> Nodes, List<FemTetElement> Elements, double MinJacobian, double TotalVolumeMm3)
             ParseAndValidateMsh2(string mshPath, int expectedOrder, double minJacobianThreshold)
+        {
+            (Dictionary<int, FemNode> nodes, List<FemTetElement> elements) = ParseMsh2(mshPath);
+            FemMeshQuality q = EvaluateAndRepair(nodes, elements, minJacobianThreshold);
+            if (q.InvalidElementCount > 0)
+            {
+                throw new MeshGenerationException(
+                    $"Degenerate or inverted tetrahedral element #{q.FirstInvalidElementId} ({q.FirstInvalidReason}); "
+                    + $"{q.InvalidElementCount} invalid element(s).",
+                    "FemInvertedElement");
+            }
+            return (nodes, elements, q.MinScaledJacobian, q.TotalVolumeMm3);
+        }
+
+        /// <summary>
+        /// Parses a Gmsh MSH 2.2 ASCII file and maps C3D10 nodes (swapping 9 and 10 from Gmsh to CalculiX order).
+        /// </summary>
+        internal static (Dictionary<int, FemNode> Nodes, List<FemTetElement> Elements) ParseMsh2(string mshPath)
         {
             var nodes = new Dictionary<int, FemNode>();
             var elements = new List<FemTetElement>();
@@ -783,12 +1053,29 @@ rm.export(out_stl)
                     "FemEmptyMesh");
             }
 
-            // Validate orientation & scaled Jacobian, repairing negative-volume elements consistently
-            double minJacobian = double.MaxValue;
-            double totalVolumeMm3 = 0.0;
+            return (nodes, elements);
+        }
 
-            foreach (FemTetElement el in elements)
+        /// <summary>
+        /// Repairs negative-volume elements (consistent corner and mid-edge swap) and evaluates the quality
+        /// distribution. An element is <b>invalid</b> when its volume is not positive, its corner scaled Jacobian is
+        /// below <paramref name="validityBound"/>, or (C3D10) the Jacobian determinant at any of the 4 Gauss points
+        /// is not positive. Slivers above the bound are valid and only reported.
+        /// </summary>
+        internal static FemMeshQuality EvaluateAndRepair(
+            IReadOnlyDictionary<int, FemNode> nodes,
+            IReadOnlyList<FemTetElement> elements,
+            double validityBound)
+        {
+            var scaled = new double[elements.Count];
+            int invalid = 0, slivers = 0, firstInvalidId = 0;
+            string firstReason = string.Empty;
+            double worstValue = double.MaxValue;
+            double totalVolume = 0.0, minGaussRatio = double.MaxValue;
+
+            for (int i = 0; i < elements.Count; i++)
             {
+                FemTetElement el = elements[i];
                 double vol = ComputeSignedTetVolume(nodes, el.Nodes);
                 if (vol < 0.0)
                 {
@@ -796,20 +1083,108 @@ rm.export(out_stl)
                     vol = ComputeSignedTetVolume(nodes, el.Nodes);
                 }
 
-                double scaledJac = ComputeScaledJacobian(nodes, el.Nodes, vol);
-                if (vol <= 0.0 || !double.IsFinite(scaledJac) || scaledJac <= 0.0 || scaledJac < minJacobianThreshold)
+                double sj = ComputeScaledJacobian(nodes, el.Nodes, vol);
+                scaled[i] = double.IsFinite(sj) ? sj : -1.0;
+                string? reason = null;
+                if (vol <= 0.0 || !double.IsFinite(sj) || sj <= 0.0)
+                    reason = $"volume={vol:G4}, scaledJacobian={sj:G4}";
+                else if (sj < validityBound)
+                    reason = $"scaledJacobian={sj:G4} < validity bound {validityBound:G3}";
+                else if (el.Order == 2 && el.Nodes.Length >= 10)
                 {
-                    throw new MeshGenerationException(
-                        $"Degenerate or inverted tetrahedral element #{el.Id} (volume={vol:G6}, scaledJacobian={scaledJac:G4} < {minJacobianThreshold:G4}).",
-                        "FemInvertedElement");
+                    double ratio = MinQuadraticJacobianRatio(nodes, el.Nodes, vol);
+                    if (ratio < minGaussRatio) minGaussRatio = ratio;
+                    if (!(ratio > 0.0))
+                        reason = $"C3D10 Gauss-point Jacobian ratio={ratio:G4} (curved mid-edge nodes invert the element)";
                 }
 
-                if (scaledJac < minJacobian)
-                    minJacobian = scaledJac;
-                totalVolumeMm3 += vol;
+                if (reason != null)
+                {
+                    invalid++;
+                    if (sj < worstValue)
+                    {
+                        worstValue = sj;
+                        firstInvalidId = el.Id;
+                        firstReason = reason;
+                    }
+                }
+                if (sj < SliverJacobian) slivers++;
+                totalVolume += Math.Max(0.0, vol);
             }
 
-            return (nodes, elements, minJacobian, totalVolumeMm3);
+            double[] sorted = (double[])scaled.Clone();
+            Array.Sort(sorted);
+            double p01 = sorted.Length == 0 ? 0.0 : sorted[(int)Math.Floor(0.01 * (sorted.Length - 1))];
+
+            return new FemMeshQuality(
+                MinScaledJacobian: sorted.Length == 0 ? 0.0 : sorted[0],
+                JacobianP01: p01,
+                SliverFraction: elements.Count == 0 ? 0.0 : (double)slivers / elements.Count,
+                InvalidElementCount: invalid,
+                FirstInvalidElementId: firstInvalidId,
+                FirstInvalidReason: firstReason,
+                MinGaussJacobianRatio: minGaussRatio == double.MaxValue ? 1.0 : minGaussRatio,
+                TotalVolumeMm3: totalVolume);
+        }
+
+        private static readonly double[][] TetGaussPoints = BuildTetGaussPoints();
+
+        private static double[][] BuildTetGaussPoints()
+        {
+            const double a = 0.5854101966249685, b = 0.1381966011250105;
+            return new[]
+            {
+                new[] { a, b, b, b }, new[] { b, a, b, b }, new[] { b, b, a, b }, new[] { b, b, b, a }
+            };
+        }
+
+        /// <summary>
+        /// Minimum over the 4 Gauss points of det(J_quadratic) / det(J_linear) for a C3D10 element in CalculiX order
+        /// (corners 1-4, mid-edges 5=12, 6=23, 7=31, 8=14, 9=24, 10=34). Equals 1 for straight-sided elements.
+        /// </summary>
+        internal static double MinQuadraticJacobianRatio(IReadOnlyDictionary<int, FemNode> nodes, int[] n, double linearVolume)
+        {
+            double detLinear = 6.0 * linearVolume;
+            if (detLinear <= 0.0) return -1.0;
+
+            // Barycentric derivatives d L_i / d(r,s,t) with L1 = 1 - r - s - t, L2 = r, L3 = s, L4 = t
+            double[][] dL = { new[] { -1.0, -1.0, -1.0 }, new[] { 1.0, 0.0, 0.0 }, new[] { 0.0, 1.0, 0.0 }, new[] { 0.0, 0.0, 1.0 } };
+            (int A, int B)[] edges = { (0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3) };
+            double minRatio = double.MaxValue;
+
+            foreach (double[] L in TetGaussPoints)
+            {
+                var J = new double[3, 3];
+                for (int k = 0; k < 10; k++)
+                {
+                    double[] dN = new double[3];
+                    if (k < 4)
+                    {
+                        double f = 4.0 * L[k] - 1.0;
+                        for (int d = 0; d < 3; d++) dN[d] = f * dL[k][d];
+                    }
+                    else
+                    {
+                        (int ea, int eb) = edges[k - 4];
+                        for (int d = 0; d < 3; d++) dN[d] = 4.0 * (L[ea] * dL[eb][d] + L[eb] * dL[ea][d]);
+                    }
+
+                    FemNode p = nodes[n[k]];
+                    for (int d = 0; d < 3; d++)
+                    {
+                        J[0, d] += p.X * dN[d];
+                        J[1, d] += p.Y * dN[d];
+                        J[2, d] += p.Z * dN[d];
+                    }
+                }
+
+                double det = J[0, 0] * (J[1, 1] * J[2, 2] - J[1, 2] * J[2, 1])
+                           - J[0, 1] * (J[1, 0] * J[2, 2] - J[1, 2] * J[2, 0])
+                           + J[0, 2] * (J[1, 0] * J[2, 1] - J[1, 1] * J[2, 0]);
+                minRatio = Math.Min(minRatio, det / detLinear);
+            }
+
+            return minRatio;
         }
 
         /// <summary>
@@ -946,7 +1321,11 @@ rm.export(out_stl)
                         int[] mids = isQuadratic
                             ? new[] { n[fd.M0], n[fd.M1], n[fd.M2] }
                             : Array.Empty<int>();
-                        faceMap[key] = (1, new FemSurfaceFace(el.Id, fd.Label, c0, c1, c2, mids, area));
+                        int opposite = n[6 - fd.A - fd.B - fd.C];
+                        faceMap[key] = (1, new FemSurfaceFace(el.Id, fd.Label, c0, c1, c2, mids, area)
+                        {
+                            OutwardNormal = ComputeOutwardNormal(nodes[c0], nodes[c1], nodes[c2], nodes[opposite])
+                        });
                     }
                 }
             }
@@ -958,6 +1337,20 @@ rm.export(out_stl)
                     boundary.Add(entry.Face);
             }
             return boundary;
+        }
+
+        private static double[] ComputeOutwardNormal(FemNode a, FemNode b, FemNode c, FemNode opposite)
+        {
+            double ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
+            double vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+            double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            double len = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (len <= 1e-300) return new[] { 0.0, 0.0, 0.0 };
+            nx /= len; ny /= len; nz /= len;
+            // Point away from the element's fourth (opposite) corner
+            double dx = opposite.X - a.X, dy = opposite.Y - a.Y, dz = opposite.Z - a.Z;
+            if (nx * dx + ny * dy + nz * dz > 0.0) { nx = -nx; ny = -ny; nz = -nz; }
+            return new[] { nx, ny, nz };
         }
 
         private static (int, int, int) CanonicalFaceKey(int a, int b, int c)
@@ -1051,7 +1444,8 @@ rm.export(out_stl)
             IReadOnlyList<FemTetElement> elements,
             int order,
             IReadOnlyDictionary<string, List<int>> zoneNodes,
-            IReadOnlyDictionary<string, List<FemSurfaceFace>> zoneFaces)
+            IReadOnlyDictionary<string, List<FemSurfaceFace>> zoneFaces,
+            IReadOnlyList<int>? supportNodes = null)
         {
             using var sw = new StreamWriter(meshInpPath, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
@@ -1085,6 +1479,13 @@ rm.export(out_stl)
                 WriteWrappedIntList(sw, kvp.Value);
             }
 
+            if (supportNodes != null && supportNodes.Count > 0)
+            {
+                // Union of all support nodes: the equilibrium gate sums reactions over this set (each node once).
+                sw.WriteLine($"*NSET, NSET={SupportNodeSetName}");
+                WriteWrappedIntList(sw, supportNodes);
+            }
+
             foreach (var kvp in zoneFaces.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
             {
                 if (kvp.Value.Count == 0) continue;
@@ -1096,6 +1497,9 @@ rm.export(out_stl)
                 }
             }
         }
+
+        /// <summary>Node set containing every node of every displacement support (Fixed, Pinned, Sliding).</summary>
+        public const string SupportNodeSetName = "N_FF_SUPPORTS";
 
         internal static string SanitizeSetName(string raw)
         {

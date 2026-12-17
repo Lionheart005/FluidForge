@@ -24,11 +24,27 @@
       "items": {
         "type": "object",
         "properties": {
+          "ForceDirection": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
           "ForceN": {
             "type": "array",
             "items": {
               "type": "number"
             }
+          },
+          "LoadFromMetrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "LoadMetricScale": {
+            "type": "number",
+            "default": 1
           },
           "LoadSource": {
             "type": "string",
@@ -71,9 +87,11 @@
       "type": "string",
       "default": "ccx"
     },
+    "CharacteristicLengthMm": {
+      "type": "number"
+    },
     "ClampExclusionMultiplier": {
-      "type": "number",
-      "default": 2
+      "type": "number"
     },
     "ClampExclusionRadiusMm": {
       "type": "number",
@@ -82,6 +100,23 @@
     "ElementOrder": {
       "type": "integer",
       "default": 2
+    },
+    "ElementsPerCharacteristicLength": {
+      "type": "number",
+      "default": 25
+    },
+    "ElementsThroughThickness": {
+      "type": "number",
+      "default": 2
+    },
+    "EquationSolver": {
+      "type": "string",
+      "enum": [
+        "Auto",
+        "Spooles",
+        "IterativeCholesky"
+      ],
+      "default": "Auto"
     },
     "ExportVtu": {
       "type": "boolean",
@@ -96,6 +131,10 @@
       "items": {
         "type": "number"
       }
+    },
+    "IterativeSolverMinEquations": {
+      "type": "integer",
+      "default": 300000
     },
     "KeepRawFrd": {
       "type": "boolean",
@@ -135,20 +174,33 @@
       "additionalProperties": false
     },
     "MaxElementSizeMm": {
+      "type": "number"
+    },
+    "MaxElements": {
+      "type": "integer",
+      "default": 1000000
+    },
+    "MeshConvergenceCheck": {
+      "type": "boolean",
+      "default": false
+    },
+    "MeshConvergenceTolerance": {
       "type": "number",
-      "default": 10
+      "default": 0.02
     },
     "MeshSizeFromCurvature": {
       "type": "integer",
-      "default": 12
+      "default": 16
     },
     "MinElementSizeMm": {
-      "type": "number",
-      "default": 0.8
+      "type": "number"
     },
     "MinJacobianThreshold": {
       "type": "number",
-      "default": 0.05
+      "default": 0.01
+    },
+    "MinWallThicknessMm": {
+      "type": "number"
     },
     "OptimizeNetgen": {
       "type": "boolean",
@@ -160,11 +212,18 @@
     },
     "SecondOrderLinear": {
       "type": "boolean",
-      "default": false
+      "default": true
+    },
+    "SingularityGrowthThreshold": {
+      "type": "number",
+      "default": 0.1
+    },
+    "StressPNormExponent": {
+      "type": "number",
+      "default": 8
     },
     "TargetElementSizeMm": {
-      "type": "number",
-      "default": 2.5
+      "type": "number"
     },
     "Threads": {
       "type": "integer",

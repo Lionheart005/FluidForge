@@ -27,7 +27,45 @@ namespace FluidForge.Solvers.Fem
         int C1,
         int C2,
         int[] MidEdgeNodes,
-        double AreaMm2);
+        double AreaMm2)
+    {
+        /// <summary>Unit normal pointing out of the solid (away from the element's fourth corner).</summary>
+        public double[] OutwardNormal { get; init; } = Array.Empty<double>();
+    }
+
+    /// <summary>Effective FEM element sizes and their derivation (Phase 5.1 WP1).</summary>
+    public sealed record FemSizing(
+        double TargetMm,
+        double MinMm,
+        double CharacteristicLengthMm,
+        double MinWallThicknessMm,
+        string Mode,
+        string GovernedBy,
+        long EstimatedElements);
+
+    /// <summary>One rung of the mesher retry ladder (Phase 5.1 WP2).</summary>
+    public sealed record GmshAttempt(
+        string Label,
+        double TargetMm,
+        double MinMm,
+        bool SwapAlgorithm,
+        double OptimizeThreshold,
+        int Smoothing)
+    {
+        /// <summary>File name of the curvature size field (Gmsh list-based view) in the case directory, or null.</summary>
+        public string? SizeFieldPos { get; init; }
+    }
+
+    /// <summary>Element-quality distribution of a tetrahedral mesh (Phase 5.1 WP2).</summary>
+    public sealed record FemMeshQuality(
+        double MinScaledJacobian,
+        double JacobianP01,
+        double SliverFraction,
+        int InvalidElementCount,
+        int FirstInvalidElementId,
+        string FirstInvalidReason,
+        double MinGaussJacobianRatio,
+        double TotalVolumeMm3);
 
     /// <summary>
     /// Persisted metadata alongside <c>mesh.inp</c> (<c>mesh_meta.json</c>) used by
@@ -42,11 +80,64 @@ namespace FluidForge.Solvers.Fem
         public double TotalVolumeMm3 { get; set; }
         public double BBoxDiagonalMm { get; set; }
         public double EffectiveTargetElementSizeMm { get; set; }
+        public double JacobianP01 { get; set; }
+        public double SliverFraction { get; set; }
+        public int MeshAttempts { get; set; } = 1;
+        public double CharacteristicLengthMm { get; set; }
+        public double MinWallThicknessMm { get; set; }
+        public string SizingMode { get; set; } = "Relative";
+        public int SupportNodeCount { get; set; }
+
+        /// <summary>Relative path of the WP2.5 convergence mesh (h / 1.5), or null when the check is off.</summary>
+        public string? ConvergenceMeshInp { get; set; }
+
+        /// <summary>
+        /// Consistent nodal area vectors (mm²) of Pressure zones: node → Σ_faces ∫N_i dA · n_out
+        /// (T6: A/3 on mid-edge nodes, 0 on corners; T3: A/3 on corners). Nodal pressure force = −p · vector.
+        /// </summary>
+        public Dictionary<string, Dictionary<int, double[]>> ZoneNodalAreaVectorsMm2 { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Σ A·n_out per zone (mm²): pressure resultant of a zone = −p · this vector.</summary>
+        public Dictionary<string, double[]> ZoneAreaVectorsMm2 { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
         public Dictionary<string, List<int>> ZoneNodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, Dictionary<int, double>> ZoneForceWeights { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, double> ZoneAreasMm2 { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, int> ZoneFaceCounts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public List<int> ExcludeFromStressEvalNodes { get; set; } = new();
+    }
+
+    /// <summary>Parsed result of one solved FEM case directory.</summary>
+    public sealed record FemCaseResult(
+        string CaseDirectory,
+        FemMeshMeta Meta,
+        Dictionary<int, FemNode> Nodes,
+        List<FemTetElement> Elements,
+        FemParseResult Parsed,
+        ResolvedFemMaterial Material,
+        string? VtuPath)
+    {
+        /// <summary>Physics-gate evaluation of this case (equilibrium, energy, solver warnings).</summary>
+        public FemGateReport? Gates { get; init; }
+
+        /// <summary>CalculiX equation solver that produced this result (<c>Spooles</c> or <c>IterativeCholesky</c>).</summary>
+        public FemEquationSolver EquationSolver { get; init; } = FemEquationSolver.Spooles;
+    }
+
+    /// <summary>
+    /// WP2.5 mesh-convergence comparison between the preset mesh (h) and the refined mesh (h / 1.5).
+    /// Converged when compliance (strain energy) and max displacement change by less than the tolerance.
+    /// </summary>
+    public sealed record FemConvergenceReport(double DeltaCompliance, double DeltaDisplacement, double DeltaPeakStress, bool Converged)
+    {
+        public static FemConvergenceReport Compare(FemCaseResult coarse, FemCaseResult fine, double tolerance)
+        {
+            static double Rel(double c, double f) => Math.Abs(f) > 1e-300 ? Math.Abs(f - c) / Math.Abs(f) : (Math.Abs(c) > 1e-300 ? 1.0 : 0.0);
+            double dC = Rel(coarse.Parsed.ComplianceJ, fine.Parsed.ComplianceJ);
+            double dU = Rel(coarse.Parsed.MaxDisplacementMm, fine.Parsed.MaxDisplacementMm);
+            double dS = Rel(coarse.Parsed.MaxVonMisesMPa, fine.Parsed.MaxVonMisesMPa);
+            return new FemConvergenceReport(dC, dU, dS, dC <= tolerance && dU <= tolerance);
+        }
     }
 
     /// <summary>

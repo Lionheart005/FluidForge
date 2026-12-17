@@ -58,6 +58,15 @@ namespace FluidForge.Solvers.Fem
                 sw.WriteLine(string.Format(CultureInfo.InvariantCulture, "          {0:G9}", vm));
             }
             sw.WriteLine("        </DataArray>");
+
+            // 0 = evaluated, 1 = explicit exclusion (zone / ClampExclusionRadiusMm), 2 = detected stress singularity
+            sw.WriteLine("        <DataArray type=\"Int32\" Name=\"StressExcluded\" NumberOfComponents=\"1\" format=\"ascii\">");
+            foreach (FemNode n in orderedNodes)
+            {
+                int flag = result.SingularExcludedNodes.Contains(n.Id) ? 2 : (result.ExplicitlyExcludedNodes.Contains(n.Id) ? 1 : 0);
+                sw.WriteLine("          " + flag.ToString(CultureInfo.InvariantCulture));
+            }
+            sw.WriteLine("        </DataArray>");
             sw.WriteLine("      </PointData>");
 
             // Points

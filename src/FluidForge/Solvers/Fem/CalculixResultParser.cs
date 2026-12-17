@@ -20,20 +20,63 @@ namespace FluidForge.Solvers.Fem
     {
         public Dictionary<int, (double Ux, double Uy, double Uz)> DisplacementsMm { get; init; } = new();
         public Dictionary<int, double> NodalVonMisesMPa { get; init; } = new();
+
+        /// <summary>Nodal stress tensor (Sxx, Syy, Szz, Sxy, Syz, Szx) in MPa as written by CalculiX (extrapolated, averaged).</summary>
+        public Dictionary<int, double[]> NodalStressMPa { get; init; } = new();
+        /// <summary>Peak von Mises over all nodes (no exclusion at all).</summary>
         public double MaxVonMisesRawMPa { get; init; }
-        public double MaxVonMisesMPa { get; init; }
+
+        /// <summary>
+        /// Conservative peak used by gates and the safety factor: all nodes except automatically detected,
+        /// non-converging stress singularities (VerificationFine convergence check). Explicit exclusions never apply.
+        /// </summary>
+        public double MaxVonMisesMPa { get; set; }
+
+        /// <summary>Peak outside explicit exclusions (<c>ExcludeFromStressEval</c> zones, <c>ClampExclusionRadiusMm</c>) and singularities.</summary>
+        public double MaxVonMisesEvalMPa { get; set; }
+
+        /// <summary>Volume-weighted 99th percentile of the nodal von Mises stress.</summary>
         public double VonMisesP99MPa { get; init; }
+
+        /// <summary>Volume-normalised p-mean aggregate (Σ w σ^p / Σ w)^(1/p) (Le et al. 2010; Holmberg et al. 2013).</summary>
+        public double VonMisesPNormMPa { get; init; }
+
         public double MaxDisplacementMm { get; init; }
+
+        /// <summary>Strain energy U in J (= 1/2 fᵀu). Deprecated name kept for compatibility; see <see cref="StrainEnergyJ"/>.</summary>
         public double ComplianceJ { get; init; }
+
+        /// <summary>Strain energy U = 1/2 fᵀu in J.</summary>
+        public double StrainEnergyJ => ComplianceJ;
+
+        /// <summary>Compliance fᵀu = 2U in N·mm (same definition as the SIMP optimizer's compliance).</summary>
+        public double ComplianceNmm => 2.0 * ComplianceJ * 1e3;
+
         public double MassKg { get; init; }
-        public double MinSafetyFactor { get; init; }
+        public double MinSafetyFactor { get; set; }
         public double? DatTotalVolumeMm3 { get; init; }
         public double? DatTotalEnergyNmm { get; init; }
-        public int ExcludedStressNodeCount { get; init; }
+
+        /// <summary>Σ reaction (internal) force over the union of all support nodes, global axes, from <c>*NODE PRINT RF</c>.</summary>
+        public double[]? SupportReactionN { get; init; }
+
+        public int ExcludedStressNodeCount { get; set; }
+
+        /// <summary>Volume fraction of the part excluded from the evaluated peak (explicit exclusions + singularities).</summary>
+        public double ExcludedStressVolumeFraction { get; set; }
+
+        /// <summary>Lumped nodal volume weights (mm³) used for volume-weighted statistics.</summary>
+        public Dictionary<int, double> NodalVolumeMm3 { get; init; } = new();
+
+        /// <summary>Nodes excluded explicitly (zones / clamp radius).</summary>
+        public HashSet<int> ExplicitlyExcludedNodes { get; init; } = new();
+
+        /// <summary>Nodes excluded as detected stress singularities (plus one element layer).</summary>
+        public HashSet<int> SingularExcludedNodes { get; set; } = new();
     }
 
     /// <summary>
-    /// Parses CalculiX ASCII <c>.frd</c> (DISP, STRESS) and <c>.dat</c> (ENER, EVOL) outputs,
+    /// Parses CalculiX ASCII <c>.frd</c> (DISP, STRESS) and <c>.dat</c> (ELSE, EVOL totals) outputs,
     /// computes von Mises stresses, clamp/singular-zone exclusions, P99, compliance, mass,
     /// safety factor, and enforces hard physical sanity gates (NaN/Inf, RigidBody).
     /// </summary>
@@ -44,7 +87,8 @@ namespace FluidForge.Solvers.Fem
             string? datPath,
             IReadOnlyDictionary<int, FemNode> nodes,
             FemOptions options,
-            FemMeshMeta meta)
+            FemMeshMeta meta,
+            IReadOnlyList<FemTetElement>? elements = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(frdPath);
             ArgumentNullException.ThrowIfNull(nodes);
@@ -58,8 +102,9 @@ namespace FluidForge.Solvers.Fem
 
             var displacements = new Dictionary<int, (double Ux, double Uy, double Uz)>();
             var vonMisesByNode = new Dictionary<int, double>();
+            var stressByNode = new Dictionary<int, double[]>();
 
-            ParseFrd(frdPath, displacements, vonMisesByNode);
+            ParseFrd(frdPath, displacements, vonMisesByNode, stressByNode);
 
             if (displacements.Count == 0)
             {
@@ -82,7 +127,7 @@ namespace FluidForge.Solvers.Fem
                     maxDispMm = mag;
             }
 
-            // Rigid-body gate
+            // Last-resort sanity bound (mechanisms are primarily caught by the equilibrium/energy gates in CalculixSolver)
             double rigidLimit = options.RigidBodyDisplacementMultiplier * meta.BBoxDiagonalMm;
             if (meta.BBoxDiagonalMm > 0.0 && options.RigidBodyDisplacementMultiplier > 0.0 && maxDispMm > rigidLimit)
             {
@@ -105,30 +150,40 @@ namespace FluidForge.Solvers.Fem
                     maxVmRaw = kvp.Value;
             }
 
-            // Build stress-exclusion node set: explicit ExcludeFromStressEval zones + Fixed/Pinned clamp radius
+            // Lumped nodal volume weights: each element's volume split equally over its nodes
+            Dictionary<int, double> nodalVolume = ComputeNodalVolumes(nodes, elements);
+
+            // Explicit exclusions (ExcludeFromStressEval zones + optional ClampExclusionRadiusMm in mm)
             HashSet<int> excludedNodes = BuildExcludedStressNodes(nodes, options, meta);
 
-            var includedStresses = new List<double>(vonMisesByNode.Count);
+            double maxEval = 0.0;
             foreach (var kvp in vonMisesByNode)
             {
-                if (!excludedNodes.Contains(kvp.Key))
-                    includedStresses.Add(kvp.Value);
+                if (!excludedNodes.Contains(kvp.Key) && kvp.Value > maxEval)
+                    maxEval = kvp.Value;
             }
+            if (excludedNodes.Count > 0 && excludedNodes.Count >= vonMisesByNode.Count)
+                maxEval = maxVmRaw;
 
-            // Fallback to all nodes if exclusion radius covered the entire mesh
-            if (includedStresses.Count == 0 && vonMisesByNode.Count > 0)
+            double totalW = 0.0, excludedW = 0.0;
+            var weighted = new List<(double Value, double Weight)>(vonMisesByNode.Count);
+            foreach (var kvp in vonMisesByNode)
             {
-                includedStresses.AddRange(vonMisesByNode.Values);
+                double w = nodalVolume.Count > 0 ? nodalVolume.GetValueOrDefault(kvp.Key) : 1.0;
+                totalW += w;
+                if (excludedNodes.Contains(kvp.Key)) excludedW += w;
+                weighted.Add((kvp.Value, w));
             }
+            double vmP99 = WeightedPercentile(weighted, 0.99);
+            double pNorm = PMean(weighted, options.StressPNormExponent, maxVmRaw);
 
-            includedStresses.Sort();
-            double maxVm = includedStresses.Count > 0 ? includedStresses[^1] : 0.0;
-            double vmP99 = ComputePercentile(includedStresses, 0.99);
-
-            // Parse .dat for total internal energy (N·mm) and total volume (mm³)
+            // Parse .dat for total internal energy (N·mm), total volume (mm³) and support reactions
             (double? datEnergyNmm, double? datVolumeMm3) = (!string.IsNullOrWhiteSpace(datPath) && File.Exists(datPath))
                 ? ParseDatTotals(datPath)
                 : (null, null);
+            double[]? reaction = (!string.IsNullOrWhiteSpace(datPath) && File.Exists(datPath))
+                ? ParseDatTotalForce(datPath, GmshFemMesher.SupportNodeSetName)
+                : null;
 
             double complianceJ;
             if (datEnergyNmm.HasValue && double.IsFinite(datEnergyNmm.Value))
@@ -145,29 +200,107 @@ namespace FluidForge.Solvers.Fem
                 ? datVolumeMm3.Value
                 : meta.TotalVolumeMm3;
             double massKg = volumeMm3 * mat.DensityKgM3 * 1e-9;
-            double minSafetyFactor = mat.YieldStrengthMPa / Math.Max(maxVm, 1e-6);
+            double minSafetyFactor = mat.YieldStrengthMPa / Math.Max(maxVmRaw, 1e-6);
 
             return new FemParseResult
             {
                 DisplacementsMm = displacements,
                 NodalVonMisesMPa = vonMisesByNode,
+                NodalStressMPa = stressByNode,
                 MaxVonMisesRawMPa = maxVmRaw,
-                MaxVonMisesMPa = maxVm,
+                MaxVonMisesMPa = maxVmRaw,
+                MaxVonMisesEvalMPa = maxEval,
                 VonMisesP99MPa = vmP99,
+                VonMisesPNormMPa = pNorm,
                 MaxDisplacementMm = maxDispMm,
                 ComplianceJ = complianceJ,
                 MassKg = massKg,
                 MinSafetyFactor = minSafetyFactor,
                 DatTotalVolumeMm3 = datVolumeMm3,
                 DatTotalEnergyNmm = datEnergyNmm,
-                ExcludedStressNodeCount = excludedNodes.Count
+                SupportReactionN = reaction,
+                ExcludedStressNodeCount = excludedNodes.Count,
+                ExcludedStressVolumeFraction = totalW > 0 ? excludedW / totalW : 0.0,
+                NodalVolumeMm3 = nodalVolume,
+                ExplicitlyExcludedNodes = excludedNodes
             };
+        }
+
+        internal static Dictionary<int, double> ComputeNodalVolumes(IReadOnlyDictionary<int, FemNode> nodes, IReadOnlyList<FemTetElement>? elements)
+        {
+            var result = new Dictionary<int, double>();
+            if (elements == null) return result;
+            foreach (FemTetElement el in elements)
+            {
+                double v = Math.Abs(GmshFemMesher.ComputeSignedTetVolume(nodes, el.Nodes));
+                double share = v / el.Nodes.Length;
+                foreach (int n in el.Nodes)
+                    result[n] = result.GetValueOrDefault(n) + share;
+            }
+            return result;
+        }
+
+        internal static double WeightedPercentile(List<(double Value, double Weight)> samples, double p)
+        {
+            if (samples.Count == 0) return 0.0;
+            var sorted = samples.OrderBy(s => s.Value).ToList();
+            double total = sorted.Sum(s => s.Weight);
+            if (total <= 0.0) return sorted[^1].Value;
+            double target = p * total, acc = 0.0;
+            foreach (var s in sorted)
+            {
+                acc += s.Weight;
+                if (acc >= target) return s.Value;
+            }
+            return sorted[^1].Value;
+        }
+
+        internal static double PMean(List<(double Value, double Weight)> samples, double p, double max)
+        {
+            if (samples.Count == 0 || max <= 0.0) return 0.0;
+            double num = 0.0, den = 0.0;
+            foreach (var (v, w) in samples)
+            {
+                num += w * Math.Pow(v / max, p);
+                den += w;
+            }
+            return den > 0 ? max * Math.Pow(num / den, 1.0 / p) : 0.0;
+        }
+
+        /// <summary>Reads the <c>total force (fx,fy,fz) for set NAME</c> block written by <c>*NODE PRINT ..., TOTALS=ONLY</c>.</summary>
+        internal static double[]? ParseDatTotalForce(string datPath, string setName)
+        {
+            bool pending = false;
+            foreach (string raw in File.ReadLines(datPath))
+            {
+                string t = raw.Trim();
+                if (t.Length == 0) continue;
+                if (t.StartsWith("total force", StringComparison.OrdinalIgnoreCase))
+                {
+                    pending = t.Contains(" " + setName + " ", StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+                if (pending)
+                {
+                    string[] parts = t.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 3
+                        && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double fx)
+                        && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double fy)
+                        && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double fz))
+                    {
+                        return new[] { fx, fy, fz };
+                    }
+                    pending = false;
+                }
+            }
+            return null;
         }
 
         private static void ParseFrd(
             string frdPath,
             Dictionary<int, (double Ux, double Uy, double Uz)> displacements,
-            Dictionary<int, double> vonMisesByNode)
+            Dictionary<int, double> vonMisesByNode,
+            Dictionary<int, double[]> stressByNode)
         {
             string activeBlock = string.Empty;
 
@@ -209,6 +342,7 @@ namespace FluidForge.Solvers.Fem
                     {
                         double vm = ComputeVonMises(s[0], s[1], s[2], s[3], s[4], s[5]);
                         vonMisesByNode[nodeId] = vm;
+                        stressByNode[nodeId] = s;
                     }
                 }
             }
@@ -279,9 +413,7 @@ namespace FluidForge.Solvers.Fem
         {
             var excluded = new HashSet<int>(meta.ExcludeFromStressEvalNodes);
 
-            double clampRadius = options.ClampExclusionRadiusMm > 0.0
-                ? options.ClampExclusionRadiusMm
-                : options.ClampExclusionMultiplier * meta.EffectiveTargetElementSizeMm;
+            double clampRadius = Math.Max(0.0, options.ClampExclusionRadiusMm);
 
             if (clampRadius <= 0.0)
                 return excluded;

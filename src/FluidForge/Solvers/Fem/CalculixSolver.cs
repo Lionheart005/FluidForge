@@ -19,11 +19,14 @@ namespace FluidForge.Solvers.Fem
         private static readonly string[] CompactableExtensions = { ".frd", ".cvg", ".sta", ".12d" };
 
         private readonly FemOptions _options;
+        // Options of the current Solve call: _options with metric-driven loads resolved for this candidate.
+        private FemOptions _run;
         private readonly IFemCommandRunner _runner;
 
         public CalculixSolver(FemOptions options, IFemCommandRunner? runner = null)
         {
             _options = options ?? throw new ArgumentNullException(nameof(options));
+            _run = _options;
             _runner = runner ?? ProcessFemCommandRunner.Default;
         }
 
@@ -32,6 +35,12 @@ namespace FluidForge.Solvers.Fem
         public string Name => "CalculiX";
 
         public string ArtifactKey => FemCaseArtifactKey;
+
+        /// <summary>Result of the last <see cref="Solve"/> (reported mesh), for verification tests and post-processing.</summary>
+        public FemCaseResult? LastResult { get; private set; }
+
+        /// <summary>Result of the coarse (primary) mesh when the WP2.5 convergence check ran; otherwise null.</summary>
+        public FemCaseResult? LastCoarseResult { get; private set; }
 
         public void Solve(
             string meshPath,
@@ -43,6 +52,168 @@ namespace FluidForge.Solvers.Fem
             ArgumentNullException.ThrowIfNull(record);
             ArgumentNullException.ThrowIfNull(config);
 
+            _run = _options.ResolveMetricLoads(record.PassiveParameters, msg => Console.WriteLine(msg));
+            FemCaseResult primary = SolveCase(meshPath);
+            FemCaseResult reported = primary;
+            FemConvergenceReport? convergence = null;
+            FemSingularityReport? singularity = null;
+
+            // WP2.5: mesh-convergence check (h vs. h / 1.5). The finer mesh is reported; the change is the evidence.
+            if (!string.IsNullOrWhiteSpace(primary.Meta.ConvergenceMeshInp))
+            {
+                string fineMesh = Path.Combine(primary.CaseDirectory, primary.Meta.ConvergenceMeshInp);
+                FemCaseResult fine = SolveCase(fineMesh);
+                convergence = FemConvergenceReport.Compare(primary, fine, _options.MeshConvergenceTolerance);
+                reported = fine;
+                LastCoarseResult = primary;
+                singularity = FemSingularityDetector.Detect(primary, fine, _options.SingularityGrowthThreshold, convergence.Converged);
+                ApplyStressExclusions(fine, singularity.ExcludedNodes);
+                if (singularity.Detected && !string.IsNullOrWhiteSpace(fine.VtuPath))
+                    CalculixVtuWriter.Write(fine.VtuPath!, fine.Nodes, fine.Elements, fine.Parsed);
+            }
+            else
+            {
+                LastCoarseResult = null;
+            }
+
+            LastResult = reported;
+            FemParseResult parsed = reported.Parsed;
+            FemMeshMeta meta = reported.Meta;
+            string caseDir = primary.CaseDirectory;
+
+            // Write summary JSON
+            var summary = new Dictionary<string, object?>
+            {
+                ["Fem_MaxVonMisesMPa"] = parsed.MaxVonMisesMPa,
+                ["Fem_MaxVonMisesRawMPa"] = parsed.MaxVonMisesRawMPa,
+                ["Fem_MaxVonMisesEvalMPa"] = parsed.MaxVonMisesEvalMPa,
+                ["Fem_VonMisesP99MPa"] = parsed.VonMisesP99MPa,
+                ["Fem_VonMisesPNormMPa"] = parsed.VonMisesPNormMPa,
+                ["Fem_ComplianceNmm"] = parsed.ComplianceNmm,
+                ["Fem_StrainEnergyJ"] = parsed.StrainEnergyJ,
+                ["Fem_ExcludedStressVolumeFraction"] = parsed.ExcludedStressVolumeFraction,
+                ["Fem_EquilibriumError"] = reported.Gates?.EquilibriumError,
+                ["Fem_EnergyError"] = reported.Gates?.EnergyError,
+                ["Fem_SolverWarnings"] = reported.Gates?.SolverWarnings,
+                ["Fem_EquationSolver"] = reported.EquationSolver.ToString(),
+                ["Fem_MaxDisplacementMm"] = parsed.MaxDisplacementMm,
+                ["Fem_ComplianceJ"] = parsed.ComplianceJ,
+                ["Fem_MassKg"] = parsed.MassKg,
+                ["Fem_MinSafetyFactor"] = parsed.MinSafetyFactor,
+                ["Fem_Nodes"] = meta.NodeCount,
+                ["Fem_Elements"] = meta.ElementCount,
+                ["Fem_MinJacobian"] = meta.MinJacobian,
+                ["Fem_JacobianP01"] = meta.JacobianP01,
+                ["Fem_SliverFraction"] = meta.SliverFraction,
+                ["Fem_TargetElementSizeMm"] = meta.EffectiveTargetElementSizeMm,
+                ["Fem_MinWallThicknessMm"] = meta.MinWallThicknessMm,
+                ["Fem_CharacteristicLengthMm"] = meta.CharacteristicLengthMm,
+                ["Fem_SizingMode"] = meta.SizingMode,
+                ["ExcludedStressNodeCount"] = parsed.ExcludedStressNodeCount,
+                ["Material"] = reported.Material.Name,
+                ["MaterialCondition"] = reported.Material.Condition,
+                ["MaterialSource"] = reported.Material.Source
+            };
+            if (convergence != null)
+            {
+                summary["Fem_MeshConverged"] = convergence.Converged ? 1 : 0;
+                summary["Fem_MeshDeltaCompliance"] = convergence.DeltaCompliance;
+                summary["Fem_MeshDeltaDisplacement"] = convergence.DeltaDisplacement;
+                summary["Fem_MeshDeltaPeakStress"] = convergence.DeltaPeakStress;
+                summary["Fem_CoarseElements"] = primary.Meta.ElementCount;
+                summary["Fem_StressSingularityDetected"] = singularity?.Detected == true ? 1 : 0;
+                if (singularity?.Detected == true)
+                {
+                    summary["Fem_StressSingularityLocationMm"] = new[] { singularity.X, singularity.Y, singularity.Z };
+                    summary["Fem_SingularNodeCount"] = singularity.SingularNodeCount;
+                    summary["Fem_StressSingularityGrowth"] = singularity.MaxGrowth;
+                }
+            }
+            File.WriteAllText(
+                Path.Combine(caseDir, "fem_summary.json"),
+                JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
+
+            // Populate ModelRecord metrics & artifacts
+            record.PassiveParameters["Fem_MaxVonMisesMPa"] = (float)parsed.MaxVonMisesMPa;
+            record.PassiveParameters["Fem_MaxVonMisesRawMPa"] = (float)parsed.MaxVonMisesRawMPa;
+            record.PassiveParameters["Fem_MaxVonMisesEvalMPa"] = (float)parsed.MaxVonMisesEvalMPa;
+            record.PassiveParameters["Fem_VonMisesP99MPa"] = (float)parsed.VonMisesP99MPa;
+            record.PassiveParameters["Fem_VonMisesPNormMPa"] = (float)parsed.VonMisesPNormMPa;
+            record.PassiveParameters["Fem_ComplianceNmm"] = (float)parsed.ComplianceNmm;
+            record.PassiveParameters["Fem_StrainEnergyJ"] = (float)parsed.StrainEnergyJ;
+            record.PassiveParameters["Fem_ExcludedStressVolumeFraction"] = (float)parsed.ExcludedStressVolumeFraction;
+            if (reported.Gates != null)
+            {
+                record.PassiveParameters["Fem_EquilibriumError"] = (float)reported.Gates.EquilibriumError;
+                record.PassiveParameters["Fem_EnergyError"] = (float)reported.Gates.EnergyError;
+                record.PassiveParameters["Fem_SolverWarnings"] = reported.Gates.SolverWarnings;
+                record.PassiveParameters["Fem_IterativeSolver"] = reported.EquationSolver == FemEquationSolver.IterativeCholesky ? 1f : 0f;
+            }
+            record.PassiveParameters["Fem_MaxDisplacementMm"] = (float)parsed.MaxDisplacementMm;
+            record.PassiveParameters["Fem_ComplianceJ"] = (float)parsed.ComplianceJ;
+            record.PassiveParameters["Fem_MassKg"] = (float)parsed.MassKg;
+            record.PassiveParameters["Fem_MinSafetyFactor"] = (float)parsed.MinSafetyFactor;
+            record.PassiveParameters["Fem_Elements"] = meta.ElementCount;
+            record.PassiveParameters["Fem_TargetElementSizeMm"] = (float)meta.EffectiveTargetElementSizeMm;
+            record.PassiveParameters["Fem_MinWallThicknessMm"] = (float)meta.MinWallThicknessMm;
+            record.PassiveParameters["Fem_MinJacobian"] = (float)meta.MinJacobian;
+            record.PassiveParameters["Fem_JacobianP01"] = (float)meta.JacobianP01;
+            record.PassiveParameters["Fem_SliverFraction"] = (float)meta.SliverFraction;
+            record.PassiveParameters["Fem_AbsoluteSizingOverride"] = meta.SizingMode == "Absolute" ? 1f : 0f;
+            if (convergence != null)
+            {
+                record.PassiveParameters["Fem_MeshConverged"] = convergence.Converged ? 1f : 0f;
+                record.PassiveParameters["Fem_MeshDeltaCompliance"] = (float)convergence.DeltaCompliance;
+                record.PassiveParameters["Fem_MeshDeltaDisplacement"] = (float)convergence.DeltaDisplacement;
+                record.PassiveParameters["Fem_MeshDeltaPeakStress"] = (float)convergence.DeltaPeakStress;
+                record.PassiveParameters["Fem_StressSingularityDetected"] = singularity?.Detected == true ? 1f : 0f;
+                if (singularity?.Detected == true)
+                {
+                    record.PassiveParameters["Fem_StressSingularityX"] = (float)singularity.X;
+                    record.PassiveParameters["Fem_StressSingularityY"] = (float)singularity.Y;
+                    record.PassiveParameters["Fem_StressSingularityZ"] = (float)singularity.Z;
+                    record.PassiveParameters["Fem_SingularNodeCount"] = singularity.SingularNodeCount;
+                    SimulationLog.Warning(
+                        $"{OutputConventions.SolverTag} FEM stress singularity detected at ({singularity.X:G4}, {singularity.Y:G4}, {singularity.Z:G4}) mm: "
+                        + $"peak grows by {singularity.MaxGrowth * 100.0:F1}% between h and h/1.5 while compliance is converged. "
+                        + $"{singularity.SingularNodeCount} node(s) + one element layer excluded from Fem_MaxVonMisesMPa "
+                        + $"(raw peak {parsed.MaxVonMisesRawMPa:G4} MPa kept as Fem_MaxVonMisesRawMPa). Fillet the corner or refine the BC to obtain a meaningful peak.");
+                }
+                if (!convergence.Converged)
+                {
+                    SimulationLog.Warning(
+                        $"{OutputConventions.SolverTag} FEM mesh not converged: compliance changed by {convergence.DeltaCompliance * 100.0:F2}%, "
+                        + $"max displacement by {convergence.DeltaDisplacement * 100.0:F2}% between h and h/1.5 (tolerance {_options.MeshConvergenceTolerance * 100.0:F1}%).");
+                }
+            }
+
+            // Unprefixed short aliases so multi-stage prefixing yields e.g. FemStatic_MaxVonMisesMPa,
+            // FemStatic_MassKg, and StageGate constraints can reference "MaxVonMisesMPa" directly.
+            record.PassiveParameters["MaxVonMisesMPa"] = (float)parsed.MaxVonMisesMPa;
+            record.PassiveParameters["MaxDisplacementMm"] = (float)parsed.MaxDisplacementMm;
+            record.PassiveParameters["MassKg"] = (float)parsed.MassKg;
+            record.PassiveParameters["ComplianceJ"] = (float)parsed.ComplianceJ;
+            record.PassiveParameters["ComplianceNmm"] = (float)parsed.ComplianceNmm;
+            record.PassiveParameters["StrainEnergyJ"] = (float)parsed.StrainEnergyJ;
+            record.PassiveParameters["MaxVonMisesEvalMPa"] = (float)parsed.MaxVonMisesEvalMPa;
+            record.PassiveParameters["MinSafetyFactor"] = (float)parsed.MinSafetyFactor;
+
+            record.Artifacts[FemCaseArtifactKey] = caseDir;
+            if (!string.IsNullOrWhiteSpace(reported.VtuPath))
+                record.Artifacts["field.fem.vtu"] = reported.VtuPath!;
+
+            // Prune raw .frd if KeepRawFrd is false and VTU was exported
+            if (!_options.KeepRawFrd && _options.ExportVtu)
+            {
+                PruneRawFiles(caseDir, dryRun: false);
+                if (convergence != null)
+                    PruneRawFiles(reported.CaseDirectory, dryRun: false);
+            }
+        }
+
+        /// <summary>Generates the deck, runs CalculiX, and parses one case directory (mesh.inp + mesh_meta.json).</summary>
+        private FemCaseResult SolveCase(string meshPath)
+        {
             if (!File.Exists(meshPath))
             {
                 throw new FemSolveException($"FEM mesh file not found: '{meshPath}'.", "FemMissingMesh");
@@ -59,30 +230,68 @@ namespace FluidForge.Solvers.Fem
             FemMeshMeta meta = JsonSerializer.Deserialize<FemMeshMeta>(File.ReadAllText(metaPath))
                                ?? throw new FemSolveException($"Failed to deserialize '{metaPath}'.", "FemInvalidMeshMeta");
 
-            // Load nodes & elements from mesh.inp (needed for clamp-radius distance check and .vtu export)
             (Dictionary<int, FemNode> nodes, List<FemTetElement> elements) = ReadNodesAndElementsFromMeshInp(meshPath);
 
-            // Generate CalculiX job.inp
-            CalculixDeckGenerator.Generate(caseDir, Path.GetFileName(meshPath), _options, meta);
+            long equations = 3L * nodes.Count;
+            bool iterative = _options.EquationSolver == FemEquationSolver.IterativeCholesky
+                             || (_options.EquationSolver == FemEquationSolver.Auto && equations > _options.IterativeSolverMinEquations);
+            if (!iterative)
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, iterative: false);
 
-            // Run ccx -i job
-            int threads = Math.Max(1, _options.Threads);
+            try
+            {
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, iterative: true);
+            }
+            catch (FemSolveException ex) when (_options.EquationSolver == FemEquationSolver.Auto
+                                               && ex.ReasonCode is "FemIterativeNotConverged" or "FemEnergy" or "FemEquilibrium")
+            {
+                // An unconverged PCG solution fails the convergence flag, the energy gate or the equilibrium gate;
+                // never accept it: retry with the direct solver.
+                Console.WriteLine($"[FEM] [WARNING] Iterative Cholesky solution rejected ({ex.ReasonCode}: {ex.Message}); retrying with SPOOLES ({equations:N0} equations).");
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, iterative: false);
+            }
+        }
+
+        private FemCaseResult RunAndParse(
+            string caseDir,
+            string meshPath,
+            FemMeshMeta meta,
+            Dictionary<int, FemNode> nodes,
+            List<FemTetElement> elements,
+            bool iterative)
+        {
+            CalculixDeckGenerator.Generate(caseDir, Path.GetFileName(meshPath), _run, meta, iterative);
+
+            int threads = Math.Max(1, _run.Threads);
             var env = new Dictionary<string, string>
             {
                 ["OMP_NUM_THREADS"] = threads.ToString(CultureInfo.InvariantCulture),
                 ["CCX_NPROC_STIFFNESS"] = threads.ToString(CultureInfo.InvariantCulture),
-                ["CCX_NPROC_EQUATION_SOLVER"] = threads.ToString(CultureInfo.InvariantCulture)
+                ["CCX_NPROC_RESULTS"] = threads.ToString(CultureInfo.InvariantCulture),
+                // The multithreaded SPOOLES solver of CalculiX 2.21 (Ubuntu package) is non-deterministic: on an
+                // identical input deck, 8 solver threads returned a wrong displacement field in 2-3 of 16 runs
+                // (Phase 5.1 review, thin-strut benchmark); 1 solver thread was correct in 16/16 runs. Assembly and
+                // stress recovery stay parallel. Never raise this without re-running the determinism check.
+                ["CCX_NPROC_EQUATION_SOLVER"] = "1"
             };
 
-            string ccxExe = string.IsNullOrWhiteSpace(_options.CalculixPath) ? "ccx" : _options.CalculixPath;
-            FemCommandResult cmd = _runner.Run(ccxExe, "-i job", caseDir, env, _options.TimeoutSeconds);
+            string ccxExe = string.IsNullOrWhiteSpace(_run.CalculixPath) ? "ccx" : _run.CalculixPath;
+            FemCommandResult cmd = _runner.Run(ccxExe, "-i job", caseDir, env, _run.TimeoutSeconds);
             File.WriteAllText(Path.Combine(caseDir, "ccx.log"), cmd.StdOut + Environment.NewLine + cmd.StdErr);
 
             if (cmd.TimedOut)
             {
                 throw new FemSolveException(
-                    $"CalculiX timed out after {_options.TimeoutSeconds}s in '{caseDir}'.",
+                    $"CalculiX timed out after {_run.TimeoutSeconds}s in '{caseDir}'.",
                     "FemTimeout");
+            }
+
+            int solverWarnings = FemPhysicsGates.ScanSolverLog(cmd.StdOut + "\n" + cmd.StdErr);
+            if (iterative && FemPhysicsGates.IterativeSolverFailed(cmd.StdOut + "\n" + cmd.StdErr))
+            {
+                throw new FemSolveException(
+                    $"CalculiX iterative Cholesky solver did not converge in '{caseDir}' (error condition = 1).",
+                    "FemIterativeNotConverged");
             }
 
             if (cmd.ExitCode != 0)
@@ -94,61 +303,51 @@ namespace FluidForge.Solvers.Fem
 
             string frdPath = Path.Combine(caseDir, "job.frd");
             string datPath = Path.Combine(caseDir, "job.dat");
-            FemParseResult parsed = CalculixResultParser.Parse(frdPath, datPath, nodes, _options, meta);
+            FemParseResult parsed = CalculixResultParser.Parse(frdPath, datPath, nodes, _run, meta, elements);
 
-            // Optional native VTU export
+            // Physics gates: equilibrium of reactions vs. all applied loads, Clapeyron energy balance
+            FemGateReport gates = FemPhysicsGates.Evaluate(_run, meta, nodes, elements, parsed, solverWarnings, iterativeSolver: iterative);
+
             string? vtuPath = null;
-            if (_options.ExportVtu)
+            if (_run.ExportVtu)
             {
                 vtuPath = Path.Combine(caseDir, "job.vtu");
                 CalculixVtuWriter.Write(vtuPath, nodes, elements, parsed);
             }
 
-            // Write summary JSON
-            var summary = new
+            return new FemCaseResult(caseDir, meta, nodes, elements, parsed, _run.Material.ResolveEffective(), vtuPath)
             {
-                Fem_MaxVonMisesMPa = parsed.MaxVonMisesMPa,
-                Fem_MaxVonMisesRawMPa = parsed.MaxVonMisesRawMPa,
-                Fem_VonMisesP99MPa = parsed.VonMisesP99MPa,
-                Fem_MaxDisplacementMm = parsed.MaxDisplacementMm,
-                Fem_ComplianceJ = parsed.ComplianceJ,
-                Fem_MassKg = parsed.MassKg,
-                Fem_MinSafetyFactor = parsed.MinSafetyFactor,
-                Fem_Nodes = meta.NodeCount,
-                Fem_Elements = meta.ElementCount,
-                Fem_MinJacobian = meta.MinJacobian,
-                ExcludedStressNodeCount = parsed.ExcludedStressNodeCount
+                Gates = gates,
+                EquationSolver = iterative ? FemEquationSolver.IterativeCholesky : FemEquationSolver.Spooles
             };
-            File.WriteAllText(
-                Path.Combine(caseDir, "fem_summary.json"),
-                JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
+        }
 
-            // Populate ModelRecord metrics & artifacts
-            record.PassiveParameters["Fem_MaxVonMisesMPa"] = (float)parsed.MaxVonMisesMPa;
-            record.PassiveParameters["Fem_MaxVonMisesRawMPa"] = (float)parsed.MaxVonMisesRawMPa;
-            record.PassiveParameters["Fem_VonMisesP99MPa"] = (float)parsed.VonMisesP99MPa;
-            record.PassiveParameters["Fem_MaxDisplacementMm"] = (float)parsed.MaxDisplacementMm;
-            record.PassiveParameters["Fem_ComplianceJ"] = (float)parsed.ComplianceJ;
-            record.PassiveParameters["Fem_MassKg"] = (float)parsed.MassKg;
-            record.PassiveParameters["Fem_MinSafetyFactor"] = (float)parsed.MinSafetyFactor;
+        /// <summary>
+        /// Applies detected singularity exclusions: the conservative peak (gates, safety factor) excludes only the
+        /// singular nodes; the evaluated peak additionally excludes explicit zones.
+        /// </summary>
+        private static void ApplyStressExclusions(FemCaseResult result, HashSet<int> singularExcluded)
+        {
+            FemParseResult p = result.Parsed;
+            if (singularExcluded.Count == 0) return;
+            p.SingularExcludedNodes = singularExcluded;
 
-            // Unprefixed short aliases so multi-stage prefixing yields e.g. FemStatic_MaxVonMisesMPa,
-            // FemStatic_MassKg, and StageGate constraints can reference "MaxVonMisesMPa" directly.
-            record.PassiveParameters["MaxVonMisesMPa"] = (float)parsed.MaxVonMisesMPa;
-            record.PassiveParameters["MaxDisplacementMm"] = (float)parsed.MaxDisplacementMm;
-            record.PassiveParameters["MassKg"] = (float)parsed.MassKg;
-            record.PassiveParameters["ComplianceJ"] = (float)parsed.ComplianceJ;
-            record.PassiveParameters["MinSafetyFactor"] = (float)parsed.MinSafetyFactor;
-
-            record.Artifacts[FemCaseArtifactKey] = caseDir;
-            if (!string.IsNullOrWhiteSpace(vtuPath))
-                record.Artifacts["field.fem.vtu"] = vtuPath;
-
-            // Prune raw .frd if KeepRawFrd is false and VTU was exported
-            if (!_options.KeepRawFrd && _options.ExportVtu)
+            double maxCons = 0.0, maxEval = 0.0, totalW = 0.0, exclW = 0.0;
+            foreach (var kv in p.NodalVonMisesMPa)
             {
-                PruneRawFiles(caseDir, dryRun: false);
+                bool sing = singularExcluded.Contains(kv.Key);
+                bool expl = p.ExplicitlyExcludedNodes.Contains(kv.Key);
+                if (!sing && kv.Value > maxCons) maxCons = kv.Value;
+                if (!sing && !expl && kv.Value > maxEval) maxEval = kv.Value;
+                double w = p.NodalVolumeMm3.Count > 0 ? p.NodalVolumeMm3.GetValueOrDefault(kv.Key) : 1.0;
+                totalW += w;
+                if (sing || expl) exclW += w;
             }
+            p.MaxVonMisesMPa = maxCons;
+            p.MaxVonMisesEvalMPa = maxEval;
+            p.ExcludedStressNodeCount = p.ExplicitlyExcludedNodes.Union(singularExcluded).Count();
+            p.ExcludedStressVolumeFraction = totalW > 0 ? exclW / totalW : 0.0;
+            p.MinSafetyFactor = result.Material.YieldStrengthMPa / Math.Max(maxCons, 1e-6);
         }
 
         public CompactionResult Compact(ModelRecord record, StorageConfig storage, bool dryRun = false)
