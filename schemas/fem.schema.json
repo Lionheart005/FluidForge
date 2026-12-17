@@ -60,6 +60,21 @@
               "type": "number"
             }
           },
+          "PressureFieldArtifactKey": {
+            "type": "string",
+            "default": "field.cfd.wall_pressure"
+          },
+          "PressureFieldMaxForceError": {
+            "type": "number",
+            "default": 0.01
+          },
+          "PressureFieldPath": {
+            "type": "string"
+          },
+          "PressureFieldScale": {
+            "type": "number",
+            "default": 1
+          },
           "PressureMPa": {
             "type": "number",
             "default": 0
@@ -243,6 +258,21 @@
                   "items": {
                     "type": "number"
                   }
+                },
+                "PressureFieldArtifactKey": {
+                  "type": "string",
+                  "default": "field.cfd.wall_pressure"
+                },
+                "PressureFieldMaxForceError": {
+                  "type": "number",
+                  "default": 0.01
+                },
+                "PressureFieldPath": {
+                  "type": "string"
+                },
+                "PressureFieldScale": {
+                  "type": "number",
+                  "default": 1
                 },
                 "PressureMPa": {
                   "type": "number",

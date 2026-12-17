@@ -330,6 +330,31 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Direction of a metric-derived TotalForce (normalized internally).</summary>
         public double[]? ForceDirection { get; set; }
 
+        /// <summary>
+        /// Explicit path to a <c>SurfacePressureField</c> CSV file when <see cref="LoadSource"/> is
+        /// <see cref="FemLoadSource.CfdSurfacePressureField"/>. When null/empty, the path is resolved from
+        /// <see cref="PressureFieldArtifactKey"/> in <c>ModelRecord.Artifacts</c>.
+        /// </summary>
+        public string? PressureFieldPath { get; set; }
+
+        /// <summary>
+        /// Artifact key in <c>ModelRecord.Artifacts</c> used to locate the CFD surface pressure CSV when
+        /// <see cref="LoadSource"/> is <see cref="FemLoadSource.CfdSurfacePressureField"/> and
+        /// <see cref="PressureFieldPath"/> is not set (default <c>"field.cfd.wall_pressure"</c>).
+        /// </summary>
+        public string PressureFieldArtifactKey { get; set; } = "field.cfd.wall_pressure";
+
+        /// <summary>
+        /// Dimensionless multiplier applied to the mapped CFD gauge pressure field (default <c>1.0</c>, e.g. for load factors).
+        /// </summary>
+        public double PressureFieldScale { get; set; } = 1.0;
+
+        /// <summary>
+        /// Maximum allowed relative resultant force and moment conservation error for CFD → FEM pressure mapping
+        /// (<c>&gt; 0</c> and <c>&lt;= 0.1</c>; default <c>0.01</c> = 1%). Exceeding this fails with <c>FemPressureMappingMismatch</c>.
+        /// </summary>
+        public double PressureFieldMaxForceError { get; set; } = 0.01;
+
         /// <summary>True for displacement supports (<c>Fixed</c>, <c>Pinned</c>, <c>Sliding</c>).</summary>
         internal bool IsSupport
             => Type is FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned or FemBoundaryConditionType.Sliding;
@@ -721,12 +746,38 @@ namespace FluidForge.Solvers.Fem
 
             foreach (FemBoundaryConditionSpec bc in loadCase.BoundaryConditions)
             {
-                if (bc.LoadSource != FemLoadSource.Fixed)
+                if (bc.LoadSource == FemLoadSource.CfdSurfacePressureField)
+                {
+                    if (bc.Type != FemBoundaryConditionType.Pressure)
+                    {
+                        throw new InvalidOperationException(
+                            $"[CONFIG] FEM boundary condition on zone '{bc.Zone}'{inCase} uses LoadSource 'CfdSurfacePressureField', which requires Type 'Pressure' (got '{bc.Type}').");
+                    }
+                    if (bc.LoadFromMetrics is { Length: > 0 })
+                    {
+                        throw new InvalidOperationException(
+                            $"[CONFIG] FEM boundary condition on zone '{bc.Zone}'{inCase} cannot combine LoadSource 'CfdSurfacePressureField' with LoadFromMetrics.");
+                    }
+                    if (!double.IsFinite(bc.PressureFieldScale))
+                    {
+                        throw new InvalidOperationException(
+                            $"[CONFIG] FEM boundary condition on zone '{bc.Zone}'{inCase}: PressureFieldScale must be finite (got {bc.PressureFieldScale}).");
+                    }
+                    if (!double.IsFinite(bc.PressureFieldMaxForceError) || bc.PressureFieldMaxForceError <= 0.0 || bc.PressureFieldMaxForceError > 0.1)
+                    {
+                        throw new InvalidOperationException(
+                            $"[CONFIG] FEM boundary condition on zone '{bc.Zone}'{inCase}: PressureFieldMaxForceError must be in (0, 0.1] (got {bc.PressureFieldMaxForceError}).");
+                    }
+                    if (string.IsNullOrWhiteSpace(bc.PressureFieldPath) && string.IsNullOrWhiteSpace(bc.PressureFieldArtifactKey))
+                    {
+                        throw new InvalidOperationException(
+                            $"[CONFIG] FEM boundary condition on zone '{bc.Zone}'{inCase} with LoadSource 'CfdSurfacePressureField' requires PressureFieldPath or PressureFieldArtifactKey.");
+                    }
+                }
+                else if (bc.LoadSource != FemLoadSource.Fixed)
                 {
                     throw new InvalidOperationException(
-                        $"[CONFIG] FEM boundary condition on zone '{bc.Zone}' uses LoadSource '{bc.LoadSource}', which is not implemented yet: "
-                        + "the CFD surface-pressure -> FEM load mapping does not exist, so the load would silently stay zero. "
-                        + "Use LoadSource 'Fixed' with an explicit PressureMPa / ForceN (derived from the CFD result and documented in the project).");
+                        $"[CONFIG] FEM boundary condition on zone '{bc.Zone}'{inCase} uses unsupported LoadSource '{bc.LoadSource}'.");
                 }
 
                 if (bc.Type == FemBoundaryConditionType.Pinned)

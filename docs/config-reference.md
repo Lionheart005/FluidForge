@@ -626,7 +626,7 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 |---|---|---|---|
 | `Zone` | `string` | `""` | Name of the `BoundaryZoneSpec` exported by geometry generation (or rehydrated from `zones.manifest`). |
 | `Type` | `FemBoundaryConditionType` | `"Fixed"` | Boundary condition type: `"Fixed"`, `"Pinned"`, `"Sliding"`, `"TotalForce"`, `"Pressure"`, `"Moment"`, or `"RemoteForce"`. |
-| `LoadSource` | `FemLoadSource` | `"Fixed"` | Load source mode. Only `"Fixed"` is implemented. `"CfdSurfacePressureField"` (CFD surface pressure -> FEM load mapping) is reserved and is rejected with a `[CONFIG]` error by stage building and `--check`, because the load would otherwise silently stay zero. |
+| `LoadSource` | `FemLoadSource` | `"Fixed"` | Load source mode: `"Fixed"` (constant `ForceN`/`PressureMPa`, optionally scaled via `LoadFromMetrics`) or `"CfdSurfacePressureField"` (1-way spatial CFD → FEM surface gauge pressure mapping; requires `Type = "Pressure"`). |
 | `ForceN` | `double[]?` | `null` | Force vector `[Fx, Fy, Fz]` in Newtons for `Type = "TotalForce"` (distributed via consistent T6/T3 surface weights) or `Type = "RemoteForce"` (applied at `ReferencePointMm` via distributing coupling). |
 | `PressureMPa` | `double` | `0.0` | Uniform surface pressure in MPa for `Type = "Pressure"` (`*DSLOAD`, positive acts inward into the solid). |
 | `SlideNormal` | `double[]?` | `null` | Normal vector `[nx, ny, nz]` constrained to zero normal displacement for `Type = "Sliding"`. |
@@ -635,6 +635,10 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `LoadFromMetrics` | `string[]?` | `null` | Load from metrics of the **same candidate** produced by an earlier stage (e.g. `["CfdWind_Drag", "FrontalArea"]`). `TotalForce`: `ForceN = ForceDirection × LoadMetricScale × Π metrics`. `Pressure`: `PressureMPa + LoadMetricScale × Π metrics`. A missing metric fails the candidate (`FemLoadMetricMissing`); the resolved load is logged. Also honoured by the Voxel-SIMP step. |
 | `LoadMetricScale` | `double` | `1.0` | Constant factor of `LoadFromMetrics` (physics and unit conversion, document it in the project file; e.g. ½ρv²γ·10⁻⁶ for a drag coefficient × area in mm²). |
 | `ForceDirection` | `double[]?` | `null` | Direction of a metric-derived `TotalForce` (normalized internally). |
+| `PressureFieldPath` | `string?` | `null` | Optional explicit path to a `SurfacePressureField` CSV file when `LoadSource = "CfdSurfacePressureField"`. When `null`/empty, resolved from `ModelRecord.Artifacts[PressureFieldArtifactKey]`. |
+| `PressureFieldArtifactKey` | `string` | `"field.cfd.wall_pressure"` | Artifact key in `ModelRecord.Artifacts` used to locate the upstream CFD wall gauge pressure CSV when `LoadSource = "CfdSurfacePressureField"` and `PressureFieldPath` is unset. |
+| `PressureFieldScale` | `double` | `1.0` | Dimensionless load multiplier applied to mapped CFD gauge pressures (`p_MPa = p_Pa * PressureFieldScale * 1e-6`). |
+| `PressureFieldMaxForceError` | `double` | `0.01` | Maximum allowed relative resultant force and moment conservation error for CFD → FEM pressure mapping (`> 0` and `<= 0.1`, default `0.01` = 1 %). Violations abort with `FemPressureMappingMismatch`. |
 
 ### 8.3 `Centrifugal` (`FemCentrifugalSpec`)
 | Key | Type | Default | Description |

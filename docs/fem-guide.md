@@ -183,3 +183,17 @@ FluidForge supports linear eigenvalue buckling and natural-frequency modal analy
 - **Output metrics & VTU mode shapes:**
   - Buckling: `Fem_BucklingLoadFactor`, `Fem_BucklingMinAbsLoadFactor`, `BucklingFactors[]` (`fem_summary.json`), and `BuckleMode1_Disp_mm` in `job.vtu`.
   - Modal: `Fem_FirstNaturalFreqHz`, `Fem_ModeFreqHz_1..6`, `ModalFrequenciesHz[]` (`fem_summary.json`), and `Mode1_Disp_mm` in `job.vtu`.
+
+---
+
+## 10. 1-Way CFD → FEM Spatial Surface Pressure Mapping (`CfdSurfacePressureField`)
+
+FluidForge supports 1-way spatial surface pressure coupling from upstream CFD stages (OpenFOAM and SU2) to CalculiX structural stages via the pure-Core contract `SurfacePressureField` (`field.cfd.wall_pressure` artifact CSV, zero direct solver-to-solver dependencies):
+
+- **Sign & unit convention:** Each CFD wall face stores centroid `(x_mm, y_mm, z_mm)` in mm, area `area_mm2` in mm², unit outward normal `(nx, ny, nz)` pointing **from the solid into the fluid**, and **gauge pressure** `pressure_pa` in Pa (`p - p_ref`; positive overpressure pushes in direction `-n` onto the solid, matching CalculiX `*DSLOAD P`).
+  - **OpenFOAM (`OpenFoamWallPressureExporter`):** Automatically inspects the OpenFOAM `dimensions` line in `<T>/p` — kinematic pressure `[0 2 -2 0 0 0 0]` (`simpleFoam`) is multiplied by `Density` (`p * rho`), whereas static pressure `[1 -1 -2 0 0 0 0]` is used directly in Pa. Coordinates/areas are converted from m/m² to mm/mm² and fluid-outward face normals are negated to solid→fluid.
+  - **SU2 (`Su2WallPressureExporter`):** Exports gauge pressure from `surface.vtu` using `0.5 * rhoInf * UInf^2 * Cp` when `Pressure_Coefficient` is present (or `p - p_ref` otherwise) so atmospheric pressure never introduces a hydrostatic offset.
+- **FEM Mapping (`CfdSurfacePressureMapper`):** Configure a `Pressure` boundary condition with `LoadSource: "CfdSurfacePressureField"`, optional `PressureFieldPath` (defaults to `ModelRecord.Artifacts[PressureFieldArtifactKey]`, key `"field.cfd.wall_pressure"`), `PressureFieldScale` (default `1.0`), and `PressureFieldMaxForceError` (default `0.01` = 1 %).
+  - Uses a uniform 3D spatial hash grid with inverse-distance-weighted k-NN (`k = 4`) and a normal-compatibility filter (`dot(n_cfd, n_fem) >= 0.2`) to prevent pressure cross-bleed across opposite sides of thin walls or airfoils.
+  - Emits per-face `*DSLOAD` (`elemId, P<localFace>, p_MPa`) and integrates exact C3D10/C3D4 consistent nodal loads in `FemPhysicsGates` so Equilibrium and Clapeyron Energy gates verify the spatial load end-to-end.
+  - Enforces a hard resultant force & moment conservation gate (`Fem_PressureMapForceErr`, `Fem_PressureMapMomentErr` <= `PressureFieldMaxForceError`, published in `PassiveParameters` and `fem_summary.json`; violations fail with `FemPressureMappingMismatch`).

@@ -546,6 +546,8 @@ namespace FluidForge.Solvers.Su2
 
             int effectiveDims = is2dGeometry ? 2 : runOptions.Dimensions;
             EvaluateSurfaceAerodynamics(workingDirectory, refArea, effectiveAoA, effectiveDims, record);
+            if (!is2dGeometry && !record.SimulationFailed)
+                Su2WallPressureExporter.TryExportFromDirectory(workingDirectory, flow, runOptions, record, archiveSuffix);
         }
 
         /// <summary>CONV_CAUCHY_EPS that never triggers; the plateau check then ends the run.</summary>

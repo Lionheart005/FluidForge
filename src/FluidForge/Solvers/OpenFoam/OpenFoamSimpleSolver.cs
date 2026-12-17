@@ -336,6 +336,9 @@ namespace FluidForge.Solvers.OpenFoam
                 return;
             }
 
+            // Best-effort export of wall gauge pressure field for downstream 1-way FEM coupling
+            OpenFoamWallPressureExporter.TryExportToCase(caseDir, _options, record);
+
             SimulationLog.Detail(
                 $"OpenFOAM solved ({verdict.Iterations} iters"
                 + (record.PassiveParameters.TryGetValue("PressureDrop", out float dp)

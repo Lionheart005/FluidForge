@@ -58,6 +58,12 @@ namespace FluidForge.Core
         public const string MeshFallbackKey = "MeshFallback";
 
         /// <summary>
+        /// Canonical key in <see cref="Artifacts"/> for an exported CFD wall surface pressure field CSV
+        /// (<see cref="SurfacePressureField"/>) consumed by downstream structural stages.
+        /// </summary>
+        public const string CfdWallPressureField = "field.cfd.wall_pressure";
+
+        /// <summary>
         /// Mesh metadata keys in <see cref="PassiveParameters"/> (boundary layer metrics, fallback,
         /// meshing failures, cell limit, element/cell budget flags) and the number of FEM load cases: not geometry/flow
         /// metrics and therefore excluded from metric comparisons and log summaries.

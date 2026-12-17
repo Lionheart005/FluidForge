@@ -61,7 +61,8 @@ namespace FluidForge.Solvers.Fem
             ArgumentNullException.ThrowIfNull(config);
 
             _run = _options.ResolveMetricLoads(record.PassiveParameters, msg => Console.WriteLine(msg));
-            FemCaseResult primary = SolveCase(meshPath);
+            var fieldCache = new Dictionary<string, SurfacePressureField>(StringComparer.OrdinalIgnoreCase);
+            FemCaseResult primary = SolveCase(meshPath, record.Artifacts, workingDirectory, fieldCache);
             FemCaseResult reported = primary;
             FemConvergenceReport? convergence = null;
             FemSingularityReport? singularity = null;
@@ -70,7 +71,7 @@ namespace FluidForge.Solvers.Fem
             if (!string.IsNullOrWhiteSpace(primary.Meta.ConvergenceMeshInp))
             {
                 string fineMesh = Path.Combine(primary.CaseDirectory, primary.Meta.ConvergenceMeshInp);
-                FemCaseResult fine = SolveCase(fineMesh);
+                FemCaseResult fine = SolveCase(fineMesh, record.Artifacts, workingDirectory, fieldCache);
                 LastCoarseResult = primary;
                 // Several load cases: the envelope metrics of both meshes are compared
                 convergence = FemConvergenceReport.Compare(primary, fine, _options.MeshConvergenceTolerance);
@@ -138,6 +139,10 @@ namespace FluidForge.Solvers.Fem
             };
             if (parsed.MaxVonMisesIpMPa.HasValue)
                 summary["Fem_MaxVonMisesIpMPa"] = parsed.MaxVonMisesIpMPa.Value;
+            if (reported.PressureMapForceError.HasValue)
+                summary["Fem_PressureMapForceErr"] = reported.PressureMapForceError.Value;
+            if (reported.PressureMapMomentError.HasValue)
+                summary["Fem_PressureMapMomentErr"] = reported.PressureMapMomentError.Value;
             if (parsed.MinInterlayerSafetyFactor.HasValue)
                 summary["Fem_MinInterlayerSafetyFactor"] = parsed.MinInterlayerSafetyFactor.Value;
             if (parsed.BucklingLoadFactor.HasValue)
@@ -226,6 +231,10 @@ namespace FluidForge.Solvers.Fem
                 record.PassiveParameters["Fem_SolverWarnings"] = reported.Gates.SolverWarnings;
                 record.PassiveParameters["Fem_IterativeSolver"] = reported.EquationSolver == FemEquationSolver.IterativeCholesky ? 1f : 0f;
             }
+            if (reported.PressureMapForceError.HasValue)
+                record.PassiveParameters["Fem_PressureMapForceErr"] = (float)reported.PressureMapForceError.Value;
+            if (reported.PressureMapMomentError.HasValue)
+                record.PassiveParameters["Fem_PressureMapMomentErr"] = (float)reported.PressureMapMomentError.Value;
             record.PassiveParameters["Fem_MaxDisplacementMm"] = (float)parsed.MaxDisplacementMm;
             record.PassiveParameters["Fem_ComplianceJ"] = (float)parsed.ComplianceJ;
             record.PassiveParameters["Fem_MassKg"] = (float)parsed.MassKg;
@@ -414,7 +423,11 @@ namespace FluidForge.Solvers.Fem
                 .ToList();
 
         /// <summary>Generates the deck, runs CalculiX, and parses one case directory (mesh.inp + mesh_meta.json).</summary>
-        private FemCaseResult SolveCase(string meshPath)
+        private FemCaseResult SolveCase(
+            string meshPath,
+            IReadOnlyDictionary<string, string>? artifacts,
+            string? workingDirectory,
+            Dictionary<string, SurfacePressureField> fieldCache)
         {
             if (!File.Exists(meshPath))
             {
@@ -433,6 +446,9 @@ namespace FluidForge.Solvers.Fem
                                ?? throw new FemSolveException($"Failed to deserialize '{metaPath}'.", "FemInvalidMeshMeta");
 
             (Dictionary<int, FemNode> nodes, List<FemTetElement> elements) = ReadNodesAndElementsFromMeshInp(meshPath);
+            Dictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures = ResolveCfdPressureMappings(
+                _run, meta, nodes, elements, artifacts, workingDirectory, caseDir, fieldCache,
+                out double? worstForceErr, out double? worstMomentErr);
 
             long equations = 3L * nodes.Count;
             string configured = string.IsNullOrWhiteSpace(_run.CalculixPath) ? "ccx" : _run.CalculixPath;
@@ -469,11 +485,11 @@ namespace FluidForge.Solvers.Fem
             Console.WriteLine($"[FEM] Equation solver: {chosen} (requested {requested}; {equations:N0} equations; ccx '{ccxExe}'{(caps.Version != null ? " v" + caps.Version : "")}).");
 
             if (chosen != FemEquationSolver.IterativeCholesky)
-                return RunAndParse(caseDir, meshPath, meta, nodes, elements, chosen, ccxExe);
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, chosen, ccxExe, mappedPressures, worstForceErr, worstMomentErr);
 
             try
             {
-                return RunAndParse(caseDir, meshPath, meta, nodes, elements, FemEquationSolver.IterativeCholesky, ccxExe);
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, FemEquationSolver.IterativeCholesky, ccxExe, mappedPressures, worstForceErr, worstMomentErr);
             }
             catch (FemSolveException ex) when (_options.EquationSolver == FemEquationSolver.Auto
                                                && ex.ReasonCode is "FemIterativeNotConverged" or "FemEnergy" or "FemEquilibrium")
@@ -481,8 +497,95 @@ namespace FluidForge.Solvers.Fem
                 // An unconverged PCG solution fails the convergence flag, the energy gate or the equilibrium gate;
                 // never accept it: retry with the direct solver.
                 Console.WriteLine($"[FEM] [WARNING] Iterative Cholesky solution rejected ({ex.ReasonCode}: {ex.Message}); retrying with SPOOLES ({equations:N0} equations).");
-                return RunAndParse(caseDir, meshPath, meta, nodes, elements, FemEquationSolver.Spooles, ccxExe);
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, FemEquationSolver.Spooles, ccxExe, mappedPressures, worstForceErr, worstMomentErr);
             }
+        }
+
+        private static Dictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? ResolveCfdPressureMappings(
+            FemOptions options,
+            FemMeshMeta meta,
+            IReadOnlyDictionary<int, FemNode> nodes,
+            IReadOnlyList<FemTetElement> elements,
+            IReadOnlyDictionary<string, string>? artifacts,
+            string? workingDirectory,
+            string caseDir,
+            Dictionary<string, SurfacePressureField> fieldCache,
+            out double? worstForceErr,
+            out double? worstMomentErr)
+        {
+            worstForceErr = null;
+            worstMomentErr = null;
+
+            List<FemBoundaryConditionSpec> cfdBcs = options.AllBoundaryConditions()
+                .Where(bc => bc.Type == FemBoundaryConditionType.Pressure && bc.LoadSource == FemLoadSource.CfdSurfacePressureField)
+                .ToList();
+            if (cfdBcs.Count == 0)
+                return null;
+
+            var mapped = new Dictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>(cfdBcs.Count);
+            foreach (FemBoundaryConditionSpec bc in cfdBcs)
+            {
+                string? rawPath = !string.IsNullOrWhiteSpace(bc.PressureFieldPath)
+                    ? bc.PressureFieldPath.Trim()
+                    : (artifacts != null && !string.IsNullOrWhiteSpace(bc.PressureFieldArtifactKey)
+                       && artifacts.TryGetValue(bc.PressureFieldArtifactKey, out string? artifactPath)
+                        ? artifactPath
+                        : null);
+
+                string? resolvedPath = ResolveExistingPath(rawPath, workingDirectory, caseDir);
+                if (resolvedPath == null)
+                {
+                    throw new FemSolveException(
+                        $"FEM Pressure BC on zone '{bc.Zone}' with LoadSource 'CfdSurfacePressureField' could not find surface pressure CSV "
+                        + $"(PressureFieldPath='{bc.PressureFieldPath ?? ""}', PressureFieldArtifactKey='{bc.PressureFieldArtifactKey}'). "
+                        + "Ensure the upstream CFD stage ran and exported 'field.cfd.wall_pressure', or set PressureFieldPath explicitly.",
+                        "FemPressureFieldMissing");
+                }
+
+                if (!fieldCache.TryGetValue(resolvedPath, out SurfacePressureField? field))
+                {
+                    field = SurfacePressureField.ReadCsv(resolvedPath);
+                    fieldCache[resolvedPath] = field;
+                }
+
+                List<FemSurfaceFace> femFaces = CfdSurfacePressureMapper.ExtractZoneSurfaceFaces(bc.Zone, meta, nodes, elements);
+                CfdPressureMappingResult result = CfdSurfacePressureMapper.MapZone(
+                    field,
+                    bc.Zone,
+                    femFaces,
+                    nodes,
+                    pressureScale: bc.PressureFieldScale,
+                    maxForceError: bc.PressureFieldMaxForceError);
+
+                mapped[bc] = result;
+                worstForceErr = worstForceErr.HasValue ? Math.Max(worstForceErr.Value, result.ForceError) : result.ForceError;
+                worstMomentErr = worstMomentErr.HasValue ? Math.Max(worstMomentErr.Value, result.MomentError) : result.MomentError;
+
+                SimulationLog.Detail(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"[FEM] Mapped CFD surface pressure onto zone '{bc.Zone}' ({result.MappedFaces.Count} FEM faces from {result.MatchedCfdFaceCount} CFD faces): forceErr={result.ForceError:P3}, momentErr={result.MomentError:P3}."));
+            }
+
+            return mapped;
+        }
+
+        private static string? ResolveExistingPath(string? path, string? workingDirectory, string caseDir)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+            if (File.Exists(path))
+                return Path.GetFullPath(path);
+            if (!Path.IsPathRooted(path))
+            {
+                if (!string.IsNullOrWhiteSpace(workingDirectory))
+                {
+                    string inWork = Path.Combine(workingDirectory, path);
+                    if (File.Exists(inWork)) return Path.GetFullPath(inWork);
+                }
+                string inCase = Path.Combine(caseDir, path);
+                if (File.Exists(inCase)) return Path.GetFullPath(inCase);
+            }
+            return null;
         }
 
         private FemCaseResult RunAndParse(
@@ -492,11 +595,14 @@ namespace FluidForge.Solvers.Fem
             Dictionary<int, FemNode> nodes,
             List<FemTetElement> elements,
             FemEquationSolver solver,
-            string ccxExe)
+            string ccxExe,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures,
+            double? pressureMapForceErr,
+            double? pressureMapMomentErr)
         {
             bool iterative = solver == FemEquationSolver.IterativeCholesky;
             bool parallelDirect = solver is FemEquationSolver.Pastix or FemEquationSolver.Pardiso;
-            CalculixDeckGenerator.Generate(caseDir, Path.GetFileName(meshPath), _run, meta, solver);
+            CalculixDeckGenerator.Generate(caseDir, Path.GetFileName(meshPath), _run, meta, solver, mappedPressures);
 
             int threads = Math.Max(1, _run.Threads);
             var env = new Dictionary<string, string>
@@ -558,14 +664,16 @@ namespace FluidForge.Solvers.Fem
                     .Select((loadCase, k) => new FemLoadCaseResult(
                         loadCase.Name,
                         parsed[k],
-                        FemPhysicsGates.Evaluate(_run, meta, nodes, elements, parsed[k], solverWarnings, iterativeSolver: iterative, loadCase: loadCase)))
+                        FemPhysicsGates.Evaluate(_run, meta, nodes, elements, parsed[k], solverWarnings, iterativeSolver: iterative, loadCase: loadCase, mappedPressures: mappedPressures)))
                     .ToList();
             }
 
             string? vtuPath = _run.ExportVtu ? Path.Combine(caseDir, "job.vtu") : null;
             FemCaseResult result = new FemCaseResult(caseDir, meta, nodes, elements, parsed[0], _run.Material.ResolveEffective(), vtuPath)
             {
-                EquationSolver = solver
+                EquationSolver = solver,
+                PressureMapForceError = pressureMapForceErr,
+                PressureMapMomentError = pressureMapMomentErr
             }.WithLoadCases(loadCases);
 
             // Several load cases: the fields of the governing one

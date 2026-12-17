@@ -617,12 +617,15 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
-            // Consistent nodal area vectors of Pressure zones (exact load bookkeeping for the equilibrium/energy gates)
+            // Consistent nodal area vectors and face list of Pressure zones (exact load bookkeeping + CFD pressure mapping)
             var zoneNodalAreaVectors = new Dictionary<string, Dictionary<int, double[]>>(StringComparer.OrdinalIgnoreCase);
+            var zonePressureFaces = new Dictionary<string, List<FemZoneFace>>(StringComparer.OrdinalIgnoreCase);
             foreach (FemBoundaryConditionSpec bc in _options.AllBoundaryConditions())
             {
                 if (bc.Type != FemBoundaryConditionType.Pressure || !zoneFaces.TryGetValue(bc.Zone, out List<FemSurfaceFace>? pf))
                     continue;
+                if (!zonePressureFaces.ContainsKey(bc.Zone))
+                    zonePressureFaces[bc.Zone] = pf.Select(f => new FemZoneFace(f.ElementId, f.FaceLabel)).ToList();
                 var vec = new Dictionary<int, double[]>();
                 foreach (FemSurfaceFace f in pf)
                 {
@@ -695,6 +698,7 @@ namespace FluidForge.Solvers.Fem
                 ExcludeFromStressEvalNodes = excludeNodes.OrderBy(id => id).ToList(),
                 SupportNodeCount = supportNodes.Count,
                 MaxNodeId = nodes.Keys.Max(),
+                ZonePressureFaces = zonePressureFaces,
                 ZoneCouplingFaces = zoneCouplingFaces,
                 ZoneCentroidsMm = zoneCentroids
             };

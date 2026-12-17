@@ -150,22 +150,21 @@ namespace FluidForge.Tests
         }
 
         [Fact]
-        public void FemOptions_Validate_Rejects_Unimplemented_CfdSurfacePressure_LoadSource()
+        public void FemOptions_Validate_Rejects_Invalid_CfdSurfacePressure_LoadSource()
         {
             var options = new FemOptions
             {
                 Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
                 BoundaryConditions =
                 {
-                    new FemBoundaryConditionSpec { Zone = "wall", Type = FemBoundaryConditionType.Pressure, LoadSource = FemLoadSource.CfdSurfacePressureField }
+                    new FemBoundaryConditionSpec { Zone = "wall", Type = FemBoundaryConditionType.TotalForce, LoadSource = FemLoadSource.CfdSurfacePressureField }
                 }
             };
             var ex = Assert.Throws<InvalidOperationException>(() => options.Validate());
             Assert.Contains("[CONFIG]", ex.Message);
             Assert.Contains("CfdSurfacePressureField", ex.Message);
 
-            options.BoundaryConditions[0].LoadSource = FemLoadSource.Fixed;
-            options.BoundaryConditions[0].PressureMPa = 1.0;
+            options.BoundaryConditions[0].Type = FemBoundaryConditionType.Pressure;
             Assert.Empty(options.Validate());
         }
 
@@ -184,7 +183,7 @@ namespace FluidForge.Tests
         }
 
         [Fact]
-        public void SolverStageFactory_Fails_Fast_On_Unsupported_LoadSource()
+        public void SolverStageFactory_Fails_Fast_On_Invalid_LoadSource_Type()
         {
             var context = new ProjectContext("FemStageLoadSource", null, null, SimulationConfig.CreateDefault(), new ProjectConfig());
             var dtos = new List<StageConfigDto>
@@ -193,7 +192,7 @@ namespace FluidForge.Tests
                 {
                     Id = "Fem", Solver = "CalculiX",
                     SolverOverrides = System.Text.Json.Nodes.JsonNode.Parse(
-                        "{\"Material\":{\"Preset\":\"PA12_SLS\"},\"BoundaryConditions\":[{\"Zone\":\"w\",\"Type\":\"Pressure\",\"LoadSource\":\"CfdSurfacePressureField\"}]}")!.AsObject()
+                        "{\"Material\":{\"Preset\":\"PA12_SLS\"},\"BoundaryConditions\":[{\"Zone\":\"w\",\"Type\":\"TotalForce\",\"LoadSource\":\"CfdSurfacePressureField\"}]}")!.AsObject()
                 }
             };
             var ex = Assert.Throws<InvalidOperationException>(() => SolverStageFactory.Default.BuildStages(context, dtos));

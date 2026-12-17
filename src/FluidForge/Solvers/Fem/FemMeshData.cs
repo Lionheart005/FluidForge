@@ -128,6 +128,9 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Largest node id of the mesh; reference nodes of distributing couplings are numbered above it.</summary>
         public int MaxNodeId { get; set; }
 
+        /// <summary>Element faces of every <c>Pressure</c> zone (for per-face CFD pressure mapping).</summary>
+        public Dictionary<string, List<FemZoneFace>> ZonePressureFaces { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>Element faces of every <c>Moment</c> / <c>RemoteForce</c> zone (coupling surface).</summary>
         public Dictionary<string, List<FemZoneFace>> ZoneCouplingFaces { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -190,6 +193,12 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>CalculiX equation solver that produced this result (<c>Spooles</c> or <c>IterativeCholesky</c>).</summary>
         public FemEquationSolver EquationSolver { get; init; } = FemEquationSolver.Spooles;
+
+        /// <summary>Worst relative force conservation error of any mapped <c>CfdSurfacePressureField</c> BC (null when none).</summary>
+        public double? PressureMapForceError { get; init; }
+
+        /// <summary>Worst relative moment conservation error of any mapped <c>CfdSurfacePressureField</c> BC (null when none).</summary>
+        public double? PressureMapMomentError { get; init; }
     }
 
     /// <summary>

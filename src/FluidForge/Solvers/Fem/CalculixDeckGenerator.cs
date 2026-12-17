@@ -47,8 +47,9 @@ namespace FluidForge.Solvers.Fem
             string meshInpFileName,
             FemOptions options,
             FemMeshMeta meta,
-            FemEquationSolver solver)
-            => GenerateDeck(caseDirectory, meshInpFileName, options, meta, solver).JobInpPath;
+            FemEquationSolver solver,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures = null)
+            => GenerateDeck(caseDirectory, meshInpFileName, options, meta, solver, mappedPressures).JobInpPath;
 
         /// <summary>Writes the deck and returns its path together with the reference-node assignment.</summary>
         public static CalculixDeck GenerateDeck(
@@ -130,7 +131,8 @@ namespace FluidForge.Solvers.Fem
             string meshInpFileName,
             FemOptions options,
             FemMeshMeta meta,
-            FemEquationSolver solver)
+            FemEquationSolver solver,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(caseDirectory);
             ArgumentException.ThrowIfNullOrWhiteSpace(meshInpFileName);
@@ -203,12 +205,12 @@ namespace FluidForge.Solvers.Fem
                 {
                     if (loadCases.Count > 1)
                         sb.AppendLine($"** Load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
-                    WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, solver, multiLoad: multiStep, options.OutputIntegrationPointStress);
+                    WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, solver, multiLoad: multiStep, options.OutputIntegrationPointStress, mappedPressures);
                 }
                 else if (step.Kind == CalculixStepKind.Buckling)
                 {
                     sb.AppendLine($"** Linear buckling ({step.ModeCount} modes) for load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
-                    WriteBucklingStep(sb, loadCases[k], sliding[k], couplings, meta, solver, step.ModeCount, multiStep);
+                    WriteBucklingStep(sb, loadCases[k], sliding[k], couplings, meta, solver, step.ModeCount, multiStep, mappedPressures);
                 }
                 else if (step.Kind == CalculixStepKind.Frequency)
                 {
@@ -341,7 +343,8 @@ namespace FluidForge.Solvers.Fem
             FemMeshMeta meta,
             FemEquationSolver solver,
             bool multiLoad,
-            bool outputIntegrationPointStress)
+            bool outputIntegrationPointStress,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures)
         {
             // Without OP=NEW the supports and loads of the previous step stay active. Every card is therefore written in
             // every step of a multi-load deck, even without data lines (checked with ccx 2.21).
@@ -384,8 +387,7 @@ namespace FluidForge.Solvers.Fem
             if (multiLoad || pressureBcs.Count > 0)
             {
                 sb.AppendLine("*DSLOAD" + op);
-                foreach (FemBoundaryConditionSpec bc in pressureBcs)
-                    sb.AppendLine(Invariant($"{GmshFemMesher.SanitizeSetName("SURF_" + bc.Zone)}, P, {bc.PressureMPa:G12}"));
+                WritePressureDsloadLines(sb, pressureBcs, mappedPressures);
             }
 
             // Body loads (*DLOAD, GRAV / CENTRIF)
@@ -457,7 +459,8 @@ namespace FluidForge.Solvers.Fem
             FemMeshMeta meta,
             FemEquationSolver solver,
             int modeCount,
-            bool multiStep)
+            bool multiStep,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures)
         {
             string op = multiStep ? ", OP=NEW" : "";
             sb.AppendLine("*STEP");
@@ -484,8 +487,7 @@ namespace FluidForge.Solvers.Fem
             if (multiStep || pressureBcs.Count > 0)
             {
                 sb.AppendLine("*DSLOAD" + op);
-                foreach (FemBoundaryConditionSpec bc in pressureBcs)
-                    sb.AppendLine(Invariant($"{GmshFemMesher.SanitizeSetName("SURF_" + bc.Zone)}, P, {bc.PressureMPa:G12}"));
+                WritePressureDsloadLines(sb, pressureBcs, mappedPressures);
             }
 
             List<string> bodyLoads = BodyLoadLines(loadCase);
@@ -527,6 +529,36 @@ namespace FluidForge.Solvers.Fem
             sb.AppendLine("*NODE FILE");
             sb.AppendLine("U");
             sb.AppendLine("*END STEP");
+        }
+
+        private static void WritePressureDsloadLines(
+            StringBuilder sb,
+            IReadOnlyList<FemBoundaryConditionSpec> pressureBcs,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures)
+        {
+            foreach (FemBoundaryConditionSpec bc in pressureBcs)
+            {
+                if (bc.LoadSource == FemLoadSource.CfdSurfacePressureField)
+                {
+                    if (mappedPressures == null || !mappedPressures.TryGetValue(bc, out CfdPressureMappingResult? mapped))
+                    {
+                        throw new FemSolveException(
+                            $"FEM Pressure BC on zone '{bc.Zone}' uses LoadSource 'CfdSurfacePressureField' but no mapped face pressures were provided to deck generation.",
+                            "FemPressureFieldMissing");
+                    }
+                    foreach (FemMappedFacePressure face in mapped.MappedFaces)
+                    {
+                        string pLabel = face.FaceLabel.StartsWith("S", StringComparison.OrdinalIgnoreCase)
+                            ? "P" + face.FaceLabel.Substring(1)
+                            : face.FaceLabel;
+                        sb.AppendLine(Invariant($"{face.ElementId}, {pLabel}, {face.PressureMPa:G12}"));
+                    }
+                }
+                else
+                {
+                    sb.AppendLine(Invariant($"{GmshFemMesher.SanitizeSetName("SURF_" + bc.Zone)}, P, {bc.PressureMPa:G12}"));
+                }
+            }
         }
 
         private static List<string> BodyLoadLines(FemLoadCaseSpec loadCase)

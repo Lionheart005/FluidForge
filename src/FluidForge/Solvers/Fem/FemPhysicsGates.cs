@@ -94,8 +94,9 @@ namespace FluidForge.Solvers.Fem
             FemMeshMeta meta,
             IReadOnlyDictionary<int, FemNode> nodes,
             IReadOnlyList<FemTetElement> elements,
-            out double loadScaleN)
-            => AssembleNodalLoads(options, options.GetEffectiveLoadCases()[0], meta, nodes, elements, out loadScaleN);
+            out double loadScaleN,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures = null)
+            => AssembleNodalLoads(options, options.GetEffectiveLoadCases()[0], meta, nodes, elements, out loadScaleN, mappedPressures);
 
         /// <summary>
         /// Exact consistent nodal load vector (N) of all loads of <paramref name="loadCase"/>, as CalculiX assembles it.
@@ -107,7 +108,8 @@ namespace FluidForge.Solvers.Fem
             FemMeshMeta meta,
             IReadOnlyDictionary<int, FemNode> nodes,
             IReadOnlyList<FemTetElement> elements,
-            out double loadScaleN)
+            out double loadScaleN,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures = null)
         {
             var f = new Dictionary<int, double[]>();
             double[] Get(int id) => f.TryGetValue(id, out double[]? v) ? v : (f[id] = new double[3]);
@@ -132,13 +134,33 @@ namespace FluidForge.Solvers.Fem
                         Add(Get(id), nodal, 1.0);
                 }
 
-                if (bc.Type == FemBoundaryConditionType.Pressure
-                    && meta.ZoneNodalAreaVectorsMm2.TryGetValue(bc.Zone, out Dictionary<int, double[]>? areas))
+                if (bc.Type == FemBoundaryConditionType.Pressure)
                 {
-                    // *DSLOAD P: positive pressure pushes into the surface, i.e. against the outward normal.
-                    foreach (var kv in areas)
-                        Add(Get(kv.Key), kv.Value, -bc.PressureMPa);
-                    loadScaleN += Math.Abs(bc.PressureMPa) * meta.ZoneAreasMm2.GetValueOrDefault(bc.Zone);
+                    if (bc.LoadSource == FemLoadSource.CfdSurfacePressureField)
+                    {
+                        if (mappedPressures != null && mappedPressures.TryGetValue(bc, out CfdPressureMappingResult? mapped))
+                        {
+                            // Exact consistent nodal loads per face (C3D10 T6: A/3 on mid-edge nodes, 0 on corners; C3D4 T3: A/3 on corners).
+                            foreach (FemMappedFacePressure face in mapped.MappedFaces)
+                            {
+                                if (face.OutwardNormal.Length != 3 || face.AreaMm2 <= 0.0) continue;
+                                int[] loaded = meta.ElementOrder == 2 && face.MidEdgeNodes.Length == 3
+                                    ? face.MidEdgeNodes
+                                    : new[] { face.C0, face.C1, face.C2 };
+                                double fNode = -face.PressureMPa * (face.AreaMm2 / 3.0);
+                                foreach (int nid in loaded)
+                                    Add(Get(nid), face.OutwardNormal, fNode);
+                                loadScaleN += Math.Abs(face.PressureMPa) * face.AreaMm2;
+                            }
+                        }
+                    }
+                    else if (meta.ZoneNodalAreaVectorsMm2.TryGetValue(bc.Zone, out Dictionary<int, double[]>? areas))
+                    {
+                        // *DSLOAD P: positive pressure pushes into the surface, i.e. against the outward normal.
+                        foreach (var kv in areas)
+                            Add(Get(kv.Key), kv.Value, -bc.PressureMPa);
+                        loadScaleN += Math.Abs(bc.PressureMPa) * meta.ZoneAreasMm2.GetValueOrDefault(bc.Zone);
+                    }
                 }
             }
 
@@ -293,14 +315,15 @@ namespace FluidForge.Solvers.Fem
             int solverWarnings,
             bool throwOnViolation = true,
             bool iterativeSolver = false,
-            FemLoadCaseSpec? loadCase = null)
+            FemLoadCaseSpec? loadCase = null,
+            IReadOnlyDictionary<FemBoundaryConditionSpec, CfdPressureMappingResult>? mappedPressures = null)
         {
             IReadOnlyList<FemLoadCaseSpec> allCases = options.GetEffectiveLoadCases();
             loadCase ??= allCases[0];
             string inCase = allCases.Count > 1 ? $" in load case '{loadCase.Name}'" : "";
 
             double eqTolerance = iterativeSolver ? IterativeEquilibriumTolerance : EquilibriumTolerance;
-            Dictionary<int, double[]> f = AssembleNodalLoads(options, loadCase, meta, nodes, elements, out _);
+            Dictionary<int, double[]> f = AssembleNodalLoads(options, loadCase, meta, nodes, elements, out _, mappedPressures);
             SortedSet<int> supportNodes = CalculixDeckGenerator.SupportNodes(loadCase, meta);
 
             var applied = new double[3];

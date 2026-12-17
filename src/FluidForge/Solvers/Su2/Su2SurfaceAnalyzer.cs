@@ -616,7 +616,7 @@ namespace FluidForge.Solvers.Su2
             return true;
         }
 
-        private sealed record VtuDataArrayTag(
+        internal sealed record VtuDataArrayTag(
             string Name,
             string DataType,
             string Format,
@@ -624,7 +624,7 @@ namespace FluidForge.Solvers.Su2
             int NumberOfComponents,
             string InlineContent);
 
-        private static int FindAsciiBytesIgnoreCase(byte[] haystack, string asciiNeedle)
+        internal static int FindAsciiBytesIgnoreCase(byte[] haystack, string asciiNeedle)
         {
             byte[] lower = Encoding.ASCII.GetBytes(asciiNeedle.ToLowerInvariant());
             byte[] upper = Encoding.ASCII.GetBytes(asciiNeedle.ToUpperInvariant());
@@ -646,7 +646,7 @@ namespace FluidForge.Solvers.Su2
             return -1;
         }
 
-        private static bool TryExtractSection(string xml, string tagName, out string sectionContent)
+        internal static bool TryExtractSection(string xml, string tagName, out string sectionContent)
         {
             sectionContent = string.Empty;
             var m = Regex.Match(
@@ -658,7 +658,7 @@ namespace FluidForge.Solvers.Su2
             return true;
         }
 
-        private static List<VtuDataArrayTag> ParseDataArrays(string sectionXml)
+        internal static List<VtuDataArrayTag> ParseDataArrays(string sectionXml)
         {
             var result = new List<VtuDataArrayTag>();
             var matches = Regex.Matches(
@@ -687,7 +687,7 @@ namespace FluidForge.Solvers.Su2
             return result;
         }
 
-        private static VtuDataArrayTag? FindDataArray(List<VtuDataArrayTag> arrays, string name)
+        internal static VtuDataArrayTag? FindDataArray(List<VtuDataArrayTag> arrays, string name)
         {
             foreach (var arr in arrays)
             {
@@ -745,7 +745,7 @@ namespace FluidForge.Solvers.Su2
             return true;
         }
 
-        private static double[]? ReadDoubleArray(
+        internal static double[]? ReadDoubleArray(
             VtuDataArrayTag tag,
             byte[] fileBytes,
             int underscoreByteIdx,
@@ -785,7 +785,7 @@ namespace FluidForge.Solvers.Su2
             return values;
         }
 
-        private static long[]? ReadLongArray(
+        internal static long[]? ReadLongArray(
             VtuDataArrayTag tag,
             byte[] fileBytes,
             int underscoreByteIdx,
