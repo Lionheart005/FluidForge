@@ -1,7 +1,7 @@
 # FluidForge Roadmap
 
 > **Status:** Phases 1–4, Wave 1, **Phase 4.7** (Modular Workflow Pipeline), and **Phase 5 + 5.1** (Structural FEM `CalculiX` + `Gmsh C3D10`, Problem-Independent FEM Presets, Physics Gates, 36-Run Literature Benchmark Suite, Overhang-Free 3D Voxel-SIMP Langelaar + PicoGK Reconstruction, `VerificationFine` Production Default & `ResultGrade`, Scenarios `WindTower` VF Final & `TwoTierRing` CFD+SIMP) are **complete** (2026-12-17).  
-> **Next Step:** **Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)). Two cleanly scoped FEM follow-ups (PicoGK/SIMP surface remeshing before Gmsh + 3D hole-plate reference) are tracked in [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) §2.4.  
+> **Next Step:** **Phase 5.2** (optional FEM budget scaling, PicoGK surface remeshing & notch evaluation — [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md), **ready to start**) or directly **Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)).  
 > **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine. Real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
 
 ---
@@ -110,8 +110,9 @@
 | **Backlog Index** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Active | Curated overview of open work packages across Phases 4.7–8 |
 | **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Complete** | Implemented & verified (`BiDirPipe`, `ModularWorkflowPipelineTests`, live WSL OpenFOAM) |
 | **Phase 5 — FEM, Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Complete (hardened in 5.1)** | Core FEM, SIMP & scenarios hardened & verified in Phase 5.1 |
-| **Phase 5.1 — Physics & Verification Hardening** | [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) | **Complete (2026-12-17)** | WP1–WP12 done; 11/12 VF benchmarks + WindTower VF `Final`; 2 follow-ups in `FUTURE_IMPROVEMENTS.md` §2.4 |
-| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | **Next Up (Detailed Plan)** | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
+| **Phase 5.1 — Physics & Verification Hardening** | [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) | **Complete (2026-12-17)** | WP1–WP12 done; 11/12 VF benchmarks + WindTower VF `Final` |
+| **Phase 5.2 — FEM Budget Scaling, Remeshing & Notch Eval** | [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md) | **Ready to Start** | `ElementBudgetPolicy: ScaleToFit`, PicoGK surface remeshing before Gmsh, C3D10 notch / 3D `ν > 0` reference |
+| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | **Next Major Milestone** | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
 | **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | Detailed Plan Ready | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
 | **Phase 8 — Autonomous Outer-Loop Code Evolution** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Optional) | External wrapper over Phase 6 CLI/MCP + `diagnose.json` + Control Room |
 | **Archived / Not Pursued** | [`.oldOrNotPursued/`](.oldOrNotPursued/) | Done / Archived | Completed Wave 1 specs (`wave1_execution_status.md`, `plan_backlog_*.md`) & unpursued Docker plan |

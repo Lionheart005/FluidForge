@@ -57,12 +57,14 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   7. Removal of environment-dependent nonsense tests and fix of the `ExecutableResolver` silent binary substitution they exposed.
 - **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)
 
-### 2.4 Phase 5.2 Follow-Ups (Reconstructed-Part Surface Remeshing & 3D Hole-Plate Reference)
-- **Area:** FEM Meshing Pipeline & Verification Suite
+### 2.4 Phase 5.2 — FEM Budget Scaling, Reconstructed-Part Surface Remeshing & Notch Evaluation (Ready)
+- **Area:** FEM Meshing Pipeline, Budget Policy & Verification Suite
 - **Effort / Difficulty:** Medium
-- **Why It Matters:**
-  1. **Surface remeshing of PicoGK/SIMP parts before Gmsh:** Marching-cubes STLs from PicoGK (`TwoTierRing` reconstructed part: 1.9 M facets, 650 cm³) cannot be reparametrized by Gmsh, and the ray-parity resample fallback locks the boundary mesh to the resample pitch (0.85 mm → 6.49 M tets even at `Standard`). Isotropic surface remeshing/decimation to the FEM target size `h` (e.g., `mmgs` / `fTetWild` / coarser PicoGK FEM export) is needed before `VerificationFine` CalculiX validation of large reconstructed parts becomes feasible (alongside workstation/HPC element budgets for 650 cm³ parts).
-  2. **C3D10 nodal extrapolation / Gauss-point evaluation at curved notches (and 3D `ν > 0` hole-plate reference):** `PlateWithHole @ VerificationFine` (+2.39 %) and `KirschSmallHole @ Standard` (+5.08 %) use `ν = 0` (`σ_zz ≡ 0`, exact 3D = 2D), so their conservative nodal overshoot stems from C3D10 Gauss-point-to-node extrapolation and 48-segment STL faceting at the hole edge (mid-plane hole-edge values pass at +1.82 % / +1.25 %). Evaluating integration-point / superconvergent stresses (plus adding a 3D `ν > 0` reference per Sternberg & Sadowsky 1949 / Folias & Wang 1990) settles the remaining 2/36 benchmark checks without tuning.
+- **Detailed Plan:** [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md)
+- **Key Deliverables:**
+  1. **Controlled Element-Budget Scaling (`ElementBudgetPolicy: Fail | ScaleToFit`):** Instead of hard-aborting valid variants on `MaxElements`, compute $h_{\text{fit}} = h \cdot (N / (0.9 \cdot N_{\max}))^{1/3}$ down to a hard `t_min` floor (`≥ 1` element through wall thickness), publish `Fem_BudgetCapped = 1`, and grade honestly via `ResultGrading` (`Exploration` unless `Fem_MeshConverged = 1` proves convergence); plus OpenFOAM `maxGlobalCells` audit.
+  2. **Surface remeshing of PicoGK/SIMP parts before Gmsh:** Isotropic surface remeshing/decimation of marching-cubes STLs (`TwoTierRing`: 1.9 M facets, 650 cm³) to target `h` with watertightness and volume/deviation checks, unblocking CalculiX validation of reconstructed AM parts.
+  3. **C3D10 notch extrapolation / Gauss-point evaluation & 3D `ν > 0` hole-plate reference:** Settle the remaining 2/36 benchmark checks (`PlateWithHole @ VF` +2.39 %, `KirschSmallHole @ Standard` +5.08 %) honestly without tuning, and add a `ν > 0` 3D elasticity reference (Sternberg & Sadowsky 1949; Folias & Wang 1990).
 
 ---
 
