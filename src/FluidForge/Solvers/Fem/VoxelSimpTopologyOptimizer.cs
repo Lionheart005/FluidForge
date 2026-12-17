@@ -35,8 +35,19 @@ namespace FluidForge.Solvers.Fem
         public double VoxelSizeMm { get; set; } = 2.0;
         public double TargetVolumeFraction { get; set; } = 0.35;
         public double PenaltyExponent { get; set; } = 3.0;
-        public double FilterRadiusVoxels { get; set; } = 1.5;
+        /// <summary>Physical density-filter radius in mm (minimum member size ~ 2 x radius). Null: worker default 1.5 x voxel size, with a warning.</summary>
+        public double? FilterRadiusMm { get; set; }
+        /// <summary>Deprecated: filter radius in voxels (makes the design depend on the voxel size). Converted by the worker with a warning.</summary>
+        public double? FilterRadiusVoxels { get; set; }
         public bool EnableOverhangFilter { get; set; } = true;
+        /// <summary><c>Cross5</c> (Langelaar 2016 Eq. 1: element below + 4 face neighbours; 45 deg axial, 35.3 deg diagonal) or <c>Moore9</c> (54.7 deg diagonal).</summary>
+        public string OverhangStencil { get; set; } = "Cross5";
+        /// <summary>SIMP penalty continuation p: 1 -> PenaltyExponent in steps of 0.5.</summary>
+        public bool PenaltyContinuation { get; set; } = true;
+        public int ContinuationInterval { get; set; } = 10;
+        /// <summary><c>None</c> or <c>Heaviside</c> (tanh projection, beta doubled up to <see cref="BetaMax"/>).</summary>
+        public string Projection { get; set; } = "None";
+        public double BetaMax { get; set; } = 16.0;
         public double MaxOverhangDeg { get; set; } = 45.0;
         public double[] BuildDirection { get; set; } = new[] { 0.0, 0.0, 1.0 };
         public bool SupportNonDesignOverhangs { get; set; } = true;
@@ -81,6 +92,8 @@ namespace FluidForge.Solvers.Fem
         public string? DensityFieldVtiPath { get; set; }
         public string? DensityFieldNpzPath { get; set; }
         public Dictionary<string, JsonElement>? Metrics { get; set; }
+        public List<string>? Warnings { get; set; }
+        public Dictionary<string, string>? VoxelizationPaths { get; set; }
     }
 
     /// <summary>
@@ -420,6 +433,7 @@ namespace FluidForge.Solvers.Fem
             FemOptions femOptions = LoadFemOptions(request.ProjectContext, step);
             foreach (string warning in femOptions.Validate())
                 SimulationLog.Warning(warning);
+            femOptions = femOptions.ResolveMetricLoads(candidate.Metrics, msg => SimulationLog.Detail(msg));
             ResolvedFemMaterial material = femOptions.Material.ResolveEffective();
 
             // 2. Resolve geometry & zone artifacts from candidate
@@ -470,8 +484,14 @@ namespace FluidForge.Solvers.Fem
                     VoxelSizeMm = GetDoubleOption(options, "VoxelSizeMm") ?? 2.0,
                     TargetVolumeFraction = targetVolumeFraction,
                     PenaltyExponent = GetDoubleOption(options, "PenaltyExponent") ?? 3.0,
-                    FilterRadiusVoxels = GetDoubleOption(options, "FilterRadiusVoxels") ?? 1.5,
+                    FilterRadiusMm = GetDoubleOption(options, "FilterRadiusMm"),
+                    FilterRadiusVoxels = GetDoubleOption(options, "FilterRadiusVoxels"),
                     EnableOverhangFilter = GetBoolOption(options, "EnableOverhangFilter") ?? true,
+                    OverhangStencil = GetStringOption(options, "OverhangStencil") ?? "Cross5",
+                    PenaltyContinuation = GetBoolOption(options, "PenaltyContinuation") ?? true,
+                    ContinuationInterval = GetIntOption(options, "ContinuationInterval") ?? 10,
+                    Projection = GetStringOption(options, "Projection") ?? "None",
+                    BetaMax = GetDoubleOption(options, "BetaMax") ?? 16.0,
                     MaxOverhangDeg = maxOverhangDeg,
                     BuildDirection = buildDirection,
                     SupportNonDesignOverhangs = GetBoolOption(options, "SupportNonDesignOverhangs") ?? true,
@@ -498,6 +518,33 @@ namespace FluidForge.Solvers.Fem
                         .ToList()
                 }
             };
+
+            // Voxel-size guard (WP6.4): the voxel grid must resolve the thinnest non-design wall with >= 2 voxels
+            double voxelSizeMm = payload.Config.VoxelSizeMm;
+            double? nonDesignMinWallMm = null;
+            if (!string.IsNullOrWhiteSpace(nonDesignStl) && File.Exists(nonDesignStl))
+            {
+                IReadOnlyList<StlTriangle> ndTris = StlWriter.ReadTriangles(nonDesignStl);
+                if (ndTris.Count > 0)
+                {
+                    double tMin = WallThicknessEstimator.Analyze(ndTris).MinWallThicknessMm;
+                    if (tMin > 0 && double.IsFinite(tMin))
+                        nonDesignMinWallMm = tMin;
+                }
+            }
+            bool voxelGuardViolated = nonDesignMinWallMm.HasValue && voxelSizeMm > 0.5 * nonDesignMinWallMm.Value + 1e-9;
+            if (voxelGuardViolated)
+            {
+                string guard = (GetStringOption(options, "VoxelSizeGuard") ?? "Error").Trim();
+                string msg = $"VoxelSizeMm = {voxelSizeMm:G4} mm cannot resolve the thinnest non-design wall "
+                             + $"(t_min = {nonDesignMinWallMm!.Value:G4} mm, inward ray casting P5): VoxelSizeMm must be <= t_min / 2 = {0.5 * nonDesignMinWallMm.Value:G4} mm.";
+                if (!guard.Equals("Warn", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"{OutputConventions.ErrorTag} {msg} Reduce VoxelSizeMm, or set \"VoxelSizeGuard\": \"Warn\" for an exploration run (ResultGrade Exploration).");
+                }
+                SimulationLog.Warning($"[TOPOPT] [EXPLORATION] {msg}");
+            }
 
             string requestPath = Path.Combine(workDir, "simp_request.json");
             string responsePath = Path.Combine(workDir, "simp_response.json");
@@ -538,6 +585,14 @@ namespace FluidForge.Solvers.Fem
                         output.Metrics[kvp.Key] = metricVal;
                 }
             }
+            foreach (string w in response.Warnings ?? new List<string>())
+                SimulationLog.Warning($"[TOPOPT] {w}");
+            if (response.VoxelizationPaths != null && response.VoxelizationPaths.Count > 0)
+                SimulationLog.Detail($"[TOPOPT] Voxelization: {string.Join(", ", response.VoxelizationPaths.Select(kv => $"{kv.Key}={kv.Value}"))}");
+            output.Metrics["TopoOpt_VoxelSizeMm"] = (float)voxelSizeMm;
+            if (nonDesignMinWallMm.HasValue)
+                output.Metrics["TopoOpt_NonDesignMinWallMm"] = (float)nonDesignMinWallMm.Value;
+            output.Metrics["TopoOpt_VoxelSizeGuardViolated"] = voxelGuardViolated ? 1f : 0f;
 
             return output;
         }

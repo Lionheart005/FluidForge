@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-FluidForge Phase 5b.1 — Overhang-Free 3D Voxel-SIMP Topology Optimization Worker
+FluidForge Phase 5b.1 / 5.1 — Overhang-Free 3D Voxel-SIMP Topology Optimization Worker
 with Langelaar (2016) AM Overhang Filter and Exact Vectorized Top-Down Adjoint.
 
 CLI Protocol (mirrors scripts/optimizers/botorch_worker.py):
@@ -152,9 +152,19 @@ def voxelize_mesh_on_grid(
     origin: "np.ndarray",
     h: float,
     shape: Tuple[int, int, int],
+    label: str = "mesh",
+    paths: Optional[Dict[str, str]] = None,
 ) -> "np.ndarray":
-    """Voxelize a mesh onto a shared Cartesian grid (nx, ny, nz) at voxel centers."""
+    """
+    Voxelize a mesh onto a shared Cartesian grid (nx, ny, nz) at voxel centers. The path used
+    (box / contains / fill) is recorded in ``paths[label]``. A mesh that is not watertight and whose
+    fill fallback fails raises: the bounding box is never silently treated as inside.
+    """
     import numpy as np
+
+    def _record(path: str) -> None:
+        if paths is not None:
+            paths[label] = path
 
     nx, ny, nz = shape
     mask = np.zeros(shape, dtype=bool)
@@ -181,6 +191,7 @@ def voxelize_mesh_on_grid(
             iy = (cy >= bmin[1] - 1e-7) & (cy <= bmax[1] + 1e-7)
             iz = (cz >= bmin[2] - 1e-7) & (cz <= bmax[2] + 1e-7)
             mask[np.ix_(ix, iy, iz)] = True
+            _record("box")
             return mask
 
     # Restrict query to grid indices overlapping the mesh AABB
@@ -200,6 +211,7 @@ def voxelize_mesh_on_grid(
     pts = np.column_stack([gx.ravel(), gy.ravel(), gz.ravel()])
 
     inside: Optional[np.ndarray] = None
+    contains_error: Optional[str] = None
     if mesh.is_watertight:
         try:
             chunk_size = 50000
@@ -207,18 +219,23 @@ def voxelize_mesh_on_grid(
             for start in range(0, len(pts), chunk_size):
                 end = min(start + chunk_size, len(pts))
                 inside[start:end] = mesh.contains(pts[start:end])
-        except Exception:
+            _record("contains")
+        except Exception as exc:  # pragma: no cover - depends on trimesh backends
             inside = None
+            contains_error = f"{type(exc).__name__}: {exc}"
 
     if inside is None:
-        # Fallback: trimesh voxelized().fill() mapped to nearest shared grid centers
+        # Fallback for non-watertight meshes: trimesh voxelized().fill() mapped to the shared grid centers
         try:
             vg = mesh.voxelized(pitch=h).fill()
-            pts_inside = vg.is_filled(pts)
-            inside = np.asarray(pts_inside, dtype=bool)
-        except Exception:
-            # Final fallback: AABB containment
-            inside = np.ones(len(pts), dtype=bool)
+            inside = np.asarray(vg.is_filled(pts), dtype=bool)
+            _record("fill (mesh not watertight)" if contains_error is None else "fill (contains failed)")
+        except Exception as exc:
+            raise ValueError(
+                f"Voxelization of '{label}' failed: the mesh is {'not ' if not mesh.is_watertight else ''}watertight "
+                f"and the fill fallback raised {type(exc).__name__}: {exc}"
+                + (f" (contains: {contains_error})" if contains_error else "")
+                + ". Repair the STL; FluidForge never treats the bounding box as solid.") from exc
 
     mask[i0:i1, j0:j1, k0:k1] = inside.reshape((i1 - i0, j1 - j0, k1 - k0))
     return mask
@@ -398,18 +415,41 @@ def build_density_filter(
 # Langelaar (2016) 3D AM Overhang Filter & Exact Vectorized Top-Down Adjoint
 # ---------------------------------------------------------------------------
 
-def get_overhang_footprint(max_overhang_deg: float) -> List[Tuple[int, int]]:
+OVERHANG_STENCILS: Dict[str, List[Tuple[int, int]]] = {
+    # Langelaar (2016), Additive Manufacturing 12:60-70, Eq. 1 / Fig. 1: "the element directly below the
+    # considered element, and the 4 direct neighbors thereof" -> 45 deg along x/y, atan(1/sqrt2)=35.3 deg along
+    # the diagonals (conservative).
+    "cross5": [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)],
+    # 3x3 Moore neighbourhood: 45 deg along x/y but atan(sqrt2)=54.7 deg along the diagonals (NOT conservative).
+    "moore9": [(di, dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)],
+}
+
+
+def overhang_stencil_angles(stencil: str = "Cross5") -> Tuple[float, float]:
+    """Effective maximum overhang angle from the build direction (axial, diagonal) of a stencil on cubic voxels."""
+    key = str(stencil).strip().lower()
+    if key == "cross5":
+        return 45.0, math.degrees(math.atan(1.0 / math.sqrt(2.0)))
+    if key == "moore9":
+        return 45.0, math.degrees(math.atan(math.sqrt(2.0)))
+    raise ValueError(f"Unknown OverhangStencil '{stencil}'. Use 'Cross5' (Langelaar 2016, conservative) or 'Moore9'.")
+
+
+def get_overhang_footprint(max_overhang_deg: float = 45.0, stencil: str = "Cross5") -> List[Tuple[int, int]]:
     """
-    Compute 2D downward support footprint offsets (di, dj) on layer k-1.
-    For 45 deg on cubic voxels -> exact 3x3 Moore neighborhood (9 offsets).
+    2D downward support footprint offsets (di, dj) on layer k-1 for cubic voxels.
+    Only 45 deg is exact on cubic voxels (one voxel step per layer). Other angles would be silently quantized
+    (every angle between 26.6 and 56.3 deg maps to the same stencil), so they are rejected.
     """
-    angle = max(0.0, min(85.0, float(max_overhang_deg)))
-    r = int(round(math.tan(math.radians(angle))))
-    offsets: List[Tuple[int, int]] = []
-    for di in range(-r, r + 1):
-        for dj in range(-r, r + 1):
-            offsets.append((di, dj))
-    return offsets
+    angle = float(max_overhang_deg)
+    if abs(angle - 45.0) > 0.5:
+        raise ValueError(
+            f"MaxOverhangDeg = {angle:g} cannot be represented exactly on cubic voxels (only 45 deg is exact; "
+            "anisotropic voxels h_z = h_xy / tan(theta) are not implemented yet). Use 45.")
+    key = str(stencil).strip().lower()
+    if key not in OVERHANG_STENCILS:
+        raise ValueError(f"Unknown OverhangStencil '{stencil}'. Use 'Cross5' (Langelaar 2016, conservative) or 'Moore9'.")
+    return list(OVERHANG_STENCILS[key])
 
 
 def _shift_2d(arr: "np.ndarray", di: int, dj: int) -> "np.ndarray":
@@ -474,6 +514,7 @@ class LangelaarOverhangFilter:
         active_mask: "np.ndarray",
         bypass_mask: Optional["np.ndarray"] = None,
         max_overhang_deg: float = 45.0,
+        stencil: str = "Cross5",
         P: float = 40.0,
         xi_0: float = 0.5,
         eps: float = 1e-4,
@@ -487,7 +528,7 @@ class LangelaarOverhangFilter:
         else:
             self.bypass_mask = np.asarray(bypass_mask, dtype=bool) & self.active_mask
 
-        self.offsets = get_overhang_footprint(max_overhang_deg)
+        self.offsets = get_overhang_footprint(max_overhang_deg, stencil)
         self.ns = len(self.offsets)
         self.P = float(P)
         self.xi_0 = float(xi_0)
@@ -628,6 +669,7 @@ class LangelaarOverhangFilter:
 def compute_footprint_has_active(
     active_mask: "np.ndarray",
     max_overhang_deg: float,
+    stencil: str = "Cross5",
 ) -> "np.ndarray":
     """Boolean mask (nx, ny, nz): True if layer k=0 or >=1 active voxel exists in downward footprint."""
     import numpy as np
@@ -635,7 +677,7 @@ def compute_footprint_has_active(
     nx, ny, nz = active_mask.shape
     has_sup = np.zeros(active_mask.shape, dtype=bool)
     has_sup[:, :, 0] = True
-    offsets = get_overhang_footprint(max_overhang_deg)
+    offsets = get_overhang_footprint(max_overhang_deg, stencil)
     for k in range(1, nz):
         prev = active_mask[:, :, k - 1].astype(np.int8)
         sup_k = np.zeros((nx, ny), dtype=bool)
@@ -649,6 +691,7 @@ def compute_overhang_violation_percent(
     xi: "np.ndarray",
     max_overhang_deg: float,
     threshold: float = 0.5,
+    stencil: str = "Cross5",
 ) -> float:
     """
     Percentage of solid voxels (xi >= threshold) on layers k >= 1 that have
@@ -664,7 +707,7 @@ def compute_overhang_violation_percent(
     if total_upper == 0:
         return 0.0
 
-    offsets = get_overhang_footprint(max_overhang_deg)
+    offsets = get_overhang_footprint(max_overhang_deg, stencil)
     violations = 0
     for k in range(1, nz):
         cur = solid[:, :, k]
@@ -937,6 +980,25 @@ class CompactVoxelFEM:
             self._B_full = B_full
             self._u_prev = None
 
+    def set_load(self, f_global: "np.ndarray") -> None:
+        """Replace the load vector (design-dependent self-weight changes it every iteration)."""
+        self.f_global = f_global
+        if not self._use_amg:
+            self.f_free = f_global[self.free_dofs].copy()
+        else:
+            self._f_full = f_global.copy()
+            self._f_full[self._fixed_mask] = 0.0
+
+    def reactions(self, E_elem: "np.ndarray", u_global: "np.ndarray") -> "np.ndarray":
+        """Support reaction vector r = K u - f on all DOFs (non-zero only on fixed DOFs up to solver tolerance)."""
+        import numpy as np
+
+        ue = u_global[self.edof]
+        fe = (ue @ self.K0.T) * E_elem[:, None]
+        internal = np.zeros(self.n_dof, dtype=np.float64)
+        np.add.at(internal, self.edof.ravel(), fe.ravel())
+        return internal - self.f_global
+
     def solve(self, E_elem: "np.ndarray") -> Tuple["np.ndarray", "np.ndarray", float]:
         """Assemble K, solve K u = f, return (u_global, elem_strain_energy, compliance)."""
         import numpy as np
@@ -1045,6 +1107,187 @@ def build_compact_mesh(
     return active_flat, node_coords, edof
 
 
+def compute_boundary_faces(
+    active_mask: "np.ndarray",
+    origin: "np.ndarray",
+    h: float,
+) -> Tuple["np.ndarray", "np.ndarray", "np.ndarray"]:
+    """
+    Boundary faces of the active voxel domain (faces between an active voxel and an inactive voxel or the grid
+    border). Returns (face_nodes (nf, 4) compact node ids consistent with build_compact_mesh, outward unit
+    normals (nf, 3) in the local build frame, face centroids (nf, 3)). Every face has the area h^2.
+    """
+    import numpy as np
+
+    nx, ny, nz = active_mask.shape
+    nny, nnz = ny + 1, nz + 1
+    # Same compact numbering as build_compact_mesh: sorted unique grid node ids of all active voxels
+    active_flat = np.flatnonzero(active_mask)
+    ai, aj, ak = np.unravel_index(active_flat, (nx, ny, nz))
+    corner_ids = []
+    for di in (0, 1):
+        for dj in (0, 1):
+            for dk in (0, 1):
+                corner_ids.append((ai + di) * (nny * nnz) + (aj + dj) * nnz + (ak + dk))
+    uniq_nodes = np.unique(np.concatenate(corner_ids))
+
+    padded = np.pad(active_mask, 1, constant_values=False)
+    faces_list, normals_list, cent_list = [], [], []
+    for axis in range(3):
+        b_ax, c_ax = [a for a in range(3) if a != axis]
+        for sign in (-1, 1):
+            sl = [slice(1, -1)] * 3
+            sl[axis] = slice(1 + sign, padded.shape[axis] - 1 + sign)
+            neighbour = padded[tuple(sl)]
+            boundary = active_mask & (~neighbour)
+            ii, jj, kk = np.nonzero(boundary)
+            if len(ii) == 0:
+                continue
+            base = np.stack([ii, jj, kk], axis=1)
+            base[:, axis] += 1 if sign > 0 else 0
+            quad = []
+            for db, dc in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                c = base.copy()
+                c[:, b_ax] += db
+                c[:, c_ax] += dc
+                quad.append(c[:, 0] * (nny * nnz) + c[:, 1] * nnz + c[:, 2])
+            grid_ids = np.stack(quad, axis=1)
+            faces_list.append(np.searchsorted(uniq_nodes, grid_ids).astype(np.int64))
+            n = np.zeros((len(ii), 3), dtype=np.float64)
+            n[:, axis] = float(sign)
+            normals_list.append(n)
+            cent = np.stack([ii, jj, kk], axis=1).astype(np.float64) + 0.5
+            cent[:, axis] += 0.5 * sign
+            cent_list.append(origin[None, :] + cent * h)
+
+    if not faces_list:
+        return np.zeros((0, 4), dtype=np.int64), np.zeros((0, 3)), np.zeros((0, 3))
+    return np.concatenate(faces_list), np.concatenate(normals_list), np.concatenate(cent_list)
+
+
+def assemble_surface_loads(
+    bcs: List[Dict[str, Any]],
+    zone_map: Dict[str, Dict[str, Any]],
+    node_coords: "np.ndarray",
+    face_nodes: "np.ndarray",
+    face_normals: "np.ndarray",
+    R: "np.ndarray",
+    h: float,
+    warnings: List[str],
+    face_wetted: Optional["np.ndarray"] = None,
+) -> Tuple["np.ndarray", List["np.ndarray"]]:
+    """
+    Load vector and fixed DOFs with the same semantics as the CalculiX deck (Phase 5.1 WP4):
+      - a boundary face belongs to a zone when all 4 corner nodes match the zone;
+      - Pressure p: force p * h^2 on every zone face along -n_out (into the solid), 1/4 per corner node; when the
+        zone touches the fluid void (``face_wetted``: the neighbour voxel is FluidVoid/KeepOut), only those wetted
+        faces are loaded -- the fluid is only there, and on coarse grids a distance zone can also reach the outer
+        face of a thin channel wall;
+      - TotalForce F: area-weighted over the zone faces (uniform over matched boundary nodes if no complete face);
+      - Fixed/Pinned: all matched nodes on the domain boundary; Sliding: the DOF along the normal, which must be
+        aligned with a voxel axis in the build frame (oblique normals are rejected, not rounded).
+    """
+    import numpy as np
+
+    n_dof = 3 * node_coords.shape[0]
+    f = np.zeros(n_dof, dtype=np.float64)
+    fixed: List[np.ndarray] = []
+    on_boundary = np.zeros(node_coords.shape[0], dtype=bool)
+    if len(face_nodes) > 0:
+        on_boundary[np.unique(face_nodes)] = True
+
+    for bc in bcs:
+        zname = str(_get(bc, "zone", "Zone", default=""))
+        btype = str(_get(bc, "type", "Type", default="")).strip().lower()
+        if zname not in zone_map:
+            raise ValueError(f"Boundary condition references unknown zone '{zname}'.")
+        matched = _match_nodes_in_zone(zone_map[zname], node_coords, R, h)
+        surf_nodes = np.flatnonzero(matched & on_boundary)
+        face_in_zone = matched[face_nodes].all(axis=1) if len(face_nodes) > 0 else np.zeros(0, dtype=bool)
+        zone_faces = face_nodes[face_in_zone]
+        if len(surf_nodes) == 0:
+            raise ValueError(f"Boundary zone '{zname}' matched 0 boundary nodes of the active voxel domain.")
+
+        if btype in ("fixed", "pinned"):
+            for d in range(3):
+                fixed.append(3 * surf_nodes + d)
+        elif btype == "sliding":
+            normal_l = R @ _parse_vec3(_get(bc, "slideNormal", "SlideNormal"), default=(0.0, 0.0, 1.0))
+            nn = float(np.linalg.norm(normal_l))
+            if nn < 1e-12:
+                raise ValueError(f"Sliding zone '{zname}' has a zero SlideNormal.")
+            normal_l = normal_l / nn
+            axis_idx = int(np.argmax(np.abs(normal_l)))
+            off_axis = float(np.sqrt(max(0.0, 1.0 - normal_l[axis_idx] ** 2)))
+            if off_axis > 1e-6:
+                raise ValueError(
+                    f"Sliding zone '{zname}': SlideNormal is not aligned with a voxel axis in the build frame "
+                    f"(off-axis component {off_axis:.3g}). The voxel SIMP model cannot represent oblique sliding "
+                    "supports; use Fixed/Pinned for the topology step or align the build direction.")
+            fixed.append(3 * surf_nodes + axis_idx)
+        elif btype == "totalforce":
+            force_l = R @ _parse_vec3(_get(bc, "forceN", "ForceN"))
+            if len(zone_faces) > 0:
+                per_corner = force_l / (4.0 * len(zone_faces))
+                for c in range(4):
+                    for d in range(3):
+                        np.add.at(f, 3 * zone_faces[:, c] + d, per_corner[d])
+            else:
+                warnings.append(
+                    f"TotalForce zone '{zname}' matched no complete boundary face: the force is spread uniformly over "
+                    f"{len(surf_nodes)} boundary nodes (same fallback as the CalculiX deck). Widen the zone.")
+                per_node = force_l / float(len(surf_nodes))
+                for d in range(3):
+                    f[3 * surf_nodes + d] += per_node[d]
+        elif btype == "pressure":
+            p_mpa = float(_get(bc, "pressureMPa", "PressureMPa", default=0.0))
+            if face_wetted is not None and np.any(face_in_zone & face_wetted):
+                face_in_zone = face_in_zone & face_wetted
+                zone_faces = face_nodes[face_in_zone]
+            if len(zone_faces) == 0:
+                raise ValueError(f"Pressure zone '{zname}' matched 0 boundary faces of the active voxel domain.")
+            normals = face_normals[face_in_zone]
+            per_corner = (-p_mpa * h * h / 4.0) * normals  # (nfz, 3), into the solid
+            for c in range(4):
+                for d in range(3):
+                    np.add.at(f, 3 * zone_faces[:, c] + d, per_corner[:, d])
+        else:
+            raise ValueError(f"Unsupported boundary condition type: '{btype}'")
+
+    return f, fixed
+
+
+def simp_interpolation(
+    xi: "np.ndarray", penal: float, e_min: float, linear_below: Optional[float]
+) -> Tuple["np.ndarray", "np.ndarray"]:
+    """
+    Stiffness interpolation E(xi)/E0 and its derivative. With self-weight, the modified SIMP law of
+    Bruyneel & Duysinx (2005) is used: linear below ``linear_below`` (C0 continuous), which removes the
+    parasitic effect (load ~ xi, stiffness ~ xi^p -> unbounded displacement of void elements).
+    """
+    import numpy as np
+
+    if linear_below is not None and linear_below > 0.0 and penal > 1.0:
+        xt = float(linear_below)
+        e = np.where(xi >= xt, xi ** penal, xi * xt ** (penal - 1.0))
+        de = np.where(xi >= xt, penal * xi ** (penal - 1.0), xt ** (penal - 1.0))
+    else:
+        e = xi ** penal
+        de = penal * xi ** (penal - 1.0)
+    return e_min + e * (1.0 - e_min), de * (1.0 - e_min)
+
+
+def heaviside_projection(x: "np.ndarray", beta: float, eta: float = 0.5) -> Tuple["np.ndarray", "np.ndarray"]:
+    """tanh projection (Wang, Lazarov & Sigmund 2011) and its derivative; identity for beta <= 0."""
+    import numpy as np
+
+    if beta <= 0.0:
+        return x, np.ones_like(x)
+    den = math.tanh(beta * eta) + math.tanh(beta * (1.0 - eta))
+    t = np.tanh(beta * (x - eta))
+    return (math.tanh(beta * eta) + t) / den, beta * (1.0 - t * t) / den
+
+
 # ---------------------------------------------------------------------------
 # Export Utilities (Watertight STL, VTK XML .vti, NumPy .npz)
 # ---------------------------------------------------------------------------
@@ -1135,13 +1378,14 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
 
     cfg = _get(req, "config", "Config", default={}) or {}
     fem_cfg = _get(req, "fem", "Fem", "FEM", default={}) or {}
+    warnings: List[str] = []
 
     h = float(_get(cfg, "voxelSizeMm", "VoxelSizeMm", default=2.0))
     volfrac = float(_get(cfg, "targetVolumeFraction", "TargetVolumeFraction", default=0.35))
     penal = float(_get(cfg, "penaltyExponent", "PenaltyExponent", default=3.0))
-    rmin = float(_get(cfg, "filterRadiusVoxels", "FilterRadiusVoxels", default=1.5))
     enable_overhang = bool(_get(cfg, "enableOverhangFilter", "EnableOverhangFilter", default=True))
     max_overhang_deg = float(_get(cfg, "maxOverhangDeg", "MaxOverhangDeg", default=45.0))
+    stencil = str(_get(cfg, "overhangStencil", "OverhangStencil", default="Cross5"))
     build_dir = _parse_vec3(_get(cfg, "buildDirection", "BuildDirection"), default=(0.0, 0.0, 1.0))
     support_nondesign = bool(
         _get(cfg, "supportNonDesignOverhangs", "SupportNonDesignOverhangs", default=True)
@@ -1149,6 +1393,10 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     fdm_z_ratio = float(_get(cfg, "fdmZStiffnessRatio", "FdmZStiffnessRatio", default=1.0))
     max_iter = int(_get(cfg, "maxIterations", "MaxIterations", default=60))
     conv_tol = float(_get(cfg, "convergenceTol", "ConvergenceTol", default=0.01))
+    continuation = bool(_get(cfg, "penaltyContinuation", "PenaltyContinuation", default=True))
+    cont_interval = max(1, int(_get(cfg, "continuationInterval", "ContinuationInterval", default=10)))
+    projection = str(_get(cfg, "projection", "Projection", default="None")).strip().lower()
+    beta_max = float(_get(cfg, "betaMax", "BetaMax", default=16.0))
     output_dir = Path(str(_get(cfg, "outputDir", "OutputDir", default=".")))
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1156,6 +1404,29 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError(f"voxelSizeMm must be positive, got {h}")
     if not (0.0 < volfrac <= 1.0):
         raise ValueError(f"targetVolumeFraction must be in (0, 1], got {volfrac}")
+    if projection not in ("none", "heaviside"):
+        raise ValueError(f"Projection must be 'None' or 'Heaviside', got '{projection}'.")
+    axial_deg, diagonal_deg = overhang_stencil_angles(stencil)
+    get_overhang_footprint(max_overhang_deg, stencil)  # validates angle + stencil up front
+
+    # Physical filter radius (mm); the voxel-based key is a deprecated alias
+    r_mm = _get(cfg, "filterRadiusMm", "FilterRadiusMm")
+    r_vox_legacy = _get(cfg, "filterRadiusVoxels", "FilterRadiusVoxels")
+    if r_mm is None:
+        if r_vox_legacy is not None:
+            r_mm = float(r_vox_legacy) * h
+            warnings.append(
+                f"FilterRadiusVoxels is deprecated (design depends on the voxel size): using FilterRadiusMm = "
+                f"{float(r_vox_legacy):g} x {h:g} mm = {r_mm:g} mm. Set FilterRadiusMm explicitly.")
+        else:
+            r_mm = 1.5 * h
+            warnings.append(
+                f"FilterRadiusMm not set: using 1.5 x VoxelSizeMm = {r_mm:g} mm. Set it explicitly "
+                "(minimum member size ~ 2 x FilterRadiusMm) so the design does not depend on the voxel size.")
+    r_mm = float(r_mm)
+    if r_mm <= 0.0:
+        raise ValueError(f"FilterRadiusMm must be positive, got {r_mm}")
+    rmin = r_mm / h
 
     R = compute_build_rotation(build_dir)
 
@@ -1191,18 +1462,22 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     shape = (nx, ny, nz)
     origin_local = bmin.copy()
 
-    # 2. Voxelize domains on shared grid
-    design_mask = voxelize_mesh_on_grid(design_mesh, origin_local, h, shape)
+    # 2. Voxelize domains on shared grid (path per domain is reported)
+    vox_paths: Dict[str, str] = {}
+    design_mask = voxelize_mesh_on_grid(design_mesh, origin_local, h, shape, "DesignEnvelope", vox_paths)
     nondesign_mask = (
-        voxelize_mesh_on_grid(nondesign_mesh, origin_local, h, shape)
+        voxelize_mesh_on_grid(nondesign_mesh, origin_local, h, shape, "NonDesign", vox_paths)
         if nondesign_mesh is not None
         else np.zeros(shape, dtype=bool)
     )
     void_mask = np.zeros(shape, dtype=bool)
     if fluid_void_mesh is not None:
-        void_mask |= voxelize_mesh_on_grid(fluid_void_mesh, origin_local, h, shape)
+        void_mask |= voxelize_mesh_on_grid(fluid_void_mesh, origin_local, h, shape, "FluidVoid", vox_paths)
     if keep_out_mesh is not None:
-        void_mask |= voxelize_mesh_on_grid(keep_out_mesh, origin_local, h, shape)
+        void_mask |= voxelize_mesh_on_grid(keep_out_mesh, origin_local, h, shape, "KeepOut", vox_paths)
+    for name, path in vox_paths.items():
+        if path.startswith("fill"):
+            warnings.append(f"Voxelization of {name} used the approximate fill path ({path}).")
 
     active_mask = (design_mask | nondesign_mask) & (~void_mask)
     pinned_solid_mask = nondesign_mask & (~void_mask)
@@ -1215,9 +1490,15 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     if n_free_voxels == 0:
         raise ValueError("No free design voxels available for optimization.")
 
-    # 3. Compact active mesh & apply boundary conditions
+    # 3. Compact active mesh, boundary faces, and loads/supports with CalculiX semantics (WP4)
     active_flat, node_coords, edof = build_compact_mesh(active_mask, origin_local, h)
     n_dof = 3 * node_coords.shape[0]
+    face_nodes, face_normals, face_centroids = compute_boundary_faces(active_mask, origin_local, h)
+    # Wetted faces: the voxel on the other side of the face is FluidVoid/KeepOut (not the outside of the grid)
+    nb = np.floor((face_centroids + 0.5 * h * face_normals - origin_local[None, :]) / h).astype(np.int64)
+    inside_grid = np.all((nb >= 0) & (nb < np.array(shape)[None, :]), axis=1)
+    face_wetted = np.zeros(len(face_nodes), dtype=bool)
+    face_wetted[inside_grid] = void_mask[nb[inside_grid, 0], nb[inside_grid, 1], nb[inside_grid, 2]]
 
     zones = _load_zones(req)
     zone_map: Dict[str, Dict[str, Any]] = {}
@@ -1226,63 +1507,25 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         if zname:
             zone_map[zname] = z
 
-    fixed_dofs_list: List[np.ndarray] = []
-    f_global = np.zeros(n_dof, dtype=np.float64)
-
     bcs = _get(fem_cfg, "boundaryConditions", "BoundaryConditions", default=[]) or []
-    for bc in bcs:
-        zname = str(_get(bc, "zone", "Zone", default=""))
-        btype = str(_get(bc, "type", "Type", default="")).strip().lower()
-        if zname not in zone_map:
-            raise ValueError(f"Boundary condition references unknown zone '{zname}'.")
-        zspec = zone_map[zname]
-        matched = _match_nodes_in_zone(zspec, node_coords, R, h)
-        node_ids = np.flatnonzero(matched)
-        if len(node_ids) == 0:
-            raise ValueError(f"Boundary zone '{zname}' matched 0 active mesh nodes.")
+    f_surface, fixed_dofs_list = assemble_surface_loads(
+        bcs, zone_map, node_coords, face_nodes, face_normals, R, h, warnings, face_wetted)
 
-        if btype in ("fixed", "pinned"):
-            fixed_dofs_list.append(3 * node_ids)
-            fixed_dofs_list.append(3 * node_ids + 1)
-            fixed_dofs_list.append(3 * node_ids + 2)
-        elif btype == "sliding":
-            normal_w = _parse_vec3(_get(bc, "slideNormal", "SlideNormal"), default=(0.0, 0.0, 1.0))
-            normal_l = R @ normal_w
-            axis_idx = int(np.argmax(np.abs(normal_l)))
-            fixed_dofs_list.append(3 * node_ids + axis_idx)
-        elif btype == "totalforce":
-            force_w = _parse_vec3(_get(bc, "forceN", "ForceN"))
-            force_l = R @ force_w
-            f_per_node = force_l / float(len(node_ids))
-            f_global[3 * node_ids] += f_per_node[0]
-            f_global[3 * node_ids + 1] += f_per_node[1]
-            f_global[3 * node_ids + 2] += f_per_node[2]
-        elif btype == "pressure":
-            p_mpa = float(_get(bc, "pressureMPa", "PressureMPa", default=0.0))
-            axis_w = _parse_vec3(_get(zspec, "axis", "Axis"), default=(0.0, 0.0, 1.0))
-            axis_l = R @ axis_w
-            anorm = float(np.linalg.norm(axis_l))
-            if anorm > 1e-9:
-                axis_l = axis_l / anorm
-            # Positive pressure acts opposite to outward normal (or along -axis)
-            f_per_node = (-p_mpa * (h * h)) * axis_l
-            f_global[3 * node_ids] += f_per_node[0]
-            f_global[3 * node_ids + 1] += f_per_node[1]
-            f_global[3 * node_ids + 2] += f_per_node[2]
-        else:
-            raise ValueError(f"Unsupported boundary condition type: '{btype}'")
-
-    # Optional gravity body load (constant nodal approximation scaled by volfrac)
+    # Design-dependent self-weight: f_e = rho * g * h^3 * xi_e, 1/8 per corner node (exact for H8, uniform field)
     gravity_w = _parse_vec3(_get(fem_cfg, "gravityMmS2", "GravityMmS2"))
-    if float(np.linalg.norm(gravity_w)) > 1e-12:
-        # Typical polymer/metal density ~ 1.2e-9 t/mm^3 (1200 kg/m^3) if not specified
-        rho_mat = float(_get(fem_cfg, "densityTonMm3", "DensityTonMm3", default=1.2e-9))
-        grav_l = R @ gravity_w
-        f_elem_node = (rho_mat * (h ** 3) * volfrac / 8.0) * grav_l
-        for c_idx in range(8):
-            np.add.at(f_global, edof[:, 3 * c_idx], f_elem_node[0])
-            np.add.at(f_global, edof[:, 3 * c_idx + 1], f_elem_node[1])
-            np.add.at(f_global, edof[:, 3 * c_idx + 2], f_elem_node[2])
+    has_gravity = float(np.linalg.norm(gravity_w)) > 1e-12
+    rho_mat = float(_get(fem_cfg, "densityTonMm3", "DensityTonMm3", default=0.0))
+    if has_gravity and rho_mat <= 0.0:
+        raise ValueError("GravityMmS2 is set but the material density (DensityTonMm3) is missing or zero.")
+    grav_node = (rho_mat * h ** 3 / 8.0) * (R @ gravity_w) if has_gravity else np.zeros(3)
+
+    def gravity_load(xi_act: np.ndarray) -> np.ndarray:
+        fg = np.zeros(n_dof, dtype=np.float64)
+        if has_gravity:
+            for c_idx in range(8):
+                for d in range(3):
+                    np.add.at(fg, edof[:, 3 * c_idx + d], xi_act * grav_node[d])
+        return fg
 
     fixed_dofs = (
         np.unique(np.concatenate(fixed_dofs_list)).astype(np.int32)
@@ -1294,34 +1537,32 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     E_mpa = float(_get(fem_cfg, "youngsModulusMPa", "YoungsModulusMPa", default=2000.0))
     nu = float(_get(fem_cfg, "poissonsRatio", "PoissonsRatio", default=0.3))
     K0 = compute_h8_element_stiffness(h, E_mpa, nu, fdm_z_ratio)
+    free_in_active = free_mask.ravel()[active_flat]
+    pinned_in_active = pinned_solid_mask.ravel()[active_flat]
+    xi0_act = np.where(pinned_in_active, 1.0, volfrac)
     fem_solver = CompactVoxelFEM(
         active_mask=active_mask,
         origin=origin_local,
         h=h,
         K0=K0,
         fixed_dofs=fixed_dofs,
-        f_global=f_global,
+        f_global=f_surface + gravity_load(xi0_act),
         node_coords=node_coords,
         edof=edof,
     )
 
-    # 5. Density filter H & Langelaar overhang filter
+    # 5. Density filter H, optional Heaviside projection & Langelaar overhang filter
     H = build_density_filter(active_mask, rmin)
     H_T = H.T.tocsr()
-
-    # Active-vector masks for free vs pinned-solid voxels
-    free_in_active = free_mask.ravel()[active_flat]
-    pinned_in_active = pinned_solid_mask.ravel()[active_flat]
 
     overhang_filter: Optional[LangelaarOverhangFilter] = None
     if enable_overhang:
         if support_nondesign:
             # NonDesign passes through Langelaar filter, EXCEPT NonDesign voxels whose
-            # entire downward cone lies inside FluidVoid/KeepOut (prevents detached islands).
-            has_sup = compute_footprint_has_active(active_mask, max_overhang_deg)
+            # entire downward footprint lies inside FluidVoid/KeepOut (prevents detached islands).
+            has_sup = compute_footprint_has_active(active_mask, max_overhang_deg, stencil)
             bypass_mask = pinned_solid_mask & (~has_sup)
         else:
-            # NonDesign is pinned directly to xi = 1 after filtering
             bypass_mask = pinned_solid_mask.copy()
 
         overhang_filter = LangelaarOverhangFilter(
@@ -1329,11 +1570,15 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
             active_mask=active_mask,
             bypass_mask=bypass_mask,
             max_overhang_deg=max_overhang_deg,
+            stencil=stencil,
         )
 
-    # Helper: forward map rho_active -> (rho_tilde_grid, xi_grid)
+    state = {"beta": 1.0 if projection == "heaviside" else 0.0, "dproj": None}
+
     def forward_density(rho_act: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         rt_act = H @ rho_act
+        rt_act, dproj = heaviside_projection(rt_act, state["beta"])
+        state["dproj"] = dproj
         if np.any(pinned_in_active):
             rt_act = np.where(pinned_in_active, 1.0, rt_act)
         rt_grid = np.zeros(shape, dtype=np.float64)
@@ -1347,7 +1592,6 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
             xi_grid = rt_grid.copy()
         return rt_grid, xi_grid
 
-    # Helper: adjoint map df_dxi_grid -> df_drho_active
     def adjoint_density(df_dxi_grid: np.ndarray) -> np.ndarray:
         if overhang_filter is not None:
             if not support_nondesign and np.any(pinned_solid_mask):
@@ -1361,51 +1605,61 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
         df_drt_act = df_drt_grid.ravel()[active_flat].copy()
         if np.any(pinned_in_active):
             df_drt_act[pinned_in_active] = 0.0
+        df_drt_act *= state["dproj"]
         return H_T @ df_drt_act
 
-    # 6. Initialize design variables
+    # 6. Initialize design variables and continuation schedule
     rho_act = np.where(pinned_in_active, 1.0, volfrac).astype(np.float64)
     E_min = 1e-6
     move = 0.2
     damp = 0.5
     rho_min = 1e-4
+    linear_below = 0.1 if has_gravity else None
+    p_cur = 1.0 if continuation and penal > 1.0 else penal
 
     converged = False
-    final_compliance = 0.0
+    compliance = 0.0
+    prev_compliance: Optional[float] = None
     iterations_done = 0
+    u_last = np.zeros(n_dof)
+    E_last = np.ones(len(active_flat))
     rt_grid, xi_grid = forward_density(rho_act)
 
-    # 7. SIMP + OC Optimization Loop
+    def schedule_final() -> bool:
+        return p_cur >= penal - 1e-12 and (projection != "heaviside" or state["beta"] >= beta_max - 1e-12)
+
+    # 7. SIMP + OC loop (penalty continuation p: 1 -> penal, beta doubling for Heaviside)
     for it in range(1, max_iter + 1):
         iterations_done = it
         xi_act = np.clip(xi_grid.ravel()[active_flat], 0.0, 1.0)
-        E_elem = E_min + (xi_act ** penal) * (1.0 - E_min)
+        E_elem, dE_elem = simp_interpolation(xi_act, p_cur, E_min, linear_below)
+        if has_gravity:
+            fem_solver.set_load(f_surface + gravity_load(xi_act))
+        u, ce, compliance = fem_solver.solve(E_elem)
+        u_last, E_last = u, E_elem
 
-        _, ce, compliance = fem_solver.solve(E_elem)
-        final_compliance = compliance
-
-        # Compliance sensitivity w.r.t. xi
-        dc_dxi_act = -penal * (xi_act ** (penal - 1.0)) * (1.0 - E_min) * ce
+        # Compliance sensitivity w.r.t. xi: -dE u^T k0 u (+ 2 u^T df/dxi for self-weight)
+        dc_dxi_act = -dE_elem * ce
+        if has_gravity:
+            ue = u[edof].reshape(-1, 8, 3)
+            dc_dxi_act = dc_dxi_act + 2.0 * np.einsum("enk,k->e", ue, grav_node)
         dc_dxi_grid = np.zeros(shape, dtype=np.float64)
         dc_dxi_grid.ravel()[active_flat] = dc_dxi_act
         dc_drho_act = adjoint_density(dc_dxi_grid)
 
-        # Volume sensitivity w.r.t. xi (strictly on FREE design voxels)
         dv_dxi_grid = np.zeros(shape, dtype=np.float64)
         dv_dxi_grid[free_mask] = 1.0 / float(n_free_voxels)
         dv_drho_act = adjoint_density(dv_dxi_grid)
 
-        # Extract free-voxel arrays for OC update
         rho_free = rho_act[free_in_active]
+        # OC requires descent directions; positive self-weight sensitivities are clipped (documented approximation)
         dc_free = np.minimum(dc_drho_act[free_in_active], -1e-15)
         dv_free = np.maximum(dv_drho_act[free_in_active], 1e-12)
         ratio_free = -dc_free / dv_free
 
-        # OC bisection targeting exact physical volume fraction on free design voxels
         l1 = 0.0
         l2 = float(np.max(ratio_free)) * 1e4 + 1e-6
         rho_new_act = rho_act.copy()
-
         for _ in range(30):
             if (l2 - l1) / (l1 + l2 + 1e-30) < 1e-4:
                 break
@@ -1418,31 +1672,52 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
             rho_new_act[free_in_active] = cand
             if np.any(pinned_in_active):
                 rho_new_act[pinned_in_active] = 1.0
-
             _, xi_cand = forward_density(rho_new_act)
-            vol_cur = float(np.mean(xi_cand[free_mask]))
-            if vol_cur > volfrac:
+            if float(np.mean(xi_cand[free_mask])) > volfrac:
                 l1 = lmid
             else:
                 l2 = lmid
 
         max_change = float(np.max(np.abs(rho_new_act[free_in_active] - rho_free)))
+        rel_dc = abs(compliance - prev_compliance) / max(abs(compliance), 1e-300) if prev_compliance is not None else 1.0
+        prev_compliance = compliance
         rho_act = rho_new_act
+
+        # Continuation: raise p (and beta) every cont_interval iterations or when the current stage has settled
+        stage_settled = max_change <= conv_tol and rel_dc <= conv_tol
+        if not schedule_final() and (it % cont_interval == 0 or stage_settled):
+            if p_cur < penal:
+                p_cur = min(penal, p_cur + 0.5)
+            elif projection == "heaviside" and state["beta"] < beta_max:
+                state["beta"] = min(beta_max, 2.0 * state["beta"])
+            stage_settled = False
+            prev_compliance = None
         rt_grid, xi_grid = forward_density(rho_act)
 
-        if it >= 5 and max_change <= conv_tol:
+        if it >= 5 and schedule_final() and stage_settled:
             converged = True
-            # Evaluate final compliance on converged field
-            xi_act = np.clip(xi_grid.ravel()[active_flat], 0.0, 1.0)
-            E_elem = E_min + (xi_act ** penal) * (1.0 - E_min)
-            _, _, final_compliance = fem_solver.solve(E_elem)
             break
+
+    # Final state evaluation on the last physical density field (final penalty)
+    xi_act = np.clip(xi_grid.ravel()[active_flat], 0.0, 1.0)
+    E_last, _ = simp_interpolation(xi_act, p_cur, E_min, linear_below)
+    if has_gravity:
+        fem_solver.set_load(f_surface + gravity_load(xi_act))
+    u_last, _, compliance = fem_solver.solve(E_last)
+    reaction = fem_solver.reactions(E_last, u_last)
+    R_T = R.T
+    applied_l = np.array([fem_solver.f_global[d::3].sum() for d in range(3)])
+    surface_l = np.array([f_surface[d::3].sum() for d in range(3)])
+    reaction_l = np.array([reaction[fixed_dofs[fixed_dofs % 3 == d]].sum() for d in range(3)]) if len(fixed_dofs) else np.zeros(3)
+    applied_w, surface_w, reaction_w = R_T @ applied_l, R_T @ surface_l, R_T @ reaction_l
+    scale = max(float(np.abs(fem_solver.f_global).sum()), 1e-300)
+    equilibrium_error = float(np.linalg.norm(applied_l + reaction_l) / scale)
 
     # 8. Metrics
     xi_free = np.clip(xi_grid[free_mask], 0.0, 1.0)
     final_volfrac = float(np.mean(xi_free))
     grayness_pct = float(100.0 * np.mean(4.0 * xi_free * (1.0 - xi_free)))
-    overhang_viol_pct = compute_overhang_violation_percent(xi_grid, max_overhang_deg, threshold=0.5)
+    overhang_viol_pct = compute_overhang_violation_percent(xi_grid, max_overhang_deg, threshold=0.5, stencil=stencil)
 
     # 9. Export STL, VTI, NPZ
     stl_path = output_dir / "simp_raw.stl"
@@ -1478,18 +1753,38 @@ def solve_request(req: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "ok": True,
         "error": None,
+        "warnings": warnings,
+        "voxelizationPaths": vox_paths,
         "rawIsoSurfaceStlPath": str(stl_path),
         "densityFieldVtiPath": str(vti_path),
         "densityFieldNpzPath": str(npz_path),
         "metrics": {
             "TopoOpt_Iterations": int(iterations_done),
-            "TopoOpt_FinalCompliance": float(final_compliance),
+            # Unified with CalculiX (Phase 5.1 WP6.6): f^T u in N mm and strain energy U = f^T u / 2 in J
+            "TopoOpt_ComplianceNmm": float(compliance),
+            "TopoOpt_StrainEnergyJ": float(0.5 * compliance * 1e-3),
             "TopoOpt_VolumeFraction": float(final_volfrac),
             "TopoOpt_GraynessPercent": float(grayness_pct),
             "TopoOpt_OverhangViolationPercent": float(overhang_viol_pct),
+            "TopoOpt_OverhangStencilSize": int(len(OVERHANG_STENCILS[stencil.strip().lower()])),
+            "TopoOpt_OverhangAngleAxialDeg": float(axial_deg),
+            "TopoOpt_OverhangAngleDiagonalDeg": float(diagonal_deg),
+            "TopoOpt_FilterRadiusMm": float(r_mm),
+            "TopoOpt_FinalPenalty": float(p_cur),
+            "TopoOpt_FinalBeta": float(state["beta"]),
             "TopoOpt_Converged": bool(converged),
             "TopoOpt_ActiveVoxels": int(n_active),
             "TopoOpt_FreeDesignVoxels": int(n_free_voxels),
+            "TopoOpt_AppliedForceXN": float(applied_w[0]),
+            "TopoOpt_AppliedForceYN": float(applied_w[1]),
+            "TopoOpt_AppliedForceZN": float(applied_w[2]),
+            "TopoOpt_SurfaceForceXN": float(surface_w[0]),
+            "TopoOpt_SurfaceForceYN": float(surface_w[1]),
+            "TopoOpt_SurfaceForceZN": float(surface_w[2]),
+            "TopoOpt_ReactionXN": float(reaction_w[0]),
+            "TopoOpt_ReactionYN": float(reaction_w[1]),
+            "TopoOpt_ReactionZN": float(reaction_w[2]),
+            "TopoOpt_EquilibriumError": equilibrium_error,
         },
     }
 

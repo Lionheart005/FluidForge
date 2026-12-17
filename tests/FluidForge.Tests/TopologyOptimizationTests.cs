@@ -195,7 +195,9 @@ namespace FluidForge.Tests
             Assert.Equal(1.5, sent.Config.VoxelSizeMm, 6);
             Assert.Equal(0.35, sent.Config.TargetVolumeFraction, 4);
             Assert.Equal(3.2, sent.Config.PenaltyExponent, 6);
-            Assert.Equal(1.8, sent.Config.FilterRadiusVoxels, 6);
+            Assert.Equal(1.8, sent.Config.FilterRadiusVoxels!.Value, 6);
+            Assert.Equal("Cross5", sent.Config.OverhangStencil);
+            Assert.True(sent.Config.PenaltyContinuation);
             Assert.True(sent.Config.EnableOverhangFilter);
             Assert.Equal(42.0, sent.Config.MaxOverhangDeg, 4);
             Assert.Equal(new[] { 0.0, 1.0, 0.0 }, sent.Config.BuildDirection);
@@ -445,10 +447,7 @@ namespace FluidForge.Tests
             var femOptions = new FemOptions
             {
                 ElementOrder = 2, // C3D10
-                TargetElementSizeMm = 3.0,
-                MinElementSizeMm = 1.0,
-                MaxElementSizeMm = 8.0,
-                MinJacobianThreshold = 0.001,
+                TargetElementSizeMm = 3.0, // expert absolute override (exploration); the quality gate is not lowered
                 SecondOrderLinear = true,
                 Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
                 GravityMmS2 = null,

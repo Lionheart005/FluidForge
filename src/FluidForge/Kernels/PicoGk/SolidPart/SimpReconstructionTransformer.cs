@@ -67,6 +67,7 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
             float floatingStartMinHeightMm = GetFloatOption(options, "FloatingStartMinHeightMm") ?? 1.0f;
             bool repairFloatingStarts = GetBoolOption(options, "RepairFloatingStarts") ?? false;
             int maxFloatingStartPasses = GetIntOption(options, "MaxFloatingStartPasses") ?? 4;
+            float maxOverhangDeg = GetFloatOption(options, "MaxOverhangDeg") ?? 45f;
 
             string candidateDirName = SanitizePathSegment(
                 string.IsNullOrWhiteSpace(input.CandidateId) ? "candidate" : input.CandidateId);
@@ -153,6 +154,8 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
                 // 7. Floating-start verification (and optional iterative pillar repair for NonDesign overhangs)
                 int floatingStartsCount = 0;
                 int floatingStartsFixed = 0;
+                int floatingStartsBeforeRepair = 0;
+                float? bedZForReport = null;
                 if (detectFloatingStarts || repairFloatingStarts)
                 {
                     float printBedZ;
@@ -177,6 +180,10 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
                     var fsOptions = new FloatingStartOptions(
                         PrintBedZ: printBedZ,
                         MinHeightAboveBedMm: floatingStartMinHeightMm);
+                    bedZForReport = printBedZ;
+
+                    // WP6.2: count before any repair, so the reported printability is not "thanks to" the pillars
+                    floatingStartsBeforeRepair = FloatingStartDetector.FindFloatingStarts(solid, fsOptions).Count;
 
                     if (repairFloatingStarts && maxFloatingStartPasses > 0)
                     {
@@ -242,10 +249,18 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
                 CandidateRecord output = input.Clone();
                 output.Artifacts[SolidGeometryArtifactKey] = outputStlPath;
                 output.Metrics["Reconstructed_VolumeMm3"] = volumeMm3;
+                if (detectFloatingStarts || repairFloatingStarts)
+                    output.Metrics["Reconstructed_FloatingStartsBeforeRepair"] = floatingStartsBeforeRepair;
                 if (detectFloatingStarts)
                     output.Metrics["Reconstructed_FloatingStarts"] = floatingStartsCount;
                 if (repairFloatingStarts)
                     output.Metrics["Reconstructed_FloatingStartsFixed"] = floatingStartsFixed;
+
+                // WP6.2: facet-based overhang check of the exported STL, independent of the SIMP voxel stencil
+                OverhangAreaReport overhang = OverhangAreaAnalyzer.Analyze(
+                    StlWriter.ReadTriangles(outputStlPath), Vector3.UnitZ, maxOverhangDeg, bedZForReport, bedToleranceMm: 0.1);
+                output.Metrics["Reconstructed_OverhangAreaViolationPercent"] = (float)overhang.ViolationPercentOfSurface;
+                output.Metrics["Reconstructed_OverhangAreaViolationMm2"] = (float)overhang.ViolatingAreaMm2;
 
                 return output;
             }

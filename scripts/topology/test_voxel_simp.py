@@ -150,7 +150,7 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
                         "voxelSizeMm": 2.0,
                         "targetVolumeFraction": 0.35,
                         "penaltyExponent": 3.0,
-                        "filterRadiusVoxels": 1.5,
+                        "filterRadiusMm": 3.0,
                         "enableOverhangFilter": enable_oh,
                         "maxOverhangDeg": 45.0,
                         "buildDirection": [0.0, 0.0, 1.0],
@@ -170,13 +170,13 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
             m_on = resp_on["metrics"]
             dt = time.perf_counter() - t0
             print(
-                f"\n[Test 3] Cantilever OFF: C={m_off['TopoOpt_FinalCompliance']:.2f}, "
+                f"\n[Test 3] Cantilever OFF: C={m_off['TopoOpt_ComplianceNmm']:.2f}, "
                 f"V={m_off['TopoOpt_VolumeFraction']:.4f}, "
                 f"OH={m_off['TopoOpt_OverhangViolationPercent']:.2f}%, "
                 f"it={m_off['TopoOpt_Iterations']}"
             )
             print(
-                f"[Test 3] Cantilever ON : C={m_on['TopoOpt_FinalCompliance']:.2f}, "
+                f"[Test 3] Cantilever ON : C={m_on['TopoOpt_ComplianceNmm']:.2f}, "
                 f"V={m_on['TopoOpt_VolumeFraction']:.4f}, "
                 f"OH={m_on['TopoOpt_OverhangViolationPercent']:.2f}%, "
                 f"it={m_on['TopoOpt_Iterations']} (total {dt:.2f}s)"
@@ -198,9 +198,19 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
                 m_off["TopoOpt_OverhangViolationPercent"],
             )
 
-            # Finite positive compliance
-            self.assertGreater(m_off["TopoOpt_FinalCompliance"], 0.0)
-            self.assertGreater(m_on["TopoOpt_FinalCompliance"], 0.0)
+            # Finite positive compliance, unified units (U = f^T u / 2, N mm -> J)
+            self.assertGreater(m_off["TopoOpt_ComplianceNmm"], 0.0)
+            self.assertGreater(m_on["TopoOpt_ComplianceNmm"], 0.0)
+            self.assertAlmostEqual(m_on["TopoOpt_StrainEnergyJ"], 0.5e-3 * m_on["TopoOpt_ComplianceNmm"], places=12)
+
+            # Load bookkeeping: applied surface force = the prescribed total force, reactions balance it
+            for m in (m_off, m_on):
+                self.assertAlmostEqual(m["TopoOpt_SurfaceForceZN"], -100.0, places=9)
+                self.assertAlmostEqual(m["TopoOpt_SurfaceForceXN"], 0.0, places=9)
+                self.assertAlmostEqual(m["TopoOpt_ReactionZN"], 100.0, delta=1e-4)
+                self.assertLess(m["TopoOpt_EquilibriumError"], 1e-5)
+                self.assertEqual(m["TopoOpt_OverhangStencilSize"], 5)
+                self.assertEqual(m["TopoOpt_FinalPenalty"], 3.0)
 
             # Validate exported STL (watertight), VTI (valid XML), NPZ
             for label, resp in (("off", resp_off), ("on", resp_on)):
@@ -278,7 +288,7 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
                     "voxelSizeMm": 2.0,
                     "targetVolumeFraction": 0.35,
                     "penaltyExponent": 3.0,
-                    "filterRadiusVoxels": 1.5,
+                    "filterRadiusMm": 3.0,
                     "enableOverhangFilter": True,
                     "maxOverhangDeg": 45.0,
                     "buildDirection": [0.0, 0.0, 1.0],
@@ -309,7 +319,7 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
             print(
                 f"\n[Test 4] NonDesign mean xi={mean_nd:.4f}, "
                 f"Free volfrac={resp['metrics']['TopoOpt_VolumeFraction']:.4f}, "
-                f"C={resp['metrics']['TopoOpt_FinalCompliance']:.2f}"
+                f"C={resp['metrics']['TopoOpt_ComplianceNmm']:.2f}"
             )
             self.assertGreater(mean_nd, 0.85, "NonDesign shell should stay solid")
 
@@ -375,7 +385,7 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
                     "voxelSizeMm": 2.0,
                     "targetVolumeFraction": 0.40,
                     "penaltyExponent": 3.0,
-                    "filterRadiusVoxels": 1.5,
+                    "filterRadiusMm": 3.0,
                     "enableOverhangFilter": True,
                     "maxOverhangDeg": 45.0,
                     "buildDirection": [1.0, 0.0, 0.0],
@@ -409,7 +419,7 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
 
             m = resp["metrics"]
             print(
-                f"\n[Test 5] Rotated [1,0,0] + FDM 0.7: C={m['TopoOpt_FinalCompliance']:.2f}, "
+                f"\n[Test 5] Rotated [1,0,0] + FDM 0.7: C={m['TopoOpt_ComplianceNmm']:.2f}, "
                 f"V={m['TopoOpt_VolumeFraction']:.4f}, OH={m['TopoOpt_OverhangViolationPercent']:.2f}%"
             )
             self.assertAlmostEqual(m["TopoOpt_VolumeFraction"], 0.40, delta=0.02)
@@ -425,6 +435,179 @@ class TestVoxelSimpLangelaar(unittest.TestCase):
             self.assertGreater(extents[0], extents[2] + 5.0)
             self.assertGreaterEqual(bmin[0], -1.5)
             self.assertLessEqual(bmax[0], 25.5)
+
+
+def _box_domain(n: tuple, h: float = 1.0):
+    """Active mask, compact mesh and boundary faces of an n-voxel box at the origin."""
+    active = np.ones(n, dtype=bool)
+    origin = np.zeros(3)
+    _, coords, edof = vsl.build_compact_mesh(active, origin, h)
+    faces, normals, cents = vsl.compute_boundary_faces(active, origin, h)
+    return active, coords, edof, faces, normals, cents
+
+
+class TestPhase51LoadsAndPrintability(unittest.TestCase):
+    """Phase 5.1 WP4/WP6: loads with CalculiX semantics, stencil, voxelization, continuation, self-weight."""
+
+    def test_boundary_faces_of_a_box(self) -> None:
+        _, _, _, faces, normals, _ = _box_domain((3, 4, 5))
+        self.assertEqual(len(faces), 2 * (3 * 4 + 4 * 5 + 3 * 5))
+        # closed surface: sum of outward area vectors is zero
+        np.testing.assert_allclose(normals.sum(axis=0), 0.0, atol=1e-12)
+
+    def test_pressure_on_a_flat_face_gives_p_times_area_along_minus_normal(self) -> None:
+        _, coords, _, faces, normals, _ = _box_domain((10, 10, 10))
+        zones = {"end": {"Name": "end", "Shape": "Plane", "Origin": [10.0, 5.0, 5.0], "Axis": [1.0, 0.0, 0.0]}}
+        bcs = [{"zone": "end", "type": "Pressure", "pressureMPa": 2.0}]
+        warn: list = []
+        f, _ = vsl.assemble_surface_loads(bcs, zones, coords, faces, normals, np.eye(3), 1.0, warn)
+        res = np.array([f[d::3].sum() for d in range(3)])
+        np.testing.assert_allclose(res, [-2.0 * 100.0, 0.0, 0.0], atol=1e-9)
+
+    def test_closed_pressurized_cavity_has_zero_net_force(self) -> None:
+        active = np.ones((14, 14, 14), dtype=bool)
+        active[4:10, 4:10, 4:10] = False  # 6 mm cubic fluid cavity
+        origin = np.zeros(3)
+        _, coords, _ = vsl.build_compact_mesh(active, origin, 1.0)
+        faces, normals, _ = vsl.compute_boundary_faces(active, origin, 1.0)
+        zones = {"cav": {"Name": "cav", "Shape": "Box", "Origin": [7.0, 7.0, 7.0], "SizeMm": [6.0, 6.0, 6.0]}}
+        bcs = [{"zone": "cav", "type": "Pressure", "pressureMPa": 1.5}]
+        f, _ = vsl.assemble_surface_loads(bcs, zones, coords, faces, normals, np.eye(3), 1.0, [])
+        res = np.array([f[d::3].sum() for d in range(3)])
+        np.testing.assert_allclose(res, 0.0, atol=1e-9)
+        # but every cavity wall is loaded: +x wall of the cavity pushes in +x with p * 36 mm^2
+        wall = coords[:, 0] > 9.5
+        self.assertAlmostEqual(float(f[0::3][wall & (coords[:, 0] < 10.5)].sum()), 1.5 * 36.0, places=9)
+        # the outer surface is not in the zone and carries nothing
+        outer = (coords.min(axis=1) < 0.5) | (coords.max(axis=1) > 13.5)
+        self.assertEqual(float(np.abs(f.reshape(-1, 3)[outer]).sum()), 0.0)
+
+    def test_pressure_on_a_thin_wetted_wall_loads_only_the_fluid_side(self) -> None:
+        # 1-voxel wall between a fluid void (x < 2) and the outside: a coarse distance zone reaches both faces
+        active = np.zeros((6, 4, 4), dtype=bool)
+        active[2, :, :] = True
+        void = np.zeros_like(active)
+        void[0:2, :, :] = True
+        origin = np.zeros(3)
+        _, coords, _ = vsl.build_compact_mesh(active, origin, 1.0)
+        faces, normals, cents = vsl.compute_boundary_faces(active, origin, 1.0)
+        nb = np.floor(cents + 0.5 * normals).astype(int)
+        inside = np.all((nb >= 0) & (nb < np.array(active.shape)), axis=1)
+        wetted = np.zeros(len(faces), dtype=bool)
+        wetted[inside] = void[nb[inside, 0], nb[inside, 1], nb[inside, 2]]
+        zones = {"wet": {"Name": "wet", "Shape": "Box", "Origin": [2.5, 2.0, 2.0], "SizeMm": [3.0, 4.0, 4.0]}}
+        bcs = [{"zone": "wet", "type": "Pressure", "pressureMPa": 1.0}]
+        f_all, _ = vsl.assemble_surface_loads(bcs, zones, coords, faces, normals, np.eye(3), 1.0, [])
+        f_wet, _ = vsl.assemble_surface_loads(bcs, zones, coords, faces, normals, np.eye(3), 1.0, [], wetted)
+        self.assertAlmostEqual(float(f_all[0::3].sum()), 0.0, places=9)        # both faces: cancels (wrong)
+        self.assertAlmostEqual(float(f_wet[0::3].sum()), 16.0, places=9)       # fluid side only: p * A along +x
+
+    def test_total_force_is_area_weighted_on_zone_faces_only(self) -> None:
+        _, coords, _, faces, normals, _ = _box_domain((10, 6, 6))
+        zones = {"tip": {"Name": "tip", "Shape": "Box", "Origin": [9.0, 3.0, 3.0], "SizeMm": [2.0, 6.0, 6.0]}}
+        bcs = [{"zone": "tip", "type": "TotalForce", "forceN": [0.0, 0.0, -60.0]}]
+        f, _ = vsl.assemble_surface_loads(bcs, zones, coords, faces, normals, np.eye(3), 1.0, [])
+        np.testing.assert_allclose([f[d::3].sum() for d in range(3)], [0.0, 0.0, -60.0], atol=1e-9)
+        loaded = np.flatnonzero(np.abs(f[2::3]) > 0)
+        interior = (coords[loaded].min(axis=1) > 0.5) & (coords[loaded, 1] < 5.5) & (coords[loaded, 2] < 5.5) & (coords[loaded, 0] < 9.5)
+        self.assertFalse(np.any(interior), "TotalForce must not load interior nodes of a Box zone")
+
+    def test_sliding_rejects_oblique_normals(self) -> None:
+        _, coords, _, faces, normals, _ = _box_domain((4, 4, 4))
+        zones = {"base": {"Name": "base", "Shape": "Plane", "Origin": [2.0, 2.0, 0.0], "Axis": [0.0, 0.0, 1.0]}}
+        ok = [{"zone": "base", "type": "Sliding", "slideNormal": [0.0, 0.0, 1.0]}]
+        _, fixed = vsl.assemble_surface_loads(ok, zones, coords, faces, normals, np.eye(3), 1.0, [])
+        self.assertTrue(np.all(np.concatenate(fixed) % 3 == 2))
+        bad = [{"zone": "base", "type": "Sliding", "slideNormal": [0.0, 0.3, 1.0]}]
+        with self.assertRaisesRegex(ValueError, "not aligned"):
+            vsl.assemble_surface_loads(bad, zones, coords, faces, normals, np.eye(3), 1.0, [])
+
+    def test_overhang_stencil_and_angle_quantization(self) -> None:
+        self.assertEqual(len(vsl.get_overhang_footprint(45.0)), 5)  # Langelaar (2016) Eq. 1: cross
+        self.assertEqual(len(vsl.get_overhang_footprint(45.0, "Moore9")), 9)
+        ax, diag = vsl.overhang_stencil_angles("Cross5")
+        self.assertAlmostEqual(ax, 45.0)
+        self.assertAlmostEqual(diag, 35.26, places=2)
+        self.assertAlmostEqual(vsl.overhang_stencil_angles("Moore9")[1], 54.74, places=2)
+        for bad in (30.0, 42.0, 60.0):
+            with self.assertRaisesRegex(ValueError, "cannot be represented exactly"):
+                vsl.get_overhang_footprint(bad)
+
+    def test_cross_stencil_flags_a_diagonal_staircase_that_moore_accepts(self) -> None:
+        xi = np.zeros((6, 6, 4))
+        for k in range(4):
+            xi[k, k, k] = 1.0  # one voxel per layer stepping along the diagonal (54.7 deg)
+        self.assertGreater(vsl.compute_overhang_violation_percent(xi, 45.0, stencil="Cross5"), 0.0)
+        self.assertEqual(vsl.compute_overhang_violation_percent(xi, 45.0, stencil="Moore9"), 0.0)
+
+    def test_voxelization_never_fills_the_bounding_box_on_failure(self) -> None:
+        box = trimesh.creation.box(extents=(4.0, 4.0, 4.0))
+        open_mesh = trimesh.Trimesh(vertices=box.vertices, faces=box.faces[:-2], process=False)
+        self.assertFalse(open_mesh.is_watertight)
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("fill failed")
+
+        open_mesh.voxelized = _boom  # type: ignore[assignment]
+        with self.assertRaisesRegex(ValueError, "never treats the bounding box as solid"):
+            vsl.voxelize_mesh_on_grid(open_mesh, np.array([-2.0, -2.0, -2.0]), 1.0, (4, 4, 4), "Test", {})
+        paths: dict = {}
+        vsl.voxelize_mesh_on_grid(box, np.array([-2.0, -2.0, -2.0]), 1.0, (4, 4, 4), "Box", paths)
+        self.assertIn(paths["Box"], ("box", "contains"))
+
+    def test_self_weight_compliance_sensitivity_matches_finite_differences(self) -> None:
+        active, coords, edof, faces, normals, _ = _box_domain((6, 2, 3))
+        zones = {"root": {"Name": "root", "Shape": "Plane", "Origin": [0.0, 1.0, 1.5], "Axis": [1.0, 0.0, 0.0]},
+                 "tip": {"Name": "tip", "Shape": "Plane", "Origin": [6.0, 1.0, 1.5], "Axis": [1.0, 0.0, 0.0]}}
+        bcs = [{"zone": "root", "type": "Fixed"}, {"zone": "tip", "type": "TotalForce", "forceN": [0.0, 0.0, -1.0]}]
+        f_s, fixed = vsl.assemble_surface_loads(bcs, zones, coords, faces, normals, np.eye(3), 1.0, [])
+        K0 = vsl.compute_h8_element_stiffness(1.0, 1000.0, 0.3, 1.0)
+        grav_node = (1e-3 * 1.0 / 8.0) * np.array([0.0, 0.0, -9810.0])  # exaggerated density -> self-weight matters
+
+        def f_of(xi):
+            fg = np.zeros(3 * coords.shape[0])
+            for c in range(8):
+                for d in range(3):
+                    np.add.at(fg, edof[:, 3 * c + d], xi * grav_node[d])
+            return f_s + fg
+
+        fem = vsl.CompactVoxelFEM(active, np.zeros(3), 1.0, K0, np.unique(np.concatenate(fixed)).astype(np.int32),
+                                  f_of(np.full(len(edof), 0.5)), coords, edof)
+
+        def compliance(xi):
+            E, dE = vsl.simp_interpolation(xi, 3.0, 1e-6, 0.1)
+            fem.set_load(f_of(xi))
+            u, ce, c = fem.solve(E)
+            return c, -dE * ce + 2.0 * np.einsum("enk,k->e", u[edof].reshape(-1, 8, 3), grav_node)
+
+        rng = np.random.default_rng(7)
+        xi = rng.uniform(0.3, 0.9, len(edof))
+        _, grad = compliance(xi)
+        for e in (0, 5, 17, len(edof) - 1):
+            d = np.zeros_like(xi)
+            d[e] = 1e-6
+            fd = (compliance(xi + d)[0] - compliance(xi - d)[0]) / 2e-6
+            self.assertAlmostEqual(grad[e], fd, delta=1e-5 * max(1.0, abs(fd)))
+
+    def test_symmetric_load_case_gives_a_symmetric_design(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="simp_sym_") as tmpdir:
+            req = {
+                "gridBoxMm": [24.0, 6.0, 8.0],
+                "boundaryZones": [
+                    {"Name": "left", "Shape": "Plane", "Origin": [0.0, 3.0, 4.0], "Axis": [1.0, 0.0, 0.0]},
+                    {"Name": "right", "Shape": "Plane", "Origin": [24.0, 3.0, 4.0], "Axis": [1.0, 0.0, 0.0]},
+                    {"Name": "mid", "Shape": "Box", "Origin": [12.0, 3.0, 8.0], "SizeMm": [4.0, 6.0, 1.0]},
+                ],
+                "fem": {"youngsModulusMPa": 2000.0, "poissonsRatio": 0.3, "boundaryConditions": [
+                    {"zone": "left", "type": "Fixed"}, {"zone": "right", "type": "Fixed"},
+                    {"zone": "mid", "type": "TotalForce", "forceN": [0.0, 0.0, -10.0]}]},
+                "config": {"voxelSizeMm": 1.0, "targetVolumeFraction": 0.4, "filterRadiusMm": 1.5,
+                           "enableOverhangFilter": False, "maxIterations": 20, "outputDir": tmpdir},
+            }
+            resp = vsl.solve_request(req)
+            xi = np.load(resp["densityFieldNpzPath"])["xi"]
+            self.assertLess(float(np.max(np.abs(xi - xi[::-1, :, :]))), 1e-4)
+            self.assertLess(float(np.max(np.abs(xi - xi[:, ::-1, :]))), 1e-4)
 
 
 if __name__ == "__main__":
