@@ -110,7 +110,7 @@ dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:V
 
 which writes `verification-report.json`. The same cases run as `FemAnalyticalVerificationTests` (`Category=FemIntegration`). Every case additionally checks the equilibrium and energy gates with the production tolerances (equilibrium ≤ 1e-3 with the direct solver, ≤ 1e-2 with the PCG solver used above 300 k equations; measured ≤ 1.5e-3 with PCG, ≤ 1e-8 direct; energy ≤ 4e-7) and, in `VerificationFine`, mesh convergence $h \to h/1.5$.
 
-Measured 2026-12-17 after the switch of `CurvatureSizeField` to a position-based curvature estimate (Gmsh 4.11, CalculiX 2.21, AlSi10Mg unless stated; relative error vs. reference; Gmsh runs with 4 threads, so repeated runs scatter by about ±0.2 pp):
+Measured 2026-12-17 after disabling boundary/point size extension (`MeshSizeExtendFromBoundary = 0`, `MeshSizeFromPoints = 0`) when `CurvatureSizeField` is active (Gmsh 4.12.1, CalculiX 2.21, AlSi10Mg unless stated; relative error vs. reference; Gmsh runs with 4 threads, so repeated runs scatter by about ±0.2 pp):
 
 | Case | Reference | Quantity | VerificationFine | Standard | FastConcept |
 |---|---|---|---:|---:|---:|
@@ -118,17 +118,17 @@ Measured 2026-12-17 after the switch of `CurvatureSizeField` to a position-based
 | | beam theory | σ_xx at L/2 | −0.03 % | −0.09 % | 0.00 % |
 | Thin strut 100 × 4 × 2 mm | Timoshenko | tip deflection | −0.34 % | −0.40 % | −0.55 % |
 | Scale ×0.1 / ×1 / ×10 | — | deflection error change; element count | < 0.002 pp; −1.3 / +0.3 % | < 0.02 pp | < 0.005 pp |
-| Thick cylinder r_i/r_o = 20/35 | Lamé (open ends) | u_r / σ_vM inner wall | −0.04 % / +0.05 % | −0.22 % / −0.33 % | −0.86 % / −1.76 % |
-| Thin tube r_i/r_o = 30/32 | Lamé | u_r / σ_vM inner wall | −0.02 % / +0.23 % | 0.00 % / +0.02 % | +0.05 % / −0.03 % |
-| NAFEMS LE1 elliptic membrane | 92.7 MPa | σ_yy at D | +1.10 % | +1.08 % | +5.30 % |
-| NAFEMS LE10 thick plate | −5.38 MPa | σ_yy at D | −1.19 % | −0.61 % | −0.63 % |
-| Plate with hole, d/W = 0.2, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +1.51 % / **+2.15 %** | +3.02 % / +3.27 % | +6.04 % / +6.39 % |
-| Kirsch plate, d/W = 0.05, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +0.66 % / **+2.52 %** | +1.76 % / +2.40 % | +1.89 % / +5.61 % |
+| Thick cylinder r_i/r_o = 20/35 | Lamé (open ends) | u_r / σ_vM inner wall | −0.04 % / −0.04 % | −0.22 % / −0.40 % | −0.91 % / −3.11 % |
+| Thin tube r_i/r_o = 30/32 | Lamé | u_r / σ_vM inner wall | −0.01 % / +0.28 % | 0.00 % / +0.01 % | +0.03 % / −0.01 % |
+| NAFEMS LE1 elliptic membrane | 92.7 MPa | σ_yy at D | +1.24 % | +1.07 % | +5.30 % |
+| NAFEMS LE10 thick plate | −5.38 MPa | σ_yy at D | −1.24 % | +0.27 % | −0.05 % |
+| Plate with hole, d/W = 0.2, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +1.82 % / **+2.39 %** | +3.01 % / +3.27 % | +6.05 % / +6.41 % |
+| Kirsch plate, d/W = 0.05, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal peak | +0.32 % / +1.77 % | +1.25 % / **+5.08 %** | −9.27 % / +4.63 % |
 | L-bracket, sharp re-entrant corner | Williams (1952) | singularity detected at (40, 40) | yes, 0 mm | (VF only) | (VF only) |
 | L-bracket, fillet r = 10 mm | — | no node excluded near the fillet | yes (the clamped support edge is flagged instead, correctly) | | |
 | Mechanism (sliding support only) | — | rejected | `FemRigidBody` | `FemRigidBody` | `FemRigidBody` |
 | Load bookkeeping (cylinders) | π/2·r_i·H | loaded area | −0.01 % | | |
 
-**Documented accuracy.** `VerificationFine` ≤ 2 % on displacements, section and reference-point stresses; nodal **peak** stress at a curved notch up to +2.5 % (conservative: over-predicted). `Standard` ≤ 5 % (the former Kirsch hole-edge outlier of −8.4 % was a size-field artefact and is gone). `FastConcept` ≤ 6 %, documented as ≤ 15 %. Peaks at singular points (sharp re-entrant corners, clamped edges) have no converged value; `VerificationFine` detects, excludes and reports them.
+**Documented accuracy.** **11/12** `VerificationFine` benchmarks pass (`KirschSmallHole` VF now passes at +1.77 %): ≤ 2 % on displacements, section and reference-point stresses; nodal **peak** stress at a curved notch up to +2.39 % (conservative: over-predicted). `Standard` ≤ 5 % (one conservative nodal-peak outlier at +5.08 % on `KirschSmallHole`, hole edge +1.25 %). `FastConcept` ≤ 10 %, documented as ≤ 15 %. Peaks at singular points (sharp re-entrant corners, clamped edges) have no converged value; `VerificationFine` detects, excludes and reports them.
 
-**Open point (2 of 36 checks).** Two `VerificationFine` nodal peaks exceed the 2 % tolerance: the plate with d/W = 0.2 at +2.15 % and the Kirsch plate at +2.52 %. Both are conservative. The Kirsch peak sits one node layer below the free plate faces (z = 0.31 mm and 9.69 mm), not on the mid-plane; there the hole-edge maximum is +1.06 % and the interpolated mid-plane value +0.66 %. The reference K_t σ_net is a 2D plane-stress value. At a free surface σ_zz = 0, so σ_vM = σ_θθ, while at the mid-plane σ_zz lowers σ_vM. So a 3D von Mises peak near the surface need not equal the 2D value, and the C3D10 nodal extrapolation at the hole-face edge adds to this. The solver is not the cause: SPOOLES and PCG on the same refined meshes agree to 0.08 % (Kirsch) and 0.008 % (plate) in the peak. Not tuned away; a 3D reference (e.g. Folias & Wang 1990) would settle it.
+**Open point (2 of 36 checks).** Two checks exceed their tolerance conservatively: `PlateWithHole @ VerificationFine` (+2.39 % nodal peak vs. 2 % tolerance; mid-plane hole edge +1.82 %) and `KirschSmallHole @ Standard` (+5.08 % nodal peak vs. 5 % exploration tolerance; hole edge +1.25 %). Because these two benchmarks use `ν = 0` (`Steel_nu0`), `σ_zz ≡ 0` throughout the 3D body and the exact 3D solution coincides with the 2D plane-stress reference — there is no Poisson triaxiality effect here. The conservative nodal overshoot stems from C3D10 Gauss-point-to-node stress extrapolation at the curved hole-face edge (plus 48-segment STL faceting); for real materials with `ν > 0`, 3D elasticity effects (Sternberg & Sadowsky 1949; Folias & Wang 1990) would additionally apply. Not tuned away.

@@ -890,7 +890,7 @@ rm.export(out_stl)
             }
         }
 
-        private string BuildGmshGeo(string stlFileName, GmshAttempt attempt, bool classifySurfaces, bool useNetgen)
+        internal string BuildGmshGeo(string stlFileName, GmshAttempt attempt, bool classifySurfaces, bool useNetgen)
         {
             var sb = new StringBuilder();
             if (!classifySurfaces)
@@ -908,7 +908,19 @@ rm.export(out_stl)
             // Gmsh's own curvature sizing is disabled: on discrete STL geometry it refines even flat faces to h_min.
             // Curvature refinement comes from CurvatureSizeField (MeshSizeFromCurvature elements per full circle).
             sb.AppendLine("Mesh.MeshSizeFromCurvature = 0;");
-            sb.AppendLine("Mesh.MeshSizeExtendFromBoundary = 1;");
+            bool hasSizeField = !string.IsNullOrWhiteSpace(attempt.SizeFieldPos);
+            if (hasSizeField)
+            {
+                // With an active PostView background field, MeshSizeExtendFromBoundary = 1 propagates the smallest
+                // boundary size (h_min) into the entire surface/volume (4x-5x inflation on curved parts like the
+                // WindTower hollow profile).
+                sb.AppendLine("Mesh.MeshSizeExtendFromBoundary = 0;");
+                sb.AppendLine("Mesh.MeshSizeFromPoints = 0;");
+            }
+            else
+            {
+                sb.AppendLine("Mesh.MeshSizeExtendFromBoundary = 1;");
+            }
             sb.AppendLine("Mesh.Optimize = 1;");
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.OptimizeThreshold = {0:G3};", attempt.OptimizeThreshold));
             if (attempt.Smoothing > 0)

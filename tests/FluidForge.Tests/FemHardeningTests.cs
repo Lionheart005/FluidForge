@@ -361,5 +361,28 @@ namespace FluidForge.Tests
             for (int i = 0; i < 10; i++) samples.Add((50.0, 100.0));
             Assert.Equal(50.0, CalculixResultParser.WeightedPercentile(samples, 0.99), 6);
         }
+
+        [Fact]
+        public void BuildGmshGeo_Disables_Boundary_Size_Extension_Only_When_SizeField_Is_Active()
+        {
+            var mesher = new GmshFemMesher(new FemOptions());
+
+            var withField = new GmshAttempt("a", TargetMm: 4.0, MinMm: 1.0, SwapAlgorithm: false, OptimizeThreshold: 0.3, Smoothing: 5)
+            {
+                SizeFieldPos = "size_field_a.pos"
+            };
+            string geoWithField = mesher.BuildGmshGeo("part.stl", withField, classifySurfaces: false, useNetgen: true);
+            Assert.Contains("Mesh.MeshSizeExtendFromBoundary = 0;", geoWithField);
+            Assert.Contains("Mesh.MeshSizeFromPoints = 0;", geoWithField);
+            Assert.Contains("Background Field = 1;", geoWithField);
+
+            var withoutField = new GmshAttempt("a", TargetMm: 4.0, MinMm: 1.0, SwapAlgorithm: false, OptimizeThreshold: 0.3, Smoothing: 5)
+            {
+                SizeFieldPos = null
+            };
+            string geoWithoutField = mesher.BuildGmshGeo("part.stl", withoutField, classifySurfaces: false, useNetgen: true);
+            Assert.Contains("Mesh.MeshSizeExtendFromBoundary = 1;", geoWithoutField);
+            Assert.DoesNotContain("Background Field = 1;", geoWithoutField);
+        }
     }
 }
