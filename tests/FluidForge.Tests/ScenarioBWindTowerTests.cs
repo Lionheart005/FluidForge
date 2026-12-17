@@ -19,7 +19,7 @@ namespace FluidForge.Tests
     /// <summary>
     /// Phase 5c.2 Scenario B (<c>WindTower</c>) test suite:
     /// offline structural/config/workflow validation plus live WSL multi-physics benchmarks
-    /// (B.1 single-loop coupled + fail-fast gate; B.2 two-loop FEM-first -> CFD-second).
+    /// (B.1 coupled CfdWind -> FemStatic with CFD-derived wind load + gate; B.2 Optimize -> Select).
     /// </summary>
     public sealed class ScenarioBWindTowerTests : IDisposable
     {
@@ -72,7 +72,16 @@ namespace FluidForge.Tests
             // Required boundary zones
             Assert.Contains(geo.BoundaryZones, z => z.Name == "tower_base" && z.Role == BoundaryZoneRole.Mount && z.Shape == BoundaryZoneShape.Plane);
             Assert.Contains(geo.BoundaryZones, z => z.Name == "tower_top" && z.Role == BoundaryZoneRole.Load && z.Shape == BoundaryZoneShape.Plane);
-            Assert.Contains(geo.BoundaryZones, z => z.Name == "tower_root_excl" && z.Role == BoundaryZoneRole.ExcludeFromStressEval && z.Shape == BoundaryZoneShape.Box);
+            // Phase 5.1 WP8: no base exclusion; the wind load acts on the lateral outer skin
+            Assert.DoesNotContain(geo.BoundaryZones, z => z.Role == BoundaryZoneRole.ExcludeFromStressEval);
+            BoundaryZoneSpec wind = Assert.Single(geo.BoundaryZones, z => z.Name == "wind_surface");
+            Assert.Equal(BoundaryZoneShape.PatchStl, wind.Shape);
+            Assert.True(File.Exists(wind.PatchStlPath));
+            Assert.All(StlWriter.ReadTriangles(wind.PatchStlPath!), t =>
+            {
+                Vector3 n = Vector3.Normalize(Vector3.Cross(t.B - t.A, t.C - t.A));
+                Assert.True(MathF.Abs(n.Z) < 0.9f, "caps must not be part of the wind surface");
+            });
         }
 
         [Fact]
@@ -95,11 +104,15 @@ namespace FluidForge.Tests
             Assert.True(validation.IsValid,
                 "WindTower workflow.json validation failed:\n" + string.Join("\n", validation.Errors.Select(e => $"{e.Code}: {e.Message}")));
             Assert.Empty(validation.Errors);
-            Assert.Equal(new[] { "fem_opt", "select_top", "cfd_eval" }, workflow!.Steps.Select(s => s.Id));
+            Assert.Equal(new[] { "opt", "select_top" }, workflow!.Steps.Select(s => s.Id));
+            // CFD first: the structural load uses the candidate's drag coefficient (WP8), both stages VerificationFine
+            WorkflowStepConfig opt = workflow.Steps[0];
+            Assert.Equal(new[] { "CfdWind", "FemStatic" }, opt.Stages!.Select(st => st.Id));
+            Assert.All(opt.Stages!, st => Assert.EndsWith(":VerificationFine", st.Preset));
         }
 
         [Fact]
-        public void WindTower_SolverStageFactory_Builds_Coupled_FemStatic_To_CfdWind_Pipeline()
+        public void WindTower_SolverStageFactory_Builds_Coupled_CfdWind_To_FemStatic_Pipeline()
         {
             ProjectContext context = LoadWindTowerContext();
             var definition = new WindTowerProject();
@@ -107,17 +120,29 @@ namespace FluidForge.Tests
             SolverStage[] stages = definition.CreateStages(context);
             Assert.Equal(2, stages.Length);
 
-            Assert.Equal("FemStatic", stages[0].Id);
-            Assert.IsType<GmshFemMesher>(stages[0].Mesher);
-            Assert.IsType<CalculixSolver>(stages[0].Solver);
-            Assert.Equal("geometry.solid", stages[0].InputGeometryArtifactKey);
-            Assert.NotNull(stages[0].Gate);
-            Assert.True(stages[0].Gate!.AbortOnStageFailure);
+            Assert.Equal("CfdWind", stages[0].Id);
+            Assert.IsType<OpenFoamSnappyMesher>(stages[0].Mesher);
+            Assert.IsType<OpenFoamSimpleSolver>(stages[0].Solver);
+            Assert.Equal("geometry.primary", stages[0].InputGeometryArtifactKey);
 
-            Assert.Equal("CfdWind", stages[1].Id);
-            Assert.IsType<OpenFoamSnappyMesher>(stages[1].Mesher);
-            Assert.IsType<OpenFoamSimpleSolver>(stages[1].Solver);
-            Assert.Equal("geometry.primary", stages[1].InputGeometryArtifactKey);
+            Assert.Equal("FemStatic", stages[1].Id);
+            Assert.IsType<GmshFemMesher>(stages[1].Mesher);
+            CalculixSolver ccx = Assert.IsType<CalculixSolver>(stages[1].Solver);
+            Assert.Equal("geometry.solid", stages[1].InputGeometryArtifactKey);
+            Assert.NotNull(stages[1].Gate);
+            Assert.True(stages[1].Gate!.AbortOnStageFailure);
+
+            // WP8: the wind load is resolved from this candidate's CFD drag coefficient and frontal area
+            FemBoundaryConditionSpec wind = Assert.Single(ccx.Options.BoundaryConditions, b => b.Zone == "wind_surface");
+            Assert.Equal(new[] { "CfdWind_Drag", "FrontalArea" }, wind.LoadFromMetrics);
+            Assert.Equal(0.5 * 1.225 * 40 * 40 * 1.5 * 1e-6, wind.LoadMetricScale, 9);
+            FemOptions resolved = ccx.Options.ResolveMetricLoads(new Dictionary<string, float> { ["CfdWind_Drag"] = 0.4f, ["FrontalArea"] = 2850f });
+            double[] f = resolved.BoundaryConditions.Single(b => b.Zone == "wind_surface").ForceN!;
+            Assert.Equal(0.4 * 2850 * 1.47e-3, f[0], 4);   // 1.68 N along +X (drag direction)
+            Assert.Equal(0.0, f[1], 9);
+            Assert.Equal(0.0, f[2], 9);
+            Assert.Equal("FemLoadMetricMissing", Assert.Throws<FemSolveException>(
+                () => ccx.Options.ResolveMetricLoads(new Dictionary<string, float> { ["FrontalArea"] = 2850f })).ReasonCode);
         }
 
         // ===================================================================
@@ -127,7 +152,7 @@ namespace FluidForge.Tests
         [Fact]
         [Trait("Category", "FemIntegration")]
         [Trait("Category", "Integration")]
-        public void Live_B1_SingleLoop_Coupled_FemStatic_Gate_Pass_And_FailFast_Skip()
+        public void Live_B1_SingleLoop_Coupled_CfdWind_Then_FemStatic_Gate()
         {
             string workDir = Path.Combine(_tempRoot, "live_b1");
             Directory.CreateDirectory(workDir);
@@ -162,7 +187,7 @@ namespace FluidForge.Tests
                 new IdwBaselineAlgorithm(fitness),
                 simContext);
 
-            // (a) Stable thick-walled mast -> passes FemStatic gate AND executes CfdWind
+            // (a) Stable thick-walled mast -> CfdWind, then FemStatic with the CFD-derived design wind load passes the gate
             var stableParams = new Dictionary<string, float>
             {
                 ["RootChordMm"] = 70.0f,
@@ -198,7 +223,7 @@ namespace FluidForge.Tests
                 ["MastHeightMm"] = 200.0f
             };
 
-            stages[0] = stages[0] with
+            stages[1] = stages[1] with
             {
                 Gate = new StageGateConfig
                 {
@@ -222,17 +247,17 @@ namespace FluidForge.Tests
             Assert.Equal(EvaluationFailureStage.StageGate, weakRecord.FailedStage);
             Assert.True(weakRecord.PassiveParameters.TryGetValue("FemStatic_MaxVonMisesMPa", out float weakVm));
             Assert.True(weakVm > 50.0f, $"Expected slender mast stress > 50 MPa to trigger gate, got {weakVm:F2} MPa");
-            Assert.False(weakRecord.PassiveParameters.ContainsKey("CfdWind_Drag"),
-                "CfdWind must be skipped immediately when FemStatic gate fails.");
+            Assert.True(weakRecord.PassiveParameters.ContainsKey("CfdWind_Drag"),
+                "CfdWind runs first: the structural load is derived from its drag coefficient.");
             Assert.Contains(weakRecord.Constraints, c => c.IsGate && c.StageId == "FemStatic" && !c.IsSatisfied);
 
-            _output.WriteLine($"[B.1b Gate-Skip] FemStatic_MaxVonMisesMPa={weakVm:F2} MPa (> 50 MPa gate) -> StageGate aborted, CfdWind skipped.");
+            _output.WriteLine($"[B.1b Gate] FemStatic_MaxVonMisesMPa={weakVm:F2} MPa (> 50 MPa gate) -> StageGate rejected the candidate.");
         }
 
         [Fact]
         [Trait("Category", "FemIntegration")]
         [Trait("Category", "Integration")]
-        public void Live_B2_TwoLoop_FemFirst_Select_CfdSecond_Via_WorkflowOrchestrator()
+        public void Live_B2_Optimize_Coupled_Then_Select_Via_WorkflowOrchestrator()
         {
             string resultsRoot = Path.Combine(_tempRoot, "live_b2");
             Directory.CreateDirectory(resultsRoot);
@@ -248,9 +273,9 @@ namespace FluidForge.Tests
             Assert.True(WorkflowCommand.TryLoadWorkflow(baseContext, null, out WorkflowConfig? workflow, out _));
             Assert.NotNull(workflow);
 
-            // Compact budget for live test: 3 FEM variants -> Top-1 -> 1 live External3D OpenFOAM evaluation
-            WorkflowStepConfig femStep = workflow!.Steps.First(s => s.Id == "fem_opt");
-            femStep.SimulationOverrides = new JsonObject
+            // Compact budget for the live test: 3 coupled variants -> Top-1
+            WorkflowStepConfig optStep = workflow!.Steps.First(s => s.Id == "opt");
+            optStep.SimulationOverrides = new JsonObject
             {
                 ["MaxIterations"] = 1,
                 ["VariantsPerIteration"] = 3,
@@ -262,8 +287,7 @@ namespace FluidForge.Tests
             WorkflowStepConfig selectStep = workflow.Steps.First(s => s.Id == "select_top");
             selectStep.Count = 1;
 
-            WorkflowStepConfig cfdStep = workflow.Steps.First(s => s.Id == "cfd_eval");
-            cfdStep.Stages![0].SolverOverrides = new JsonObject
+            optStep.Stages![0].SolverOverrides = new JsonObject
             {
                 ["CellsPerCharacteristicLength"] = 25.0f,
                 ["AddLayers"] = false,
@@ -288,12 +312,8 @@ namespace FluidForge.Tests
             Assert.True(File.Exists(exec.StateFilePath!));
             Assert.True(File.Exists(exec.GraphFilePath!));
 
-            string finalCandidatesPath = Path.Combine(resultsRoot, "workflow", "cfd_eval", "candidates.json");
-            Assert.True(File.Exists(finalCandidatesPath));
-
-            Assert.Equal(3, exec.StepOutputs["fem_opt"].Candidates.Count);
-            Assert.Single(exec.StepOutputs["select_top"].Candidates);
-            CandidateRecord winner = Assert.Single(exec.StepOutputs["cfd_eval"].Candidates);
+            Assert.Equal(3, exec.StepOutputs["opt"].Candidates.Count);
+            CandidateRecord winner = Assert.Single(exec.StepOutputs["select_top"].Candidates);
 
             Assert.True(winner.Metrics.TryGetValue("FemStatic_MaxVonMisesMPa", out float vm));
             Assert.True(winner.Metrics.TryGetValue("FemStatic_MassKg", out float mass));
@@ -302,7 +322,7 @@ namespace FluidForge.Tests
             Assert.True(mass > 0f);
             Assert.True(float.IsFinite(drag) && MathF.Abs(drag) > 0f);
 
-            _output.WriteLine($"[B.2 Two-Loop] Winner {winner.CandidateId}: FemStatic_MaxVonMisesMPa={vm:F2} MPa, FemStatic_MassKg={mass:F4} kg, CfdWind_Drag={drag:F5} N");
+            _output.WriteLine($"[B.2 Coupled] Winner {winner.CandidateId}: FemStatic_MaxVonMisesMPa={vm:F2} MPa, FemStatic_MassKg={mass:F4} kg, CfdWind_Drag={drag:F5} N");
         }
 
         private static ProjectContext LoadWindTowerContext()

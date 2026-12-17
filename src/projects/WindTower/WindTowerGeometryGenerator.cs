@@ -53,6 +53,19 @@ namespace FluidForge.Projects.WindTower
             StlWriter.WriteBinary(primaryPath, outerHull);
             StlWriter.WriteBinary(solidPath, hollowSolid);
 
+            // Wind-loaded surface for the FEM load (Phase 5.1 WP8): the lateral outer hull without the caps, so the
+            // drag-equivalent force is spread over the wetted outer skin only (not over the inner wall or the base).
+            string windSurfacePath = Path.Combine(outputDirectory, $"WindTower_WindSurface_Gen{iteration}_Var{variant}.stl");
+            var lateral = new List<StlTriangle>();
+            foreach (StlTriangle t in outerHull)
+            {
+                Vector3 n = Vector3.Cross(t.B - t.A, t.C - t.A);
+                float len = n.Length();
+                if (len > 0f && MathF.Abs(n.Z / len) < 0.9f)
+                    lateral.Add(t);
+            }
+            StlWriter.WriteBinary(windSurfacePath, lateral);
+
             // Analytical frontal area projected onto YZ plane (flow along +X)
             float rootWidthY = rootChord * thicknessRatio;
             float tipWidthY = rootWidthY * tipTaper;
@@ -88,12 +101,14 @@ namespace FluidForge.Projects.WindTower
                 Axis: Vector3.UnitZ,
                 LengthMm: 2.0f));
 
+            // No stress-evaluation exclusion at the base (Phase 5.1 WP8): the root section is the critical one. The
+            // clamped base edge is a genuine singularity; VerificationFine detects and reports it (WP3).
             result.BoundaryZones.Add(new BoundaryZoneSpec(
-                Name: "tower_root_excl",
-                Role: BoundaryZoneRole.ExcludeFromStressEval,
-                Shape: BoundaryZoneShape.Box,
-                Origin: new Vector3(0f, 0f, 3.5f),
-                SizeMm: new Vector3(rootChord * 1.5f, rootWidthY * 1.5f, 9.0f)));
+                Name: "wind_surface",
+                Role: BoundaryZoneRole.Load,
+                Shape: BoundaryZoneShape.PatchStl,
+                LengthMm: 0.05f,
+                PatchStlPath: windSurfacePath));
 
             return result;
         }

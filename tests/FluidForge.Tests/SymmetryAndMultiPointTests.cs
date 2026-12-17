@@ -86,6 +86,20 @@ namespace FluidForge.Tests
             }
         }
 
+        [Theory]
+        [InlineData("None", false, 1.0f)]
+        [InlineData("Y0", true, 0.5f)]   // half model of a symmetric body: half the projected area is simulated
+        [InlineData("Z0", false, 1.0f)]  // mast standing on a Z0 ground plane: the whole body is simulated
+        public void OpenFoam_Reference_Area_Is_Halved_Only_When_The_Symmetry_Plane_Cuts_The_Body(string plane, bool cut, float factor)
+        {
+            var record = new ModelRecord();
+            record.PassiveParameters["FrontalArea"] = 2850f; // mm^2
+            var opts = new FluidForge.Solvers.OpenFoam.OpenFoamOptions { SymmetryPlane = plane, ReferenceAreaMetric = "FrontalArea" };
+            float a = FluidForge.Solvers.OpenFoam.OpenFoamCaseGenerator.ResolveReferenceAreaM2(
+                opts, record, Vector3.Zero, Vector3.One, StlHalfClipper.ParseConfigValue(plane), cut);
+            Assert.Equal(2850e-6f * factor, a, 9);
+        }
+
         [Fact]
         public void GmshTunnelBuilder_SymmetryY0_Starts_At_Zero_With_Equal_Blockage_And_Cylinder_Fallback()
         {

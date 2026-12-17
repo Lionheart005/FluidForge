@@ -1017,8 +1017,9 @@ namespace FluidForge.Tests
             bool invalidCheck = WorkflowCommand.CheckProject(definition, context, invalidWorkflowPath);
             Assert.False(invalidCheck);
 
-            // BiDirPipeFitness GetRequiredMetrics stage awareness
-            var fitness = new BiDirPipeFitness(projectConfig);
+            // BiDirPipeFitness GetRequiredMetrics stage awareness -- called through the interface, as the CLI does
+            // (Phase 5.1: before re-declaring IFitnessCalculator the default interface method silently won)
+            IFitnessCalculator fitness = new BiDirPipeFitness(projectConfig);
             Assert.Equal(
                 new[] { "CfdForward_PressureDrop", "CfdReverse_PressureDrop" },
                 fitness.GetRequiredMetrics(new[] { "CfdForward", "CfdReverse" }));

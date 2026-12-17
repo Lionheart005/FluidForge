@@ -27,6 +27,9 @@ namespace FluidForge.Projects.TwoTierRing
         public const string DesignEnvelopeArtifactKey = "geometry.design_envelope";
         public const string FluidVoidArtifactKey = "geometry.fluid_void";
 
+        /// <summary>Zone of the fluid-wetted surfaces (internal design pressure, see solvers/fem.json).</summary>
+        public const string FluidWettedZoneName = "fluid_wetted";
+
         private static readonly JsonSerializerOptions ZonesJsonOptions = new()
         {
             WriteIndented = true,
@@ -105,7 +108,13 @@ namespace FluidForge.Projects.TwoTierRing
             }
 
             // 3. Serialize BoundaryZones manifest (JSON array with IncludeFields=true, compatible with WorkflowController & voxel_simp_langelaar.py)
-            File.WriteAllText(zonesManifestPath, JsonSerializer.Serialize(prepResult.BoundaryZones, ZonesJsonOptions));
+            //    plus the fluid-wetted surface (Phase 5.1 WP8): faces within 0.4 mm (= BaseVoxelResolution) of the exported
+            //    fluid void carry the internal design pressure in SIMP and in the CalculiX validation.
+            var zones = new List<BoundaryZoneSpec>(prepResult.BoundaryZones)
+            {
+                new(FluidWettedZoneName, BoundaryZoneRole.Load, BoundaryZoneShape.PatchStl, LengthMm: 0.4f, PatchStlPath: fluidVoidPath)
+            };
+            File.WriteAllText(zonesManifestPath, JsonSerializer.Serialize(zones, ZonesJsonOptions));
 
             // 4. Preserve all upstream artifacts & metrics and attach topology-prep artifacts
             CandidateRecord output = input.Clone();
@@ -115,7 +124,7 @@ namespace FluidForge.Projects.TwoTierRing
             output.Artifacts[OutputConventions.ZonesManifestArtifactKey] = zonesManifestPath;
             output.Metrics["Prep_NonDesignVolumeMm3"] = prepResult.SolidVolumeMm3;
             output.Metrics["Prep_FluidVoidVolumeMm3"] = fluidVolumeMm3;
-            output.Metrics["Prep_BoundaryZoneCount"] = prepResult.BoundaryZones.Count;
+            output.Metrics["Prep_BoundaryZoneCount"] = zones.Count;
             return output;
         }
 

@@ -1,24 +1,29 @@
 {
-  // WindTower -- Single-loop coupled multi-stage pipeline: FemStatic (fail-fast gate) -> CfdWind
+  // WindTower -- coupled multi-stage pipeline (Phase 5.1 WP8): CfdWind (drag coefficient) -> FemStatic (design wind
+  // load derived from that drag coefficient, stress gate). Both stages run at VerificationFine (production default).
+  // Budget: a small plausibility budget; size MaxIterations / VariantsPerIteration for a real optimization.
   "$schema": "../../../schemas/simulation.schema.json",
   "UseRubberBandScaler": false,
   "UseStlSmoothing": false,
-  "MaxIterations": 3,
-  "VariantsPerIteration": 6,
+  "MaxIterations": 2,
+  "VariantsPerIteration": 3,
   "MpiCores": 4,
   "GmshCores": 4,
-  "MeshCalibration": {
-    "Mode": "Manual"
-  },
   "ChampionVerification": {
     "Mode": "Off"
   },
   "BouncerEnabled": false,
   "Stages": [
     {
+      "Id": "CfdWind",
+      "Solver": "OpenFoam",
+      "Preset": "External3D:Turbulent:VerificationFine",
+      "InputGeometry": "geometry.primary"
+    },
+    {
       "Id": "FemStatic",
       "Solver": "CalculiX",
-      "Preset": "Fem:StaticLinear:Standard",
+      "Preset": "Fem:StaticLinear:VerificationFine",
       "InputGeometry": "geometry.solid",
       "Gate": {
         "AbortOnStageFailure": true,
@@ -30,12 +35,6 @@
           }
         ]
       }
-    },
-    {
-      "Id": "CfdWind",
-      "Solver": "OpenFoam",
-      "Preset": "External3D:Turbulent:FastConcept",
-      "InputGeometry": "geometry.primary"
     }
   ]
 }

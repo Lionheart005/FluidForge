@@ -1,18 +1,25 @@
 {
-  // WindTower -- Level-2 Two-Loop Workflow: FEM-First Optimize -> Select Top-3 -> CFD-Second Evaluate
+  // WindTower -- Level-2 workflow (Phase 5.1 WP8): coupled Optimize (CfdWind -> FemStatic with the CFD-derived
+  // design wind load) -> Select Top-3. CFD must run first because the structural load uses the candidate's C_D.
   "$schema": "../../../schemas/workflow.schema.json",
-  "WorkflowName": "WindTower_FemFirst_CfdSecond",
+  "WorkflowName": "WindTower_CfdLoad_FemCheck",
   "Steps": [
     {
-      "Id": "fem_opt",
+      "Id": "opt",
       "Type": "Optimize",
       "SimulationConfig": "simulation.json",
-      "EvaluatorName": "FemOnly",
+      "EvaluatorName": "MultiPhysics",
       "Stages": [
+        {
+          "Id": "CfdWind",
+          "Solver": "OpenFoam",
+          "Preset": "External3D:Turbulent:VerificationFine",
+          "InputGeometry": "geometry.primary"
+        },
         {
           "Id": "FemStatic",
           "Solver": "CalculiX",
-          "Preset": "Fem:StaticLinear:Standard",
+          "Preset": "Fem:StaticLinear:VerificationFine",
           "InputGeometry": "geometry.solid",
           "Gate": {
             "AbortOnStageFailure": true,
@@ -30,27 +37,10 @@
     {
       "Id": "select_top",
       "Type": "Select",
-      "InputStep": "fem_opt",
+      "InputStep": "opt",
       "Strategy": "TopK",
       "Count": 3,
       "FeasibleOnly": true
-    },
-    {
-      "Id": "cfd_eval",
-      "Type": "Evaluate",
-      "InputStep": "select_top",
-      "SimulationConfig": "simulation.json",
-      "EvaluatorName": "MultiPhysics",
-      "PreserveArtifacts": true,
-      "ComputeFinalRanking": true,
-      "Stages": [
-        {
-          "Id": "CfdWind",
-          "Solver": "OpenFoam",
-          "Preset": "External3D:Turbulent:FastConcept",
-          "InputGeometry": "geometry.primary"
-        }
-      ]
     }
   ]
 }

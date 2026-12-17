@@ -84,7 +84,7 @@ namespace FluidForge.Solvers.OpenFoam
             string inletName = string.IsNullOrWhiteSpace(options.InletPatchName) ? "inlet" : options.InletPatchName.Trim();
             string outletPrefix = string.IsNullOrWhiteSpace(options.OutletPatchPrefix) ? "outlet" : options.OutletPatchPrefix.Trim();
 
-            var scaledPatches = LoadAndScalePatches(request, options, scaleToMeters, isExternal, wallName);
+            var scaledPatches = LoadAndScalePatches(request, options, scaleToMeters, isExternal, wallName, out bool bodyCutBySymmetry);
             string triSurfacePath = Path.Combine(caseDirectory, "constant", "triSurface", "geometry.stl");
             StlWriter.WriteAsciiMultiSolid(triSurfacePath, scaledPatches);
 
@@ -119,7 +119,7 @@ namespace FluidForge.Solvers.OpenFoam
                 ? 0f
                 : ResolveNominalInletArea(request.Geometry, inletName, patchAreaM2, scaleToMeters);
             float inletAreaM2 = nominalInletAreaM2 > 0f ? nominalInletAreaM2 : patchAreaM2;
-            float referenceAreaM2 = ResolveReferenceAreaM2(options, record, minBounds, maxBounds, symAxis);
+            float referenceAreaM2 = ResolveReferenceAreaM2(options, record, minBounds, maxBounds, symAxis, bodyCutBySymmetry);
             OpenFoamMeshPlan meshPlan = ResolveMeshPlan(
                 request, options, isExternal, minBounds, maxBounds, inletAreaM2,
                 isExternal ? 0f : ResolveSmallestPortArea(request.Geometry, inletName, outletPatchNames, scaledPatches, scaleToMeters));
@@ -418,9 +418,11 @@ namespace FluidForge.Solvers.OpenFoam
             OpenFoamOptions options,
             float scaleToMeters,
             bool isExternal,
-            string wallName)
+            string wallName,
+            out bool bodyCutBySymmetry)
         {
             var result = new Dictionary<string, IReadOnlyList<StlTriangle>>(StringComparer.OrdinalIgnoreCase);
+            bodyCutBySymmetry = false;
 
             if (!isExternal && request.Geometry != null && request.Geometry.HasSurfacePatches)
             {
@@ -446,6 +448,7 @@ namespace FluidForge.Solvers.OpenFoam
                 if (symAxis != SymmetryAxis.None)
                 {
                     HalfClipResult clipped = StlHalfClipper.ClipToHalfSpace(triangles, symAxis);
+                    bodyCutBySymmetry = clipped.InputWasFullBody;
                     if (clipped.HalfTriangles.Count > 0)
                         triangles = clipped.HalfTriangles;
                 }
@@ -697,22 +700,27 @@ namespace FluidForge.Solvers.OpenFoam
             return (float)area;
         }
 
-        private static float ResolveReferenceAreaM2(
+        internal static float ResolveReferenceAreaM2(
             OpenFoamOptions options,
             ModelRecord? record,
             Vector3 bodyMin,
             Vector3 bodyMax,
-            SymmetryAxis symAxis)
+            SymmetryAxis symAxis,
+            bool bodyCutBySymmetry = true)
         {
+            // The full-body reference area is halved only when the symmetry plane actually cuts the body (half model of
+            // a symmetric body). A body lying entirely on one side, e.g. a mast standing on a Z0 ground plane, is
+            // simulated completely, so its coefficients refer to its full projected area (Phase 5.1 WP8).
+            bool halve = symAxis != SymmetryAxis.None && bodyCutBySymmetry;
             if (options.ReferenceArea > 0f && float.IsFinite(options.ReferenceArea))
-                return symAxis == SymmetryAxis.None ? options.ReferenceArea : options.ReferenceArea * 0.5f;
+                return halve ? options.ReferenceArea * 0.5f : options.ReferenceArea;
 
             if (record != null && !string.IsNullOrWhiteSpace(options.ReferenceAreaMetric) &&
                 record.PassiveParameters.TryGetValue(options.ReferenceAreaMetric, out float mm2) &&
                 float.IsFinite(mm2) && mm2 > 0f)
             {
                 float areaM2 = mm2 * 1e-6f;
-                return symAxis == SymmetryAxis.None ? areaM2 : areaM2 * 0.5f;
+                return halve ? areaM2 * 0.5f : areaM2;
             }
 
             Vector3 size = bodyMax - bodyMin;

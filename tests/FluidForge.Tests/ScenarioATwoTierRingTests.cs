@@ -144,21 +144,7 @@ namespace FluidForge.Tests
                 ["ExportVtk"] = false
             };
 
-            StageConfigDto revStage = cfdOptStep.Stages!.Single(s => s.Id == "CfdReverse");
-            revStage.RefinementFactorMultiplier = 1.15f;
-            revStage.SolverOverrides = new JsonObject
-            {
-                ["AddLayers"] = false,
-                ["BaseCellSizeMm"] = 3.0,
-                ["SurfaceRefinementLevelMin"] = 1,
-                ["SurfaceRefinementLevelMax"] = 2,
-                ["InletPatchName"] = "outlet_01",
-                ["OutletPatchPrefix"] = "inlet",
-                ["InletVolumetricFlowRate"] = 0.00004167,
-                ["EndTime"] = 120,
-                ["TreatUnconvergedAsFailed"] = false,
-                ["ExportVtk"] = false
-            };
+            Assert.DoesNotContain(cfdOptStep.Stages!, s => s.Id == "CfdReverse"); // removed in Phase 5.1 WP8
 
             WorkflowStepConfig selectStep = workflow.Steps.Single(s => s.Id == "select_top3");
             selectStep.Count = 1;
@@ -168,8 +154,9 @@ namespace FluidForge.Tests
             topOptStep.Options = new JsonObject
             {
                 ["VoxelSizeMm"] = 5.0,
+                ["VoxelSizeGuard"] = "Warn",
                 ["PenaltyExponent"] = 3.0,
-                ["FilterRadiusVoxels"] = 1.5,
+                ["FilterRadiusMm"] = 7.5,
                 ["EnableOverhangFilter"] = true,
                 ["SupportNonDesignOverhangs"] = true,
                 ["MaxIterations"] = 25,
@@ -190,13 +177,13 @@ namespace FluidForge.Tests
             WorkflowStepConfig femStep = workflow.Steps.Single(s => s.Id == "fem_validate");
             femStep.Stages!.Single(s => s.Id == "FemValidate").SolverOverrides = new JsonObject
             {
-                ["TargetElementSizeMm"] = 6.0,
-                ["MinElementSizeMm"] = 2.0,
-                ["MaxElementSizeMm"] = 12.0,
+                // Plumbing test (not an accuracy test): coarse relative sizing for speed. The mesh-quality gate is
+                // never lowered (Phase 5.1 §0.2); the mesher repairs/retries instead.
+                ["ElementsPerCharacteristicLength"] = 12.0,
+                ["ElementsThroughThickness"] = 1.0,
                 ["MeshSizeFromCurvature"] = 0,
+                ["MeshConvergenceCheck"] = false,
                 ["OptimizeNetgen"] = false,
-                ["SecondOrderLinear"] = true,
-                ["MinJacobianThreshold"] = 0.001,
                 ["ExportVtu"] = false
             };
 
@@ -221,11 +208,10 @@ namespace FluidForge.Tests
             Assert.Equal(6, execResult.State.Steps.Count);
             Assert.All(execResult.State.Steps, s => Assert.Equal(WorkflowStepStatus.Completed, s.Status));
 
-            // 1. cfd_opt: real OpenFOAM Forward + Reverse metrics
+            // 1. cfd_opt: real OpenFOAM forward metrics
             CandidateRecord cfdCand = Assert.Single(execResult.StepOutputs["cfd_opt"].Candidates);
             Assert.True(cfdCand.Metrics.TryGetValue("CfdForward_PressureDrop", out float fwdDp) && float.IsFinite(fwdDp));
-            Assert.True(cfdCand.Metrics.TryGetValue("CfdReverse_PressureDrop", out float revDp) && float.IsFinite(revDp));
-            _output.WriteLine($"[Step 1 cfd_opt] CfdForward_PressureDrop={fwdDp:F2} Pa, CfdReverse_PressureDrop={revDp:F2} Pa");
+            _output.WriteLine($"[Step 1 cfd_opt] CfdForward_PressureDrop={fwdDp:F2} Pa");
 
             // 2. select_top3
             CandidateRecord selCand = Assert.Single(execResult.StepOutputs["select_top3"].Candidates);
@@ -244,7 +230,7 @@ namespace FluidForge.Tests
             Assert.True(File.Exists(topCand.Artifacts["geometry.topopt"]));
             float ovPct = topCand.Metrics["TopoOpt_OverhangViolationPercent"];
             float vf = topCand.Metrics["TopoOpt_VolumeFraction"];
-            _output.WriteLine($"[Step 4 topopt_am] VolFrac={vf:F4}, Compliance={topCand.Metrics["TopoOpt_FinalCompliance"]:F4}, OverhangViol={ovPct:F2}%");
+            _output.WriteLine($"[Step 4 topopt_am] VolFrac={vf:F4}, Compliance={topCand.Metrics["TopoOpt_ComplianceNmm"]:F4} N mm, OverhangViol={ovPct:F2}%");
             Assert.True(ovPct < 2.0f, $"Expected TopoOpt_OverhangViolationPercent < 2%, got {ovPct:F2}%.");
 
             // 5. reconstruct
@@ -254,6 +240,8 @@ namespace FluidForge.Tests
             float reconVol = recCand.Metrics["Reconstructed_VolumeMm3"];
             _output.WriteLine($"[Step 5 reconstruct] Vol={reconVol:F1} mm3, FloatingStarts={floatingStarts}");
             Assert.Equal(0f, floatingStarts);
+            _output.WriteLine($"[Step 5 printability] FloatingStartsBeforeRepair={recCand.Metrics["Reconstructed_FloatingStartsBeforeRepair"]}, "
+                + $"OverhangAreaViolation={recCand.Metrics["Reconstructed_OverhangAreaViolationPercent"]:F2}% of the surface");
 
             // 6. fem_validate (CalculiX C3D10)
             CandidateRecord femCand = Assert.Single(execResult.StepOutputs["fem_validate"].Candidates);
@@ -275,7 +263,6 @@ namespace FluidForge.Tests
                 $"FemValidate_MassKg ({massKg:F4} kg) deviates by {massRelErr * 100f:F2}% from reconstructed mass ({expectedMassKg:F4} kg, vol={reconVol:F1} mm³); limit is ±6%.");
 
             Assert.True(femCand.Metrics.ContainsKey("CfdForward_PressureDrop"));
-            Assert.True(femCand.Metrics.ContainsKey("CfdReverse_PressureDrop"));
         }
     }
 }

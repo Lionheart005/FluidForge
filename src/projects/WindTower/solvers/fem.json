@@ -1,13 +1,17 @@
 {
+  // WindTower -- structural load case (Phase 5.1 WP8). Numerics (mesh, element order, gates) come from the
+  // stage preset Fem:StaticLinear:VerificationFine; this file only defines material, supports and loads.
+  //
+  // Wind load: F = C_D * 1/2 rho v^2 * A * gamma along the drag direction (+X, the CFD inflow direction).
+  //   C_D   = CfdWind_Drag of the SAME candidate (OpenFOAM at 15 m/s; Reynolds-independence assumed)
+  //   A     = FrontalArea [mm^2] of the candidate (projected onto the YZ plane)
+  //   v     = 40 m/s design wind, rho = 1.225 kg/m^3, gamma = 1.5
+  //   LoadMetricScale = 0.5 * 1.225 * 40^2 * 1.5 * 1e-6 (mm^2 -> m^2) = 1.47e-3 N per (C_D * mm^2)
+  // The force is spread area-weighted over the lateral outer skin (zone wind_surface).
   "$schema": "../../../../schemas/fem.schema.json",
   "Material": {
     "Preset": "AlSi10Mg_LPBF_StressRelieved"
   },
-  "TargetElementSizeMm": 6.0,
-  "MinElementSizeMm": 2.0,
-  "MaxElementSizeMm": 12.0,
-  "SecondOrderLinear": true,
-  "MinJacobianThreshold": 0.02,
   "GravityMmS2": [0.0, 0.0, -9810.0],
   "BoundaryConditions": [
     {
@@ -15,9 +19,11 @@
       "Type": "Fixed"
     },
     {
-      "Zone": "tower_top",
+      "Zone": "wind_surface",
       "Type": "TotalForce",
-      "ForceN": [0.0, 250.0, 0.0]
+      "LoadFromMetrics": ["CfdWind_Drag", "FrontalArea"],
+      "LoadMetricScale": 1.47e-3,
+      "ForceDirection": [1.0, 0.0, 0.0]
     }
   ],
   "Threads": 4

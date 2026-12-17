@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using FluidForge.Core;
 
 namespace FluidForge.Projects.TwoTierRing
@@ -7,15 +8,16 @@ namespace FluidForge.Projects.TwoTierRing
     /// <summary>
     /// Two-objective fitness of <c>TwoTierRing</c>: minimize the CFD pressure drop (<c>PressureDrop</c>, mass-flux
     /// weighted total pressure) and the outlet flow imbalance (<c>FlowImbalance</c>) with BoTorch qNEHVI; supports
-    /// both single-stage unprefixed metrics and Level-1 multi-stage (<c>CfdForward_*</c>, <c>CfdReverse_*</c>) prefixes.
+    /// both single-stage unprefixed metrics and the multi-stage <c>CfdForward_*</c> prefix. The former reverse-flow
+    /// objective was removed in Phase 5.1 WP8 (no engineering use case for flow into one of the 20 outlets).
     /// </summary>
-    public sealed class TwoTierRingFitnessCalculator : ObjectiveEvaluatorBase
+    public sealed class TwoTierRingFitnessCalculator : ObjectiveEvaluatorBase, IFitnessCalculator // re-declared so GetRequiredMetrics overrides the default interface method
     {
-        private static readonly string[] RequiredMetricNames = Array.Empty<string>();
+        private static readonly string[] RequiredMetricNames = { "PressureDrop", "FlowImbalance" };
         private static readonly string[] ComparisonMetricNames =
         {
             "PressureDrop", "FlowImbalance", "MassBalanceError", "Volume",
-            "CfdForward_PressureDrop", "CfdForward_FlowImbalance", "CfdReverse_PressureDrop",
+            "CfdForward_PressureDrop", "CfdForward_FlowImbalance",
             "PredictedPressureDropPa", "PredictedFlowImbalanceCv"
         };
 
@@ -26,6 +28,16 @@ namespace FluidForge.Projects.TwoTierRing
 
         /// <inheritdoc />
         public override IReadOnlyCollection<string> RequiredMetrics => RequiredMetricNames;
+
+        /// <summary>Stage-prefixed required metrics (e.g. <c>CfdForward_PressureDrop</c>) for named stages.</summary>
+        public IReadOnlyCollection<string> GetRequiredMetrics(IReadOnlyList<string> activeStageIds)
+        {
+            string[] ids = (activeStageIds ?? Array.Empty<string>()).Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()).ToArray();
+            if (ids.Length == 0)
+                return RequiredMetricNames;
+            // The objectives are evaluated on the first (forward) CFD stage
+            return RequiredMetricNames.Select(m => $"{ids[0]}_{m}").ToArray();
+        }
 
         /// <inheritdoc />
         public override IReadOnlyCollection<string> RawComparisonMetrics => ComparisonMetricNames;
@@ -43,24 +55,15 @@ namespace FluidForge.Projects.TwoTierRing
                 return new EvaluationOutcome { ScalarFitnessOverride = DefaultFailedFitness };
             }
 
-            var outcome = new EvaluationOutcome
+            return new EvaluationOutcome
             {
                 Objectives =
                 {
                     new ObjectiveValue("PressureDrop", dp, OptimizationDirection.Minimize, 0.5f),
                     new ObjectiveValue("FlowImbalance", imbalance, OptimizationDirection.Minimize, 0.5f)
-                }
+                },
+                ScalarFitnessOverride = 1000.0f / (MathF.Max(1.0f, dp) + 100.0f * (1.0f + MathF.Max(0.0f, imbalance)))
             };
-
-            float reversePenalty = 0f;
-            if (record.PassiveParameters.TryGetValue("CfdReverse_PressureDrop", out float revDp) && float.IsFinite(revDp))
-            {
-                outcome.Objectives.Add(new ObjectiveValue("ReversePressureDrop", revDp, OptimizationDirection.Minimize, 0.25f));
-                reversePenalty = 0.2f * MathF.Max(0f, revDp);
-            }
-
-            outcome.ScalarFitnessOverride = 1000.0f / (MathF.Max(1.0f, dp) + reversePenalty + 100.0f * (1.0f + MathF.Max(0.0f, imbalance)));
-            return outcome;
         }
 
         private static bool TryGetMetric(ModelRecord record, string primaryKey, string fallbackKey, out float value)
@@ -87,7 +90,7 @@ namespace FluidForge.Projects.TwoTierRing
         private static readonly string[] ComparisonMetricNames =
         {
             "FemValidate_MaxVonMisesMPa", "FemValidate_MaxDisplacementMm", "FemValidate_MassKg",
-            "CfdForward_PressureDrop", "CfdForward_FlowImbalance", "CfdReverse_PressureDrop"
+            "CfdForward_PressureDrop", "CfdForward_FlowImbalance"
         };
 
         public TwoTierRingFemValidateEvaluator(ProjectConfig project)

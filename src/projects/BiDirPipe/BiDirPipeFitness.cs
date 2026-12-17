@@ -11,7 +11,7 @@ namespace FluidForge.Projects.BiDirPipe
     /// a diode/bidirectional objective: minimize forward pressure drop while maximizing
     /// reverse-to-forward diodicity (<c>CfdReverse_PressureDrop / CfdForward_PressureDrop</c>).
     /// </summary>
-    public sealed class BiDirPipeFitness : ObjectiveEvaluatorBase
+    public sealed class BiDirPipeFitness : ObjectiveEvaluatorBase, IFitnessCalculator // re-declared so GetRequiredMetrics overrides the default interface method
     {
         public const string ForwardPressureDropMetric = "CfdForward_PressureDrop";
         public const string ReversePressureDropMetric = "CfdReverse_PressureDrop";

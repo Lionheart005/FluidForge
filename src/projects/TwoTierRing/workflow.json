@@ -1,6 +1,8 @@
 {
   // TwoTierRing -- Scenario A: 6-Step Multi-Physics Workflow
-  // CFD Optimize (Forward + Reverse) -> ParetoSpread Select -> TopoOptPrep -> Voxel-SIMP AM (45 deg) -> PicoGK Reconstruct -> CalculiX C3D10 Validate
+  // CFD Optimize -> ParetoSpread Select -> TopoOptPrep -> Voxel-SIMP AM (45 deg) -> PicoGK Reconstruct -> CalculiX C3D10 Validate
+  // Load case (Phase 5.1 WP8, solvers/fem.json): internal design pressure PN10 x 1.5 on the fluid-wetted surfaces
+  // (p = (1.0 MPa + CFD pressure drop) x 1.5), bolt holes fixed, 300 N installation load on the inlet hex, self-weight.
   "$schema": "../../../schemas/workflow.schema.json",
   "WorkflowName": "TwoTierRing_ScenarioA_MultiPhysics",
   "Steps": [
@@ -23,17 +25,6 @@
           "Calibrate": true,
           "Gate": {
             "AbortOnStageFailure": true
-          }
-        },
-        {
-          "Id": "CfdReverse",
-          "Solver": "OpenFoam",
-          "RefinementFactorMultiplier": 1.6,
-          "SolverOverrides": {
-            "InletPatchName": "outlet_01",
-            "OutletPatchPrefix": "inlet",
-            "InletVolumetricFlowRate": 0.00004167,
-            "EndTime": 300
           }
         }
       ]
@@ -64,9 +55,14 @@
       "FluidVoidArtifact": "geometry.fluid_void",
       "LoadCaseRef": "fem",
       "Options": {
-        "VoxelSizeMm": 4.0,
+        // WP6.4: the 1.8 mm non-design walls would need VoxelSizeMm <= 0.9 mm (> 1 M active voxels, beyond the
+        // memory of the Python voxel solver on a workstation). 2 mm is therefore an EXPLORATION topology result
+        // (VoxelSizeGuard Warn -> TopoOpt_VoxelSizeGuardViolated = 1); the CalculiX validation below is VerificationFine.
+        "VoxelSizeMm": 2.0,
+        "VoxelSizeGuard": "Warn",
         "PenaltyExponent": 3.0,
-        "FilterRadiusVoxels": 1.5,
+        "FilterRadiusMm": 4.0,
+        "OverhangStencil": "Cross5",
         "EnableOverhangFilter": true,
         "SupportNonDesignOverhangs": true,
         "MaxIterations": 45,
@@ -98,7 +94,7 @@
         {
           "Id": "FemValidate",
           "Solver": "CalculiX",
-          "Preset": "Fem:StaticLinear:Standard",
+          "Preset": "Fem:StaticLinear:VerificationFine",
           "InputGeometry": "geometry.solid"
         }
       ]
