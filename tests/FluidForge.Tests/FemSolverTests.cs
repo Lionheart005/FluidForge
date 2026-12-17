@@ -660,7 +660,7 @@ namespace FluidForge.Tests
             Assert.True(File.Exists(Path.Combine(caseDir!, "fem_summary.json")));
         }
 
-        private sealed class FakeFemCommandRunner : IFemCommandRunner
+        internal sealed class FakeFemCommandRunner : IFemCommandRunner
         {
             public FemCommandResult Run(
                 string executable,

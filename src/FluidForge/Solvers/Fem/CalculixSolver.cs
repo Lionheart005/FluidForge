@@ -23,8 +23,16 @@ namespace FluidForge.Solvers.Fem
         private FemOptions _run;
         private readonly IFemCommandRunner _runner;
 
-        public CalculixSolver(FemOptions options, IFemCommandRunner? runner = null)
+        private readonly Func<string, FemEquationSolver, CalculixCapabilities> _capabilityResolver;
+
+        /// <param name="capabilityResolver">Optional (configured ccx path, requested solver) -> capabilities; injectable for deterministic tests. Default probes the real binary.</param>
+        public CalculixSolver(
+            FemOptions options,
+            IFemCommandRunner? runner = null,
+            Func<string, FemEquationSolver, CalculixCapabilities>? capabilityResolver = null)
         {
+            _capabilityResolver = capabilityResolver ?? ((path, requested) =>
+                CalculixSolverCapabilities.ResolveExecutableAndCapabilities(path, requested));
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _run = _options;
             _runner = runner ?? ProcessFemCommandRunner.Default;
@@ -98,6 +106,7 @@ namespace FluidForge.Solvers.Fem
                 ["Fem_EnergyError"] = reported.Gates?.EnergyError,
                 ["Fem_SolverWarnings"] = reported.Gates?.SolverWarnings,
                 ["Fem_EquationSolver"] = reported.EquationSolver.ToString(),
+                ["EquationSolverUsed"] = reported.EquationSolver.ToString(),
                 ["Fem_MaxDisplacementMm"] = parsed.MaxDisplacementMm,
                 ["Fem_ComplianceJ"] = parsed.ComplianceJ,
                 ["Fem_MassKg"] = parsed.MassKg,
@@ -369,14 +378,43 @@ namespace FluidForge.Solvers.Fem
             (Dictionary<int, FemNode> nodes, List<FemTetElement> elements) = ReadNodesAndElementsFromMeshInp(meshPath);
 
             long equations = 3L * nodes.Count;
-            bool iterative = _options.EquationSolver == FemEquationSolver.IterativeCholesky
-                             || (_options.EquationSolver == FemEquationSolver.Auto && equations > _options.IterativeSolverMinEquations);
-            if (!iterative)
-                return RunAndParse(caseDir, meshPath, meta, nodes, elements, iterative: false);
+            string configured = string.IsNullOrWhiteSpace(_run.CalculixPath) ? "ccx" : _run.CalculixPath;
+            FemEquationSolver requested = _options.EquationSolver;
+            CalculixCapabilities caps = _capabilityResolver(configured, requested);
+            string ccxExe = string.IsNullOrWhiteSpace(caps.ExecutablePath) ? configured : caps.ExecutablePath;
+
+            if (requested == FemEquationSolver.Pastix && !caps.HasPastix)
+            {
+                throw new FemSolveException(
+                    $"FEM EquationSolver 'Pastix' was requested but '{caps.ExecutablePath}' is not linked against PaStiX. " +
+                    "Install a PaStiX-enabled CalculiX as 'ccx_pastix' in PATH (or set Fem CalculixPath to it), or use EquationSolver 'Auto' / 'Spooles'. Run 'sim-runner.sh doctor' for details.",
+                    "FemSolverUnavailable");
+            }
+
+            if (requested == FemEquationSolver.Pardiso && !caps.HasPardiso)
+            {
+                throw new FemSolveException(
+                    $"FEM EquationSolver 'Pardiso' was requested but '{caps.ExecutablePath}' is not linked against PARDISO (MKL). " +
+                    "Install a PARDISO-enabled CalculiX as 'ccx_pardiso' in PATH (or set Fem CalculixPath to it), or use EquationSolver 'Auto' / 'Spooles'. Run 'sim-runner.sh doctor' for details.",
+                    "FemSolverUnavailable");
+            }
+
+            FemEquationSolver chosen = requested switch
+            {
+                FemEquationSolver.Auto when caps.HasPastix => FemEquationSolver.Pastix,
+                FemEquationSolver.Auto when caps.HasPardiso => FemEquationSolver.Pardiso,
+                FemEquationSolver.Auto when equations > _options.IterativeSolverMinEquations => FemEquationSolver.IterativeCholesky,
+                FemEquationSolver.Auto => FemEquationSolver.Spooles,
+                _ => requested
+            };
+            Console.WriteLine($"[FEM] Equation solver: {chosen} (requested {requested}; {equations:N0} equations; ccx '{ccxExe}'{(caps.Version != null ? " v" + caps.Version : "")}).");
+
+            if (chosen != FemEquationSolver.IterativeCholesky)
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, chosen, ccxExe);
 
             try
             {
-                return RunAndParse(caseDir, meshPath, meta, nodes, elements, iterative: true);
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, FemEquationSolver.IterativeCholesky, ccxExe);
             }
             catch (FemSolveException ex) when (_options.EquationSolver == FemEquationSolver.Auto
                                                && ex.ReasonCode is "FemIterativeNotConverged" or "FemEnergy" or "FemEquilibrium")
@@ -384,7 +422,7 @@ namespace FluidForge.Solvers.Fem
                 // An unconverged PCG solution fails the convergence flag, the energy gate or the equilibrium gate;
                 // never accept it: retry with the direct solver.
                 Console.WriteLine($"[FEM] [WARNING] Iterative Cholesky solution rejected ({ex.ReasonCode}: {ex.Message}); retrying with SPOOLES ({equations:N0} equations).");
-                return RunAndParse(caseDir, meshPath, meta, nodes, elements, iterative: false);
+                return RunAndParse(caseDir, meshPath, meta, nodes, elements, FemEquationSolver.Spooles, ccxExe);
             }
         }
 
@@ -394,9 +432,12 @@ namespace FluidForge.Solvers.Fem
             FemMeshMeta meta,
             Dictionary<int, FemNode> nodes,
             List<FemTetElement> elements,
-            bool iterative)
+            FemEquationSolver solver,
+            string ccxExe)
         {
-            CalculixDeckGenerator.Generate(caseDir, Path.GetFileName(meshPath), _run, meta, iterative);
+            bool iterative = solver == FemEquationSolver.IterativeCholesky;
+            bool parallelDirect = solver is FemEquationSolver.Pastix or FemEquationSolver.Pardiso;
+            CalculixDeckGenerator.Generate(caseDir, Path.GetFileName(meshPath), _run, meta, solver);
 
             int threads = Math.Max(1, _run.Threads);
             var env = new Dictionary<string, string>
@@ -408,10 +449,12 @@ namespace FluidForge.Solvers.Fem
                 // identical input deck, 8 solver threads returned a wrong displacement field in 2-3 of 16 runs
                 // (Phase 5.1 review, thin-strut benchmark); 1 solver thread was correct in 16/16 runs. Assembly and
                 // stress recovery stay parallel. Never raise this without re-running the determinism check.
-                ["CCX_NPROC_EQUATION_SOLVER"] = "1"
+                // Only the parallel direct solvers (PaStiX / PARDISO) use all threads.
+                ["CCX_NPROC_EQUATION_SOLVER"] = parallelDirect ? threads.ToString(CultureInfo.InvariantCulture) : "1"
             };
+            if (parallelDirect)
+                env["PASTIX_MIXED_PRECISION"] = "0"; // double precision for the physics gates
 
-            string ccxExe = string.IsNullOrWhiteSpace(_run.CalculixPath) ? "ccx" : _run.CalculixPath;
             FemCommandResult cmd = _runner.Run(ccxExe, "-i job", caseDir, env, _run.TimeoutSeconds);
             File.WriteAllText(Path.Combine(caseDir, "ccx.log"), cmd.StdOut + Environment.NewLine + cmd.StdErr);
 
@@ -452,7 +495,7 @@ namespace FluidForge.Solvers.Fem
             string? vtuPath = _run.ExportVtu ? Path.Combine(caseDir, "job.vtu") : null;
             FemCaseResult result = new FemCaseResult(caseDir, meta, nodes, elements, parsed[0], _run.Material.ResolveEffective(), vtuPath)
             {
-                EquationSolver = iterative ? FemEquationSolver.IterativeCholesky : FemEquationSolver.Spooles
+                EquationSolver = solver
             }.WithLoadCases(loadCases);
 
             // Several load cases: the fields of the governing one

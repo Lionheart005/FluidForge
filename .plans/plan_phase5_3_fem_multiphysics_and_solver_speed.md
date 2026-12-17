@@ -67,7 +67,7 @@ Completes the structural multiphysics and large-model performance triad from `FU
 
 ## 3. Checklist
 
-- [ ] WP5.3.1: `CalculixSolverCapabilities`, `Pastix`/`Pardiso` support, thread policy, `doctor` diagnostics, schema/docs & tests.
+- [x] WP5.3.1: `CalculixSolverCapabilities`, `Pastix`/`Pardiso` support, thread policy (`CCX_NPROC_EQUATION_SOLVER`, `PASTIX_MIXED_PRECISION=0`), `doctor` diagnostics, schema/docs & tests (`195/195` + live `/usr/bin/ccx` probe). *(Done & Reviewer `APPROVE`)*
 - [ ] WP5.3.2: `*BUCKLE` & `*FREQUENCY` (standalone + companion modes), positive $\lambda_{\min}$ extraction, mode-shape VTU, live Euler buckling & cantilever frequency tests.
 - [ ] WP5.3.3: `Core` `SurfacePressureField` contract, OpenFOAM (dimension-aware) & SU2 (gauge) exporters, `CfdSurfacePressureMapper` with normal-filter & `< 1%` force/moment gate, per-face `*DSLOAD`, unit + live CalculiX tests.
 - [ ] Handover: `ROADMAP.md` & `FUTURE_IMPROVEMENTS.md` updated; full test suite green in WSL & Windows.

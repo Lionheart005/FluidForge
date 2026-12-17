@@ -30,6 +30,15 @@ namespace FluidForge.Solvers.Fem
             bool iterativeSolver = false)
             => GenerateDeck(caseDirectory, meshInpFileName, options, meta, iterativeSolver).JobInpPath;
 
+        /// <summary>Writes the deck for an explicit equation solver and returns the path of <c>job.inp</c>.</summary>
+        public static string Generate(
+            string caseDirectory,
+            string meshInpFileName,
+            FemOptions options,
+            FemMeshMeta meta,
+            FemEquationSolver solver)
+            => GenerateDeck(caseDirectory, meshInpFileName, options, meta, solver).JobInpPath;
+
         /// <summary>Writes the deck and returns its path together with the reference-node assignment.</summary>
         public static CalculixDeck GenerateDeck(
             string caseDirectory,
@@ -37,6 +46,25 @@ namespace FluidForge.Solvers.Fem
             FemOptions options,
             FemMeshMeta meta,
             bool iterativeSolver = false)
+            => GenerateDeck(caseDirectory, meshInpFileName, options, meta,
+                iterativeSolver ? FemEquationSolver.IterativeCholesky : FemEquationSolver.Spooles);
+
+        /// <summary>The <c>*STATIC</c> card for an equation solver (SPOOLES is the CalculiX default).</summary>
+        internal static string StaticCard(FemEquationSolver solver) => solver switch
+        {
+            FemEquationSolver.Pastix => "*STATIC, SOLVER=PASTIX",
+            FemEquationSolver.Pardiso => "*STATIC, SOLVER=PARDISO",
+            FemEquationSolver.IterativeCholesky => "*STATIC, SOLVER=ITERATIVE CHOLESKY",
+            _ => "*STATIC"
+        };
+
+        /// <summary>Writes the deck for an explicit equation solver.</summary>
+        public static CalculixDeck GenerateDeck(
+            string caseDirectory,
+            string meshInpFileName,
+            FemOptions options,
+            FemMeshMeta meta,
+            FemEquationSolver solver)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(caseDirectory);
             ArgumentException.ThrowIfNullOrWhiteSpace(meshInpFileName);
@@ -101,7 +129,7 @@ namespace FluidForge.Solvers.Fem
             {
                 if (loadCases.Count > 1)
                     sb.AppendLine($"** Load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
-                WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, iterativeSolver, multiLoad: loadCases.Count > 1, options.OutputIntegrationPointStress);
+                WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, solver, multiLoad: loadCases.Count > 1, options.OutputIntegrationPointStress);
             }
 
             string jobInpPath = Path.Combine(caseDirectory, "job.inp");
@@ -226,7 +254,7 @@ namespace FluidForge.Solvers.Fem
             string? supportSet,
             IReadOnlyList<FemDistributingCoupling> couplings,
             FemMeshMeta meta,
-            bool iterativeSolver,
+            FemEquationSolver solver,
             bool multiLoad,
             bool outputIntegrationPointStress)
         {
@@ -235,7 +263,7 @@ namespace FluidForge.Solvers.Fem
             string op = multiLoad ? ", OP=NEW" : "";
 
             sb.AppendLine("*STEP");
-            sb.AppendLine(iterativeSolver ? "*STATIC, SOLVER=ITERATIVE CHOLESKY" : "*STATIC");
+            sb.AppendLine(StaticCard(solver));
 
             // Displacement boundary conditions (*BOUNDARY)
             if (multiLoad || loadCase.BoundaryConditions.Exists(bc => bc.IsSupport))

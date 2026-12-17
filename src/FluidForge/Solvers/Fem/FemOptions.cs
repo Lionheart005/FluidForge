@@ -39,7 +39,11 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Direct sparse SPOOLES (single solver thread; memory and time grow strongly with model size).</summary>
         Spooles,
         /// <summary>Preconditioned conjugate gradients with incomplete Cholesky (low memory; ccx-internal tolerance).</summary>
-        IterativeCholesky
+        IterativeCholesky,
+        /// <summary>Parallel direct PaStiX solver (requires a PaStiX-linked ccx, e.g. <c>ccx_pastix</c>; fails fast if unavailable).</summary>
+        Pastix,
+        /// <summary>Parallel direct PARDISO solver (requires a PARDISO/MKL-linked ccx, e.g. <c>ccx_pardiso</c>; fails fast if unavailable).</summary>
+        Pardiso
     }
 
     [JsonConverter(typeof(JsonStringEnumConverter))]

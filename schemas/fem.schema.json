@@ -158,7 +158,9 @@
       "enum": [
         "Auto",
         "Spooles",
-        "IterativeCholesky"
+        "IterativeCholesky",
+        "Pastix",
+        "Pardiso"
       ],
       "default": "Auto"
     },
