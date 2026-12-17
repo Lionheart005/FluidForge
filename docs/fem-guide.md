@@ -164,3 +164,22 @@ Measured 2026-12-17 with WP5.2.3 (`OutputIntegrationPointStress` enabled on the 
 - **`FastConcept` (13/13 after raising pre-remesh threshold to `100,000`):** Clean analytical STLs like `KirschSmallHole` (27,136 facets) now stay native to Gmsh instead of triggering pre-emptive QEM decimation at coarse `h = 10 mm`, keeping all 13 `FastConcept` checks within ≤ 15 % (pre-change `20,000` report snapshot recorded `12/13` with `+23.57 %` on `KirschSmallHole @ FastConcept`; see `fem-verification-report.json`).
 
 **Hole-arc discretization check (48 vs. 96 segments).** Refining `QuarterPlateWithHole` from 48 to 96 quarter-circle segments was tested directly without changing presets or tolerances: it increased the STL facet count to 50,944–89,024 (`O(n²)` polar grid), triggering `StlSurfaceRemesher` on `Standard` (`PlateWithHole` nodal error worsened from `+3.27 %` to `+10.23 %`; `KirschSmallHole` from `+4.80 %` to `+14.29 %`) and worsening `PlateWithHole @ VerificationFine` even without remeshing (`+4.02 %` vs. `+2.37 %`, `minJac = 0.090` vs. `0.125`, while Gauss IP was `+0.88 %` vs. `−0.95 %`). The benchmarks therefore keep 48 segments; this confirms that the ~+2.3 % nodal overshoot on `VerificationFine` is C3D10 Gauss-point-to-node extrapolation, not 48-segment STL faceting. Not tuned away.
+
+---
+
+## 9. Linear Buckling (`*BUCKLE`) & Modal Frequency (`*FREQUENCY`)
+
+FluidForge supports linear eigenvalue buckling and natural-frequency modal analysis both as **standalone** `AnalysisType` modes and as **companion** steps appended to `StaticLinear` on the exact same mesh:
+
+- **Standalone `AnalysisType: "Buckling"`:** Emits a `*STATIC` preload step (checked by the full equilibrium and Clapeyron energy physics gates) followed by a `*BUCKLE` step requesting `EigenModesCount` modes (1–50, default 6). Requires at least one displacement support and at least one applied load.
+- **Standalone `AnalysisType: "Frequency"`:** Emits a single `*FREQUENCY` step requesting `EigenModesCount` modes (1–50, default 6). Requires displacement supports only (no applied loads needed; static equilibrium/energy gates are skipped while log scanning, finite checks, and positive-frequency checks remain active).
+- **Companion modes on `AnalysisType: "StaticLinear"`:**
+  - `ComputeBucklingModes > 0`: appends `*BUCKLE` after each `*STATIC` step (for multi-load cases, `Fem_BucklingLoadFactor` reports the conservative minimum positive λ across all load cases, alongside per-case `Fem_LC_<Name>_BucklingLoadFactor`).
+  - `ComputeModalModes > 0`: appends a `*FREQUENCY` step at the end with `*CLOAD, OP=NEW` / `*DSLOAD, OP=NEW` / `*DLOAD, OP=NEW` to clear static/gravity loads before ARPACK runs.
+
+### Solver & Sign Conventions
+- **Direct solver for eigenvalue steps:** CalculiX ARPACK requires a direct factorization; `ITERATIVE CHOLESKY` is never emitted on `*BUCKLE` or `*FREQUENCY` (uses `PASTIX` or `PARDISO` when active, otherwise SPOOLES).
+- **Positive vs. negative buckling factors:** A negative buckling factor λ < 0 indicates buckling only under *reversed* load direction. `Fem_BucklingLoadFactor` strictly reports the **smallest positive** λ > 0 (never masking a negative factor as positive). If all computed factors are negative, a warning is logged, `Fem_BucklingLoadFactor` is omitted, and `Fem_BucklingMinAbsLoadFactor` (smallest |λ|) plus the full signed `BucklingFactors[]` array remain available in `fem_summary.json`.
+- **Output metrics & VTU mode shapes:**
+  - Buckling: `Fem_BucklingLoadFactor`, `Fem_BucklingMinAbsLoadFactor`, `BucklingFactors[]` (`fem_summary.json`), and `BuckleMode1_Disp_mm` in `job.vtu`.
+  - Modal: `Fem_FirstNaturalFreqHz`, `Fem_ModeFreqHz_1..6`, `ModalFrequenciesHz[]` (`fem_summary.json`), and `Mode1_Disp_mm` in `job.vtu`.

@@ -201,6 +201,14 @@ namespace FluidForge.Solvers.Fem
         public static FemConvergenceReport Compare(FemCaseResult coarse, FemCaseResult fine, double tolerance)
         {
             static double Rel(double c, double f) => Math.Abs(f) > 1e-300 ? Math.Abs(f - c) / Math.Abs(f) : (Math.Abs(c) > 1e-300 ? 1.0 : 0.0);
+            if (coarse.Parsed.FirstNaturalFreqHz.HasValue
+                && fine.Parsed.FirstNaturalFreqHz.HasValue
+                && coarse.Parsed.ComplianceJ == 0.0
+                && fine.Parsed.ComplianceJ == 0.0)
+            {
+                double dF = Rel(coarse.Parsed.FirstNaturalFreqHz.Value, fine.Parsed.FirstNaturalFreqHz.Value);
+                return new FemConvergenceReport(dF, 0.0, 0.0, dF <= tolerance);
+            }
             double dC = Rel(coarse.Parsed.ComplianceJ, fine.Parsed.ComplianceJ);
             double dU = Rel(coarse.Parsed.MaxDisplacementMm, fine.Parsed.MaxDisplacementMm);
             double dS = Rel(coarse.Parsed.MaxVonMisesMPa, fine.Parsed.MaxVonMisesMPa);

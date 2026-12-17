@@ -83,6 +83,28 @@ namespace FluidForge.Solvers.Fem
                 sw.WriteLine("          " + flag.ToString(CultureInfo.InvariantCulture));
             }
             sw.WriteLine("        </DataArray>");
+
+            if (result.BucklingMode1DisplacementsMm.Count > 0)
+            {
+                sw.WriteLine("        <DataArray type=\"Float64\" Name=\"BuckleMode1_Disp_mm\" NumberOfComponents=\"3\" format=\"ascii\">");
+                foreach (FemNode n in orderedNodes)
+                {
+                    var u = result.BucklingMode1DisplacementsMm.TryGetValue(n.Id, out var disp) ? disp : (0.0, 0.0, 0.0);
+                    sw.WriteLine(string.Format(CultureInfo.InvariantCulture, "          {0:G9} {1:G9} {2:G9}", u.Item1, u.Item2, u.Item3));
+                }
+                sw.WriteLine("        </DataArray>");
+            }
+
+            if (result.ModalMode1DisplacementsMm.Count > 0)
+            {
+                sw.WriteLine("        <DataArray type=\"Float64\" Name=\"Mode1_Disp_mm\" NumberOfComponents=\"3\" format=\"ascii\">");
+                foreach (FemNode n in orderedNodes)
+                {
+                    var u = result.ModalMode1DisplacementsMm.TryGetValue(n.Id, out var disp) ? disp : (0.0, 0.0, 0.0);
+                    sw.WriteLine(string.Format(CultureInfo.InvariantCulture, "          {0:G9} {1:G9} {2:G9}", u.Item1, u.Item2, u.Item3));
+                }
+                sw.WriteLine("        </DataArray>");
+            }
             sw.WriteLine("      </PointData>");
 
             // Points

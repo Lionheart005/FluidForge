@@ -424,6 +424,25 @@ namespace FluidForge.Solvers.Fem
         public string? Schema { get; set; }
 
         public FemAnalysisType AnalysisType { get; set; } = FemAnalysisType.StaticLinear;
+
+        /// <summary>
+        /// Number of eigenmodes requested for standalone <see cref="FemAnalysisType.Buckling"/> or
+        /// <see cref="FemAnalysisType.Frequency"/> analyses (1..50; default 6).
+        /// </summary>
+        public int EigenModesCount { get; set; } = 6;
+
+        /// <summary>
+        /// Companion linear buckling modes computed on the same mesh after each <c>*STATIC</c> step when
+        /// <see cref="AnalysisType"/> is <see cref="FemAnalysisType.StaticLinear"/> (0 = disabled, 1..50).
+        /// </summary>
+        public int ComputeBucklingModes { get; set; } = 0;
+
+        /// <summary>
+        /// Companion natural frequency modes computed on the same mesh after static steps when
+        /// <see cref="AnalysisType"/> is <see cref="FemAnalysisType.StaticLinear"/> (0 = disabled, 1..50).
+        /// </summary>
+        public int ComputeModalModes { get; set; } = 0;
+
         public string CalculixPath { get; set; } = "ccx";
         public string GmshPath { get; set; } = "gmsh";
 
@@ -565,11 +584,38 @@ namespace FluidForge.Solvers.Fem
             // Material: unknown preset or incomplete custom material is an error (never silently completed).
             Material.ResolveEffective();
 
+            if (AnalysisType is not (FemAnalysisType.StaticLinear or FemAnalysisType.Buckling or FemAnalysisType.Frequency))
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] FEM AnalysisType '{AnalysisType}' is not supported yet (supported: StaticLinear, Buckling, Frequency).");
+            }
+
+            if (EigenModesCount < 1 || EigenModesCount > 50)
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] FEM EigenModesCount must be in [1, 50] (got {EigenModesCount}).");
+            }
+
+            if (ComputeBucklingModes < 0 || ComputeBucklingModes > 50)
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] FEM ComputeBucklingModes must be in [0, 50] (got {ComputeBucklingModes}).");
+            }
+
+            if (ComputeModalModes < 0 || ComputeModalModes > 50)
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] FEM ComputeModalModes must be in [0, 50] (got {ComputeModalModes}).");
+            }
+
             if (HasExplicitLoadCases)
                 ValidateLoadCaseList(warnings);
 
             foreach (FemLoadCaseSpec loadCase in GetEffectiveLoadCases())
+            {
                 ValidateLoads(loadCase, warnings);
+                ValidateAnalysisTypeRequirements(loadCase, warnings);
+            }
 
             if (MinJacobianThreshold < DefaultMinJacobianThreshold)
             {
@@ -735,6 +781,51 @@ namespace FluidForge.Solvers.Fem
                 }
 
                 WarnAboutIgnoredCouplingFields(bc, inCase, warnings);
+            }
+        }
+
+        internal static bool HasAnyAppliedLoad(FemLoadCaseSpec loadCase)
+        {
+            if (loadCase.BoundaryConditions.Exists(bc => !bc.IsSupport))
+                return true;
+            if (loadCase.GravityMmS2 is { Length: 3 } g && Norm(g) > 1e-12)
+                return true;
+            if (loadCase.Centrifugal is { Rpm: > 0.0 })
+                return true;
+            return false;
+        }
+
+        private void ValidateAnalysisTypeRequirements(FemLoadCaseSpec loadCase, List<string> warnings)
+        {
+            string inCase = HasExplicitLoadCases ? $" (load case '{loadCase.Name}')" : "";
+            bool hasSupport = loadCase.BoundaryConditions.Exists(bc => bc.IsSupport);
+            bool hasLoad = HasAnyAppliedLoad(loadCase);
+
+            if (AnalysisType == FemAnalysisType.Frequency)
+            {
+                if (!hasSupport)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM AnalysisType 'Frequency'{inCase} requires at least one displacement support (Fixed, Pinned, or Sliding).");
+                }
+                if (hasLoad)
+                {
+                    warnings.Add(
+                        $"[CONFIG] [WARNING] FEM AnalysisType 'Frequency'{inCase} ignores applied loads (modal analysis computes free vibration modes from stiffness and mass only).");
+                }
+            }
+            else if (AnalysisType == FemAnalysisType.Buckling)
+            {
+                if (!hasSupport)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM AnalysisType 'Buckling'{inCase} requires at least one displacement support (Fixed, Pinned, or Sliding).");
+                }
+                if (!hasLoad)
+                {
+                    throw new InvalidOperationException(
+                        $"[CONFIG] FEM AnalysisType 'Buckling'{inCase} requires at least one applied load (TotalForce, Pressure, Moment, RemoteForce, GravityMmS2, or Centrifugal).");
+                }
             }
         }
 

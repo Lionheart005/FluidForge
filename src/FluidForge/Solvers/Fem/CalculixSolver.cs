@@ -74,9 +74,16 @@ namespace FluidForge.Solvers.Fem
                 LastCoarseResult = primary;
                 // Several load cases: the envelope metrics of both meshes are compared
                 convergence = FemConvergenceReport.Compare(primary, fine, _options.MeshConvergenceTolerance);
-                (reported, singularity) = ExcludeSingularities(primary, fine);
-                if (singularity.Detected && !string.IsNullOrWhiteSpace(reported.VtuPath))
-                    CalculixVtuWriter.Write(reported.VtuPath!, reported.Nodes, reported.Elements, reported.Parsed);
+                if (_run.AnalysisType != FemAnalysisType.Frequency)
+                {
+                    (reported, singularity) = ExcludeSingularities(primary, fine);
+                    if (singularity.Detected && !string.IsNullOrWhiteSpace(reported.VtuPath))
+                        CalculixVtuWriter.Write(reported.VtuPath!, reported.Nodes, reported.Elements, reported.Parsed);
+                }
+                else
+                {
+                    reported = fine;
+                }
             }
             else
             {
@@ -133,6 +140,21 @@ namespace FluidForge.Solvers.Fem
                 summary["Fem_MaxVonMisesIpMPa"] = parsed.MaxVonMisesIpMPa.Value;
             if (parsed.MinInterlayerSafetyFactor.HasValue)
                 summary["Fem_MinInterlayerSafetyFactor"] = parsed.MinInterlayerSafetyFactor.Value;
+            if (parsed.BucklingLoadFactor.HasValue)
+                summary["Fem_BucklingLoadFactor"] = parsed.BucklingLoadFactor.Value;
+            if (parsed.BucklingMinAbsLoadFactor.HasValue)
+                summary["Fem_BucklingMinAbsLoadFactor"] = parsed.BucklingMinAbsLoadFactor.Value;
+            if (parsed.BucklingFactors.Count > 0)
+                summary["BucklingFactors"] = parsed.BucklingFactors;
+            if (parsed.FirstNaturalFreqHz.HasValue)
+                summary["Fem_FirstNaturalFreqHz"] = parsed.FirstNaturalFreqHz.Value;
+            if (parsed.ModalFrequenciesHz.Count > 0)
+            {
+                summary["ModalFrequenciesHz"] = parsed.ModalFrequenciesHz;
+                int modeLimit = Math.Min(parsed.ModalFrequenciesHz.Count, 6);
+                for (int m = 0; m < modeLimit; m++)
+                    summary[$"Fem_ModeFreqHz_{m + 1}"] = parsed.ModalFrequenciesHz[m];
+            }
             if (convergence != null)
             {
                 summary["Fem_MeshConverged"] = convergence.Converged ? 1 : 0;
@@ -173,6 +195,25 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["Fem_MaxBuildDirStressMPa"] = (float)parsed.MaxBuildDirStressMPa;
             if (parsed.MinInterlayerSafetyFactor.HasValue)
                 record.PassiveParameters["Fem_MinInterlayerSafetyFactor"] = (float)parsed.MinInterlayerSafetyFactor.Value;
+            if (parsed.BucklingLoadFactor.HasValue)
+                record.PassiveParameters["Fem_BucklingLoadFactor"] = (float)parsed.BucklingLoadFactor.Value;
+            if (parsed.BucklingMinAbsLoadFactor.HasValue)
+                record.PassiveParameters["Fem_BucklingMinAbsLoadFactor"] = (float)parsed.BucklingMinAbsLoadFactor.Value;
+            if (parsed.BucklingHasNoPositiveFactor)
+            {
+                SimulationLog.Warning(
+                    $"{OutputConventions.SolverTag} FEM buckling analysis produced {parsed.BucklingFactors.Count} mode(s), "
+                    + $"none with a positive buckling factor λ > 0 (min |λ| = {parsed.BucklingMinAbsLoadFactor:G4}; negative factors indicate buckling only under reversed load). "
+                    + "Fem_BucklingLoadFactor is omitted (never masked with a negative value).");
+            }
+            if (parsed.FirstNaturalFreqHz.HasValue)
+                record.PassiveParameters["Fem_FirstNaturalFreqHz"] = (float)parsed.FirstNaturalFreqHz.Value;
+            if (parsed.ModalFrequenciesHz.Count > 0)
+            {
+                int modeLimit = Math.Min(parsed.ModalFrequenciesHz.Count, 6);
+                for (int m = 0; m < modeLimit; m++)
+                    record.PassiveParameters[$"Fem_ModeFreqHz_{m + 1}"] = (float)parsed.ModalFrequenciesHz[m];
+            }
             record.PassiveParameters["Fem_VonMisesP99MPa"] = (float)parsed.VonMisesP99MPa;
             record.PassiveParameters["Fem_VonMisesPNormMPa"] = (float)parsed.VonMisesPNormMPa;
             record.PassiveParameters["Fem_ComplianceNmm"] = (float)parsed.ComplianceNmm;
@@ -244,6 +285,12 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["MinSafetyFactor"] = (float)parsed.MinSafetyFactor;
             if (parsed.MinInterlayerSafetyFactor.HasValue)
                 record.PassiveParameters["MinInterlayerSafetyFactor"] = (float)parsed.MinInterlayerSafetyFactor.Value;
+            if (parsed.BucklingLoadFactor.HasValue)
+                record.PassiveParameters["BucklingLoadFactor"] = (float)parsed.BucklingLoadFactor.Value;
+            if (parsed.BucklingMinAbsLoadFactor.HasValue)
+                record.PassiveParameters["BucklingMinAbsLoadFactor"] = (float)parsed.BucklingMinAbsLoadFactor.Value;
+            if (parsed.FirstNaturalFreqHz.HasValue)
+                record.PassiveParameters["FirstNaturalFreqHz"] = (float)parsed.FirstNaturalFreqHz.Value;
 
             if (reported.LoadCases.Count > 1)
             {
@@ -263,6 +310,10 @@ namespace FluidForge.Solvers.Fem
                     record.PassiveParameters[prefix + "MinSafetyFactor"] = (float)loadCase.Parsed.MinSafetyFactor;
                     if (loadCase.Parsed.MinInterlayerSafetyFactor.HasValue)
                         record.PassiveParameters[prefix + "MinInterlayerSafetyFactor"] = (float)loadCase.Parsed.MinInterlayerSafetyFactor.Value;
+                    if (loadCase.Parsed.BucklingLoadFactor.HasValue)
+                        record.PassiveParameters[prefix + "BucklingLoadFactor"] = (float)loadCase.Parsed.BucklingLoadFactor.Value;
+                    if (loadCase.Parsed.BucklingMinAbsLoadFactor.HasValue)
+                        record.PassiveParameters[prefix + "BucklingMinAbsLoadFactor"] = (float)loadCase.Parsed.BucklingMinAbsLoadFactor.Value;
                 }
                 Console.WriteLine(FormattableString.Invariant(
                     $"[FEM] {reported.LoadCases.Count} load cases solved; governing: '{reported.GoverningLoadCase}' (max von Mises {parsed.MaxVonMisesMPa:G4} MPa, min safety factor {parsed.MinSafetyFactor:G4})."));
@@ -332,6 +383,12 @@ namespace FluidForge.Solvers.Fem
                 summary["MaxVonMisesIpMPa"] = p.MaxVonMisesIpMPa.Value;
             if (p.MinInterlayerSafetyFactor.HasValue)
                 summary["MinInterlayerSafetyFactor"] = p.MinInterlayerSafetyFactor.Value;
+            if (p.BucklingLoadFactor.HasValue)
+                summary["BucklingLoadFactor"] = p.BucklingLoadFactor.Value;
+            if (p.BucklingMinAbsLoadFactor.HasValue)
+                summary["BucklingMinAbsLoadFactor"] = p.BucklingMinAbsLoadFactor.Value;
+            if (p.BucklingFactors.Count > 0)
+                summary["BucklingFactors"] = p.BucklingFactors;
             if (coarse != null)
             {
                 FemConvergenceReport delta = FemConvergenceReport.Compare(coarse.ForLoadCase(index), result.ForLoadCase(index), _options.MeshConvergenceTolerance);
@@ -399,12 +456,14 @@ namespace FluidForge.Solvers.Fem
                     "FemSolverUnavailable");
             }
 
+            bool frequencyOnly = _run.AnalysisType == FemAnalysisType.Frequency;
             FemEquationSolver chosen = requested switch
             {
                 FemEquationSolver.Auto when caps.HasPastix => FemEquationSolver.Pastix,
                 FemEquationSolver.Auto when caps.HasPardiso => FemEquationSolver.Pardiso,
-                FemEquationSolver.Auto when equations > _options.IterativeSolverMinEquations => FemEquationSolver.IterativeCholesky,
+                FemEquationSolver.Auto when !frequencyOnly && equations > _options.IterativeSolverMinEquations => FemEquationSolver.IterativeCholesky,
                 FemEquationSolver.Auto => FemEquationSolver.Spooles,
+                FemEquationSolver.IterativeCholesky when frequencyOnly => FemEquationSolver.Spooles,
                 _ => requested
             };
             Console.WriteLine($"[FEM] Equation solver: {chosen} (requested {requested}; {equations:N0} equations; ccx '{ccxExe}'{(caps.Version != null ? " v" + caps.Version : "")}).");
@@ -484,13 +543,24 @@ namespace FluidForge.Solvers.Fem
             string datPath = Path.Combine(caseDir, "job.dat");
             IReadOnlyList<FemParseResult> parsed = CalculixResultParser.ParseLoadCases(frdPath, datPath, nodes, _run, meta, elements);
 
-            // Physics gates for every load case: equilibrium of reactions vs. all applied loads, Clapeyron energy balance
-            List<FemLoadCaseResult> loadCases = _run.GetEffectiveLoadCases()
-                .Select((loadCase, k) => new FemLoadCaseResult(
-                    loadCase.Name,
-                    parsed[k],
-                    FemPhysicsGates.Evaluate(_run, meta, nodes, elements, parsed[k], solverWarnings, iterativeSolver: iterative, loadCase: loadCase)))
-                .ToList();
+            // Physics gates for every load case: standalone Frequency skips static equilibrium/energy gates (no static
+            // loads), while StaticLinear and Buckling enforce full equilibrium and Clapeyron energy gates on every static step.
+            List<FemLoadCaseResult> loadCases;
+            if (_run.AnalysisType == FemAnalysisType.Frequency)
+            {
+                FemLoadCaseSpec lc0 = _run.GetEffectiveLoadCases()[0];
+                var freqGate = new FemGateReport(0.0, 0.0, 0.0, new double[3], new double[3], solverWarnings);
+                loadCases = new List<FemLoadCaseResult> { new FemLoadCaseResult(lc0.Name, parsed[0], freqGate) };
+            }
+            else
+            {
+                loadCases = _run.GetEffectiveLoadCases()
+                    .Select((loadCase, k) => new FemLoadCaseResult(
+                        loadCase.Name,
+                        parsed[k],
+                        FemPhysicsGates.Evaluate(_run, meta, nodes, elements, parsed[k], solverWarnings, iterativeSolver: iterative, loadCase: loadCase)))
+                    .ToList();
+            }
 
             string? vtuPath = _run.ExportVtu ? Path.Combine(caseDir, "job.vtu") : null;
             FemCaseResult result = new FemCaseResult(caseDir, meta, nodes, elements, parsed[0], _run.Material.ResolveEffective(), vtuPath)

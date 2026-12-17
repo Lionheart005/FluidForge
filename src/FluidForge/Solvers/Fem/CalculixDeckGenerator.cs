@@ -10,6 +10,17 @@ namespace FluidForge.Solvers.Fem
     /// <summary>Generated input deck: file path and the reference nodes of its distributing couplings.</summary>
     public sealed record CalculixDeck(string JobInpPath, IReadOnlyList<FemDistributingCoupling> Couplings);
 
+    /// <summary>Kind of a generated CalculiX <c>*STEP</c>.</summary>
+    internal enum CalculixStepKind
+    {
+        Static,
+        Buckling,
+        Frequency
+    }
+
+    /// <summary>One planned <c>*STEP</c> in <c>job.inp</c>, used to keep deck generation and result parsing in lockstep.</summary>
+    internal sealed record CalculixStepPlan(CalculixStepKind Kind, int LoadCaseIndex, int ModeCount);
+
     /// <summary>
     /// Generates CalculiX <c>job.inp</c> input decks in consistent SI-mm units
     /// (mm, N, MPa, tonne/mm³) referencing <c>mesh.inp</c> and <see cref="FemMeshMeta"/>.
@@ -58,6 +69,61 @@ namespace FluidForge.Solvers.Fem
             _ => "*STATIC"
         };
 
+        /// <summary>
+        /// Solver suffix for eigenvalue cards (<c>*BUCKLE</c>, <c>*FREQUENCY</c>). ARPACK requires a direct solver, so
+        /// <c>ITERATIVE CHOLESKY</c> is never emitted; omitting <c>SOLVER=</c> selects SPOOLES.
+        /// </summary>
+        internal static string EigenSolverSuffix(FemEquationSolver solver) => solver switch
+        {
+            FemEquationSolver.Pastix => ", SOLVER=PASTIX",
+            FemEquationSolver.Pardiso => ", SOLVER=PARDISO",
+            _ => ""
+        };
+
+        /// <summary>
+        /// Ordered list of CalculiX <c>*STEP</c> blocks emitted for <paramref name="options"/>.
+        /// Both <see cref="CalculixDeckGenerator"/> and <see cref="CalculixResultParser"/> use this exact plan.
+        /// </summary>
+        internal static IReadOnlyList<CalculixStepPlan> BuildStepPlan(FemOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            IReadOnlyList<FemLoadCaseSpec> loadCases = options.GetEffectiveLoadCases();
+            var plan = new List<CalculixStepPlan>();
+
+            switch (options.AnalysisType)
+            {
+                case FemAnalysisType.Frequency:
+                    plan.Add(new CalculixStepPlan(CalculixStepKind.Frequency, 0, Math.Clamp(options.EigenModesCount, 1, 50)));
+                    break;
+
+                case FemAnalysisType.Buckling:
+                    int buckleModes = Math.Clamp(options.EigenModesCount, 1, 50);
+                    for (int k = 0; k < loadCases.Count; k++)
+                    {
+                        plan.Add(new CalculixStepPlan(CalculixStepKind.Static, k, 0));
+                        plan.Add(new CalculixStepPlan(CalculixStepKind.Buckling, k, buckleModes));
+                    }
+                    break;
+
+                case FemAnalysisType.StaticLinear:
+                    for (int k = 0; k < loadCases.Count; k++)
+                    {
+                        plan.Add(new CalculixStepPlan(CalculixStepKind.Static, k, 0));
+                        if (options.ComputeBucklingModes > 0)
+                            plan.Add(new CalculixStepPlan(CalculixStepKind.Buckling, k, Math.Clamp(options.ComputeBucklingModes, 1, 50)));
+                    }
+                    if (options.ComputeModalModes > 0)
+                        plan.Add(new CalculixStepPlan(CalculixStepKind.Frequency, 0, Math.Clamp(options.ComputeModalModes, 1, 50)));
+                    break;
+
+                default:
+                    throw new NotSupportedException(
+                        $"FEM AnalysisType '{options.AnalysisType}' is not yet supported (supported: StaticLinear, Buckling, Frequency).");
+            }
+
+            return plan;
+        }
+
         /// <summary>Writes the deck for an explicit equation solver.</summary>
         public static CalculixDeck GenerateDeck(
             string caseDirectory,
@@ -71,14 +137,17 @@ namespace FluidForge.Solvers.Fem
             ArgumentNullException.ThrowIfNull(options);
             ArgumentNullException.ThrowIfNull(meta);
 
-            if (options.AnalysisType != FemAnalysisType.StaticLinear)
+            if (options.AnalysisType is not (FemAnalysisType.StaticLinear or FemAnalysisType.Buckling or FemAnalysisType.Frequency))
             {
                 throw new NotSupportedException(
-                    $"FEM AnalysisType '{options.AnalysisType}' is not yet supported in Phase 5a (only StaticLinear is supported).");
+                    $"FEM AnalysisType '{options.AnalysisType}' is not yet supported (supported: StaticLinear, Buckling, Frequency).");
             }
 
             IReadOnlyList<FemLoadCaseSpec> loadCases = options.GetEffectiveLoadCases();
-            List<FemDistributingCoupling> couplings = FemDistributingCoupling.Resolve(options, meta);
+            IReadOnlyList<CalculixStepPlan> stepPlan = BuildStepPlan(options);
+            List<FemDistributingCoupling> couplings = options.AnalysisType == FemAnalysisType.Frequency
+                ? new List<FemDistributingCoupling>()
+                : FemDistributingCoupling.Resolve(options, meta);
             string?[] supportSets = ResolveSupportSetNames(options, meta);
 
             ResolvedFemMaterial mat = options.Material.ResolveEffective();
@@ -125,11 +194,27 @@ namespace FluidForge.Solvers.Fem
             }
             sb.AppendLine();
 
-            for (int k = 0; k < loadCases.Count; k++)
+            bool multiStep = stepPlan.Count > 1;
+            for (int s = 0; s < stepPlan.Count; s++)
             {
-                if (loadCases.Count > 1)
-                    sb.AppendLine($"** Load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
-                WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, solver, multiLoad: loadCases.Count > 1, options.OutputIntegrationPointStress);
+                CalculixStepPlan step = stepPlan[s];
+                int k = step.LoadCaseIndex;
+                if (step.Kind == CalculixStepKind.Static)
+                {
+                    if (loadCases.Count > 1)
+                        sb.AppendLine($"** Load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
+                    WriteStep(sb, loadCases[k], sliding[k], supportSets[k], couplings, meta, solver, multiLoad: multiStep, options.OutputIntegrationPointStress);
+                }
+                else if (step.Kind == CalculixStepKind.Buckling)
+                {
+                    sb.AppendLine($"** Linear buckling ({step.ModeCount} modes) for load case {k + 1}/{loadCases.Count}: {FemLoadCaseSpec.SafeName(loadCases[k].Name)}");
+                    WriteBucklingStep(sb, loadCases[k], sliding[k], couplings, meta, solver, step.ModeCount, multiStep);
+                }
+                else if (step.Kind == CalculixStepKind.Frequency)
+                {
+                    sb.AppendLine($"** Modal frequency analysis ({step.ModeCount} modes)");
+                    WriteFrequencyStep(sb, loadCases[k], sliding[k], solver, step.ModeCount, multiStep);
+                }
             }
 
             string jobInpPath = Path.Combine(caseDirectory, "job.inp");
@@ -340,6 +425,107 @@ namespace FluidForge.Solvers.Fem
                 sb.AppendLine($"*NODE PRINT, NSET={ReferenceNodeSetName}");
                 sb.AppendLine("U");
             }
+            sb.AppendLine("*END STEP");
+        }
+
+        private static void WriteBoundaryCards(
+            StringBuilder sb,
+            FemLoadCaseSpec loadCase,
+            IReadOnlyList<(string NsetName, int Dof)> sliding,
+            bool multiStep)
+        {
+            string op = multiStep ? ", OP=NEW" : "";
+            if (multiStep || loadCase.BoundaryConditions.Exists(bc => bc.IsSupport))
+            {
+                sb.AppendLine("*BOUNDARY" + op);
+                foreach (FemBoundaryConditionSpec bc in loadCase.BoundaryConditions)
+                {
+                    if (string.IsNullOrWhiteSpace(bc.Zone)) continue;
+                    if (bc.Type is FemBoundaryConditionType.Fixed or FemBoundaryConditionType.Pinned)
+                        sb.AppendLine($"{GmshFemMesher.SanitizeSetName("N_" + bc.Zone)}, 1, 3, 0.0");
+                }
+                foreach (var (nset, dof) in sliding)
+                    sb.AppendLine(Invariant($"{nset}, {dof}, {dof}, 0.0"));
+            }
+        }
+
+        private static void WriteBucklingStep(
+            StringBuilder sb,
+            FemLoadCaseSpec loadCase,
+            IReadOnlyList<(string NsetName, int Dof)> sliding,
+            IReadOnlyList<FemDistributingCoupling> couplings,
+            FemMeshMeta meta,
+            FemEquationSolver solver,
+            int modeCount,
+            bool multiStep)
+        {
+            string op = multiStep ? ", OP=NEW" : "";
+            sb.AppendLine("*STEP");
+            sb.AppendLine("*BUCKLE" + EigenSolverSuffix(solver));
+            sb.AppendLine(Invariant($"{modeCount}"));
+
+            WriteBoundaryCards(sb, loadCase, sliding, multiStep);
+
+            // CalculiX 2.21 *BUCKLE solves the perturbation eigenproblem for the loads declared inside the *BUCKLE step.
+            Dictionary<int, (double Fx, double Fy, double Fz)> nodalLoads = ComputeTotalForceNodalLoads(loadCase, meta);
+            List<(int Node, double[] Load)> referenceLoads = ComputeReferenceNodeLoads(loadCase, couplings, meta);
+            if (multiStep || nodalLoads.Count > 0 || referenceLoads.Count > 0)
+            {
+                sb.AppendLine("*CLOAD" + op);
+                foreach (var (nodeId, (fx, fy, fz)) in nodalLoads.OrderBy(k => k.Key))
+                    WriteCload(sb, nodeId, new[] { fx, fy, fz });
+                foreach (var (nodeId, load) in referenceLoads)
+                    WriteCload(sb, nodeId, load);
+            }
+
+            List<FemBoundaryConditionSpec> pressureBcs = loadCase.BoundaryConditions
+                .Where(bc => bc.Type == FemBoundaryConditionType.Pressure && !string.IsNullOrWhiteSpace(bc.Zone))
+                .ToList();
+            if (multiStep || pressureBcs.Count > 0)
+            {
+                sb.AppendLine("*DSLOAD" + op);
+                foreach (FemBoundaryConditionSpec bc in pressureBcs)
+                    sb.AppendLine(Invariant($"{GmshFemMesher.SanitizeSetName("SURF_" + bc.Zone)}, P, {bc.PressureMPa:G12}"));
+            }
+
+            List<string> bodyLoads = BodyLoadLines(loadCase);
+            if (multiStep || bodyLoads.Count > 0)
+            {
+                sb.AppendLine("*DLOAD" + op);
+                foreach (string line in bodyLoads)
+                    sb.AppendLine(line);
+            }
+
+            sb.AppendLine("*NODE FILE");
+            sb.AppendLine("U");
+            sb.AppendLine("*END STEP");
+        }
+
+        private static void WriteFrequencyStep(
+            StringBuilder sb,
+            FemLoadCaseSpec loadCase,
+            IReadOnlyList<(string NsetName, int Dof)> sliding,
+            FemEquationSolver solver,
+            int modeCount,
+            bool multiStep)
+        {
+            sb.AppendLine("*STEP");
+            sb.AppendLine("*FREQUENCY" + EigenSolverSuffix(solver));
+            sb.AppendLine(Invariant($"{modeCount}"));
+
+            WriteBoundaryCards(sb, loadCase, sliding, multiStep);
+
+            // Clear any loads carried over from earlier *STATIC/*BUCKLE steps; in particular, CalculiX ARPACK rejects
+            // active *DLOAD (GRAV/CENTRIF) in *FREQUENCY steps.
+            if (multiStep)
+            {
+                sb.AppendLine("*CLOAD, OP=NEW");
+                sb.AppendLine("*DSLOAD, OP=NEW");
+                sb.AppendLine("*DLOAD, OP=NEW");
+            }
+
+            sb.AppendLine("*NODE FILE");
+            sb.AppendLine("U");
             sb.AppendLine("*END STEP");
         }
 

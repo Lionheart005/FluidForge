@@ -106,46 +106,89 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Motion of the reference points of all Moment / RemoteForce loads of this load case.</summary>
         public IReadOnlyList<FemReferenceMotion> ReferenceMotions { get; init; } = Array.Empty<FemReferenceMotion>();
 
+        /// <summary>Smallest positive linear buckling load factor λ &gt; 0 (null if no buckling step ran or only negative/load-reversal factors exist).</summary>
+        public double? BucklingLoadFactor { get; set; }
+
+        /// <summary>Smallest |λ| across all computed buckling modes, including negative load-reversal modes (null if no buckling step ran).</summary>
+        public double? BucklingMinAbsLoadFactor { get; set; }
+
+        /// <summary>All computed buckling load factors λ in CalculiX mode order (empty if no buckling step ran).</summary>
+        public IReadOnlyList<double> BucklingFactors { get; set; } = Array.Empty<double>();
+
+        /// <summary>True when a buckling step produced modes but none had λ &gt; 0 (load-reversal modes only).</summary>
+        public bool BucklingHasNoPositiveFactor { get; set; }
+
+        /// <summary>Lowest positive natural frequency in Hz (null if no frequency step ran).</summary>
+        public double? FirstNaturalFreqHz { get; set; }
+
+        /// <summary>All computed natural frequencies in Hz in CalculiX mode order (empty if no frequency step ran).</summary>
+        public IReadOnlyList<double> ModalFrequenciesHz { get; set; } = Array.Empty<double>();
+
+        /// <summary>Displacement mode shape of the first positive buckling mode (empty if no buckling step ran).</summary>
+        public Dictionary<int, (double Ux, double Uy, double Uz)> BucklingMode1DisplacementsMm { get; set; } = new();
+
+        /// <summary>Displacement mode shape of the first positive natural frequency mode (empty if no frequency step ran).</summary>
+        public Dictionary<int, (double Ux, double Uy, double Uz)> ModalMode1DisplacementsMm { get; set; } = new();
+
         /// <summary>
         /// Worst-case envelope over several load cases: every scalar metric is the worst value over all cases; nodal
         /// fields, exclusions and reactions are those of the governing load case.
         /// </summary>
-        public static FemParseResult Envelope(FemParseResult governing, IReadOnlyList<FemParseResult> all) => new()
+        public static FemParseResult Envelope(FemParseResult governing, IReadOnlyList<FemParseResult> all)
         {
-            DisplacementsMm = governing.DisplacementsMm,
-            NodalVonMisesMPa = governing.NodalVonMisesMPa,
-            NodalStressMPa = governing.NodalStressMPa,
-            NodalMaxPrincipalMPa = governing.NodalMaxPrincipalMPa,
-            NodalMinPrincipalMPa = governing.NodalMinPrincipalMPa,
-            NodalBuildDirStressMPa = governing.NodalBuildDirStressMPa,
-            NodalVolumeMm3 = governing.NodalVolumeMm3,
-            ExplicitlyExcludedNodes = governing.ExplicitlyExcludedNodes,
-            SingularExcludedNodes = governing.SingularExcludedNodes,
-            ExcludedStressNodeCount = governing.ExcludedStressNodeCount,
-            SupportReactionN = governing.SupportReactionN,
-            ReferenceMotions = governing.ReferenceMotions,
-            DatTotalEnergyNmm = governing.DatTotalEnergyNmm,
-            DatTotalVolumeMm3 = governing.DatTotalVolumeMm3,
-            MassKg = governing.MassKg,
-            MaxVonMisesRawMPa = all.Max(p => p.MaxVonMisesRawMPa),
-            MaxVonMisesMPa = all.Max(p => p.MaxVonMisesMPa),
-            MaxVonMisesEvalMPa = all.Max(p => p.MaxVonMisesEvalMPa),
-            MaxVonMisesIpMPa = all.Any(p => p.MaxVonMisesIpMPa.HasValue)
-                ? all.Where(p => p.MaxVonMisesIpMPa.HasValue).Max(p => p.MaxVonMisesIpMPa!.Value)
-                : null,
-            MaxPrincipalStressMPa = all.Max(p => p.MaxPrincipalStressMPa),
-            MinPrincipalStressMPa = all.Min(p => p.MinPrincipalStressMPa),
-            MaxBuildDirStressMPa = all.Max(p => p.MaxBuildDirStressMPa),
-            MinInterlayerSafetyFactor = all.All(p => p.MinInterlayerSafetyFactor.HasValue)
-                ? all.Min(p => p.MinInterlayerSafetyFactor!.Value)
-                : null,
-            VonMisesP99MPa = all.Max(p => p.VonMisesP99MPa),
-            VonMisesPNormMPa = all.Max(p => p.VonMisesPNormMPa),
-            MaxDisplacementMm = all.Max(p => p.MaxDisplacementMm),
-            ComplianceJ = all.Max(p => p.ComplianceJ),
-            MinSafetyFactor = all.Min(p => p.MinSafetyFactor),
-            ExcludedStressVolumeFraction = all.Max(p => p.ExcludedStressVolumeFraction)
-        };
+            FemParseResult? minPosBuckleCase = all
+                .Where(p => p.BucklingLoadFactor.HasValue)
+                .MinBy(p => p.BucklingLoadFactor!.Value);
+            FemParseResult? minAbsBuckleCase = all
+                .Where(p => p.BucklingMinAbsLoadFactor.HasValue)
+                .MinBy(p => p.BucklingMinAbsLoadFactor!.Value);
+            FemParseResult? modalCase = all.FirstOrDefault(p => p.FirstNaturalFreqHz.HasValue) ?? governing;
+
+            return new FemParseResult
+            {
+                DisplacementsMm = governing.DisplacementsMm,
+                NodalVonMisesMPa = governing.NodalVonMisesMPa,
+                NodalStressMPa = governing.NodalStressMPa,
+                NodalMaxPrincipalMPa = governing.NodalMaxPrincipalMPa,
+                NodalMinPrincipalMPa = governing.NodalMinPrincipalMPa,
+                NodalBuildDirStressMPa = governing.NodalBuildDirStressMPa,
+                NodalVolumeMm3 = governing.NodalVolumeMm3,
+                ExplicitlyExcludedNodes = governing.ExplicitlyExcludedNodes,
+                SingularExcludedNodes = governing.SingularExcludedNodes,
+                ExcludedStressNodeCount = governing.ExcludedStressNodeCount,
+                SupportReactionN = governing.SupportReactionN,
+                ReferenceMotions = governing.ReferenceMotions,
+                DatTotalEnergyNmm = governing.DatTotalEnergyNmm,
+                DatTotalVolumeMm3 = governing.DatTotalVolumeMm3,
+                MassKg = governing.MassKg,
+                MaxVonMisesRawMPa = all.Max(p => p.MaxVonMisesRawMPa),
+                MaxVonMisesMPa = all.Max(p => p.MaxVonMisesMPa),
+                MaxVonMisesEvalMPa = all.Max(p => p.MaxVonMisesEvalMPa),
+                MaxVonMisesIpMPa = all.Any(p => p.MaxVonMisesIpMPa.HasValue)
+                    ? all.Where(p => p.MaxVonMisesIpMPa.HasValue).Max(p => p.MaxVonMisesIpMPa!.Value)
+                    : null,
+                MaxPrincipalStressMPa = all.Max(p => p.MaxPrincipalStressMPa),
+                MinPrincipalStressMPa = all.Min(p => p.MinPrincipalStressMPa),
+                MaxBuildDirStressMPa = all.Max(p => p.MaxBuildDirStressMPa),
+                MinInterlayerSafetyFactor = all.All(p => p.MinInterlayerSafetyFactor.HasValue)
+                    ? all.Min(p => p.MinInterlayerSafetyFactor!.Value)
+                    : null,
+                VonMisesP99MPa = all.Max(p => p.VonMisesP99MPa),
+                VonMisesPNormMPa = all.Max(p => p.VonMisesPNormMPa),
+                MaxDisplacementMm = all.Max(p => p.MaxDisplacementMm),
+                ComplianceJ = all.Max(p => p.ComplianceJ),
+                MinSafetyFactor = all.Min(p => p.MinSafetyFactor),
+                ExcludedStressVolumeFraction = all.Max(p => p.ExcludedStressVolumeFraction),
+                BucklingLoadFactor = minPosBuckleCase?.BucklingLoadFactor,
+                BucklingMinAbsLoadFactor = minAbsBuckleCase?.BucklingMinAbsLoadFactor,
+                BucklingFactors = (minPosBuckleCase ?? minAbsBuckleCase)?.BucklingFactors ?? Array.Empty<double>(),
+                BucklingHasNoPositiveFactor = minPosBuckleCase == null && all.Any(p => p.BucklingHasNoPositiveFactor),
+                BucklingMode1DisplacementsMm = (minPosBuckleCase ?? minAbsBuckleCase)?.BucklingMode1DisplacementsMm ?? new(),
+                FirstNaturalFreqHz = modalCase.FirstNaturalFreqHz,
+                ModalFrequenciesHz = modalCase.ModalFrequenciesHz,
+                ModalMode1DisplacementsMm = modalCase.ModalMode1DisplacementsMm
+            };
+        }
     }
 
     /// <summary>
@@ -191,6 +234,7 @@ namespace FluidForge.Solvers.Fem
             }
 
             IReadOnlyList<FemLoadCaseSpec> loadCases = options.GetEffectiveLoadCases();
+            IReadOnlyList<CalculixStepPlan> stepPlan = CalculixDeckGenerator.BuildStepPlan(options);
             int maxMeshNodeId = nodes.Count > 0 ? nodes.Keys.Max() : int.MaxValue;
             List<FrdStep> steps = ParseFrd(frdPath, maxMeshNodeId);
             if (steps.Count == 0 || steps.Exists(s => s.Displacements.Count == 0))
@@ -200,24 +244,237 @@ namespace FluidForge.Solvers.Fem
 
             bool hasDat = !string.IsNullOrWhiteSpace(datPath) && File.Exists(datPath);
             List<List<string>> datSteps = hasDat ? SplitDatSteps(File.ReadLines(datPath!)) : new List<List<string>>();
-            if (steps.Count != loadCases.Count || (hasDat && datSteps.Count != loadCases.Count))
+            if (steps.Count != stepPlan.Count || (hasDat && datSteps.Count != stepPlan.Count))
             {
                 throw new FemSolveException(
-                    $"CalculiX results are incomplete: {loadCases.Count} load case(s) expected, found {steps.Count} step(s) in the .frd"
+                    $"CalculiX results are incomplete: {stepPlan.Count} step(s) expected, found {steps.Count} step(s) in the .frd"
                     + (hasDat ? $" and {datSteps.Count} in the .dat file." : "."),
                     "FemIncompleteResults");
             }
 
             // Lumped nodal volume weights: each element's volume split equally over its nodes
             Dictionary<int, double> nodalVolume = ComputeNodalVolumes(nodes, elements);
+
+            if (options.AnalysisType == FemAnalysisType.Frequency)
+            {
+                return new[] { EvaluateStandaloneFrequencyStep(steps[0], hasDat ? datSteps[0] : null, nodalVolume, options, meta) };
+            }
+
             string?[] supportSets = CalculixDeckGenerator.ResolveSupportSetNames(options, meta);
             List<FemDistributingCoupling> couplings = FemDistributingCoupling.Resolve(options, meta);
 
-            return loadCases
-                .Select((loadCase, k) => EvaluateStep(
-                    steps[k], hasDat ? datSteps[k] : null, supportSets[k] ?? GmshFemMesher.SupportNodeSetName,
-                    loadCase, couplings, nodalVolume, nodes, options, meta, elements))
-                .ToList();
+            var results = new FemParseResult[loadCases.Count];
+            for (int s = 0; s < stepPlan.Count; s++)
+            {
+                CalculixStepPlan plan = stepPlan[s];
+                IReadOnlyList<string>? datLines = hasDat ? datSteps[s] : null;
+                if (plan.Kind == CalculixStepKind.Static)
+                {
+                    int k = plan.LoadCaseIndex;
+                    results[k] = EvaluateStep(
+                        steps[s], datLines, supportSets[k] ?? GmshFemMesher.SupportNodeSetName,
+                        loadCases[k], couplings, nodalVolume, nodes, options, meta, elements);
+                }
+                else if (plan.Kind == CalculixStepKind.Buckling)
+                {
+                    AttachBucklingStep(results[plan.LoadCaseIndex], steps[s], datLines);
+                }
+                else if (plan.Kind == CalculixStepKind.Frequency)
+                {
+                    AttachModalStep(results, steps[s], datLines);
+                }
+            }
+
+            return results;
+        }
+
+        private static FemParseResult EvaluateStandaloneFrequencyStep(
+            FrdStep frdStep,
+            IReadOnlyList<string>? datLines,
+            Dictionary<int, double> nodalVolume,
+            FemOptions options,
+            FemMeshMeta meta)
+        {
+            if (datLines == null)
+            {
+                throw new FemSolveException(
+                    "CalculiX .dat file is required to extract natural frequencies for Frequency analysis.",
+                    "FemMissingDat");
+            }
+
+            List<double> freqs = ParseDatModalFrequenciesHz(datLines);
+            double? firstPositive = ExtractFirstPositiveFrequencyHz(freqs);
+            if (!firstPositive.HasValue)
+            {
+                throw new FemSolveException(
+                    $"CalculiX frequency analysis produced no positive natural frequencies (found {freqs.Count} mode(s)). Check displacement supports for rigid-body modes.",
+                    "FemNoModalFrequencies");
+            }
+
+            Dictionary<int, (double Ux, double Uy, double Uz)> mode1 = SelectModalMode1Displacements(frdStep, freqs, firstPositive.Value);
+            ValidateFiniteDisplacements(mode1, "modal mode 1");
+
+            ResolvedFemMaterial mat = options.Material.ResolveEffective();
+            double massKg = meta.TotalVolumeMm3 * mat.DensityKgM3 * 1e-9;
+
+            return new FemParseResult
+            {
+                DisplacementsMm = mode1,
+                ModalMode1DisplacementsMm = mode1,
+                FirstNaturalFreqHz = firstPositive.Value,
+                ModalFrequenciesHz = freqs,
+                MassKg = massKg,
+                NodalVolumeMm3 = nodalVolume
+            };
+        }
+
+        private static void AttachBucklingStep(FemParseResult target, FrdStep frdStep, IReadOnlyList<string>? datLines)
+        {
+            if (datLines == null)
+            {
+                throw new FemSolveException(
+                    "CalculiX .dat file is required to extract buckling load factors.",
+                    "FemMissingDat");
+            }
+
+            List<double> factors = ParseDatBucklingFactors(datLines);
+            if (factors.Count == 0)
+            {
+                throw new FemSolveException(
+                    "CalculiX buckling step produced no buckling factors in job.dat.",
+                    "FemNoBucklingFactors");
+            }
+
+            (double? minPos, double? minAbs, bool noPositive) = SummarizeBucklingFactors(factors);
+            target.BucklingFactors = factors;
+            target.BucklingLoadFactor = minPos;
+            target.BucklingMinAbsLoadFactor = minAbs;
+            target.BucklingHasNoPositiveFactor = noPositive;
+
+            Dictionary<int, (double Ux, double Uy, double Uz)> mode1 = SelectBucklingMode1Displacements(frdStep, factors, minPos);
+            if (mode1.Count > 0)
+            {
+                ValidateFiniteDisplacements(mode1, "buckling mode 1");
+                target.BucklingMode1DisplacementsMm = mode1;
+            }
+        }
+
+        private static void AttachModalStep(FemParseResult[] targets, FrdStep frdStep, IReadOnlyList<string>? datLines)
+        {
+            if (datLines == null)
+            {
+                throw new FemSolveException(
+                    "CalculiX .dat file is required to extract companion modal frequencies.",
+                    "FemMissingDat");
+            }
+
+            List<double> freqs = ParseDatModalFrequenciesHz(datLines);
+            double? firstPositive = ExtractFirstPositiveFrequencyHz(freqs);
+            if (!firstPositive.HasValue)
+            {
+                throw new FemSolveException(
+                    $"CalculiX companion frequency step produced no positive natural frequencies (found {freqs.Count} mode(s)).",
+                    "FemNoModalFrequencies");
+            }
+
+            Dictionary<int, (double Ux, double Uy, double Uz)> mode1 = SelectModalMode1Displacements(frdStep, freqs, firstPositive.Value);
+            if (mode1.Count > 0)
+                ValidateFiniteDisplacements(mode1, "modal mode 1");
+
+            foreach (FemParseResult target in targets)
+            {
+                target.FirstNaturalFreqHz = firstPositive.Value;
+                target.ModalFrequenciesHz = freqs;
+                target.ModalMode1DisplacementsMm = mode1;
+            }
+        }
+
+        private static void ValidateFiniteDisplacements(
+            IReadOnlyDictionary<int, (double Ux, double Uy, double Uz)> displacements,
+            string context)
+        {
+            foreach (var kvp in displacements)
+            {
+                var (ux, uy, uz) = kvp.Value;
+                if (!double.IsFinite(ux) || !double.IsFinite(uy) || !double.IsFinite(uz))
+                {
+                    throw new FemSolveException(
+                        $"Non-finite displacement detected in {context} at node {kvp.Key}.",
+                        "FemNonFiniteResult");
+                }
+            }
+        }
+
+        private static double? ExtractFirstPositiveFrequencyHz(IReadOnlyList<double> freqs)
+        {
+            double best = double.PositiveInfinity;
+            foreach (double f in freqs)
+            {
+                if (f > 0.0 && f < best)
+                    best = f;
+            }
+            return double.IsFinite(best) ? best : null;
+        }
+
+        private static Dictionary<int, (double Ux, double Uy, double Uz)> SelectBucklingMode1Displacements(
+            FrdStep frdStep,
+            IReadOnlyList<double> factors,
+            double? minPositiveFactor)
+        {
+            if (frdStep.DispBlocks.Count == 0)
+                return new();
+
+            // CalculiX *BUCKLE writes the pre-stress static displacement block first (header value 0.0) followed by
+            // one DISP block per buckling mode in the exact order of BUCKLING FACTOR OUTPUT.
+            int offset = frdStep.DispBlocks.Count == factors.Count + 1 ? 1 : 0;
+            int chosenModeIdx = 0;
+            if (minPositiveFactor.HasValue)
+            {
+                for (int i = 0; i < factors.Count; i++)
+                {
+                    if (factors[i] == minPositiveFactor.Value)
+                    {
+                        chosenModeIdx = i;
+                        break;
+                    }
+                }
+            }
+
+            int blockIdx = offset + chosenModeIdx;
+            if (blockIdx >= 0 && blockIdx < frdStep.DispBlocks.Count)
+                return frdStep.DispBlocks[blockIdx].Displacements;
+
+            return frdStep.DispBlocks[^1].Displacements;
+        }
+
+        private static Dictionary<int, (double Ux, double Uy, double Uz)> SelectModalMode1Displacements(
+            FrdStep frdStep,
+            IReadOnlyList<double> freqs,
+            double firstPositiveFreqHz)
+        {
+            if (frdStep.DispBlocks.Count == 0)
+                return new();
+
+            int chosenModeIdx = 0;
+            for (int i = 0; i < freqs.Count; i++)
+            {
+                if (freqs[i] == firstPositiveFreqHz)
+                {
+                    chosenModeIdx = i;
+                    break;
+                }
+            }
+
+            // Match by 1PMODE (1-based) first, then by index.
+            int targetModeNo = chosenModeIdx + 1;
+            FrdDispBlock? byMode = frdStep.DispBlocks.FirstOrDefault(b => b.ModeNumber == targetModeNo);
+            if (byMode != null)
+                return byMode.Displacements;
+
+            if (chosenModeIdx < frdStep.DispBlocks.Count)
+                return frdStep.DispBlocks[chosenModeIdx].Displacements;
+
+            return frdStep.DispBlocks[0].Displacements;
         }
 
         private static FemParseResult EvaluateStep(
@@ -479,12 +736,19 @@ namespace FluidForge.Solvers.Fem
             return null;
         }
 
+        /// <summary>One DISP block within a CalculiX <c>.frd</c> step (static increment or eigenmode).</summary>
+        private sealed record FrdDispBlock(
+            double? HeaderValue,
+            int? ModeNumber,
+            Dictionary<int, (double Ux, double Uy, double Uz)> Displacements);
+
         /// <summary>Nodal fields of one <c>*STEP</c> of the <c>.frd</c> file.</summary>
         private sealed class FrdStep
         {
             public Dictionary<int, (double Ux, double Uy, double Uz)> Displacements { get; } = new();
             public Dictionary<int, double> VonMises { get; } = new();
             public Dictionary<int, double[]> Stress { get; } = new();
+            public List<FrdDispBlock> DispBlocks { get; } = new();
         }
 
         /// <summary>
@@ -519,17 +783,40 @@ namespace FluidForge.Solvers.Fem
             return parts.Length >= 3 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int step) ? step : null;
         }
 
+        /// <summary>Mode number of a <c>1PMODE</c> record, or null for any other line.</summary>
+        private static int? ParseFrdModeNumber(string line)
+        {
+            int tag = line.IndexOf("1PMODE", StringComparison.Ordinal);
+            if (tag < 0) return null;
+            string[] parts = line[(tag + 6)..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 1 && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int mode) ? mode : null;
+        }
+
+        /// <summary>Scalar header value (time / frequency / buckling factor) from a <c>100CL</c> record.</summary>
+        private static double? ParseFrdHeaderValue(string line)
+        {
+            int tag = line.IndexOf("100CL", StringComparison.Ordinal);
+            if (tag < 0) return null;
+            string[] parts = line[(tag + 5)..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 2 && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double val) ? val : null;
+        }
+
         /// <summary>
         /// Reads DISP and STRESS of every step. A new step starts with a DISP block of another step number (or, in files
-        /// without <c>1PSTEP</c> records, with every further DISP block). Synthetic nodes above
-        /// <paramref name="maxMeshNodeId"/> (reference nodes of couplings) are not part of the mesh and are skipped.
+        /// without <c>1PSTEP</c> records, with every further DISP block). Within an eigenvalue step (<c>*BUCKLE</c> or
+        /// <c>*FREQUENCY</c>), every mode's DISP block is stored in <see cref="FrdStep.DispBlocks"/> without overwriting
+        /// the step's primary fields. Synthetic nodes above <paramref name="maxMeshNodeId"/> (reference nodes of couplings)
+        /// are not part of the mesh and are skipped.
         /// </summary>
         private static List<FrdStep> ParseFrd(string frdPath, int maxMeshNodeId)
         {
             var steps = new List<FrdStep>();
             int? stepNumber = null;
             int? currentNumber = null;
+            int? modeNumber = null;
+            double? headerValue = null;
             string activeBlock = string.Empty;
+            FrdDispBlock? activeDispBlock = null;
 
             foreach (string line in File.ReadLines(frdPath))
             {
@@ -538,7 +825,22 @@ namespace FluidForge.Solvers.Fem
 
                 if (line.StartsWith("    1P", StringComparison.Ordinal))
                 {
-                    stepNumber = ParseFrdStepNumber(line) ?? stepNumber;
+                    int? parsedStep = ParseFrdStepNumber(line);
+                    if (parsedStep.HasValue)
+                    {
+                        stepNumber = parsedStep;
+                        modeNumber = null;
+                    }
+                    else
+                    {
+                        modeNumber = ParseFrdModeNumber(line) ?? modeNumber;
+                    }
+                    continue;
+                }
+
+                if (line.StartsWith("  100C", StringComparison.Ordinal))
+                {
+                    headerValue = ParseFrdHeaderValue(line);
                     continue;
                 }
 
@@ -550,17 +852,24 @@ namespace FluidForge.Solvers.Fem
                         if (steps.Count == 0 || stepNumber == null || stepNumber != currentNumber)
                             steps.Add(new FrdStep());
                         currentNumber = stepNumber;
+                        activeDispBlock = new FrdDispBlock(headerValue, modeNumber, new Dictionary<int, (double Ux, double Uy, double Uz)>());
+                        steps[^1].DispBlocks.Add(activeDispBlock);
                     }
                     else if (line.Contains("STRESS", StringComparison.OrdinalIgnoreCase))
+                    {
                         activeBlock = "STRESS";
+                    }
                     else
+                    {
                         activeBlock = string.Empty;
+                    }
                     continue;
                 }
 
                 if (line.StartsWith(" -3", StringComparison.Ordinal))
                 {
                     activeBlock = string.Empty;
+                    activeDispBlock = null;
                     continue;
                 }
 
@@ -575,10 +884,14 @@ namespace FluidForge.Solvers.Fem
                 {
                     if (TryParseFrdDataLine(line, 3, out int nodeId, out double[] vals) && nodeId <= maxMeshNodeId)
                     {
-                        step.Displacements[nodeId] = (vals[0], vals[1], vals[2]);
+                        var disp = (vals[0], vals[1], vals[2]);
+                        if (activeDispBlock != null)
+                            activeDispBlock.Displacements[nodeId] = disp;
+                        if (step.DispBlocks.Count == 1)
+                            step.Displacements[nodeId] = disp;
                     }
                 }
-                else if (activeBlock == "STRESS")
+                else if (activeBlock == "STRESS" && step.DispBlocks.Count <= 1)
                 {
                     if (TryParseFrdDataLine(line, 6, out int nodeId, out double[] s) && nodeId <= maxMeshNodeId)
                     {
@@ -1005,6 +1318,142 @@ namespace FluidForge.Solvers.Fem
                 return null;
 
             return evalCount > 0 ? maxEval : maxAll;
+        }
+
+        /// <summary>
+        /// Parses CalculiX <c>.dat</c> <c>B U C K L I N G   F A C T O R   O U T P U T</c> table into an ordered list of
+        /// buckling load factors λ (preserving sign: negative λ indicates buckling under reversed load).
+        /// </summary>
+        internal static List<double> ParseDatBucklingFactors(IEnumerable<string> datLines)
+        {
+            var factors = new List<double>();
+            bool inSection = false;
+            bool startedRows = false;
+
+            foreach (string rawLine in datLines)
+            {
+                string trimmed = rawLine.Trim();
+                if (!inSection)
+                {
+                    if (trimmed.Contains("B U C K L I N G", StringComparison.OrdinalIgnoreCase)
+                        && trimmed.Contains("F A C T O R", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inSection = true;
+                        startedRows = false;
+                    }
+                    continue;
+                }
+
+                if (trimmed.Length == 0)
+                {
+                    if (startedRows)
+                        break;
+                    continue;
+                }
+
+                string[] parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2
+                    && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                    && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double lambda))
+                {
+                    if (!double.IsFinite(lambda))
+                    {
+                        throw new FemSolveException(
+                            $"Non-finite buckling load factor detected in job.dat: '{trimmed}'.",
+                            "FemNonFiniteResult");
+                    }
+                    factors.Add(lambda);
+                    startedRows = true;
+                }
+                else if (startedRows)
+                {
+                    break;
+                }
+            }
+
+            return factors;
+        }
+
+        /// <summary>
+        /// Summarizes buckling load factors λ: <c>MinPositive</c> is the smallest strictly positive λ &gt; 0 (never
+        /// masking a negative load-reversal factor as positive); <c>MinAbs</c> is the smallest |λ| across all modes;
+        /// <c>NoPositive</c> is true when modes exist but none has λ &gt; 0.
+        /// </summary>
+        internal static (double? MinPositive, double? MinAbs, bool NoPositive) SummarizeBucklingFactors(IReadOnlyList<double> factors)
+        {
+            if (factors.Count == 0)
+                return (null, null, false);
+
+            double minAbs = double.PositiveInfinity;
+            double minPos = double.PositiveInfinity;
+            foreach (double lambda in factors)
+            {
+                double abs = Math.Abs(lambda);
+                if (abs < minAbs) minAbs = abs;
+                if (lambda > 0.0 && lambda < minPos) minPos = lambda;
+            }
+
+            if (double.IsFinite(minPos))
+                return (minPos, minAbs, false);
+
+            return (null, double.IsFinite(minAbs) ? minAbs : null, true);
+        }
+
+        /// <summary>
+        /// Parses CalculiX <c>.dat</c> <c>E I G E N V A L U E   O U T P U T</c> table, extracting column 4
+        /// (<c>FREQUENCY REAL PART (CYCLES/TIME)</c> in Hz) for each mode.
+        /// </summary>
+        internal static List<double> ParseDatModalFrequenciesHz(IEnumerable<string> datLines)
+        {
+            var freqs = new List<double>();
+            bool inSection = false;
+            bool startedRows = false;
+
+            foreach (string rawLine in datLines)
+            {
+                string trimmed = rawLine.Trim();
+                if (!inSection)
+                {
+                    if (trimmed.Contains("E I G E N V A L U E", StringComparison.OrdinalIgnoreCase)
+                        && trimmed.Contains("O U T P U T", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inSection = true;
+                        startedRows = false;
+                    }
+                    continue;
+                }
+
+                if (trimmed.Length == 0)
+                {
+                    if (startedRows)
+                        break;
+                    continue;
+                }
+
+                // Columns: MODE NO | EIGENVALUE | FREQ REAL (RAD/TIME) | FREQ REAL (CYCLES/TIME) [Hz] | FREQ IMAG (RAD/TIME)
+                string[] parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 4
+                    && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                    && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out _)
+                    && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out _)
+                    && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double freqHz))
+                {
+                    if (!double.IsFinite(freqHz))
+                    {
+                        throw new FemSolveException(
+                            $"Non-finite natural frequency detected in job.dat: '{trimmed}'.",
+                            "FemNonFiniteResult");
+                    }
+                    freqs.Add(freqHz);
+                    startedRows = true;
+                }
+                else if (startedRows)
+                {
+                    break;
+                }
+            }
+
+            return freqs;
         }
     }
 }

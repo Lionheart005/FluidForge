@@ -565,7 +565,10 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `Schema` (`"$schema"`) | `string?` | `null` | Optional JSON Schema reference (`"$schema"` in JSON) for editor validation (`schemas/fem.schema.json`). |
-| `AnalysisType` | `FemAnalysisType` | `"StaticLinear"` | Analysis type: `"StaticLinear"`, `"Buckling"`, `"Frequency"`, `"Thermal"`, or `"ThermoMechanical"`. |
+| `AnalysisType` | `FemAnalysisType` | `"StaticLinear"` | Analysis type: `"StaticLinear"`, `"Buckling"` (`*STATIC` preload + `*BUCKLE`), or `"Frequency"` (standalone `*FREQUENCY` modal analysis). `"Thermal"` and `"ThermoMechanical"` are not supported yet. |
+| `EigenModesCount` | `int` | `6` | Number of eigenmodes requested for standalone `AnalysisType: "Buckling"` or `"Frequency"` (`1..50`). |
+| `ComputeBucklingModes` | `int` | `0` | Companion linear buckling modes (`*BUCKLE`) appended after each `*STATIC` step when `AnalysisType: "StaticLinear"` (`0` = disabled, `1..50`). With multiple `LoadCases`, `Fem_BucklingLoadFactor` reports the conservative minimum positive λ across all load cases. |
+| `ComputeModalModes` | `int` | `0` | Companion natural frequency modes (`*FREQUENCY`) appended after static steps when `AnalysisType: "StaticLinear"` (`0` = disabled, `1..50`). Clears prior loads (`OP=NEW`) so gravity/body loads never conflict with ARPACK. |
 | `CalculixPath` | `string` | `"ccx"` | CalculiX executable name or path. |
 | `GmshPath` | `string` | `"gmsh"` | Gmsh executable name or path used for 3D tetrahedral meshing. |
 | `ElementOrder` | `int` | `2` | `2` = quadratic `C3D10` (every preset). `1` = linear `C3D4` is an expert option only and prints a warning: C3D4 locks in bending (−33 % / −69 % deflection on stocky / thin cantilevers). |

@@ -133,6 +133,18 @@
       "type": "number",
       "default": 0
     },
+    "ComputeBucklingModes": {
+      "type": "integer",
+      "default": 0
+    },
+    "ComputeModalModes": {
+      "type": "integer",
+      "default": 0
+    },
+    "EigenModesCount": {
+      "type": "integer",
+      "default": 6
+    },
     "ElementBudgetPolicy": {
       "type": "string",
       "enum": [
