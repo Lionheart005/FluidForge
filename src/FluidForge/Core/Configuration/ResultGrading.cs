@@ -96,10 +96,21 @@ namespace FluidForge.Core
                     reasons.Add($"{kv.Key} = 0 (FEM mesh not converged)");
                 if (kv.Key.EndsWith("Fem_AbsoluteSizingOverride", StringComparison.Ordinal) && kv.Value >= 0.5f && !converged)
                     reasons.Add($"{kv.Key} = 1 (absolute element size without a passed convergence check)");
+                if (kv.Key.EndsWith(BudgetCappedKey, StringComparison.Ordinal) && kv.Value >= 0.5f && !StageConverged(metrics, kv.Key))
+                    reasons.Add($"{kv.Key} = 1 (FEM mesh coarsened to the element budget without a passed convergence check)");
             }
 
             return new ResultGradeReport(reasons.Count == 0 ? Final : Exploration, reasons.Distinct().ToList());
         }
+
+        private const string BudgetCappedKey = "Fem_BudgetCapped";
+
+        /// <summary>
+        /// Convergence of the stage that wrote <paramref name="budgetCappedKey"/> (same metric prefix): budget scaling can drop
+        /// the convergence check of one stage, which a converged other FEM stage must not hide.
+        /// </summary>
+        private static bool StageConverged(IReadOnlyDictionary<string, float> metrics, string budgetCappedKey)
+            => metrics.TryGetValue(budgetCappedKey[..^BudgetCappedKey.Length] + "Fem_MeshConverged", out float converged) && converged >= 0.5f;
 
         /// <summary>The weaker of two grades (Exploration wins), with the union of reasons.</summary>
         public static ResultGradeReport Combine(ResultGradeReport a, ResultGradeReport b)

@@ -26,6 +26,15 @@ namespace FluidForge.Solvers.OpenFoam
     {
         /// <summary>checkMesh findings that are accepted but logged (e.g. high-aspect-ratio boundary-layer cells).</summary>
         public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+
+        /// <summary>
+        /// True when <c>snappyHexMesh</c> stopped refining at <c>maxGlobalCells</c> / <c>maxLocalCells</c>: the mesh is valid but
+        /// coarser than requested in some regions.
+        /// </summary>
+        public bool HitCellBudgetCap { get; init; }
+
+        /// <summary>First log line that reports the cell cap, or null.</summary>
+        public string? CellBudgetCapDetail { get; init; }
     }
 
     /// <summary>
@@ -89,6 +98,16 @@ namespace FluidForge.Solvers.OpenFoam
         private static readonly Regex LayerSummaryRowRegex = new(
             @"^\s*(?<patch>[A-Za-z0-9_.\-]+)\s+(?<faces>\d+)\s+(?:(?<target>[0-9eE+\-.]+)\s+)?(?<layers>[0-9eE+\-.]+)\s+(?<thick>[0-9eE+\-.]+)\s+(?<pct>[0-9eE+\-.]+)\s*%?\s*$",
             RegexOptions.Multiline | RegexOptions.Compiled);
+
+        // Messages of snappyHexMesh when refinement stops at maxGlobalCells / maxLocalCells. A plain mention of the keyword
+        // (dictionary echo) and the normal "Stopping refining since too few cells selected" must not match.
+        private static readonly Regex CellBudgetCapRegex = new(
+            @"^.*(?:stopp\w*\s+refin\w*\b.*\btoo\s+many\s+cells"
+            + @"|\b(?:exceed(?:s|ed|ing)?|reach(?:es|ed|ing)?|hit(?:s|ting)?)\s+(?:the\s+)?max(?:Global|Local)Cells"
+            + @"|\bmax(?:Global|Local)Cells\b.*\b(?:exceeded|reached)\b"
+            + @"|\breached\s+refinement\s+limit"
+            + @"|\bmarked\s+for\s+refinement\s+since\s+reached\s+limit).*$",
+            RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
 
         /// <summary>
         /// Parses combined <c>checkMesh</c> and optional <c>snappyHexMesh</c> logs into a structured report.
@@ -161,6 +180,15 @@ namespace FluidForge.Solvers.OpenFoam
 
             (float coveragePct, float avgThickness) = ParseLayerCoverage(sn, wallPatchName);
 
+            Match capMatch = CellBudgetCapRegex.Match(sn);
+            string? capDetail = capMatch.Success ? capMatch.Value.Trim() : null;
+            if (capDetail != null)
+            {
+                meshWarnings.Add(
+                    $"[MESH][WARN] snappyHexMesh hit maxGlobalCells/maxLocalCells cap (\"{capDetail}\"): refinement stopped early, so some regions are "
+                    + "coarser than requested (Mesh_BudgetCapped = 1). Raise MaxGlobalCells / MaxLocalCells or use a coarser mesh setting.");
+            }
+
             return new OpenFoamMeshQualityReport(
                 cells,
                 hex,
@@ -176,7 +204,9 @@ namespace FluidForge.Solvers.OpenFoam
                 checkMeshPassed,
                 failureReasons)
             {
-                Warnings = meshWarnings
+                Warnings = meshWarnings,
+                HitCellBudgetCap = capDetail != null,
+                CellBudgetCapDetail = capDetail
             };
         }
 

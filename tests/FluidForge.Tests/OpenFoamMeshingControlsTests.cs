@@ -152,6 +152,55 @@ namespace FluidForge.Tests
             Assert.Contains("numberOfSubdomains 8;", decomp);
             Assert.Contains("method          hierarchical;", decomp);
             Assert.Equal(0f, mesher.LastMeshMetrics["OpenFoam_LayerRetryStage"]);
+            Assert.Equal(0f, mesher.LastMeshMetrics[OpenFoamSnappyMesher.BudgetCappedKey]);
+        }
+
+        private const string CheckMeshOk = "cells:            20000\nhexahedra:        18000\nMax skewness = 1.2\nMesh OK.\n";
+
+        [Theory]
+        [InlineData("Stopping refinement since too many cells")]
+        [InlineData("Number of cells 15000123 exceeds maxGlobalCells 15000000")]
+        [InlineData("Processor 3 EXCEEDS MAXLOCALCELLS")]
+        [InlineData("reached maxGlobalCells")]
+        [InlineData("No cells marked for refinement since reached limit 15000000.")]
+        [InlineData("Reached refinement limit.")]
+        public void MeshQualityParser_Detects_The_Snappy_Cell_Cap(string line)
+        {
+            OpenFoamMeshQualityReport report = OpenFoamMeshQualityParser.Parse(
+                CheckMeshOk, "Feature refinement iteration 3\n  " + line + "\r\nFinished meshing\n");
+            Assert.True(report.HitCellBudgetCap);
+            Assert.Equal(line, report.CellBudgetCapDetail);
+
+            // A capped mesh is valid: warning, not a gate violation
+            OpenFoamMeshGateResult gate = OpenFoamMeshQualityParser.EvaluateGates(report, new OpenFoamOptions());
+            Assert.True(gate.Passed);
+            Assert.Contains(gate.Warnings!, w => w.StartsWith("[MESH][WARN] snappyHexMesh hit maxGlobalCells/maxLocalCells cap", StringComparison.Ordinal));
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("Stopping refining since too few cells selected.")]
+        [InlineData("    maxLocalCells   4000000;\n    maxGlobalCells  15000000;")]
+        public void MeshQualityParser_Does_Not_Report_A_Cap_For_A_Normal_Log(string? log)
+        {
+            OpenFoamMeshQualityReport report = OpenFoamMeshQualityParser.Parse(CheckMeshOk, log);
+            Assert.False(report.HitCellBudgetCap);
+            Assert.Null(report.CellBudgetCapDetail);
+            Assert.Empty(report.Warnings);
+        }
+
+        [Fact]
+        public void SnappyMesher_Publishes_Mesh_BudgetCapped()
+        {
+            var runner = new Mock<IOpenFoamCommandRunner>();
+            runner.Setup(r => r.Run(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<OpenFoamOptions>(), It.IsAny<int>()))
+                .Returns((string _, string cmd, OpenFoamOptions _, int _) => new OpenFoamCommandResult(0,
+                    cmd.Contains("checkMesh", StringComparison.Ordinal) ? CheckMeshOk
+                    : cmd.Contains("snappyHexMesh", StringComparison.Ordinal) ? "Reached refinement limit.\n"
+                    : "", ""));
+            var mesher = new OpenFoamSnappyMesher(new OpenFoamOptions { DomainMode = "External3D", BaseCellSizeMm = 4f }, runner.Object);
+            mesher.GenerateMesh(new MeshRequest(WriteSimplePipeStl("capped.stl"), 1, 1, new SimulationConfig { MpiCores = 1 }, 1.0f, Sub("capped"), 1.0f));
+            Assert.Equal(1f, mesher.LastMeshMetrics[OpenFoamSnappyMesher.BudgetCappedKey]);
         }
 
         [Fact]

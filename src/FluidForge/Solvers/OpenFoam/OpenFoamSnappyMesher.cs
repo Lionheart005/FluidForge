@@ -342,6 +342,7 @@ namespace FluidForge.Solvers.OpenFoam
             _lastMetrics["MeshCells_Poly"] = report.Polyhedra;
             _lastMetrics["BoundaryLayerStage"] = usedFallback ? 3f : (float)boundaryLayerStage;
             _lastMetrics["OpenFoam_LayerRetryStage"] = layerRetryStage;
+            _lastMetrics[BudgetCappedKey] = report.HitCellBudgetCap ? 1f : 0f;
 
             if (float.IsFinite(report.MaxNonOrthogonality))
                 _lastMetrics["MeshNonOrthoMax"] = report.MaxNonOrthogonality;
@@ -394,6 +395,9 @@ namespace FluidForge.Solvers.OpenFoam
 
         /// <summary>Record key under which the mesher publishes the y+ the layer planning aimed for.</summary>
         public const string EffectiveTargetYPlusKey = "EffectiveTargetYPlus";
+
+        /// <summary>Record key: 1 if snappyHexMesh stopped refining at <c>maxGlobalCells</c> / <c>maxLocalCells</c>, else 0.</summary>
+        public const string BudgetCappedKey = "Mesh_BudgetCapped";
 
         private static void CleanPreviousMeshArtifacts(string caseDir)
         {

@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluidForge.Core;
 using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.Fem.Verification;
@@ -83,13 +87,21 @@ namespace FluidForge.Tests
             Assert.Equal("Absolute", s.Mode);
         }
 
-        [Fact]
-        public void GenerateMesh_Fails_Fast_With_Shell_Hint_When_The_Element_Budget_Is_Exceeded()
+        [Theory]
+        [InlineData(ElementBudgetPolicy.Fail, false)]
+        [InlineData(ElementBudgetPolicy.ScaleToFit, false)]
+        [InlineData(ElementBudgetPolicy.ScaleToFit, true)]
+        public void GenerateMesh_Fails_Fast_With_Shell_Hint_When_The_Element_Budget_Is_Exceeded(ElementBudgetPolicy policy, bool convergenceCheck)
         {
-            // 1 m x 1 m x 1 mm panel: 3 elements through 1 mm -> billions of elements -> fail before Gmsh runs
+            // 1 m x 1 m x 1 mm panel: 3 elements through 1 mm -> 270 M elements -> fail before Gmsh runs.
+            // ScaleToFit would need h = 1.8 mm > t_min = 1 mm, so it must reject the panel as well.
             string stl = Path.Combine(_dir, "panel.stl");
             StlWriter.WriteBinary(stl, BenchmarkGeometry.Box(0, 1000, 0, 1000, 0, 1));
-            var options = new FemOptions { ElementsThroughThickness = 3, ElementsPerCharacteristicLength = 50, MaxElements = 2_000_000 };
+            var options = new FemOptions
+            {
+                ElementsThroughThickness = 3, ElementsPerCharacteristicLength = 50, MaxElements = 2_000_000,
+                ElementBudgetPolicy = policy, MeshConvergenceCheck = convergenceCheck
+            };
             var mesher = new GmshFemMesher(options, new ThrowingRunner());
             var ex = Assert.Throws<MeshGenerationException>(() =>
                 mesher.GenerateMesh(new MeshRequest(stl, 1, 1, SimulationConfig.CreateDefault(), 1.0f, _dir)));
@@ -102,6 +114,214 @@ namespace FluidForge.Tests
             public FemCommandResult Run(string executable, string arguments, string workingDirectory,
                 IReadOnlyDictionary<string, string>? environmentVariables = null, int timeoutSeconds = 600)
                 => throw new InvalidOperationException("Gmsh must not be started when the element budget is exceeded.");
+        }
+
+        // ---------------- WP5.2.1: element budget ----------------
+
+        /// <summary>Fake Gmsh: writes a mesh whose element count is a function of the requested target size.</summary>
+        private sealed class CountingGmsh : IFemCommandRunner
+        {
+            private readonly Func<double, int> _count;
+
+            public CountingGmsh(Func<double, int> count) => _count = count;
+
+            public List<double> RequestedSizes { get; } = new();
+
+            public FemCommandResult Run(string executable, string arguments, string workingDirectory,
+                IReadOnlyDictionary<string, string>? environmentVariables = null, int timeoutSeconds = 600)
+            {
+                string geo = File.ReadAllText(Path.Combine(workingDirectory, arguments.Split('"')[1]));
+                double h = double.Parse(
+                    Regex.Match(geo, @"Mesh\.CharacteristicLengthMax = ([^;]+);").Groups[1].Value, CultureInfo.InvariantCulture);
+                RequestedSizes.Add(h);
+                int n = _count(h);
+                var msh = new StringBuilder("$Nodes\n4\n1 0 0 0\n2 10 0 0\n3 0 10 0\n4 0 0 10\n$EndNodes\n$Elements\n").Append(n).Append('\n');
+                for (int i = 1; i <= n; i++) msh.Append(i).Append(" 4 2 1 1 1 2 3 4\n");
+                File.WriteAllText(Path.Combine(workingDirectory, "mesh.msh"), msh.Append("$EndElements\n").ToString());
+                return new FemCommandResult(0, "ok", "", false, TimeSpan.Zero);
+            }
+        }
+
+        /// <summary>Meshes a 10 mm cube (V = 1000 mm³, estimate 10 000 / h³ elements, t_min = 10 mm unless overridden).</summary>
+        private (GmshFemMesher Mesher, FemMeshMeta Meta) MeshCube(FemOptions options, IFemCommandRunner runner)
+        {
+            string stl = Path.Combine(_dir, "cube.stl");
+            StlWriter.WriteBinary(stl, BenchmarkGeometry.Box(0, 10, 0, 10, 0, 10));
+            options.ElementOrder = 1;
+            var mesher = new GmshFemMesher(options, runner);
+            string inp = mesher.GenerateMesh(new MeshRequest(stl, 1, 1, SimulationConfig.CreateDefault(), 1.0f, _dir));
+            string metaJson = File.ReadAllText(Path.Combine(Path.GetDirectoryName(inp)!, "mesh_meta.json"));
+            return (mesher, JsonSerializer.Deserialize<FemMeshMeta>(metaJson)!);
+        }
+
+        private static CountingGmsh CubeGmsh(double inflation = 1.0) => new(h => (int)Math.Round(inflation * 10_000.0 / (h * h * h)));
+
+        private static FemSizing Sizing(double h, double tMin, long elements)
+            => new(h, h / 4, 100, tMin, "Relative", "characteristic length", elements);
+
+        [Fact]
+        public void ElementBudget_Default_Is_ScaleToFit()
+            => Assert.Equal(ElementBudgetPolicy.ScaleToFit, new FemOptions().ElementBudgetPolicy);
+
+        [Fact]
+        public void ResolveBudgetScaledSizing_Keeps_A_Sizing_That_Fits()
+        {
+            FemSizing s = Sizing(2, 10, 100_000);
+            FemBudgetSizing plain = GmshFemMesher.ResolveBudgetScaledSizing(s, 100_000, 337_500, convergenceCheck: false, maxElements: 100_000);
+            Assert.Same(s, plain.Primary);
+            Assert.Null(plain.Convergence);
+            Assert.False(plain.ConvergenceSkipped);
+
+            FemBudgetSizing checkedPlan = GmshFemMesher.ResolveBudgetScaledSizing(s, 100_000, 337_500, convergenceCheck: true, maxElements: 337_500);
+            Assert.Same(s, checkedPlan.Primary);
+            Assert.Equal(2 / 1.5, checkedPlan.Convergence!.TargetMm, 12);
+            Assert.False(checkedPlan.ConvergenceSkipped);
+
+            // A preset size above t_min is the user's choice, not a budget effect: no floor check while the budget fits
+            FemSizing coarse = s with { MinWallThicknessMm = 1 };
+            Assert.Same(coarse, GmshFemMesher.ResolveBudgetScaledSizing(coarse, 100_000, 337_500, false, 100_000).Primary);
+        }
+
+        [Theory]
+        [InlineData(10.0)]
+        [InlineData(0.0)] // unknown wall thickness: no floor
+        public void ResolveBudgetScaledSizing_Scales_The_Primary_Mesh(double tMin)
+        {
+            FemBudgetSizing plan = GmshFemMesher.ResolveBudgetScaledSizing(Sizing(2, tMin, 800_000), 800_000, 2_700_000, convergenceCheck: false, maxElements: 100_000);
+            double expected = 2 * Math.Pow(800_000 / 90_000.0, 1.0 / 3.0);
+            Assert.Equal(expected, plan.Primary.TargetMm, 9);
+            Assert.Equal(expected / 4, plan.Primary.MinMm, 9);
+            Assert.InRange(plan.Primary.EstimatedElements, 89_999, 90_001);
+            Assert.Null(plan.Convergence);
+            Assert.False(plan.ConvergenceSkipped); // the check was not requested
+        }
+
+        [Fact]
+        public void ResolveBudgetScaledSizing_Fits_The_Convergence_Mesh_First_And_Drops_The_Check_Only_At_The_Wall_Thickness_Floor()
+        {
+            // N = 800 k at h = 2, 2.7 M at h/1.5, budget 1 M: h_fit_conv = 2 * 3^(1/3) = 2.884 mm
+            FemBudgetSizing kept = GmshFemMesher.ResolveBudgetScaledSizing(Sizing(2, 3, 800_000), 800_000, 2_700_000, true, 1_000_000);
+            Assert.Equal(2 * Math.Pow(3, 1.0 / 3.0), kept.Primary.TargetMm, 9);
+            Assert.Equal(kept.Primary.TargetMm / 1.5, kept.Convergence!.TargetMm, 9);
+            Assert.InRange(kept.Convergence.EstimatedElements, 899_999, 900_001);
+            Assert.False(kept.ConvergenceSkipped);
+
+            // t_min = 2.5 < 2.884, but the primary mesh fits unscaled: only the check is dropped, h is never refined
+            FemBudgetSizing unscaled = GmshFemMesher.ResolveBudgetScaledSizing(Sizing(2, 2.5, 800_000), 800_000, 2_700_000, true, 1_000_000);
+            Assert.Equal(2.0, unscaled.Primary.TargetMm);
+            Assert.Null(unscaled.Convergence);
+            Assert.True(unscaled.ConvergenceSkipped);
+
+            // Budget 600 k: h_fit_conv = 3.42 > t_min = 2.5 >= h_fit = 2.28 -> primary scaled, check dropped
+            FemBudgetSizing dropped = GmshFemMesher.ResolveBudgetScaledSizing(Sizing(2, 2.5, 800_000), 800_000, 2_700_000, true, 600_000);
+            Assert.Equal(2 * Math.Pow(800_000 / 540_000.0, 1.0 / 3.0), dropped.Primary.TargetMm, 9);
+            Assert.Null(dropped.Convergence);
+            Assert.True(dropped.ConvergenceSkipped);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ResolveBudgetScaledSizing_Rejects_Less_Than_One_Element_Through_The_Wall(bool convergenceCheck)
+        {
+            // h_fit = 2 * (800 k / 90 k)^(1/3) = 4.14 mm > t_min = 4 mm
+            var ex = Assert.Throws<MeshGenerationException>(() =>
+                GmshFemMesher.ResolveBudgetScaledSizing(Sizing(2, 4, 800_000), 800_000, 2_700_000, convergenceCheck, 100_000));
+            Assert.Equal("FemTooManyElements", ex.ReasonCode);
+            Assert.Contains("shell elements", ex.Message);
+        }
+
+        [Theory]
+        [InlineData(50, false, "primary")]              // 80 elements at h = 5
+        [InlineData(100, true, "mesh-convergence")]     // 270 elements at h / 1.5
+        public void ElementBudget_Fail_Rejects_A_Block_That_ScaleToFit_Would_Scale(int maxElements, bool convergenceCheck, string label)
+        {
+            var options = new FemOptions
+            {
+                TargetElementSizeMm = 5, MaxElements = maxElements, MeshConvergenceCheck = convergenceCheck, ElementBudgetPolicy = ElementBudgetPolicy.Fail
+            };
+            var ex = Assert.Throws<MeshGenerationException>(() => MeshCube(options, new ThrowingRunner()));
+            Assert.Equal("FemTooManyElements", ex.ReasonCode);
+            Assert.Contains(label, ex.Message);
+
+            options.ElementBudgetPolicy = ElementBudgetPolicy.ScaleToFit;
+            Assert.Equal(1f, MeshCube(options, CubeGmsh()).Mesher.LastMeshMetrics["Fem_BudgetCapped"]);
+        }
+
+        [Fact]
+        public void ElementBudget_ScaleToFit_Publishes_Metrics_And_Metadata()
+        {
+            var gmsh = CubeGmsh();
+            var (mesher, meta) = MeshCube(new FemOptions { TargetElementSizeMm = 5, MaxElements = 50 }, gmsh);
+            double factor = Math.Pow(80 / 45.0, 1.0 / 3.0);
+            Assert.Equal(5 * factor, Assert.Single(gmsh.RequestedSizes), 6);
+            Assert.InRange(mesher.LastMeshMetrics["Fem_Elements"], 1f, 50f);
+            Assert.Equal(1f, mesher.LastMeshMetrics["Fem_BudgetCapped"]);
+            Assert.Equal((float)factor, mesher.LastMeshMetrics["Fem_BudgetScaleFactor"], 5);
+            Assert.True(meta.BudgetCapped);
+            Assert.Equal(factor, meta.BudgetScaleFactor, 9);
+
+            var (uncapped, _) = MeshCube(new FemOptions { TargetElementSizeMm = 5, MaxElements = 80 }, CubeGmsh());
+            Assert.Equal(0f, uncapped.LastMeshMetrics["Fem_BudgetCapped"]);
+            Assert.Equal(1f, uncapped.LastMeshMetrics["Fem_BudgetScaleFactor"]);
+        }
+
+        [Fact]
+        public void ElementBudget_Remeshes_When_The_Real_Mesh_Exceeds_The_Estimate()
+        {
+            // Estimate 80 <= 100, real mesh 160 (curvature refinement): h = 5 -> 5 * (160 / 90)^(1/3)
+            var gmsh = CubeGmsh(inflation: 2.0);
+            var (mesher, _) = MeshCube(new FemOptions { TargetElementSizeMm = 5, MaxElements = 100 }, gmsh);
+            Assert.Equal(new[] { 5.0, 5 * Math.Pow(160 / 90.0, 1.0 / 3.0) }, gmsh.RequestedSizes, (a, b) => Math.Abs(a - b) < 1e-6);
+            Assert.Equal(1f, mesher.LastMeshMetrics["Fem_BudgetCapped"]);
+            Assert.Equal(90f, mesher.LastMeshMetrics["Fem_Elements"]);
+
+            var fail = CubeGmsh(inflation: 2.0);
+            var ex = Assert.Throws<MeshGenerationException>(() => MeshCube(
+                new FemOptions { TargetElementSizeMm = 5, MaxElements = 100, ElementBudgetPolicy = ElementBudgetPolicy.Fail }, fail));
+            Assert.Equal("FemTooManyElements", ex.ReasonCode);
+            Assert.Single(fail.RequestedSizes);
+        }
+
+        [Fact]
+        public void ElementBudget_Remeshing_Is_Bounded_And_Respects_The_Wall_Thickness_Floor()
+        {
+            var stuck = new CountingGmsh(_ => 120); // never reacts to h
+            var ex = Assert.Throws<MeshGenerationException>(() => MeshCube(new FemOptions { TargetElementSizeMm = 5, MaxElements = 100 }, stuck));
+            Assert.Equal("FemTooManyElements", ex.ReasonCode);
+            Assert.Equal(1 + GmshFemMesher.MaxBudgetRetries, stuck.RequestedSizes.Count);
+
+            var thin = CubeGmsh(inflation: 2.0); // h_next = 6.06 mm > t_min = 5.5 mm
+            ex = Assert.Throws<MeshGenerationException>(() => MeshCube(
+                new FemOptions { TargetElementSizeMm = 5, MaxElements = 100, MinWallThicknessMm = 5.5 }, thin));
+            Assert.Equal("FemTooManyElements", ex.ReasonCode);
+            Assert.Contains("shell elements", ex.Message);
+            Assert.Single(thin.RequestedSizes);
+        }
+
+        [Fact]
+        public void ElementBudget_Overflow_Of_The_Real_Convergence_Mesh_Rescales_Both_Meshes_Or_Drops_The_Check()
+        {
+            // h = 4: 156 / 527 elements estimated, x 1.3 real = 203 / 686; budget 600 -> h_next = 4 * (686 / 540)^(1/3) = 4.33
+            static FemOptions Options(double tMin) => new()
+            {
+                TargetElementSizeMm = 4, MaxElements = 600, MeshConvergenceCheck = true, MinWallThicknessMm = tMin
+            };
+            var both = CubeGmsh(inflation: 1.3);
+            var (mesher, meta) = MeshCube(Options(tMin: 10), both);
+            Assert.Equal(4, both.RequestedSizes.Count); // primary + fine, twice
+            Assert.Equal(both.RequestedSizes[2] / 1.5, both.RequestedSizes[3], 6);
+            Assert.InRange(mesher.LastMeshMetrics["Fem_BudgetScaleFactor"], 1.05f, 1.12f);
+            Assert.Equal(1f, mesher.LastMeshMetrics["Fem_BudgetCapped"]);
+            Assert.NotNull(meta.ConvergenceMeshInp);
+
+            // t_min = 4.2 < 4.33: the primary mesh fits and is kept, only the check is dropped (still marked as capped)
+            var drop = CubeGmsh(inflation: 1.3);
+            (mesher, meta) = MeshCube(Options(tMin: 4.2), drop);
+            Assert.Equal(2, drop.RequestedSizes.Count);
+            Assert.Null(meta.ConvergenceMeshInp);
+            Assert.Equal(1f, mesher.LastMeshMetrics["Fem_BudgetCapped"]);
+            Assert.Equal(1f, mesher.LastMeshMetrics["Fem_BudgetScaleFactor"]);
         }
 
         // ---------------- WP2: element validity (two-sided) ----------------

@@ -58,7 +58,7 @@ Preset names are `Domain:FlowRegime:Accuracy`. All presets are currently `Turbul
 | `Fem:StaticLinear:Standard` | `Fem` | `Standard` | `Manual` (`1.0`), `C3D10`, $h=\min(L/25,\,t_{min}/2)$, curvature 24 per circle, `MaxElements` 1M | CalculiX static linear, equilibrium/energy gates | `FinalTopN` (re-check with `VerificationFine`) |
 | `Fem:StaticLinear:VerificationFine` | `Fem` | `VerificationFine` | `Manual` (`1.0`), `C3D10`, $h=\min(L/50,\,t_{min}/3)$, curvature 48 per circle, `MaxElements` 2M, mesh-convergence check $h \to h/1.5$ | CalculiX static linear, equilibrium/energy gates, stress-singularity detection | `Off` |
 
-$L$ = bounding-box diagonal, $t_{min}$ = minimum wall thickness (inward ray casting); see the [FEM guide](fem-guide.md).
+$L$ = bounding-box diagonal, $t_{min}$ = minimum wall thickness (inward ray casting); see the [FEM guide](fem-guide.md). Above `MaxElements` every FEM preset uses `ElementBudgetPolicy: ScaleToFit`: $h$ is coarsened to fit the budget, but never beyond $t_{min}$ (`FemTooManyElements`). The result carries `Fem_BudgetCapped = 1` and is `Exploration` unless the mesh-convergence check passes. `ElementBudgetPolicy: Fail` rejects such variants instead.
 
 **Shorthands:** `"External2D"` → `"External2D:Turbulent:VerificationFine"`, `"External3D"` → `"External3D:Turbulent:VerificationFine"`, `"Internal3D"` → `"Internal3D:Turbulent:VerificationFine"`, `"Fem"` → `"Fem:StaticLinear:VerificationFine"` (production default since Phase 5.1).
 
@@ -95,6 +95,7 @@ Notes:
 - **3D cell-count safeguards (`MaxCells3D` / `MaxGlobalCells` / `MaxLocalCells`):**
   - **Defaults:** `MeshCalibration.MaxCells3D = 15_000_000`, `OpenFoam.MaxGlobalCells = 15_000_000`, and `OpenFoam.MaxLocalCells = 4_000_000` (in serial runs with `MpiCores == 1`, `maxLocalCells` automatically scales up to `MaxGlobalCells`).
   - **Protection:** Prevents out-of-memory (RAM overflow) crashes and multi-hour miscalculations from accidentally over-refined 3D meshes.
+  - **What happens at the cap:** `MaxCells3D` rejects the finished mesh (`CellLimitExceeded`). `MaxGlobalCells` / `MaxLocalCells` do not: `snappyHexMesh` stops refining and returns a valid mesh in which some regions stay coarser than requested. FluidForge detects this in the `snappyHexMesh` log, prints `[MESH][WARN] snappyHexMesh hit maxGlobalCells/maxLocalCells cap …` and reports `Mesh_BudgetCapped = 1` (else `0`). The flag does not change `ResultGrade`; check it before trusting a result, and raise the limit or use a coarser mesh setting for all variants.
   - **How to adjust:** Override per project in `src/projects/<Name>/simulation.json` (`MeshCalibration.MaxCells3D`) or `solvers/openfoam.json` (`MaxGlobalCells` / `MaxLocalCells`), or set machine-specific limits (e.g., workstation vs. HPC server) in `config/simulation.local.json` (survives every `sim.ps1 deploy`).
   - **How to disable:** Set `"MaxCells3D": 0` to disable the upper cell-count limit completely (in both optimization and calibration) when very large, high-detail meshes are required.
 
@@ -121,7 +122,7 @@ A gate must reject physically invalid or unconverged results and must never bloc
 | Layer coverage | < `MinLayerCoveragePercent` (50 %) fail; < 85 % fail unless `LayerCoverageGate: Warn`; < 95 % warning | missing layers put $y^+$ outside the wall-function range on that part of the wall (inconsistent wall treatment) | 92.5 % accepted, 18 % rejected (`OpenFoamSolverTests`, `OpenFoamLayerRobustnessTests`) | kept; the mesher **retries** with thicker first layers (1:10, then 1:4 of the surface cell) before failing |
 | Mass balance | `MaxMassBalanceErrorPercent` 1 % | conservation of the converged solution | 0.2 % accepted, 2.5 % rejected (`OpenFoamConvergenceAndPostProcessorTests`) | kept |
 | Convergence | `ResidualTarget`, Cauchy window (SU2), drift check | an unconverged field is not a result | convergence-judge tests | kept |
-| `MaxCells3D`, `MaxGlobalCells`, `MaxLocalCells`, FEM `MaxElements` | resource limits | protect memory and run time — not physics gates | config tests | kept; documented as resource guards (set `0` to disable `MaxCells3D`) |
+| `MaxCells3D`, `MaxGlobalCells`, `MaxLocalCells`, FEM `MaxElements` | resource limits | protect memory and run time — not physics gates | config tests | kept; documented as resource guards (set `0` to disable `MaxCells3D`). Capped meshes are marked: `Fem_BudgetCapped`, `Mesh_BudgetCapped` |
 
 ### 2.5 Mesh Calibration for Optimizations
 

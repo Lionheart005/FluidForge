@@ -97,6 +97,14 @@
       "type": "number",
       "default": 0
     },
+    "ElementBudgetPolicy": {
+      "type": "string",
+      "enum": [
+        "Fail",
+        "ScaleToFit"
+      ],
+      "default": "ScaleToFit"
+    },
     "ElementOrder": {
       "type": "integer",
       "default": 2

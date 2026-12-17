@@ -29,7 +29,7 @@ $$h = \min\left(\frac{L_{ref}}{N_L},\ \frac{t_{min}}{n_t}\right),\qquad h_{min} 
 - $L_{ref}$: bounding-box diagonal of the FEM input (or `CharacteristicLengthMm`).
 - $t_{min}$: minimum wall thickness, estimated in C# by inward ray casting from surface samples (area-weighted 5th percentile; or `MinWallThicknessMm`).
 - Curved surfaces get $2\pi r/N_c$ from the principal curvature of the STL (`CurvatureSizeField`, a Gmsh background field clamped to $[h_{min}, h]$). The curvature comes from vertex positions: a quadric fit gives the tangent plane, then exact osculating-circle normal curvatures 2z/(x²+y²+z²) and Euler's formula. Facet normals are not used, because the slivers of marching-cubes (PicoGK) surfaces make them noisy. The former per-edge dihedral-angle estimate pinned 32 % of a reconstructed part's surface at $h_{min}$. Gmsh's own `MeshSizeFromCurvature` is disabled: on faceted STLs it refined flat faces to $h_{min}$ (quarter cylinder: 1.19 M instead of 83 k tets).
-- The element count is estimated before meshing and checked on the real mesh; above `MaxElements` the run fails with `FemTooManyElements` and a shell-element hint instead of exhausting memory.
+- The element count is estimated before meshing and checked on the real mesh. Above `MaxElements`, `ElementBudgetPolicy` applies (see below).
 
 | Preset | $N_L$ | $n_t$ | $N_c$ | `MaxElements` | Convergence check | Documented accuracy (§6) | Use |
 |---|---:|---:|---:|---:|---|---|---|
@@ -38,6 +38,20 @@ $$h = \min\left(\frac{L_{ref}}{N_L},\ \frac{t_{min}}{n_t}\right),\qquad h_{min} 
 | `Fem:StaticLinear:VerificationFine` | 50 | 3 | 48 | 2 M | $h$ vs. $h/1.5$, finer mesh reported | ≤ 2 % | **production default** |
 
 The shorthand `"Fem"` maps to `Fem:StaticLinear:VerificationFine`. Per-stage presets are set on `StageConfigDto` entries (`"Preset": "Fem:StaticLinear:VerificationFine"`). Project `fem.json` files should only define material, supports and loads; overriding a preset-owned numerical key is reported as `[PRESET-OVERRIDE]` and makes the result `Exploration` (see [physics presets §0](physics-presets.md#0-preset-policy--verificationfine-is-the-production-default-phase-51)). `TargetElementSizeMm` / `MinElementSizeMm` remain as expert overrides (`Fem_AbsoluteSizingOverride = 1`); `MaxElementSizeMm` and `ClampExclusionMultiplier` are deprecated.
+
+**Element budget (`ElementBudgetPolicy`).** `MaxElements` limits each mesh (primary and $h/1.5$) separately.
+
+- **`ScaleToFit`** (default) coarsens to the finest size that fits: $h_{fit} = h\,\left(N / (0.9\,N_{max})\right)^{1/3}$.
+  1. With the mesh-convergence check on, $h$ is scaled so that the $h/1.5$ mesh fits and the check still runs.
+  2. If that $h$ would exceed $t_{min}$, only the primary mesh is fitted and the check is skipped (logged).
+  3. If the primary $h_{fit}$ would exceed $t_{min}$ as well (less than one element through the wall, e.g. thin wing shells), the variant fails with `FemTooManyElements` and a shell-element hint.
+
+  If curvature refinement pushes the real Gmsh mesh over the budget, the same rules are applied to the measured count, with at most two re-meshing runs; then `FemTooManyElements`.
+- **`Fail`** rejects every variant above the budget with `FemTooManyElements`.
+
+`Fem_BudgetCapped = 1` marks a result whose mesh was scaled or whose convergence check was skipped; `Fem_BudgetScaleFactor` is $h_{used}/h_{preset}$ (it stays 1 when only the check was skipped). Such a result is graded `Exploration` unless `Fem_MeshConverged = 1` proves that the coarser mesh is still converged. Presets with $n_t = 1$ (`FastConcept`) cannot be scaled when the wall thickness governs $h$, because $h$ already equals $t_{min}$.
+
+**Optimization loops:** scaling is decided per variant, so variants near the budget can get different discretization errors, which biases the ranking. If the base design already reports `Fem_BudgetCapped = 1`, set one sizing for the whole run (e.g. lower `ElementsPerCharacteristicLength` / `ElementsThroughThickness`, or a higher `MaxElements`).
 
 **Linear solver.** `EquationSolver: Auto` uses direct SPOOLES up to `IterativeSolverMinEquations` (300 k) equations and CalculiX's PCG with incomplete Cholesky above (Lamé cylinder, 803 k equations: SPOOLES > 600 s / > 12 GB, PCG 59 s / 1 GB, nodal von Mises within 0.16 %). A non-converged PCG solve is rejected by its convergence flag or the energy/equilibrium gate and retried with SPOOLES. **SPOOLES always runs with one solver thread**: the multithreaded SPOOLES of the CalculiX 2.21 Ubuntu package returned a wrong displacement field in 2–3 of 16 identical runs with 8 threads (16/16 correct with 1 thread); assembly and stress recovery stay parallel.
 

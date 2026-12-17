@@ -611,7 +611,23 @@ namespace FluidForge.Tests
             Assert.True(record.PassiveParameters.ContainsKey("Fem_MinSafetyFactor"));
             Assert.True(record.PassiveParameters["Fem_EquilibriumError"] < 1e-6f);
             Assert.True(record.PassiveParameters["Fem_EnergyError"] < 1e-6f);
+            Assert.Equal(0f, record.PassiveParameters["Fem_BudgetCapped"]);
+            Assert.Equal(1f, record.PassiveParameters["Fem_BudgetScaleFactor"]);
             Assert.True(record.Artifacts.TryGetValue("case.fem", out string? caseDir));
+
+            // Element-budget flags of a scaled mesh reach the record and fem_summary.json
+            options.MaxElements = 1000;
+            options.MinWallThicknessMm = 10; // governs the floor only: h = L_ref / 25 = 0.69 mm
+            var cappedRecord = new ModelRecord { Iteration = 1, Variant = 2 };
+            string cappedInp = mesher.GenerateMesh(new MeshRequest(stlPath, 1, 2, SimulationConfig.CreateDefault(), 1.0f, workDir, Geometry: geo));
+            solver.Solve(cappedInp, cappedRecord, SimulationConfig.CreateDefault(), workDir);
+            Assert.Equal(1f, cappedRecord.PassiveParameters["Fem_BudgetCapped"]);
+            Assert.True(cappedRecord.PassiveParameters["Fem_BudgetScaleFactor"] > 1f);
+            using (var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(cappedRecord.Artifacts["case.fem"], "fem_summary.json"))))
+            {
+                Assert.Equal(1, summary.RootElement.GetProperty("Fem_BudgetCapped").GetInt32());
+                Assert.True(summary.RootElement.GetProperty("Fem_BudgetScaleFactor").GetDouble() > 1.0);
+            }
             Assert.True(record.Artifacts.TryGetValue("field.fem.vtu", out string? vtuPath));
             Assert.True(File.Exists(vtuPath));
 

@@ -51,6 +51,19 @@ namespace FluidForge.Solvers.Fem
         Pressure
     }
 
+    /// <summary>What the FEM mesher does when a mesh would exceed <see cref="FemOptions.MaxElements"/>.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public enum ElementBudgetPolicy
+    {
+        /// <summary>Reject the variant with <c>FemTooManyElements</c>.</summary>
+        Fail,
+        /// <summary>
+        /// Coarsen to the finest element size that fits the budget, but never below one element through the minimum wall
+        /// thickness (<c>FemTooManyElements</c> then). Marked with <c>Fem_BudgetCapped = 1</c>.
+        /// </summary>
+        ScaleToFit
+    }
+
     /// <summary>
     /// Effective resolved isotropic linear-elastic material properties in SI-mm units
     /// (MPa, kg/m³), with the provenance of the values.
@@ -243,10 +256,17 @@ namespace FluidForge.Solvers.Fem
         public int MeshSizeFromCurvature { get; set; } = 16;
 
         /// <summary>
-        /// Element-count guard. The mesher estimates the element count from volume and h_target before calling Gmsh
-        /// and fails fast (<c>FemTooManyElements</c>) instead of starting an unrunnable solve.
+        /// Element-count guard. The mesher estimates the element count from volume and h_target before calling Gmsh and
+        /// checks the real mesh again; <see cref="ElementBudgetPolicy"/> decides what happens above the budget.
         /// </summary>
         public int MaxElements { get; set; } = 1_000_000;
+
+        /// <summary>
+        /// <c>ScaleToFit</c> (default) coarsens h to the finest size that fits <see cref="MaxElements"/>; the result is graded
+        /// <c>Exploration</c> unless the mesh-convergence check passes. <c>Fail</c> rejects the variant with
+        /// <c>FemTooManyElements</c>. Both reject meshes with less than one element through the minimum wall thickness.
+        /// </summary>
+        public ElementBudgetPolicy ElementBudgetPolicy { get; set; } = ElementBudgetPolicy.ScaleToFit;
 
         public bool OptimizeNetgen { get; set; } = true;
 

@@ -48,9 +48,15 @@ namespace FluidForge.Solvers.Fem
         /// <summary>
         /// Empirical element-count constant: Gmsh Delaunay/HXT tetrahedra with target edge length h fill a volume V
         /// with about <c>C · V / h³</c> elements (a regular tetrahedron has volume h³/(6√2) ≈ 0.118 h³; Delaunay meshes
-        /// average ~0.1 h³ per element). Used only for the fail-fast element budget guard.
+        /// average ~0.1 h³ per element). Used only for the pre-mesh element budget guard.
         /// </summary>
         public const double ElementCountConstant = 10.0;
+
+        /// <summary>Fraction of <see cref="FemOptions.MaxElements"/> that budget scaling aims for (margin for the scatter of the count).</summary>
+        public const double BudgetFillFraction = 0.9;
+
+        /// <summary>Maximum number of re-meshing runs when a real Gmsh mesh exceeds the budget (<see cref="ElementBudgetPolicy.ScaleToFit"/>).</summary>
+        public const int MaxBudgetRetries = 2;
 
         /// <summary>Scaled-Jacobian bound below which an element counts as a sliver for the reported sliver fraction.</summary>
         public const double SliverJacobian = 0.05;
@@ -105,37 +111,61 @@ namespace FluidForge.Solvers.Fem
             PreparePhysicalMmStl(request, scaledStlPath);
             SurfaceGeometryStats stats = WallThicknessEstimator.Analyze(ReadStlTriangles(scaledStlPath));
 
-            // 2. Relative, thickness-aware sizing + fail-fast element budget
-            FemSizing sizing = ResolveSizing(stats, refinement);
-            EnsureElementBudget(sizing, stats, "primary");
-            FemSizing? fineSizing = null;
-            if (_options.MeshConvergenceCheck)
+            // 2. Relative, thickness-aware sizing + element budget
+            FemSizing presetSizing = ResolveSizing(stats, refinement);
+            FemBudgetSizing plan = PlanElementBudget(presetSizing, stats);
+
+            // 3./4. Primary mesh and WP2.5 convergence mesh (h / 1.5, sub-folder "refined"), each with the retry ladder inside
+            string fineDir = Path.Combine(caseDir, "refined");
+            (FemMeshMeta Meta, FemMeshQuality Quality, bool UsedResample)? primary = null;
+            (FemMeshMeta Meta, FemMeshQuality Quality, bool UsedResample)? fine = null;
+            for (int retries = 0; ; retries++)
             {
-                fineSizing = sizing with
+                try
                 {
-                    TargetMm = sizing.TargetMm / ConvergenceRefinementRatio,
-                    MinMm = sizing.MinMm / ConvergenceRefinementRatio,
-                    EstimatedElements = EstimateElementCount(stats.VolumeMm3, sizing.TargetMm / ConvergenceRefinementRatio)
-                };
-                EnsureElementBudget(fineSizing, stats, "mesh-convergence (h/1.5)");
+                    primary = BuildCase(request, caseDir, scaledStlPath, order, plan.Primary, stats);
+                    if (plan.Convergence != null)
+                    {
+                        Directory.CreateDirectory(fineDir);
+                        string fineStl = Path.Combine(fineDir, "input_mm.stl");
+                        File.Copy(scaledStlPath, fineStl, overwrite: true);
+                        fine = BuildCase(request, fineDir, fineStl, order, plan.Convergence, stats);
+                    }
+                    break;
+                }
+                catch (ElementBudgetOverflowException overflow)
+                {
+                    if (_options.ElementBudgetPolicy == ElementBudgetPolicy.Fail || retries >= MaxBudgetRetries)
+                        throw new MeshGenerationException(overflow.Message, "FemTooManyElements");
+
+                    FemBudgetSizing next = RescaleToMeasuredCount(plan, primary?.Meta.ElementCount, overflow);
+                    bool coarser = next.Primary.TargetMm > plan.Primary.TargetMm;
+                    if (!coarser && (primary == null || !next.ConvergenceSkipped))
+                    {
+                        // The planned size fits; only the finer 0.7 h repair rung exceeds the budget, so coarsening does not help.
+                        throw new MeshGenerationException(overflow.Message, "FemTooManyElements");
+                    }
+
+                    LogBudgetScaling(presetSizing, plan, next);
+                    plan = next with { ConvergenceSkipped = plan.ConvergenceSkipped || next.ConvergenceSkipped };
+                    if (!coarser)
+                        break; // the primary mesh fits and is kept; only the convergence mesh is dropped
+                    primary = null;
+                }
             }
 
-            // 3. Primary mesh (retry ladder inside)
-            (FemMeshMeta meta, FemMeshQuality quality, bool usedResample) =
-                BuildCase(request, caseDir, scaledStlPath, order, sizing, stats);
-
-            // 4. WP2.5 convergence mesh at h / 1.5 in a sub-folder
-            FemMeshQuality? fineQuality = null;
-            if (fineSizing != null)
+            (FemMeshMeta meta, FemMeshQuality quality, bool usedResample) = primary!.Value;
+            FemMeshQuality? fineQuality = fine?.Quality;
+            FemSizing sizing = plan.Primary;
+            meta.BudgetScaleFactor = sizing.TargetMm / presetSizing.TargetMm;
+            meta.BudgetCapped = plan.ConvergenceSkipped || meta.BudgetScaleFactor != 1.0;
+            if (fine != null)
             {
-                string fineDir = Path.Combine(caseDir, "refined");
-                Directory.CreateDirectory(fineDir);
-                string fineStl = Path.Combine(fineDir, "input_mm.stl");
-                File.Copy(scaledStlPath, fineStl, overwrite: true);
-                (FemMeshMeta fineMeta, FemMeshQuality fq, _) = BuildCase(request, fineDir, fineStl, order, fineSizing, stats);
+                FemMeshMeta fineMeta = fine.Value.Meta;
+                fineMeta.BudgetScaleFactor = meta.BudgetScaleFactor;
+                fineMeta.BudgetCapped = meta.BudgetCapped;
                 File.WriteAllText(Path.Combine(fineDir, "mesh_meta.json"), JsonSerializer.Serialize(fineMeta, MetaJsonOptions));
                 meta.ConvergenceMeshInp = Path.Combine("refined", "mesh.inp");
-                fineQuality = fq;
             }
 
             File.WriteAllText(Path.Combine(caseDir, "mesh_meta.json"), JsonSerializer.Serialize(meta, MetaJsonOptions));
@@ -155,6 +185,8 @@ namespace FluidForge.Solvers.Fem
             _lastMeshMetrics["Fem_ElementsThroughThickness"] = (float)(sizing.MinWallThicknessMm / sizing.TargetMm);
             _lastMeshMetrics["Fem_UsedResampleFallback"] = usedResample ? 1f : 0f;
             _lastMeshMetrics["Fem_AbsoluteSizingOverride"] = sizing.Mode == "Absolute" ? 1f : 0f;
+            _lastMeshMetrics["Fem_BudgetCapped"] = meta.BudgetCapped ? 1f : 0f;
+            _lastMeshMetrics["Fem_BudgetScaleFactor"] = (float)meta.BudgetScaleFactor;
             if (fineQuality != null)
                 _lastMeshMetrics["Fem_ConvergenceMeshMinJacobian"] = (float)fineQuality.MinScaledJacobian;
 
@@ -164,6 +196,155 @@ namespace FluidForge.Solvers.Fem
                 + $"P01={quality.JacobianP01:F3}, slivers={quality.SliverFraction * 100.0:F3}%, attempts={meta.MeshAttempts}.");
 
             return Path.Combine(caseDir, "mesh.inp");
+        }
+
+        private static FemSizing ConvergenceSizing(FemSizing primary, long estimatedElements) => primary with
+        {
+            TargetMm = primary.TargetMm / ConvergenceRefinementRatio,
+            MinMm = primary.MinMm / ConvergenceRefinementRatio,
+            EstimatedElements = estimatedElements
+        };
+
+        /// <summary>Applies <see cref="FemOptions.ElementBudgetPolicy"/> to the estimated element counts before Gmsh runs.</summary>
+        private FemBudgetSizing PlanElementBudget(FemSizing sizing, SurfaceGeometryStats stats)
+        {
+            FemSizing fine = ConvergenceSizing(sizing, EstimateElementCount(stats.VolumeMm3, sizing.TargetMm / ConvergenceRefinementRatio));
+            if (_options.ElementBudgetPolicy == ElementBudgetPolicy.Fail)
+            {
+                EnsureElementBudget(sizing, stats, "primary");
+                if (_options.MeshConvergenceCheck)
+                    EnsureElementBudget(fine, stats, "mesh-convergence (h/1.5)");
+                return new FemBudgetSizing(sizing, _options.MeshConvergenceCheck ? fine : null, ConvergenceSkipped: false);
+            }
+
+            FemBudgetSizing plan = ResolveBudgetScaledSizing(
+                sizing, sizing.EstimatedElements, fine.EstimatedElements, _options.MeshConvergenceCheck, _options.MaxElements);
+            LogBudgetScaling(sizing, previous: null, plan);
+            return plan;
+        }
+
+        /// <summary>
+        /// <see cref="ElementBudgetPolicy.ScaleToFit"/>: the finest sizing whose meshes fit <paramref name="maxElements"/>,
+        /// h_fit = h · (N / (0.9 · N_max))^(1/3).
+        /// <list type="number">
+        /// <item>With a convergence check, h is scaled so that the h/1.5 mesh fits and the check is kept.</item>
+        /// <item>If that h would exceed t_min, only the primary mesh is fitted and the check is dropped.</item>
+        /// <item>If the primary h would exceed t_min as well (less than one element through the wall): <c>FemTooManyElements</c>.</item>
+        /// </list>
+        /// Sizings that fit the budget are returned unchanged.
+        /// </summary>
+        /// <param name="sizing">Current sizing of the primary mesh.</param>
+        /// <param name="primaryElements">Estimated or measured element count of the primary mesh at <paramref name="sizing"/>.</param>
+        /// <param name="convergenceElements">Estimated or measured element count of the h/1.5 mesh.</param>
+        /// <param name="convergenceCheck">Whether the h/1.5 mesh is requested.</param>
+        /// <param name="maxElements">Element budget per mesh.</param>
+        internal static FemBudgetSizing ResolveBudgetScaledSizing(
+            FemSizing sizing,
+            double primaryElements,
+            double convergenceElements,
+            bool convergenceCheck,
+            int maxElements)
+        {
+            double tMin = sizing.MinWallThicknessMm;
+
+            double Fit(double elements) => elements > maxElements
+                ? sizing.TargetMm * Math.Pow(elements / (BudgetFillFraction * maxElements), 1.0 / 3.0)
+                : sizing.TargetMm;
+
+            bool Allowed(double h) => h > 0.0 && double.IsFinite(h) && (tMin <= 0.0 || h <= tMin);
+
+            FemBudgetSizing Build(double h, bool keepConvergence)
+            {
+                double f = h / sizing.TargetMm;
+                FemSizing primary = f == 1.0
+                    ? sizing
+                    : sizing with
+                    {
+                        TargetMm = h,
+                        MinMm = sizing.MinMm * f,
+                        GovernedBy = "element budget",
+                        EstimatedElements = (long)Math.Ceiling(primaryElements / (f * f * f))
+                    };
+                return new FemBudgetSizing(
+                    primary,
+                    keepConvergence ? ConvergenceSizing(primary, (long)Math.Ceiling(convergenceElements / (f * f * f))) : null,
+                    ConvergenceSkipped: convergenceCheck && !keepConvergence);
+            }
+
+            if (primaryElements <= maxElements && (!convergenceCheck || convergenceElements <= maxElements))
+                return Build(sizing.TargetMm, keepConvergence: convergenceCheck);
+
+            if (convergenceCheck)
+            {
+                double hConvergence = Fit(convergenceElements);
+                if (Allowed(hConvergence))
+                    return Build(hConvergence, keepConvergence: true);
+            }
+
+            double hFit = Fit(primaryElements);
+            if (Allowed(hFit))
+                return Build(hFit, keepConvergence: false);
+
+            throw new MeshGenerationException(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"FEM mesh with ~{(convergenceCheck ? convergenceElements : primaryElements):N0} elements cannot be scaled to MaxElements={maxElements:N0}: the target size h={hFit:G4} mm (preset {sizing.TargetMm:G4} mm) would exceed t_min={tMin:G4} mm, ")
+                + "i.e. less than one element through the minimum wall thickness. "
+                + "Thin-walled shell structures (e.g. wings, large panels) need shell elements (CalculiX S6/S8R), which are not supported yet.",
+                "FemTooManyElements");
+        }
+
+        /// <summary>New budget sizing from the measured element count of a real mesh that exceeded the budget.</summary>
+        /// <param name="plan">Sizing that was meshed.</param>
+        /// <param name="primaryElements">Element count of the primary mesh, or null when the primary mesh itself overflowed.</param>
+        /// <param name="overflow">The mesh that exceeded the budget.</param>
+        private FemBudgetSizing RescaleToMeasuredCount(FemBudgetSizing plan, int? primaryElements, ElementBudgetOverflowException overflow)
+        {
+            double plannedH = primaryElements == null ? plan.Primary.TargetMm : plan.Primary.TargetMm / ConvergenceRefinementRatio;
+            // Count at the planned size (differs from the measured one only when the 0.7 h repair rung overflowed)
+            double measured = overflow.ElementCount * Math.Pow(overflow.TargetMm / plannedH, 3);
+            return ResolveBudgetScaledSizing(
+                plan.Primary,
+                primaryElements ?? measured,
+                primaryElements == null ? measured * Math.Pow(ConvergenceRefinementRatio, 3) : measured,
+                plan.Convergence != null,
+                _options.MaxElements);
+        }
+
+        private void LogBudgetScaling(FemSizing preset, FemBudgetSizing? previous, FemBudgetSizing plan)
+        {
+            if (plan.Primary.TargetMm != (previous?.Primary ?? preset).TargetMm)
+            {
+                SimulationLog.Warning(
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{OutputConventions.MeshTag} Scaled FEM target size h = {preset.TargetMm:F3} -> {plan.Primary.TargetMm:F3} mm to fit MaxElements = {_options.MaxElements} (Fem_BudgetCapped = 1). ")
+                    + "Note: for multi-variant optimization loops, use consistent run-level sizing so candidates share discretization fidelity.");
+            }
+
+            if (plan.ConvergenceSkipped)
+            {
+                SimulationLog.Warning(
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{OutputConventions.MeshTag} FEM mesh-convergence check skipped: the h/1.5 mesh does not fit MaxElements = {_options.MaxElements} with at least one primary element through t_min = {plan.Primary.MinWallThicknessMm:G4} mm ")
+                    + "(Fem_BudgetCapped = 1, no Fem_MeshConverged): the result is graded Exploration.");
+            }
+        }
+
+        /// <summary>A real Gmsh mesh exceeded <see cref="FemOptions.MaxElements"/>; never leaves <see cref="GenerateMesh"/>.</summary>
+        private sealed class ElementBudgetOverflowException : Exception
+        {
+            public ElementBudgetOverflowException(string message, int elementCount, double targetMm) : base(message)
+            {
+                ElementCount = elementCount;
+                TargetMm = targetMm;
+            }
+
+            public int ElementCount { get; }
+
+            /// <summary>Target element size of the mesh that overflowed.</summary>
+            public double TargetMm { get; }
         }
 
         private void EnsureElementBudget(FemSizing sizing, SurfaceGeometryStats stats, string label)
@@ -231,10 +412,10 @@ namespace FluidForge.Solvers.Fem
                 (Dictionary<int, FemNode> nodes, List<FemTetElement> elements) = ParseMsh2(mshPath);
                 if (elements.Count > _options.MaxElements)
                 {
-                    throw new MeshGenerationException(
+                    throw new ElementBudgetOverflowException(
                         $"FEM mesh has {elements.Count:N0} elements (curvature refinement included), above MaxElements={_options.MaxElements:N0}. "
                         + "The geometry has more fine features than the element budget allows; simplify small features or use an exploration preset.",
-                        "FemTooManyElements");
+                        elements.Count, attempt.TargetMm);
                 }
                 FemMeshQuality quality = EvaluateAndRepair(nodes, elements, _options.MinJacobianThreshold);
                 if (quality.InvalidElementCount > 0)

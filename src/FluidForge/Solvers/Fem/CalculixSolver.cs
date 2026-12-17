@@ -109,6 +109,8 @@ namespace FluidForge.Solvers.Fem
                 ["Fem_MinWallThicknessMm"] = meta.MinWallThicknessMm,
                 ["Fem_CharacteristicLengthMm"] = meta.CharacteristicLengthMm,
                 ["Fem_SizingMode"] = meta.SizingMode,
+                ["Fem_BudgetCapped"] = primary.Meta.BudgetCapped ? 1 : 0,
+                ["Fem_BudgetScaleFactor"] = primary.Meta.BudgetScaleFactor,
                 ["ExcludedStressNodeCount"] = parsed.ExcludedStressNodeCount,
                 ["Material"] = reported.Material.Name,
                 ["MaterialCondition"] = reported.Material.Condition,
@@ -160,6 +162,8 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["Fem_JacobianP01"] = (float)meta.JacobianP01;
             record.PassiveParameters["Fem_SliverFraction"] = (float)meta.SliverFraction;
             record.PassiveParameters["Fem_AbsoluteSizingOverride"] = meta.SizingMode == "Absolute" ? 1f : 0f;
+            record.PassiveParameters["Fem_BudgetCapped"] = primary.Meta.BudgetCapped ? 1f : 0f;
+            record.PassiveParameters["Fem_BudgetScaleFactor"] = (float)primary.Meta.BudgetScaleFactor;
             if (convergence != null)
             {
                 record.PassiveParameters["Fem_MeshConverged"] = convergence.Converged ? 1f : 0f;

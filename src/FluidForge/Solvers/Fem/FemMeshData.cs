@@ -43,6 +43,12 @@ namespace FluidForge.Solvers.Fem
         string GovernedBy,
         long EstimatedElements);
 
+    /// <summary>Element sizes after applying the element budget (<see cref="ElementBudgetPolicy.ScaleToFit"/>).</summary>
+    /// <param name="Primary">Sizing of the primary mesh (h).</param>
+    /// <param name="Convergence">Sizing of the mesh-convergence mesh (h / 1.5), or null when it is not built.</param>
+    /// <param name="ConvergenceSkipped">True when the requested mesh-convergence check was dropped to fit the budget.</param>
+    public sealed record FemBudgetSizing(FemSizing Primary, FemSizing? Convergence, bool ConvergenceSkipped);
+
     /// <summary>One rung of the mesher retry ladder (Phase 5.1 WP2).</summary>
     public sealed record GmshAttempt(
         string Label,
@@ -86,6 +92,12 @@ namespace FluidForge.Solvers.Fem
         public double CharacteristicLengthMm { get; set; }
         public double MinWallThicknessMm { get; set; }
         public string SizingMode { get; set; } = "Relative";
+
+        /// <summary>True when the element budget forced a coarser mesh or dropped the requested mesh-convergence check.</summary>
+        public bool BudgetCapped { get; set; }
+
+        /// <summary>h_used / h_preset of the primary mesh (1 = not scaled).</summary>
+        public double BudgetScaleFactor { get; set; } = 1.0;
         public int SupportNodeCount { get; set; }
 
         /// <summary>Relative path of the WP2.5 convergence mesh (h / 1.5), or null when the check is off.</summary>

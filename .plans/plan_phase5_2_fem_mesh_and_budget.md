@@ -154,7 +154,7 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 
 ## 4. Checklist
 
-- [ ] WP5.2.1: `ElementBudgetPolicy` (`Fail` | `ScaleToFit`), `t_min` floor, `Fem_BudgetCapped` + `ResultGrading`, OpenFOAM `maxGlobalCells` audit, unit tests & schema.
+- [x] WP5.2.1: `ElementBudgetPolicy` (`Fail` | `ScaleToFit`, default `ScaleToFit`), `t_min` floor, `Fem_BudgetCapped` + `ResultGrading` (prefix-scoped), OpenFOAM `maxGlobalCells` audit (`Mesh_BudgetCapped`), unit tests & schema. *(Done & Reviewer `APPROVE`)*
 - [ ] WP5.2.2: Deterministic surface remeshing for high-facet/PicoGK STLs with volume/deviation checks; live `TwoTierRing` reconstructed-part CalculiX validation passing equilibrium & energy gates.
 - [ ] WP5.2.3: C3D10 notch extrapolation / integration-point evaluation & `ν > 0` 3D hole-plate reference; `--verify-fem` report & `docs/fem-guide.md` updated.
 - [ ] WP5.2.4: Multi-load-case `LoadCases[]` (single-mesh CalculiX multi-`*STEP` envelope + multi-load SIMP), `Moment` / `RemoteForce` (`*COUPLING, TYPE=DISTRIBUTING`), `Centrifugal` (`*DLOAD, CENTRIF`), analytical benchmarks & tests.
