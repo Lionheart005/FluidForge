@@ -1,6 +1,6 @@
 # Phase 5.3 Implementation Plan: Advanced Structural Multiphysics & Solver Speed
 
-> **Status:** **In Progress** (scoped from `FUTURE_IMPROVEMENTS.md` §2.5, 2026-12-17; Pre-Decision Review completed with Peer Reviewer).
+> **Status:** **Complete (2026-12-17)** — all 3 work packages implemented, Peer-Reviewer approved, live-verified against `gmsh` + `ccx` in WSL, and committed atomically (`a677262`, `a2979f0`, `06e201f`). Next milestone: **Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)).
 > **Binding Principles:**
 > 1. `src/FluidForge/Core/` stays 100% solver-free and LLM-free; solver backends (`OpenFoam`, `Su2`, `Fem`) stay mutually decoupled (`ArchitectureBoundaryTests`).
 > 2. Every new config property is backward-compatible and updates `schemas/*.schema.json` and `docs/config-reference.md`.
@@ -70,4 +70,4 @@ Completes the structural multiphysics and large-model performance triad from `FU
 - [x] WP5.3.1: `CalculixSolverCapabilities`, `Pastix`/`Pardiso` support, thread policy (`CCX_NPROC_EQUATION_SOLVER`, `PASTIX_MIXED_PRECISION=0`), `doctor` diagnostics, schema/docs & tests (`195/195` + live `/usr/bin/ccx` probe). *(Done & Reviewer `APPROVE`)*
 - [x] WP5.3.2: `*BUCKLE` & `*FREQUENCY` (standalone + companion modes), positive $\lambda_{\min}$ extraction, mode-shape VTU, live Euler buckling (`+0.05%`) & cantilever frequency (`+0.05%`) tests (`178/178`). *(Done & Reviewer `APPROVE`)*
 - [x] WP5.3.3: `Core` `SurfacePressureField` contract, OpenFOAM (dimension-aware) & SU2 (gauge) exporters, `CfdSurfacePressureMapper` with normal-filter & `< 1%` force/moment gate (`0.0001%` / `0.0019%`), per-face `*DSLOAD`, unit + live CalculiX linear-pressure cantilever test (`0.602%` err, `eq = 9.47e-9`, `en = 3.09e-7`). *(Done & Reviewer `APPROVE`)*
-- [ ] Handover: `ROADMAP.md` & `FUTURE_IMPROVEMENTS.md` updated; full test suite green in WSL & Windows.
+- [x] Handover: `ROADMAP.md` & `FUTURE_IMPROVEMENTS.md` updated; `1625/1625` C# unit tests + `25/25` Python tests green in WSL, Windows .NET 9 Release build 0 errors.

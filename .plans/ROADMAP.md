@@ -1,7 +1,7 @@
 # FluidForge Roadmap
 
-> **Status:** Phases 1–4, Wave 1, **Phase 4.7** (Modular Workflow Pipeline), and **Phase 5 + 5.1** (Structural FEM `CalculiX` + `Gmsh C3D10`, Problem-Independent FEM Presets, Physics Gates, 36-Run Literature Benchmark Suite, Overhang-Free 3D Voxel-SIMP Langelaar + PicoGK Reconstruction, `VerificationFine` Production Default & `ResultGrade`, Scenarios `WindTower` VF Final & `TwoTierRing` CFD+SIMP) are **complete** (2026-12-17).  
-> **Next Step:** **Phase 5.2** (optional FEM budget scaling, PicoGK surface remeshing & notch evaluation — [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md), **ready to start**) or directly **Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)).  
+> **Status:** Phases 1–4, Wave 1, **Phase 4.7** (Modular Workflow Pipeline), and **Phase 5 + 5.1 + 5.2 + 5.3** (Structural FEM `CalculiX` + `Gmsh C3D10`, Problem-Independent FEM Presets, Physics Gates, 39-Run Literature Benchmark Suite incl. 3D `ν = 0.3` `PlateWithHole3D`, Overhang-Free Multi-Load 3D Voxel-SIMP Langelaar + PicoGK QEM Surface Remeshing & Live `TwoTierRing` CalculiX Validation, `ElementBudgetPolicy: ScaleToFit`, Multi-Load Cases + Distributing Coupling + Centrifugal, `OrthotropicFdm` + Principal/Interlayer Stress, `PaStiX`/`PARDISO` Capabilities, `*BUCKLE` & `*FREQUENCY`, and 1-Way CFD→FEM Spatial Surface Pressure Mapping) are **complete** (2026-12-17).  
+> **Next Step:** **Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)).  
 > **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine. Real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
 
 ---
@@ -75,7 +75,19 @@
          - SIMP load/BC consistency with CalculiX; independent printability check
          - Literature suite: 34/36 pass (11/12 VF), verification-report.json
          - VerificationFine = production default (ResultGrade Final vs. Exploration)
-         - WindTower VF Final verified end-to-end; TwoTierRing CFD+SIMP verified (CalculiX VF -> §2.4)
+         - WindTower VF Final verified end-to-end; TwoTierRing CFD+SIMP verified
+                                        |
+                                        v
+  [Done] Phase 5.2 & 5.3 — Practical FEM Completion & Structural Multiphysics (2026-12-17)
+         -> plan_phase5_2_fem_mesh_and_budget.md & plan_phase5_3_fem_multiphysics_and_solver_speed.md
+         - WP5.2.1: ElementBudgetPolicy (ScaleToFit + t_min floor + ResultGrading) & OpenFOAM cap audit
+         - WP5.2.2: Pure-C# QEM StlSurfaceRemesher; live TwoTierRing CalculiX (303.9k tets, eq 4e-6)
+         - WP5.2.3: Gauss IP stress (Fem_MaxVonMisesIpMPa) & 3D nu=0.3 PlateWithHole3D (+0.79% VF)
+         - WP5.2.4: Multi-load LoadCases[] (CalculiX & SIMP), Moment/RemoteForce, Centrifugal (< 0.6%)
+         - WP5.2.5: OrthotropicFdm engineering constants + 3x3 principal & interlayer Z-stress + VTU
+         - WP5.3.1: PaStiX/PARDISO capability probing, thread policy & sim-runner doctor diagnostics
+         - WP5.3.2: Linear Buckling (*BUCKLE) & Modal Frequency (*FREQUENCY), Euler & beam +0.05%
+         - WP5.3.3: 1-Way CFD->FEM SurfacePressureField mapping (OpenFOAM/SU2 -> CalculiX, 0.60%)
                                         |
                                         v
   [Next] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
@@ -111,7 +123,8 @@
 | **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Complete** | Implemented & verified (`BiDirPipe`, `ModularWorkflowPipelineTests`, live WSL OpenFOAM) |
 | **Phase 5 — FEM, Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Complete (hardened in 5.1)** | Core FEM, SIMP & scenarios hardened & verified in Phase 5.1 |
 | **Phase 5.1 — Physics & Verification Hardening** | [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) | **Complete (2026-12-17)** | WP1–WP12 done; 11/12 VF benchmarks + WindTower VF `Final` |
-| **Phase 5.2 — Practical FEM Completion** | [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md) | **Ready to Start** | `ElementBudgetPolicy: ScaleToFit`, PicoGK remeshing, Multi-Load Cases + Torque/Centrifugal, `OrthotropicFdm` + Principal/Z-Stress, C3D10 notch eval *(Phase 5.3: 1-way FSI pressure field, `*BUCKLE`/`*FREQUENCY`, `PaStiX` in `FUTURE_IMPROVEMENTS.md` §2.5)* |
+| **Phase 5.2 — Practical FEM Completion** | [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md) | **Complete (2026-12-17)** | All 5 WPs committed (`e4c95aa`..`17374f3`) & live-verified (`TwoTierRing` CalculiX, multi-load, orthotropic, 3D hole-plate) |
+| **Phase 5.3 — Structural Multiphysics & Solver Speed** | [`plan_phase5_3_fem_multiphysics_and_solver_speed.md`](plan_phase5_3_fem_multiphysics_and_solver_speed.md) | **Complete (2026-12-17)** | All 3 WPs committed (`a677262`, `a2979f0`, `06e201f`): PaStiX/PARDISO probe, `*BUCKLE`/`*FREQUENCY` (`+0.05%`), 1-way CFD→FEM (`0.60%`) |
 | **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | **Next Major Milestone** | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
 | **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | Detailed Plan Ready | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
 | **Phase 8 — Autonomous Outer-Loop Code Evolution** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Optional) | External wrapper over Phase 6 CLI/MCP + `diagnose.json` + Control Room |

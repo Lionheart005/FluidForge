@@ -6,7 +6,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-> **Next step to implement:** Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness (item **3.1**, [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)). Phase 5.1 (**2.3**) is complete (2026-12-17); its two cleanly scoped FEM follow-ups are tracked in **2.4** below. Binding rule for all items: real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
+> **Next step to implement:** Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness (item **3.1**, [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)). Phases 5.1 (**2.3**), 5.2 (**2.4**), and 5.3 (**2.5**) are all **complete** (2026-12-17). Binding rule for all items: real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
 
 ---
 
@@ -25,7 +25,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-## 2. Structural FEM, Presets & Overhang-Free 3D Topology Opt (Phase 5 & 5.1 — Complete; Follow-Ups in §2.4)
+## 2. Structural FEM, Presets & Overhang-Free 3D Topology Opt (Phase 5, 5.1, 5.2 & 5.3 — Complete)
 
 > **Review 2026-12-16:** Phase 5 works end-to-end, but its verification covers only stocky geometry. `FastConcept` (`C3D4`) is off by −33 % to −69 %, a plain 100 × 4 × 2 mm strut fails to mesh with `Standard`/`VerificationFine`, the stress metric is non-conservative at supports, SIMP pressure loads are physically wrong, and both scenarios lack consistent load cases. Item **2.3** below is the next step to implement.
 
@@ -57,7 +57,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   7. Removal of environment-dependent nonsense tests and fix of the `ExecutableResolver` silent binary substitution they exposed.
 - **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)
 
-### 2.4 Phase 5.2 — Practical FEM Completion (Budget Scaling, Remeshing, Multi-Load, AM Realism & Notch Eval — Ready)
+### 2.4 Phase 5.2 — Practical FEM Completion (Complete — 2026-12-17)
 - **Area:** FEM Meshing Pipeline, Budget Policy, Load Cases, AM Material Realism & Verification Suite
 - **Effort / Difficulty:** Medium–High (5 atomic work packages)
 - **Detailed Plan:** [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md)
@@ -68,9 +68,9 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   4. **WP5.2.4 — Multi-Load Cases, Distributing Coupling & Centrifugal Loads:** Single-mesh multi-`*STEP` envelope in CalculiX + multi-load-case SIMP (prevents single-load mechanisms), `Moment` / `RemoteForce` via `*COUPLING, TYPE=DISTRIBUTING` (torque & singularity-free bolt seats), and `Centrifugal` (`*DLOAD, CENTRIF` for rotors/impellers).
   5. **WP5.2.5 — AM Material Realism:** `OrthotropicFdm` (`*ELASTIC, TYPE=ENGINEERING CONSTANTS` + `*ORIENTATION` along build direction) + `Fem_MaxPrincipalStressMPa` (Rankine) and `Fem_MaxBuildDirStressMPa` (interlayer Z-tension) in parser & `.vtu`.
 
-### 2.5 Phase 5.3 — Advanced Structural Multiphysics & Solver Speed (Backlog)
+### 2.5 Phase 5.3 — Advanced Structural Multiphysics & Solver Speed (Complete — 2026-12-17)
 - **Area:** 1-Way FSI, Stability/Dynamics & Parallel FEM Solvers
-- **Effort / Difficulty:** Medium–High
+- **Detailed Plan:** [`plan_phase5_3_fem_multiphysics_and_solver_speed.md`](plan_phase5_3_fem_multiphysics_and_solver_speed.md)
 - **Key Deliverables:**
   1. **1-Way CFD → FEM Spatial Surface Pressure Mapping (`LoadSource: CfdSurfacePressureField`):** Map OpenFOAM/SU2 wall pressure fields directly onto FEM surface faces (`*DSLOAD` / consistent nodal tractions) with a hard `< 1 %` force & moment conservation gate.
   2. **Linear Buckling (`*BUCKLE`) & Modal Frequency (`*FREQUENCY`):** Essential for slender/aero structures (`WindTower`, struts, fins) where buckling load factor (`Fem_BucklingLoadFactor`) or vortex-shedding resonance (`Fem_FirstNaturalFreqHz` vs. Strouhal frequency) governs before static yield.

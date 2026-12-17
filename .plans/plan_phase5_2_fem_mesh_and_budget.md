@@ -1,6 +1,6 @@
 # Phase 5.2 Implementation Plan: Practical FEM Completion (Budget Scaling, Surface Remeshing, Multi-Load Cases, AM Realism & Notch Evaluation)
 
-> **Status:** **Ready to start** (completes practical day-1 usability of static linear FEM & AM-SIMP before or alongside Phase 6, [`ROADMAP.md`](ROADMAP.md)).
+> **Status:** **Complete (2026-12-17)** — all 5 work packages implemented, Peer-Reviewer approved, live-verified against `gmsh` + `ccx` in WSL, and committed atomically (`e4c95aa`..`17374f3`). Phase 5.3 (`plan_phase5_3_fem_multiphysics_and_solver_speed.md`) is also **Complete**; proceed to **Phase 6** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)).
 > **Origin:** Follow-ups from Phase 5.1 ([`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) §6.8), user review (`Kommentare.txt`, 2026-12-17), and practical FEM capability audit (2026-12-17).
 > **Binding Principles:** All Phase 5.1 principles remain strictly in force:
 > 1. `VerificationFine` is the production default; anything degraded or uncapped-converged is honestly graded `ResultGrade: "Exploration"`.
@@ -159,4 +159,4 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 - [x] WP5.2.3: C3D10 notch extrapolation / integration-point evaluation (`OutputIntegrationPointStress` -> `Fem_MaxVonMisesIpMPa`, `-0.95%` / `-1.78%` at VF) & `ν = 0.3` 3D hole-plate reference (`PlateWithHole3D`, 3/3 PASS, `+0.79%` VF); pre-remesh threshold raised to `100,000`; `--verify-fem` report & `docs/fem-guide.md` updated. *(Done & Reviewer `APPROVE`)*
 - [x] WP5.2.4: Multi-load-case `LoadCases[]` (single-mesh CalculiX multi-`*STEP` envelope + multi-load SIMP, FD adjoint `6.65e-11`), `Moment` / `RemoteForce` (`*COUPLING, TYPE=DISTRIBUTING` `1, 6`, cantilever moment `-0.58%` u / `-0.00%` σ), `Centrifugal` (`*DLOAD, CENTRIF`, rotating disk `+0.06%`/`-0.02%` vs Timoshenko), analytical benchmarks & tests. *(Done & Reviewer `APPROVE`)*
 - [x] WP5.2.5: `OrthotropicFdm` (`*ELASTIC, TYPE=ENGINEERING CONSTANTS` + `*ORIENTATION`), `Fem_MaxPrincipalStressMPa` / `Fem_MinPrincipalStressMPa` / `Fem_MaxBuildDirStressMPa` / `Fem_MinInterlayerSafetyFactor` + `.vtu` export & live CalculiX tests (`0.0001–0.0002%` err). *(Done & Reviewer `APPROVE`)*
-- [ ] Handover: `ROADMAP.md` & `FUTURE_IMPROVEMENTS.md` updated; unit tests green in WSL & Windows.
+- [x] Handover: `ROADMAP.md` & `FUTURE_IMPROVEMENTS.md` updated; `1625/1625` C# unit tests + `25/25` Python `test_voxel_simp.py` green in WSL, Windows .NET 9 Release build 0 errors.
