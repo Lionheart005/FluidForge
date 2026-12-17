@@ -113,6 +113,8 @@ namespace FluidForge.Solvers.Fem
                 ["Fem_SizingMode"] = meta.SizingMode,
                 ["Fem_BudgetCapped"] = primary.Meta.BudgetCapped ? 1 : 0,
                 ["Fem_BudgetScaleFactor"] = primary.Meta.BudgetScaleFactor,
+                ["Fem_UsedSurfaceRemesh"] = (meta.UsedSurfaceRemesh || primary.Meta.UsedSurfaceRemesh) ? 1 : 0,
+                ["Fem_SurfaceRemeshMaxDevMm"] = Math.Max(primary.Meta.SurfaceRemeshMaxDevMm, meta.SurfaceRemeshMaxDevMm),
                 ["ExcludedStressNodeCount"] = parsed.ExcludedStressNodeCount,
                 ["Material"] = reported.Material.Name,
                 ["MaterialCondition"] = reported.Material.Condition,
@@ -183,6 +185,8 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["Fem_AbsoluteSizingOverride"] = meta.SizingMode == "Absolute" ? 1f : 0f;
             record.PassiveParameters["Fem_BudgetCapped"] = primary.Meta.BudgetCapped ? 1f : 0f;
             record.PassiveParameters["Fem_BudgetScaleFactor"] = (float)primary.Meta.BudgetScaleFactor;
+            record.PassiveParameters["Fem_UsedSurfaceRemesh"] = (meta.UsedSurfaceRemesh || primary.Meta.UsedSurfaceRemesh) ? 1f : 0f;
+            record.PassiveParameters["Fem_SurfaceRemeshMaxDevMm"] = (float)Math.Max(primary.Meta.SurfaceRemeshMaxDevMm, meta.SurfaceRemeshMaxDevMm);
             if (convergence != null)
             {
                 record.PassiveParameters["Fem_MeshConverged"] = convergence.Converged ? 1f : 0f;

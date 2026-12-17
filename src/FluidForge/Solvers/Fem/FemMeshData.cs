@@ -98,6 +98,13 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>h_used / h_preset of the primary mesh (1 = not scaled).</summary>
         public double BudgetScaleFactor { get; set; } = 1.0;
+
+        /// <summary>True when <see cref="StlSurfaceRemesher"/> decimated the surface STL before Gmsh.</summary>
+        public bool UsedSurfaceRemesh { get; set; }
+
+        /// <summary>Maximum surface deviation (mm) measured by <see cref="StlSurfaceRemesher"/> (0 when not used).</summary>
+        public double SurfaceRemeshMaxDevMm { get; set; }
+
         public int SupportNodeCount { get; set; }
 
         /// <summary>Relative path of the WP2.5 convergence mesh (h / 1.5), or null when the check is off.</summary>
@@ -342,6 +349,94 @@ namespace FluidForge.Solvers.Fem
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Uniform 3D spatial grid for fast <see cref="BoundaryZoneShape.PatchStl"/> node matching
+        /// (turns O(N_nodes · N_patchTris) brute force into O(N_nodes) for large PicoGK fluid-void patches).
+        /// </summary>
+        public sealed class PatchStlIndex
+        {
+            private readonly IReadOnlyList<StlTriangle> _tris;
+            private readonly Vector3 _min;
+            private readonly Vector3 _cell;
+            private readonly int _nx, _ny, _nz;
+            private readonly List<int>?[] _cells;
+            private readonly float _tol;
+            private readonly float _tolSq;
+
+            public PatchStlIndex(IReadOnlyList<StlTriangle> triangles, float tolMm)
+            {
+                _tris = triangles;
+                _tol = tolMm > 0f ? tolMm : 0.25f;
+                _tolSq = _tol * _tol;
+
+                Vector3 bmin = new(float.MaxValue), bmax = new(float.MinValue);
+                for (int i = 0; i < triangles.Count; i++)
+                {
+                    StlTriangle t = triangles[i];
+                    bmin = Vector3.Min(bmin, Vector3.Min(t.A, Vector3.Min(t.B, t.C)));
+                    bmax = Vector3.Max(bmax, Vector3.Max(t.A, Vector3.Max(t.B, t.C)));
+                }
+
+                Vector3 pad = new(_tol + 1e-3f);
+                _min = bmin - pad;
+                Vector3 size = Vector3.Max((bmax + pad) - _min, new Vector3(1e-3f));
+
+                double target = Math.Clamp(Math.Cbrt(triangles.Count) * 1.2, 8.0, 64.0);
+                float h = MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / (float)target;
+                h = MathF.Max(h, _tol * 2f);
+                _nx = Math.Max(1, (int)MathF.Ceiling(size.X / h));
+                _ny = Math.Max(1, (int)MathF.Ceiling(size.Y / h));
+                _nz = Math.Max(1, (int)MathF.Ceiling(size.Z / h));
+                _cell = new Vector3(size.X / _nx, size.Y / _ny, size.Z / _nz);
+                _cells = new List<int>?[_nx * _ny * _nz];
+
+                Vector3 tolVec = new(_tol);
+                for (int i = 0; i < triangles.Count; i++)
+                {
+                    StlTriangle t = triangles[i];
+                    Vector3 lo = Vector3.Min(t.A, Vector3.Min(t.B, t.C)) - tolVec;
+                    Vector3 hi = Vector3.Max(t.A, Vector3.Max(t.B, t.C)) + tolVec;
+                    (int x0, int y0, int z0) = CellOf(lo);
+                    (int x1, int y1, int z1) = CellOf(hi);
+                    for (int z = z0; z <= z1; z++)
+                        for (int y = y0; y <= y1; y++)
+                            for (int x = x0; x <= x1; x++)
+                                (_cells[(z * _ny + y) * _nx + x] ??= new List<int>(4)).Add(i);
+                }
+            }
+
+            private (int, int, int) CellOf(Vector3 p)
+            {
+                Vector3 r = (p - _min) / _cell;
+                return (
+                    Math.Clamp((int)MathF.Floor(r.X), 0, _nx - 1),
+                    Math.Clamp((int)MathF.Floor(r.Y), 0, _ny - 1),
+                    Math.Clamp((int)MathF.Floor(r.Z), 0, _nz - 1));
+            }
+
+            public bool ContainsPoint(Vector3 p)
+            {
+                if (p.X < _min.X || p.Y < _min.Y || p.Z < _min.Z) return false;
+                Vector3 r = (p - _min) / _cell;
+                int x = (int)MathF.Floor(r.X);
+                int y = (int)MathF.Floor(r.Y);
+                int z = (int)MathF.Floor(r.Z);
+                if (x < 0 || x >= _nx || y < 0 || y >= _ny || z < 0 || z >= _nz)
+                    return false;
+
+                List<int>? list = _cells[(z * _ny + y) * _nx + x];
+                if (list == null) return false;
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    StlTriangle tri = _tris[list[i]];
+                    if (PointTriangleDistanceSquared(p, tri.A, tri.B, tri.C) <= _tolSq)
+                        return true;
+                }
+                return false;
+            }
         }
 
         private static float PointTriangleDistanceSquared(Vector3 p, Vector3 a, Vector3 b, Vector3 c)

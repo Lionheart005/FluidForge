@@ -25,6 +25,7 @@ namespace FluidForge.Solvers.Fem
         private readonly FemOptions _options;
         private readonly IFemCommandRunner _runner;
         private readonly Dictionary<string, float> _lastMeshMetrics = new(StringComparer.OrdinalIgnoreCase);
+        private bool _netgenUnavailable;
 
         public GmshFemMesher(FemOptions options, IFemCommandRunner? runner = null)
         {
@@ -184,6 +185,8 @@ namespace FluidForge.Solvers.Fem
             _lastMeshMetrics["Fem_MinWallThicknessMm"] = (float)sizing.MinWallThicknessMm;
             _lastMeshMetrics["Fem_ElementsThroughThickness"] = (float)(sizing.MinWallThicknessMm / sizing.TargetMm);
             _lastMeshMetrics["Fem_UsedResampleFallback"] = usedResample ? 1f : 0f;
+            _lastMeshMetrics["Fem_UsedSurfaceRemesh"] = meta.UsedSurfaceRemesh ? 1f : 0f;
+            _lastMeshMetrics["Fem_SurfaceRemeshMaxDevMm"] = (float)meta.SurfaceRemeshMaxDevMm;
             _lastMeshMetrics["Fem_AbsoluteSizingOverride"] = sizing.Mode == "Absolute" ? 1f : 0f;
             _lastMeshMetrics["Fem_BudgetCapped"] = meta.BudgetCapped ? 1f : 0f;
             _lastMeshMetrics["Fem_BudgetScaleFactor"] = (float)meta.BudgetScaleFactor;
@@ -364,6 +367,12 @@ namespace FluidForge.Solvers.Fem
                 "FemTooManyElements");
         }
 
+        internal static bool ShouldPreRemeshSurface(int facetCount, double surfaceAreaMm2, double targetElementSizeMm)
+            => facetCount > 20_000
+               && surfaceAreaMm2 > 0.0
+               && targetElementSizeMm > 0.0
+               && facetCount > 4.0 * surfaceAreaMm2 / (0.433 * targetElementSizeMm * targetElementSizeMm);
+
         /// <summary>
         /// Meshes one case directory with the WP2 retry ladder:
         /// (a) preset settings -> (b) other 3D algorithm, OptimizeThreshold 0.3, smoothing -> (c) 0.7 × h -> fail.
@@ -382,15 +391,50 @@ namespace FluidForge.Solvers.Fem
             if (EstimateElementCount(stats.VolumeMm3, refinedH) <= _options.MaxElements)
                 attempts.Add(new("c", refinedH, Math.Min(sizing.MinMm, refinedH), SwapAlgorithm: true, OptimizeThreshold: 0.3, Smoothing: 5));
 
-            // Curvature size field from the STL (Gmsh's discrete-curvature sizing is unreliable on STL input)
+            // Pre-Gmsh deterministic surface remeshing for heavily over-tessellated STLs (e.g., PicoGK Marching Cubes)
             IReadOnlyList<StlTriangle> surface = ReadStlTriangles(scaledStlPath);
-            for (int i = 0; i < attempts.Count; i++)
+            string activeStlPath = scaledStlPath;
+            bool preRemeshed = false;
+            double preRemeshMaxDevMm = 0.0;
+            if (ShouldPreRemeshSurface(surface.Count, stats.SurfaceAreaMm2, sizing.TargetMm))
             {
-                CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, _options.MeshSizeFromCurvature);
-                if (field.RefinedVertexCount == 0) continue;
-                string posName = $"size_field_{attempts[i].Label}.pos";
-                CurvatureSizeField.WritePos(Path.Combine(caseDir, posName), surface, field);
-                attempts[i] = attempts[i] with { SizeFieldPos = posName };
+                string remeshedPath = Path.Combine(caseDir, "surface_remeshed.stl");
+                double targetEdgeMm = 0.8 * sizing.TargetMm;
+                double maxErrMm = 0.25 * sizing.TargetMm;
+                SurfaceRemeshResult remesh = StlSurfaceRemesher.Remesh(surface, remeshedPath, targetEdgeMm, maxErrMm);
+                if (remesh.Succeeded)
+                {
+                    activeStlPath = remesh.OutputStlPath;
+                    surface = ReadStlTriangles(activeStlPath);
+                    preRemeshed = true;
+                    preRemeshMaxDevMm = remesh.MaxDeviationMm;
+                    SimulationLog.Detail(
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"{OutputConventions.MeshTag} Pre-Gmsh surface remesh: {remesh.OriginalFacets:N0} -> {remesh.RemeshedFacets:N0} facets "
+                            + $"(targetEdge={targetEdgeMm:G4} mm, volErr={remesh.VolumeRelError * 100.0:F3}%, maxDev={remesh.MaxDeviationMm:F3} mm)."));
+                }
+                else
+                {
+                    SimulationLog.Warning(
+                        $"{OutputConventions.MeshTag} Pre-Gmsh surface remesh skipped ({remesh.FailureReason}); continuing with original STL.");
+                }
+            }
+
+            // Curvature size field from the STL (Gmsh's discrete-curvature sizing is unreliable on STL input).
+            // Skip for large pre-remeshed Direct Surface Loop STLs (> 5k facets): Gmsh keeps those surface triangles
+            // fixed, so an h_min = h/4 interior background field would only create flat pancake tets behind fixed facets.
+            bool skipCurvatureField = preRemeshed && surface.Count > 5_000;
+            if (!skipCurvatureField)
+            {
+                for (int i = 0; i < attempts.Count; i++)
+                {
+                    CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, _options.MeshSizeFromCurvature);
+                    if (field.RefinedVertexCount == 0) continue;
+                    string posName = $"size_field_{attempts[i].Label}.pos";
+                    CurvatureSizeField.WritePos(Path.Combine(caseDir, posName), surface, field);
+                    attempts[i] = attempts[i] with { SizeFieldPos = posName };
+                }
             }
 
             string mshPath = Path.Combine(caseDir, "mesh.msh");
@@ -399,9 +443,12 @@ namespace FluidForge.Solvers.Fem
             {
                 GmshAttempt attempt = attempts[i];
                 bool usedResample;
+                bool fallbackRemeshed;
+                double fallbackRemeshMaxDevMm;
                 try
                 {
-                    usedResample = RunGmshVolumeMeshing(request, caseDir, scaledStlPath, mshPath, order, attempt);
+                    (usedResample, fallbackRemeshed, fallbackRemeshMaxDevMm) = RunGmshVolumeMeshing(
+                        request, caseDir, activeStlPath, mshPath, order, attempt, surface.Count, preRemeshed);
                 }
                 catch (MeshGenerationException ex) when (i < attempts.Count - 1 && ex.ReasonCode != "FemGmshTimeout")
                 {
@@ -435,6 +482,8 @@ namespace FluidForge.Solvers.Fem
 
                 FemMeshMeta meta = WriteCase(request, caseDir, nodes, elements, order, sizing with { TargetMm = attempt.TargetMm }, quality);
                 meta.MeshAttempts = i + 1;
+                meta.UsedSurfaceRemesh = preRemeshed || fallbackRemeshed;
+                meta.SurfaceRemeshMaxDevMm = fallbackRemeshed ? fallbackRemeshMaxDevMm : preRemeshMaxDevMm;
                 return (meta, quality, usedResample);
             }
 
@@ -488,15 +537,22 @@ namespace FluidForge.Solvers.Fem
                 }
 
                 IReadOnlyList<StlTriangle>? patchTris = null;
+                FemZoneMatcher.PatchStlIndex? patchIndex = null;
                 if (zone.Shape == BoundaryZoneShape.PatchStl && !string.IsNullOrWhiteSpace(zone.PatchStlPath) && File.Exists(zone.PatchStlPath))
                 {
                     patchTris = ReadStlTrianglesWithUnitScale(zone.PatchStlPath, request);
+                    if (patchTris.Count > 64)
+                        patchIndex = new FemZoneMatcher.PatchStlIndex(patchTris, zone.LengthMm > 0f ? zone.LengthMm : 0.25f);
                 }
 
                 var matchedNodeSet = new HashSet<int>();
                 foreach (int nodeId in surfaceNodeIds)
                 {
-                    if (FemZoneMatcher.ContainsPoint(zone, nodes[nodeId].ToVector3(), patchTris))
+                    Vector3 pt = nodes[nodeId].ToVector3();
+                    bool hit = patchIndex != null
+                        ? patchIndex.ContainsPoint(pt)
+                        : FemZoneMatcher.ContainsPoint(zone, pt, patchTris);
+                    if (hit)
                         matchedNodeSet.Add(nodeId);
                 }
 
@@ -778,13 +834,15 @@ namespace FluidForge.Solvers.Fem
             };
         }
 
-        private bool RunGmshVolumeMeshing(
+        private (bool UsedResample, bool FallbackRemeshed, double FallbackRemeshMaxDevMm) RunGmshVolumeMeshing(
             MeshRequest request,
             string caseDir,
             string stlPath,
             string mshPath,
             int order,
-            GmshAttempt attempt)
+            GmshAttempt attempt,
+            int facetCount,
+            bool alreadyRemeshed)
         {
             string gmshExe = !string.IsNullOrWhiteSpace(_options.GmshPath)
                 ? _options.GmshPath
@@ -799,35 +857,59 @@ namespace FluidForge.Solvers.Fem
             string stlFileName = Path.GetFileName(stlPath);
             string mshFileName = Path.GetFileName(mshPath);
 
-            bool useNetgen = _options.OptimizeNetgen;
-            bool skipClassify = _options.SecondOrderLinear && _options.MeshSizeFromCurvature <= 0;
+            bool useNetgen = _options.OptimizeNetgen && !_netgenUnavailable;
+            bool skipClassify = (_options.SecondOrderLinear && _options.MeshSizeFromCurvature <= 0)
+                                || (alreadyRemeshed && facetCount > 5_000);
             FemCommandResult lastRes = default!;
             if (!skipClassify)
             {
                 lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: true, useNetgen: useNetgen, logName: "gmsh.log");
                 if (IsGmshSuccess(lastRes, mshPath))
-                    return false;
+                    return (false, false, 0.0);
 
                 // Some distro Gmsh builds (e.g., Ubuntu apt) omit Netgen: fall back to Gmsh's built-in optimizer
                 if (useNetgen && IsNetgenUnavailable(lastRes))
                 {
+                    _netgenUnavailable = true;
                     useNetgen = false;
                     lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: true, useNetgen: false, logName: "gmsh_nonetgen.log");
                     if (IsGmshSuccess(lastRes, mshPath))
-                        return false;
+                        return (false, false, 0.0);
                 }
             }
 
             // Fallback: Direct Surface Loop without ClassifySurfaces/CreateGeometry
             lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: useNetgen, logName: "gmsh_fallback.log");
             if (IsGmshSuccess(lastRes, mshPath))
-                return false;
+                return (false, false, 0.0);
 
             if (useNetgen && IsNetgenUnavailable(lastRes))
             {
+                _netgenUnavailable = true;
                 lastRes = TryRunGmsh(gmshExe, caseDir, stlFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_fallback_nonetgen.log");
                 if (IsGmshSuccess(lastRes, mshPath))
-                    return false;
+                    return (false, false, 0.0);
+            }
+
+            // Fallback before voxel resampling: deterministic QEM surface remeshing on high-resolution STLs
+            if (!alreadyRemeshed && facetCount > 5_000)
+            {
+                string remeshedFileName = "surface_remeshed.stl";
+                string remeshedPath = Path.Combine(caseDir, remeshedFileName);
+                double targetEdgeMm = 0.8 * attempt.TargetMm;
+                double maxErrMm = 0.25 * attempt.TargetMm;
+                SurfaceRemeshResult remesh = StlSurfaceRemesher.Remesh(stlPath, remeshedPath, targetEdgeMm, maxErrMm);
+                if (remesh.Succeeded)
+                {
+                    SimulationLog.Detail(
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"{OutputConventions.MeshTag} Gmsh fallback surface remesh: {remesh.OriginalFacets:N0} -> {remesh.RemeshedFacets:N0} facets "
+                            + $"(targetEdge={targetEdgeMm:G4} mm, volErr={remesh.VolumeRelError * 100.0:F3}%, maxDev={remesh.MaxDeviationMm:F3} mm)."));
+                    lastRes = TryRunGmsh(gmshExe, caseDir, remeshedFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_remeshed_fallback.log");
+                    if (IsGmshSuccess(lastRes, mshPath))
+                        return (false, true, remesh.MaxDeviationMm);
+                }
             }
 
             // Fallback for dense voxel/marching-cubes STLs with touching pinch edges or overlapping facets:
@@ -846,7 +928,7 @@ namespace FluidForge.Solvers.Fem
                         StlWriter.WriteBinary(repairedPath, cleanedRepaired);
                         lastRes = TryRunGmsh(gmshExe, caseDir, repairedFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_repaired.log");
                         if (IsGmshSuccess(lastRes, mshPath))
-                            return false;
+                            return (false, false, 0.0);
                     }
                 }
                 catch
@@ -858,8 +940,8 @@ namespace FluidForge.Solvers.Fem
                 {
                     string resampledFileName = "input_mm_resampled.stl";
                     string resampledPath = Path.Combine(caseDir, resampledFileName);
-                    // Relative to the element size (scale-independent): 0.4 h, 0.3 h, 0.2 h
-                    double[] candidatePitches = new[] { 0.4, 0.3, 0.2 }.Select(f => f * attempt.TargetMm).ToArray();
+                    // Relative to the element size (scale-independent): 0.8 h first to avoid tet explosion, then 0.4 h, 0.3 h, 0.2 h
+                    double[] candidatePitches = new[] { 0.8, 0.4, 0.3, 0.2 }.Select(f => f * attempt.TargetMm).ToArray();
 
                     foreach (double pitchMm in candidatePitches)
                     {
@@ -870,7 +952,7 @@ namespace FluidForge.Solvers.Fem
                                 $"(pitch={pitchMm:F2} mm, V_orig={origVolMm3:F1} mm³, V_new={newVolMm3:F1} mm³, relErr={relErr * 100.0:F2}%).");
                             lastRes = TryRunGmsh(gmshExe, caseDir, resampledFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_resampled.log");
                             if (IsGmshSuccess(lastRes, mshPath))
-                                return true;
+                                return (true, false, 0.0);
                         }
                     }
                 }

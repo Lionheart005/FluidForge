@@ -68,6 +68,8 @@ namespace FluidForge.Core
                || key.StartsWith("MeshCells_", System.StringComparison.OrdinalIgnoreCase)
                || key.EndsWith("_BudgetCapped", System.StringComparison.OrdinalIgnoreCase)
                || key.EndsWith("_BudgetScaleFactor", System.StringComparison.OrdinalIgnoreCase)
+               || key.EndsWith("_UsedSurfaceRemesh", System.StringComparison.OrdinalIgnoreCase)
+               || key.EndsWith("_SurfaceRemeshMaxDevMm", System.StringComparison.OrdinalIgnoreCase)
                || key.EndsWith("_LoadCaseCount", System.StringComparison.OrdinalIgnoreCase)
                || key.Equals(MeshFailedKey, System.StringComparison.OrdinalIgnoreCase)
                || key.Equals(MeshFallbackKey, System.StringComparison.OrdinalIgnoreCase)
