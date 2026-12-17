@@ -1,7 +1,7 @@
-# Phase 5.2 Implementation Plan: FEM Budget Scaling, Reconstructed-Part Surface Remeshing & Notch Evaluation
+# Phase 5.2 Implementation Plan: Practical FEM Completion (Budget Scaling, Surface Remeshing, Multi-Load Cases, AM Realism & Notch Evaluation)
 
-> **Status:** **Ready to start** (optional hardening step between Phase 5.1 and Phase 6, [`ROADMAP.md`](ROADMAP.md)).
-> **Origin:** Follow-ups from Phase 5.1 ([`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) §6.8) and user review (`Kommentare.txt`, 2026-12-17).
+> **Status:** **Ready to start** (completes practical day-1 usability of static linear FEM & AM-SIMP before or alongside Phase 6, [`ROADMAP.md`](ROADMAP.md)).
+> **Origin:** Follow-ups from Phase 5.1 ([`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) §6.8), user review (`Kommentare.txt`, 2026-12-17), and practical FEM capability audit (2026-12-17).
 > **Binding Principles:** All Phase 5.1 principles remain strictly in force:
 > 1. `VerificationFine` is the production default; anything degraded or uncapped-converged is honestly graded `ResultGrade: "Exploration"`.
 > 2. Gates protect physical plausibility and are **never** lowered per project.
@@ -12,11 +12,15 @@
 
 ## 1. Goal & Context
 
-Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36-run verification suite (`34/36` pass, `11/12 VerificationFine`, `WindTower` VF `Final`). Three concrete engineering limitations remain before large reconstructed AM parts and budget-constrained geometries run smoothly end-to-end:
+Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36-run verification suite (`34/36` pass, `11/12 VerificationFine`, `WindTower` VF `Final`). Five concrete gaps still limit real-world, day-1 engineering use of static FEM & AM-SIMP:
 
-1. **Hard abort on `MaxElements`:** Today `GmshFemMesher` immediately rejects any variant whose estimated or meshed element count exceeds `MaxElements` (`FemTooManyElements`), discarding valid geometry instead of scaling cleanly to the finest feasible mesh.
-2. **Marching-cubes surface lock-in on PicoGK/SIMP parts:** `TwoTierRing`'s reconstructed STL (1.9 M facets, 650 cm³) cannot be reparametrized by Gmsh, and the ray-parity resample fallback fixes the boundary triangulation to 0.85 mm (`6.49 M` elements even at `Standard` numerics).
-3. **Last 2/36 FEM benchmark checks (`PlateWithHole @ VF` +2.39 %, `KirschSmallHole @ Standard` +5.08 %):** Both use `ν = 0` (`σ_zz ≡ 0`, exact 3D = 2D), so their conservative nodal overshoot is C3D10 Gauss-point-to-node extrapolation + 48-segment STL faceting at the curved hole edge.
+1. **Hard abort on `MaxElements`:** `GmshFemMesher` discards valid variants when `N > MaxElements` instead of scaling cleanly to the finest feasible mesh.
+2. **Marching-cubes surface lock-in on PicoGK/SIMP parts:** `TwoTierRing`'s reconstructed STL (1.9 M facets, 650 cm³) cannot be reparametrized by Gmsh and blows up the resample fallback (`6.49 M` tets).
+3. **Last 2/36 FEM benchmark checks (`PlateWithHole @ VF` +2.39 %, `KirschSmallHole @ Standard` +5.08 %):** Conservative C3D10 Gauss-point-to-node extrapolation + 48-segment STL faceting at `ν = 0`.
+4. **Single load case & missing everyday load primitives:** Real parts almost always need **multiple load cases** (cross-winds, operating vs. hydrotest pressure, wrench torque; single-load SIMP creates mechanisms that fail under cross-loads!) plus **moments/torque / remote forces** (`*COUPLING, TYPE=DISTRIBUTING`, which also avoids fake clamp singularities at bolt seats) and **centrifugal loads** (`*DLOAD, CENTRIF` for rotors/impellers).
+5. **AM / Polymer failure realism:** Today only isotropic elasticity and ductile von Mises stress are evaluated. 3D-printed FDM parts are strongly orthotropic (`*ELASTIC, TYPE=ENGINEERING CONSTANTS`), and brittle polymers / layered prints fail by **maximum principal tensile stress (Rankine)** and **interlayer Z-tensile stress ($\sigma_{zz}$ along build direction)** rather than von Mises alone.
+
+*(Advanced extensions — 1-way CFD→FEM spatial pressure mapping `CfdSurfacePressureField`, linear buckling `*BUCKLE`, modal frequency `*FREQUENCY`, and fast parallel `PaStiX` solver integration — are cleanly scoped in `FUTURE_IMPROVEMENTS.md` §2.5 as Phase 5.3 so Phase 5.2 stays crisp and directly executable.)*
 
 ---
 
@@ -88,12 +92,63 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 
 ---
 
+### WP5.2.4 — Multiple Load Cases (`LoadCases[]`), Distributing Coupling (Torque/RemoteForce) & Centrifugal Loads
+**Problem**
+- `FemOptions` currently supports only one flat `BoundaryConditions[]` list (one `*STEP`). Checking operating vs. hydrotest pressure, ±X/±Y wind directions, or wrench torque requires duplicating entire stages and re-meshing every time; single-load SIMP produces designs vulnerable to cross-loads.
+- No way to apply **torque / bending moments** (`MomentNm`), **eccentric/remote loads** (or singularity-free bolt-seat couplings via `*COUPLING, TYPE=DISTRIBUTING`), or **centrifugal body loads** (`*DLOAD, CENTRIF` for impellers/rotors).
+
+**Fix**
+1. **Multi-load-case support (`LoadCases[]`):**
+   - Add optional `List<FemLoadCaseSpec>? LoadCases` (`Name`, `Weight` for SIMP, `BoundaryConditions[]`, optional `GravityMmS2`, optional `Centrifugal`) to `FemOptions` (100 % backward-compatible: if `LoadCases` is null/empty, treat top-level `BoundaryConditions` + `GravityMmS2` as a single load case).
+   - **CalculiX (`CalculixDeckGenerator.cs`, `CalculixResultParser.cs`, `CalculixSolver.cs`):** Mesh **once**, emit one `*STEP` (`*STATIC`) per load case (`*BOUNDARY, OP=NEW`, `*CLOAD, OP=NEW`, `*DSLOAD, OP=NEW`, `*DLOAD, OP=NEW`), check equilibrium & energy gates for **every** load case, and report both per-case metrics (`Fem_LC_<Name>_MaxVonMisesMPa`, etc.) and worst-case envelopes (`Fem_MaxVonMisesMPa`, `Fem_MinSafetyFactor`, `Fem_MaxDisplacementMm`, `Fem_GoverningLoadCase`).
+   - **SIMP (`voxel_simp_langelaar.py` + `VoxelSimpTopologyOptimizer.cs`):** Support multiple load cases sharing the same assembled/factorized stiffness matrix $K(\xi)$, minimizing weighted compliance $\sum_k w_k f_k^T u_k$ with exact summed adjoint sensitivity.
+2. **Distributing Coupling (`Moment` / `RemoteForce`):**
+   - Add `FemBoundaryConditionType.Moment` (`MomentNm[3]`, optional `ReferencePointMm[3]`, default zone centroid) and `FemBoundaryConditionType.RemoteForce` (`ForceN[3]`, `ReferencePointMm[3]`).
+   - Emit CalculiX `*NODE` (reference node) + `*SURFACE` (zone faces) + `*COUPLING, REF NODE=..., SURFACE=..., TYPE=DISTRIBUTING` + `*DISTRIBUTING` + `*CLOAD` (DOFs 1–3 for force, 4–6 for moment). Include applied moments/remote forces in the equilibrium gate (`ΣM` / `ΣF`).
+3. **Centrifugal Body Load (`Centrifugal`):**
+   - Add optional `FemCentrifugalSpec` (`Rpm`, `AxisOriginMm[3]`, `AxisDirection[3]`) emitting `*DLOAD` `EALL, CENTRIF, ω², x1, y1, z1, x2, y2, z2` (with $\omega = 2\pi \cdot \text{RPM}/60$ in rad/s, consistent with SI-mm tonne/mm³ → N/mm³!). Include exact centrifugal resultant in equilibrium gate.
+4. Update `schemas/fem.schema.json`, `docs/fem-guide.md`, and `docs/config-reference.md`.
+
+**Acceptance**
+- Analytical verification tests (`FemIntegration`):
+  - Cantilever under pure tip **moment** $M$ (`Moment` via distributing coupling): tip deflection $u = M L^2 / (2 E I)$ and bending stress $\sigma = M c / I$ within ≤ 2 % at `VerificationFine`.
+  - Rotating solid disk / ring (`Centrifugal`): radial & hoop stress vs. Timoshenko analytical rotating-disk formula within ≤ 2 % at `VerificationFine`.
+  - 2-load-case cantilever (+Z and +Y) produces exact envelope metrics and equilibrium pass for both cases on a single mesh.
+  - Multi-load SIMP Python unit test: finite-difference adjoint check (`< 1e-6`) and symmetric 2-load design.
+
+---
+
+### WP5.2.5 — AM Material Realism: Orthotropic FDM Elasticity & Principal / Interlayer Stress Metrics
+**Problem**
+- `FemMaterialModel.OrthotropicFdm` exists in `FemOptions.cs:21` but is ignored by `CalculixDeckGenerator` (always emits isotropic `*ELASTIC`).
+- Only ductile von Mises stress is reported, missing tensile brittle failure (Rankine maximum principal stress $\sigma_1$) and interlayer delamination ($\sigma_{\text{build}}$ along the print build axis $Z$) for FDM polymers and anisotropic LPBF parts.
+
+**Fix**
+1. **Orthotropic elasticity (`OrthotropicFdm`):**
+   - Extend `FemMaterialOptions` / `MaterialLibrary` with optional orthotropic constants (`YoungsModulusZMPa`, `ShearModulusXZMPa`, `PoissonsRatioXZ`, `BuildDirection[3]` default `[0,0,1]`, `YieldStrengthZMPa`) — keeping full backward compatibility for isotropic materials.
+   - When `Model == OrthotropicFdm`, emit CalculiX `*ELASTIC, TYPE=ENGINEERING CONSTANTS` (9 constants: $E_1, E_2, E_3, \nu_{12}, \nu_{13}, \nu_{23}, G_{12}, G_{13}, G_{23}$) + `*ORIENTATION` aligned with `BuildDirection` (validated for thermodynamic positive-definiteness!).
+2. **Principal & Interlayer Stress Metrics (`CalculixResultParser.cs`, `CalculixVtuWriter.cs`):**
+   - Compute exact 3×3 symmetric stress-tensor eigenvalues at every node (from the 6 stress components already parsed from `.frd`!) to report:
+     - `Fem_MaxPrincipalStressMPa` (maximum tensile $\sigma_1$, Rankine criterion for brittle polymers/ceramics),
+     - `Fem_MinPrincipalStressMPa` (maximum compressive $\sigma_3$),
+     - `Fem_MaxBuildDirStressMPa` ($\sigma_{nn} = \mathbf{b}^T \boldsymbol{\sigma} \mathbf{b}$ along `BuildDirection`, plus `Fem_MinInterlayerSafetyFactor` when `YieldStrengthZMPa` is set).
+   - Export `MaxPrincipal_MPa` and `BuildDirStress_MPa` into `job.vtu` alongside `VonMises_MPa`.
+3. Update `schemas/fem.schema.json`, `docs/fem-guide.md`, and `docs/config-reference.md`.
+
+**Acceptance**
+- Unit tests: 3×3 principal-stress eigenvalue accuracy (hydrostatic, uniaxial, pure shear, rotated tensor), positive-definiteness validation for orthotropic constants, deck generation with `*ELASTIC, TYPE=ENGINEERING CONSTANTS` + `*ORIENTATION`.
+- Live CalculiX test (`FemIntegration`): orthotropic bar pulled along XY vs. Z reproduces $E_{xy}$ vs. $E_z$ deflection within 1 % and exact $\sigma_{\text{build}}$ = applied tensile stress.
+
+---
+
 ## 3. Recommended Execution Order (for a New Chat)
 
-1. **WP5.2.1** (`ElementBudgetPolicy: ScaleToFit` + `ResultGrading` + tests + schema/docs) — self-contained C# core feature, fast to verify.
-2. **WP5.2.2** (PicoGK/SIMP surface remeshing before Gmsh + live `TwoTierRing` FEM validation) — unblocks full AM-topoopt → CalculiX validation.
-3. **WP5.2.3** (C3D10 notch stress evaluation / Gauss-point metric + `ν > 0` 3D reference + `--verify-fem` rerun).
-4. Update `.plans/ROADMAP.md` and `.plans/FUTURE_IMPROVEMENTS.md` → proceed to **Phase 6** (`plan_control_room_and_agent_harness.md`).
+1. **WP5.2.1** (`ElementBudgetPolicy: ScaleToFit` + `ResultGrading` + OpenFOAM `maxGlobalCells` audit) — self-contained core feature, fast to verify.
+2. **WP5.2.4** (Multi-load cases `LoadCases[]` in CalculiX & SIMP + `Moment`/`RemoteForce` distributing coupling + `Centrifugal`) — highest practical day-1 engineering impact.
+3. **WP5.2.5** (`OrthotropicFdm` engineering constants + `MaxPrincipal` & `BuildDirStress` metrics + `.vtu`) — small, clean, immediately valuable for 3D-printed parts.
+4. **WP5.2.2** (PicoGK/SIMP surface remeshing before Gmsh + live `TwoTierRing` FEM validation) — unblocks full AM-topoopt → CalculiX validation.
+5. **WP5.2.3** (C3D10 notch stress evaluation / Gauss-point metric + `ν > 0` 3D reference + `--verify-fem` rerun).
+6. Update `.plans/ROADMAP.md` and `.plans/FUTURE_IMPROVEMENTS.md` → proceed to **Phase 6** (`plan_control_room_and_agent_harness.md`).
 
 ---
 
@@ -102,4 +157,6 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 - [ ] WP5.2.1: `ElementBudgetPolicy` (`Fail` | `ScaleToFit`), `t_min` floor, `Fem_BudgetCapped` + `ResultGrading`, OpenFOAM `maxGlobalCells` audit, unit tests & schema.
 - [ ] WP5.2.2: Deterministic surface remeshing for high-facet/PicoGK STLs with volume/deviation checks; live `TwoTierRing` reconstructed-part CalculiX validation passing equilibrium & energy gates.
 - [ ] WP5.2.3: C3D10 notch extrapolation / integration-point evaluation & `ν > 0` 3D hole-plate reference; `--verify-fem` report & `docs/fem-guide.md` updated.
+- [ ] WP5.2.4: Multi-load-case `LoadCases[]` (single-mesh CalculiX multi-`*STEP` envelope + multi-load SIMP), `Moment` / `RemoteForce` (`*COUPLING, TYPE=DISTRIBUTING`), `Centrifugal` (`*DLOAD, CENTRIF`), analytical benchmarks & tests.
+- [ ] WP5.2.5: `OrthotropicFdm` (`*ELASTIC, TYPE=ENGINEERING CONSTANTS` + `*ORIENTATION`), `Fem_MaxPrincipalStressMPa` / `Fem_MaxBuildDirStressMPa` + `.vtu` export & tests.
 - [ ] Handover: `ROADMAP.md` & `FUTURE_IMPROVEMENTS.md` updated; unit tests green in WSL & Windows.

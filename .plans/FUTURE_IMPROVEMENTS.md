@@ -57,14 +57,25 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   7. Removal of environment-dependent nonsense tests and fix of the `ExecutableResolver` silent binary substitution they exposed.
 - **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)
 
-### 2.4 Phase 5.2 — FEM Budget Scaling, Reconstructed-Part Surface Remeshing & Notch Evaluation (Ready)
-- **Area:** FEM Meshing Pipeline, Budget Policy & Verification Suite
-- **Effort / Difficulty:** Medium
+### 2.4 Phase 5.2 — Practical FEM Completion (Budget Scaling, Remeshing, Multi-Load, AM Realism & Notch Eval — Ready)
+- **Area:** FEM Meshing Pipeline, Budget Policy, Load Cases, AM Material Realism & Verification Suite
+- **Effort / Difficulty:** Medium–High (5 atomic work packages)
 - **Detailed Plan:** [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md)
 - **Key Deliverables:**
-  1. **Controlled Element-Budget Scaling (`ElementBudgetPolicy: Fail | ScaleToFit`):** Instead of hard-aborting valid variants on `MaxElements`, compute $h_{\text{fit}} = h \cdot (N / (0.9 \cdot N_{\max}))^{1/3}$ down to a hard `t_min` floor (`≥ 1` element through wall thickness), publish `Fem_BudgetCapped = 1`, and grade honestly via `ResultGrading` (`Exploration` unless `Fem_MeshConverged = 1` proves convergence); plus OpenFOAM `maxGlobalCells` audit.
-  2. **Surface remeshing of PicoGK/SIMP parts before Gmsh:** Isotropic surface remeshing/decimation of marching-cubes STLs (`TwoTierRing`: 1.9 M facets, 650 cm³) to target `h` with watertightness and volume/deviation checks, unblocking CalculiX validation of reconstructed AM parts.
-  3. **C3D10 notch extrapolation / Gauss-point evaluation & 3D `ν > 0` hole-plate reference:** Settle the remaining 2/36 benchmark checks (`PlateWithHole @ VF` +2.39 %, `KirschSmallHole @ Standard` +5.08 %) honestly without tuning, and add a `ν > 0` 3D elasticity reference (Sternberg & Sadowsky 1949; Folias & Wang 1990).
+  1. **WP5.2.1 — Controlled Element-Budget Scaling (`ElementBudgetPolicy: Fail | ScaleToFit`):** Compute $h_{\text{fit}} = h \cdot (N / (0.9 \cdot N_{\max}))^{1/3}$ down to a hard `t_min` floor (`≥ 1` element through wall thickness), publish `Fem_BudgetCapped = 1`, grade honestly via `ResultGrading` (`Exploration` unless `Fem_MeshConverged = 1`); plus OpenFOAM `maxGlobalCells` audit.
+  2. **WP5.2.2 — Surface remeshing of PicoGK/SIMP parts before Gmsh:** Isotropic surface remeshing/decimation of marching-cubes STLs (`TwoTierRing`: 1.9 M facets, 650 cm³) to target `h` with watertightness and volume/deviation checks, unblocking CalculiX validation of reconstructed AM parts.
+  3. **WP5.2.3 — C3D10 notch extrapolation / Gauss-point evaluation & 3D `ν > 0` hole-plate reference:** Settle the remaining 2/36 benchmark checks honestly without tuning, and add a `ν > 0` 3D elasticity reference (Sternberg & Sadowsky 1949; Folias & Wang 1990).
+  4. **WP5.2.4 — Multi-Load Cases, Distributing Coupling & Centrifugal Loads:** Single-mesh multi-`*STEP` envelope in CalculiX + multi-load-case SIMP (prevents single-load mechanisms), `Moment` / `RemoteForce` via `*COUPLING, TYPE=DISTRIBUTING` (torque & singularity-free bolt seats), and `Centrifugal` (`*DLOAD, CENTRIF` for rotors/impellers).
+  5. **WP5.2.5 — AM Material Realism:** `OrthotropicFdm` (`*ELASTIC, TYPE=ENGINEERING CONSTANTS` + `*ORIENTATION` along build direction) + `Fem_MaxPrincipalStressMPa` (Rankine) and `Fem_MaxBuildDirStressMPa` (interlayer Z-tension) in parser & `.vtu`.
+
+### 2.5 Phase 5.3 — Advanced Structural Multiphysics & Solver Speed (Backlog)
+- **Area:** 1-Way FSI, Stability/Dynamics & Parallel FEM Solvers
+- **Effort / Difficulty:** Medium–High
+- **Key Deliverables:**
+  1. **1-Way CFD → FEM Spatial Surface Pressure Mapping (`LoadSource: CfdSurfacePressureField`):** Map OpenFOAM/SU2 wall pressure fields directly onto FEM surface faces (`*DSLOAD` / consistent nodal tractions) with a hard `< 1 %` force & moment conservation gate.
+  2. **Linear Buckling (`*BUCKLE`) & Modal Frequency (`*FREQUENCY`):** Essential for slender/aero structures (`WindTower`, struts, fins) where buckling load factor (`Fem_BucklingLoadFactor`) or vortex-shedding resonance (`Fem_FirstNaturalFreqHz` vs. Strouhal frequency) governs before static yield.
+  3. **Fast Parallel Direct Solver Support (`PaStiX` / `PARDISO`):** Detect/use `ccx` with PaStiX (`SOLVER=PASTIX`) in `CalculixSolver` & `sim.ps1 doctor` to cut 4M-DOF `VerificationFine` solves from ~40 min (single-threaded PCG) down to ~2 min.
+  4. *(Later / Separate Scope: Shell elements `S6`/`S8R` for wings/large thin panels, ASME VIII-2 stress linearization, nonlinear contact/plasticity; thermal/thermo-mechanical coupling sits in Phase 7.)*
 
 ---
 
