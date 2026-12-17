@@ -26,5 +26,6 @@
       "ForceDirection": [1.0, 0.0, 0.0]
     }
   ],
-  "Threads": 4
+  "Threads": 4,
+  "TimeoutSeconds": 3600
 }

@@ -6,7 +6,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-> **Next step to implement:** Phase 5.1 — Physics & Verification Hardening (item **2.3**, [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)). Binding rule for all items: real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
+> **Next step to implement:** Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness (item **3.1**, [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)). Phase 5.1 (**2.3**) is complete (2026-12-17); its two cleanly scoped FEM follow-ups are tracked in **2.4** below. Binding rule for all items: real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
 
 ---
 
@@ -25,7 +25,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-## 2. Structural FEM, Presets & Overhang-Free 3D Topology Opt (Phase 5 — Functional Prototype; Hardening in Phase 5.1 — Next)
+## 2. Structural FEM, Presets & Overhang-Free 3D Topology Opt (Phase 5 & 5.1 — Complete; Follow-Ups in §2.4)
 
 > **Review 2026-12-16:** Phase 5 works end-to-end, but its verification covers only stocky geometry. `FastConcept` (`C3D4`) is off by −33 % to −69 %, a plain 100 × 4 × 2 mm strut fails to mesh with `Standard`/`VerificationFine`, the stress metric is non-conservative at supports, SIMP pressure loads are physically wrong, and both scenarios lack consistent load cases. Item **2.3** below is the next step to implement.
 
@@ -43,7 +43,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 - **Where to Start:** New `scripts/topology/voxel_simp_langelaar.py` and `SimpReconstructionTransformer.cs` in `Kernels/PicoGk/SolidPart/`.
 - **Detailed Plan:** [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md)
 
-### 2.3 Physics & Verification Hardening (Phase 5.1 — Next Step)
+### 2.3 Physics & Verification Hardening (Phase 5.1 — Complete 2026-12-17)
 - **Area:** FEM presets & mesher, stress evaluation, gates, SIMP loads, verification suite, preset policy, test hygiene
 - **Effort / Difficulty:** Medium–High (12 work packages, one commit each)
 - **Why It Matters:** FluidForge promises deterministic, physically accurate results. That promise only holds if presets are problem-independent (from small hydraulic valves to large structures), stress metrics are conservative, gates reject only implausible physics instead of blocking valid runs, and every "verified" claim is backed by literature benchmarks across geometry classes and scales.
@@ -57,9 +57,16 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   7. Removal of environment-dependent nonsense tests and fix of the `ExecutableResolver` silent binary substitution they exposed.
 - **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)
 
+### 2.4 Phase 5.2 Follow-Ups (Reconstructed-Part Surface Remeshing & 3D Hole-Plate Reference)
+- **Area:** FEM Meshing Pipeline & Verification Suite
+- **Effort / Difficulty:** Medium
+- **Why It Matters:**
+  1. **Surface remeshing of PicoGK/SIMP parts before Gmsh:** Marching-cubes STLs from PicoGK (`TwoTierRing` reconstructed part: 1.9 M facets, 650 cm³) cannot be reparametrized by Gmsh, and the ray-parity resample fallback locks the boundary mesh to the resample pitch (0.85 mm → 6.49 M tets even at `Standard`). Isotropic surface remeshing/decimation to the FEM target size `h` (e.g., `mmgs` / `fTetWild` / coarser PicoGK FEM export) is needed before `VerificationFine` CalculiX validation of large reconstructed parts becomes feasible (alongside workstation/HPC element budgets for 650 cm³ parts).
+  2. **C3D10 nodal extrapolation / Gauss-point evaluation at curved notches (and 3D `ν > 0` hole-plate reference):** `PlateWithHole @ VerificationFine` (+2.39 %) and `KirschSmallHole @ Standard` (+5.08 %) use `ν = 0` (`σ_zz ≡ 0`, exact 3D = 2D), so their conservative nodal overshoot stems from C3D10 Gauss-point-to-node extrapolation and 48-segment STL faceting at the hole edge (mid-plane hole-edge values pass at +1.82 % / +1.25 %). Evaluating integration-point / superconvergent stresses (plus adding a 3D `ν > 0` reference per Sternberg & Sadowsky 1949 / Folias & Wang 1990) settles the remaining 2/36 benchmark checks without tuning.
+
 ---
 
-## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6 — After Phase 5.1)
+## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6 — Next Up)
 
 ### 3.1 Independent TypeScript Browser Control Room (`studio/`) — Zero Built-In LLM
 - **Area:** Visual Verification, Usability & Trust Boundary

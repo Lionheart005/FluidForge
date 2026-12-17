@@ -48,6 +48,8 @@ mesh-converged. Remedy (later work package): a matrix-free/GPU voxel solver or l
 | Reconstruction | floating starts 5 before / 0 after repair; facet overhang violation 5.15 % |
 | CalculiX validation | **not feasible**: see below |
 
+**Horizontal SIMP pressure resultant (185 N):** Exact port integration `−p · Σ(A · n)` over the open inlet (`132.24 mm²` along `−X`) and the 20 outlets (10 axial along `−Z`, 10 radial nearly balanced) at `1.611 MPa` yields `(+202.9, 0.0, +110.6) N`. The SIMP pressure component `(+174.0, +64.4, +167.5) N` therefore physically reproduces the unrestrained inlet pressure thrust (`+X`) and the axial outlet thrust (`+Z`). Because `Σ(A · n) ≡ 0` on a closed voxel grid, the `64.4 N` in Y (~10 voxel faces of `4 mm²` ≈ 0.23 % of the wetted area) and the `+57 N` deviation in Z stem specifically from port-opening truncation / `fluid_wetted` masking on the 2-mm grid.
+
 The CalculiX validation of the reconstructed part does not run:
 
 - **`VerificationFine`:** about 2.3 M C3D10 elements (budget 2 M), and the h/1.5 convergence mesh would need about 7.8 M.
