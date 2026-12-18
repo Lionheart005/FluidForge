@@ -161,35 +161,69 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Standa
 
 ---
 
-## 5-Minute Quickstart
+## Usage
 
-1. **Create a new project** from the 3D, 2D, Internal3D, or Vascular3D template:
-   ```powershell
-   .\scripts\new-project.ps1 MyComponent                      # External 3D (PicoGK -> Gmsh 3D -> SU2)
-   .\scripts\new-project.ps1 MyAirfoil -Template 2D         # External 2D (Planar2D -> Gmsh 2D -> SU2)
-   .\scripts\new-project.ps1 MyPipe -Template Internal3D    # Internal 3D (PicoGK / ShapeKernel -> OpenFOAM)
-   .\scripts\new-project.ps1 MyManifold -Template Vascular3D # Organic branched channels (docs/vascular-routing.md)
+FluidForge can be used in two ways. Both run the same deterministic engine; the second adds a local web app for the
+engineer and lets an AI coding agent write the project.
+
+### A — Manually with the CLI
+
+1. **Create a project** from a template (Linux, WSL, macOS or Windows; on Windows also `.\scripts\new-project.ps1 <Name> -Template <Key>`):
+   ```bash
+   dotnet run --project src/FluidForge -- --new-project MyComponent --template 3D          # external 3D: PicoGK -> Gmsh 3D -> SU2
+   dotnet run --project src/FluidForge -- --new-project MyAirfoil   --template 2D          # external 2D: Planar2D -> Gmsh 2D -> SU2
+   dotnet run --project src/FluidForge -- --new-project MyPipe      --template Internal3D  # internal 3D: PicoGK + ShapeKernel -> OpenFOAM
+   dotnet run --project src/FluidForge -- --new-project MyManifold  --template Vascular3D  # branched channels (docs/vascular-routing.md)
    ```
-2. **Edit geometry, fitness, and parameters:**
-   - Parameters & bounds (`project.json`, Single Source of Truth)
-   - Geometry (`<Name>GeometryGenerator.cs`)
-   - Objective function (`<Name>FitnessCalculator.cs`, framework maximizes `Fitness`)
-   - Preset & overrides (`simulation.json`, e.g. `"Preset": "External3D:Turbulent:StandardFine"`)
-3. **Verify configuration & run unit tests locally (no CFD solvers needed):**
-   ```powershell
+   The project lives in `src/projects/<Name>/` and stays local (gitignored).
+2. **Describe the part:** parameters and bounds in `project.json` (single source of truth), geometry in
+   `<Name>GeometryGenerator.cs`, objective in `<Name>FitnessCalculator.cs` (FluidForge maximizes `Fitness`), preset and
+   the few settings that differ in `simulation.json` and `solvers/*.json`.
+3. **Check before computing** (no solver needed for the first two):
+   ```bash
    dotnet build FluidForge.sln
-   dotnet test FluidForge.sln --filter "Category!=Integration"
-   dotnet run --project src\FluidForge --no-build -- MyComponent --print-config
-   dotnet run --project src\FluidForge --no-build -- MyComponent --smoke-test
+   dotnet run --project src/FluidForge --no-build -- MyComponent --check                 # configuration, workflow, presets, schemas
+   dotnet run --project src/FluidForge --no-build -- MyComponent --print-config          # effective values and their origin
+   dotnet run --project src/FluidForge --no-build -- MyComponent --smoke-test --render   # one geometry + inspection sheet
    ```
-4. **Deploy and run on the Linux compute server:**
-   - **First-Time Server Setup:** Run [`src/FluidForge/setup_server.sh`](src/FluidForge/setup_server.sh) once on a fresh Ubuntu server (rootless, installs Miniforge3 into `~/miniconda`, `conda-forge` packages, SU2, MPICH, Gmsh, PicoGK, .NET 9, and `opt-py`). Configure an SSH host alias + key in `~/.ssh/config` and enter the alias once as default of `$Server` in [`scripts/sim.ps1`](scripts/sim.ps1). See [`scripts/README.md`](scripts/README.md) for details.
+4. **Run** locally (`dotnet run --project src/FluidForge --no-build -- MyComponent`, results in `results/MyComponent/`)
+   or on a Linux compute server with [`scripts/sim.ps1`](scripts/sim.ps1). First-time server setup:
+   [`src/FluidForge/setup_server.sh`](src/FluidForge/setup_server.sh) (rootless) and an SSH host alias, see
+   [`scripts/README.md`](scripts/README.md).
    ```powershell
    .\scripts\sim.ps1 doctor -Project MyComponent
-   .\scripts\sim.ps1 run    -Project MyComponent
+   .\scripts\sim.ps1 run    -Project MyComponent      # deploy, build on the server, start
    .\scripts\sim.ps1 log
    .\scripts\sim.ps1 fetch  -Project MyComponent
    ```
+5. **Evaluate:** `results.csv`, `diagnose.json` (`--diagnose`), `effective-config.json` and `preset-diff.json` in the
+   run folder; [Server Workflow](docs/server-workflow.md) covers resume, calibration and rechecks.
+
+### B — With the Control Room and an AI agent
+
+The [Control Room](docs/control-room.md) (`studio/`) is a local web app. It contains no LLM: you bring your own coding
+agent (Claude Code, Codex, Cursor, …), and the Control Room shows what the agent built and checks it independently.
+Run it where `dotnet`, `git` and the runs live — on Windows that is WSL:
+
+```bash
+cd studio && npm install && npm run dev       # http://localhost:5173
+```
+
+1. **New project:** name, physics intent and template; the Control Room runs the same `--new-project` command.
+2. **Brief:** problem statement, tested presets, allowed deviations, objectives, constraints, budget, baseline and
+   attachments (requirement documents, drawings). *Save*, then *Sign off*: the signed brief becomes the reference
+   specification.
+3. **Hand over:** *Copy initial build prompt* and paste it into your agent. It builds the project inside
+   `src/projects/<Name>/` following the [Agent Playbook](docs/agent-playbook.md) and reports in a logbook.
+4. **Pre-Flight:** inspection sheet, measured geometry, the agent's design summary, the **Core Integrity** badge
+   (nothing outside the project changed, sign-off and approvals as recorded, no gate overridden on this machine) and
+   preset overrides.
+5. **Launch:** locally (FluidForge is built first and runs from its own copy) or on a server (only when the server
+   runs exactly the checked code; deploy with `sim.ps1 deploy`).
+6. **Monitor:** run view with KPIs and plots, pipeline graph, logbook with *Since your last visit*, and a change card
+   for every specification change, including the evaluator code diff and an honest outcome against the baseline.
+   Results changed after the fact are flagged. An agent may watch server runs only with a read-only SSH key.
+7. **Decide:** acknowledge, approve or reject specification versions; *Copy refinement prompt* for the next round.
 
 ## Documentation (`docs/` & Guides)
 
@@ -204,7 +238,8 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Standa
 - **[2D Geometry Kernel: `Planar2D` (`src/FluidForge/Kernels/Planar2D/README.md`)](src/FluidForge/Kernels/Planar2D/README.md)** — Analytical 2D contours (`Shape2D`, `Lattice2D`, corner detection).
 - **[Architecture & Developer Guide (`src/FluidForge/README.md`)](src/FluidForge/README.md)** — Clean architecture, interfaces, pipeline internals, and test suite.
 - **[Engineering Control Room (`docs/control-room.md`)](docs/control-room.md)** — Phase 6 local web app (`studio/`): brief with attachments and 1-click agent handover, inspection sheet, pipeline graph, run monitoring and sync, independent Core Integrity check, native keywords and written values, change cards and agent logbook. Start with `cd studio && npm install && npm run dev`.
-- **[Agent Playbook (`docs/agent-playbook.md`)](docs/agent-playbook.md)** — Rules for any workspace AI agent: edit boundaries, verification commands, presets/gates, specification changes, logbook.
+- **[Agent Playbook (`docs/agent-playbook.md`)](docs/agent-playbook.md)** — Rules for any workspace AI agent: creating the project, edit boundaries, verification commands, presets/gates, specification changes, logbook, read-only results.
+- **[Known Issues (`docs/known-issues.md`)](docs/known-issues.md)** — Tests that fail for a documented reason (category `KnownIssue`) and other known limitations.
 - **[MCP Facade (`tools/FluidForge.Mcp/README.md`)](tools/FluidForge.Mcp/README.md)** — Optional stdio MCP server exposing `--check`, `--smoke-test --render`, `--explain-workflow`, `--diagnose` and `preset-diff.json` as tools (no LLM inside).
 - **[Local Override Escape Hatch (`config/README.md`)](config/README.md)** — Machine-specific `*.local.json` rules.
 - **[Third-Party Notices (`THIRD_PARTY_NOTICES.md`)](THIRD_PARTY_NOTICES.md)** — PicoGK, LEAP 71 ShapeKernel, Clipper2, SU2, OpenFOAM, Gmsh, MPICH, BoTorch, and pymoo licenses.
@@ -217,13 +252,22 @@ FluidForge is in an early, actively evolving stage with several known limitation
 - **Physical scope:** Steady-state, incompressible, isothermal flow and linear structural FEM (solid `C3D10`: static, linear buckling, modal). CFD → FEM coupling is one-way (scalar metrics via `LoadFromMetrics`, or the mapped wall-pressure field). Thermal and conjugate heat transfer (planned, Phase 7), transient flow, nonlinear materials and shell elements for large thin-walled parts are not implemented.
 - **Extreme geometries:** Near the boundaries of large search spaces, geometrically invalid or hard-to-mesh variants can still arise and must be caught cleanly.
 - **Problem formulation:** An optimizer always finds whatever the objective function and constraints reward — carefully defining boundary conditions and restrictions remains essential engineering work.
+- **Control Room trust boundary:** It makes changes visible (core, sign-off, approvals, results, machine overrides) and blocks launches until you acknowledge them, but it is tamper-evident, not tamper-proof: a process with your user rights can defeat it deliberately. See [what is protected — and what is not](docs/control-room.md#what-is-protected--and-what-is-not). A change card cannot yet re-evaluate a champion under the reference setup automatically.
+- **Known failing tests:** four live/benchmark tests fail for documented reasons, e.g. the FEM hole-plate nodal stress peak at `StandardFine` lies 2.3–2.4 % above the analytical reference (tolerance 2 %, not raised). They are listed with their diagnosis in [Known Issues](docs/known-issues.md).
 
 ## Roadmap & Contributing
 
 Contributions, bug reports, critique, and ideas are warmly welcome — not only from software engineering, but equally from **fluid mechanics**, **numerical optimization**, **additive manufacturing**, and **algorithmic geometry generation**!
 
-- **[Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)** — Local build/test commands, Core Integrity Rule, coding conventions, and PR checklist.
-- **[Planning & Roadmap (`.plans/README.md`)](.plans/README.md)** — Active milestones ([`.plans/ROADMAP.md`](.plans/ROADMAP.md)) and prioritized backlog ([`.plans/FUTURE_IMPROVEMENTS.md`](.plans/FUTURE_IMPROVEMENTS.md)).
+- **[Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)** — Local build/test commands, the binding project rules, test criteria, coding conventions, and PR checklist.
+
+**Roadmap**
+
+- **Phase 7 — Heat exchangers and thermal CFD:** an organic and technical fin / lamella geometry kernel and OpenFOAM
+  thermal simulation up to conjugate heat transfer.
+- **Extended FEM example:** a second public example focused on structural FEM workflows.
+- **Phase 8 (optional) — outer-loop code evolution:** an external wrapper that drives the CLI / MCP facade and the
+  Control Room; FluidForge itself stays free of LLMs.
 
 ## License
 

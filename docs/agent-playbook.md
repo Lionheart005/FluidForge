@@ -57,7 +57,7 @@ The **specification** is everything that defines *what is measured and what coun
 
 - FluidForge fingerprints the specification of every run and records a `SpecVersion` (`v1`, `v2`, …) in `results.csv` and `spec-history.json`, with a deterministic plain-language diff. You cannot suppress this.
 - Changes are classified: **requirement relaxed** (constraint limit moved in the permissive direction, load case/BC changed, preset tier lowered, gate threshold changed) · **objective changed** (weights, objective set, evaluator code, workflow) · **logged only** (design space: geometry, parameters, bounds).
-- Prefer declaring objectives and constraints **as data** in `project.json` (`Objectives`, `Constraints`, see [config-reference](config-reference.md#projectjson)). Then diffs read as "Max. von Mises 160 → 220 MPa" instead of "evaluator code changed".
+- Prefer declaring objectives and constraints **as data** in `project.json` (`Objectives`, `Constraints`, see [config-reference](config-reference.md#2-projectjson-projectconfigdto)). Then diffs read as "Max. von Mises 160 → 220 MPa" instead of "evaluator code changed".
 - **Every specification change needs a `SpecChange` logbook entry** that names the new `specVersion` and says *why*. Without it the Control Room shows *"No justification given"*.
 - With `SpecChangePolicy = ApprovalRequired` the runner pauses before the next evaluation until the engineer approves the new version in the Control Room.
 

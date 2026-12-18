@@ -293,4 +293,4 @@ The unit tests (about 1,700 of the 1,770+ tests) run in minutes on Windows and L
 5. **The folder name is the sole source of the project name** — there is no `"ProjectName"` field in `project.json`.
 
 ### Outlook & Next Milestones
-Historical refactoring notes and current development plans are documented in **[`.plans/README.md`](../../.plans/README.md)** and **[`.plans/ROADMAP.md`](../../.plans/ROADMAP.md)**.
+The roadmap is summarized in the [README](../../README.md#roadmap--contributing); contribution rules are in [CONTRIBUTING](../../CONTRIBUTING.md).

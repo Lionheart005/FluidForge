@@ -1,6 +1,6 @@
 # Engineering Control Room (`studio/`)
 
-> **See also:** [Agent Playbook](agent-playbook.md) · [Configuration Reference](config-reference.md#21-specification-versioning-phase-6) · [Server Workflow](server-workflow.md) · plan: [`.plans/plan_control_room_and_agent_harness.md`](../.plans/plan_control_room_and_agent_harness.md)
+> **See also:** [Agent Playbook](agent-playbook.md) · [Configuration Reference](config-reference.md#21-specification-versioning-phase-6) · [Server Workflow](server-workflow.md)
 
 The Control Room is a local web app that sits **outside** the FluidForge engine. It shows the engineer what a workspace AI agent built and what a run produced, and it checks the core independently. It contains no LLM and calls no AI API.
 
@@ -15,6 +15,14 @@ npm run dev                  # API on http://127.0.0.1:5180, web app on http://l
 Production-style: `npm run build && npm start` (the API server then also serves the built app on port 5180). The repository root is found from the `studio/` location; override with `STUDIO_REPO_ROOT`. Other variables: `STUDIO_PORT`, `STUDIO_SYNC_DIR` (default `server-results`), `STUDIO_REMOTE_DIR` (default `Documents/FluidForge`), `STUDIO_DOTNET`, `STUDIO_STATE_DIR`.
 
 The Control Room keeps its own state **outside the repository**, by default in `~/.fluidforge-studio/<folder>-<hash of the repository path>/` (override: `STUDIO_STATE_DIR`): the register of sign-offs and decisions (`register/<Project>.json`), run logs (`runs/`), the build copies runs start from (`bin/`) and the last visit per project. An agent working in the repository does not write there by accident.
+
+### Running it on Windows: use WSL
+
+Start the Control Room **inside WSL**, in the same Linux environment where `dotnet`, `git`, the solvers and the runs live:
+
+- `studio/node_modules` contains Linux binaries after `npm install` in WSL; do not mix it with a Windows `npm install`.
+- *Sync* and *Launch on server* call `ssh`/`scp` **in WSL** and use `~/.ssh/config` and the keys of WSL, not the Windows configuration that `scripts/sim.ps1` uses. Set up the host alias and key on both sides (or copy them) before the first sync.
+- Runs started with *Launch run* are child processes of WSL. They stop when the WSL VM shuts down, which happens when the last WSL window or terminal closes. Keep a WSL terminal open for long local runs, or run long jobs on a server.
 
 ## Views
 
