@@ -142,6 +142,13 @@ namespace FluidForge.Core
         public bool IsPreConstraintInfeasible => FailedStage == EvaluationFailureStage.PreConstraint;
 
         public float Fitness { get; set; }
+
+        /// <summary>
+        /// Phase 6 (6A.5): specification version (<c>v1</c>, <c>v2</c>, …) in effect when this variant was evaluated,
+        /// see <c>spec-history.json</c>. <c>null</c> for records of runs from before Phase 6.
+        /// </summary>
+        public string? SpecVersion { get; set; }
+
         public string StlPath { get; set; } = "";
         public string MeshPath { get; set; } = "";
 

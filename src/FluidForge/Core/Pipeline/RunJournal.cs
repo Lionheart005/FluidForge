@@ -186,6 +186,32 @@ namespace FluidForge.Core
         /// </summary>
         /// <exception cref="InvalidOperationException">The header line is unreadable.</exception>
         public static RunJournalContent? Read(string path)
+            => ReadCore(path);
+
+        /// <summary>
+        /// Phase 6 (6A.2): stored records of a journal (raw pipeline results, before fitness evaluation), for read-only
+        /// diagnostics. Unreadable entries are skipped; an absent journal yields an empty list.
+        /// </summary>
+        public static List<ModelRecord> ReadRecords(string path)
+        {
+            var records = new List<ModelRecord>();
+            RunJournalContent? content;
+            try { content = ReadCore(path); }
+            catch (InvalidOperationException) { return records; }
+            if (content == null) return records;
+            foreach (RunJournalEntry entry in content.Entries)
+            {
+                try
+                {
+                    ModelRecord? r = JsonSerializer.Deserialize<ModelRecord>(entry.RecordJson, Options);
+                    if (r != null) records.Add(r);
+                }
+                catch (JsonException) { /* skip */ }
+            }
+            return records;
+        }
+
+        private static RunJournalContent? ReadCore(string path)
         {
             if (!File.Exists(path)) return null;
 

@@ -93,6 +93,11 @@ namespace FluidForge
                     return 0;
                 }
 
+                if (cli.Diagnose)
+                {
+                    return DiagnoseCommand.Run(context);
+                }
+
                 if (cli.Check)
                 {
                     return WorkflowCommand.CheckProject(definition, context, cli.WorkflowFile) ? 0 : 1;

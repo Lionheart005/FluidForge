@@ -815,7 +815,7 @@ namespace FluidForge.Core.Workflow
             return summaries;
         }
 
-        private static string ReadValue(object value, string keyPath)
+        internal static string ReadValue(object value, string keyPath)
         {
             try
             {
@@ -885,7 +885,7 @@ namespace FluidForge.Core.Workflow
             return summaries;
         }
 
-        private static JsonObject? ResolvePresetOverlayForSection(PresetDefinition preset, string sectionName)
+        internal static JsonObject? ResolvePresetOverlayForSection(PresetDefinition preset, string sectionName)
         {
             if (string.Equals(sectionName, "simulation.json", StringComparison.OrdinalIgnoreCase))
                 return preset.SimulationOverrides;
@@ -928,7 +928,7 @@ namespace FluidForge.Core.Workflow
             return JsonNode.DeepEquals(na, nb);
         }
 
-        private static IEnumerable<(string Key, string Value)> FlattenLeafKeys(JsonObject obj, string prefix)
+        internal static IEnumerable<(string Key, string Value)> FlattenLeafKeys(JsonObject obj, string prefix)
         {
             foreach (KeyValuePair<string, JsonNode?> kvp in obj)
             {

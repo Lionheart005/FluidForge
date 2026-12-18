@@ -79,6 +79,12 @@ namespace FluidForge.Core
         /// <summary>Optional pin registry protecting specific variants from janitor pruning.</summary>
         public IArtifactPinRegistry? PinRegistry { get; set; }
 
+        /// <summary>
+        /// Phase 6 (6A.2/6A.5): optional provider of the run outcome section embedded into <c>diagnose.json</c>
+        /// (baseline comparison and honest outcome classification). <c>null</c> omits it.
+        /// </summary>
+        public Func<SimulationContext, System.Text.Json.Nodes.JsonObject?>? OutcomeProvider { get; set; }
+
         /// <param name="requiredMetrics">
         /// Metric names required by the project's <see cref="IFitnessCalculator"/>
         /// (<see cref="IFitnessCalculator.RequiredMetrics"/>). If any is missing after the first
@@ -291,6 +297,7 @@ namespace FluidForge.Core
                 lastIterationWinner = trueWinner;
 
                 _context.ExportToCsv();
+                DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context)); // Phase 6 (6A.2)
 
                 RunScheduledJanitor("EachIteration");
 
@@ -343,6 +350,8 @@ namespace FluidForge.Core
             FinishOptimization(SelectBestRecord(_context.History), lastIterationWinner);
 
             RunScheduledJanitor("PostWorkflow");
+
+            DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context)); // Phase 6 (6A.2): final diagnostics
         }
 
         private void RunScheduledJanitor(string trigger)

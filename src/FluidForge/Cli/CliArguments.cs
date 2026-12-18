@@ -31,6 +31,9 @@ namespace FluidForge.Cli
         public const string ExplainWorkflowFlag = "--explain-workflow";
         public const string FormatFlag = "--format";
         public const string CheckFlag = "--check";
+        public const string DiagnoseFlag = "--diagnose";
+        public const string RenderFlag = "--render";
+        public const string InspectFlag = "--inspect";
 
         public bool ListProjects { get; init; }
         public bool PrintConfig { get; init; }
@@ -52,6 +55,9 @@ namespace FluidForge.Cli
         public bool ExplainWorkflow { get; init; }
         public string Format { get; init; } = "ascii";
         public bool Check { get; init; }
+        public bool Diagnose { get; init; }
+        public bool Render { get; init; }
+        public bool Inspect { get; init; }
         public string? StorageTargetDirectory { get; init; }
         public string? RecheckVariant { get; init; }
         public int RecheckFiner { get; init; } = 1;
@@ -223,6 +229,9 @@ namespace FluidForge.Cli
                 ExplainWorkflow = flags.Contains(ExplainWorkflowFlag),
                 Format = format,
                 Check = flags.Contains(CheckFlag),
+                Diagnose = flags.Contains(DiagnoseFlag),
+                Render = flags.Contains(RenderFlag),
+                Inspect = flags.Contains(InspectFlag),
                 StorageTargetDirectory = storageTargetDir,
                 RecheckVariant = recheckVariant,
                 RecheckFiner = recheckFiner,

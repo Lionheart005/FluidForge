@@ -47,6 +47,17 @@ namespace FluidForge.Core
             string path = Path.Combine(workingDirectory, FileName);
             File.WriteAllText(path, Build(context, simContext).ToJsonString(Options));
 
+            // Phase 6 (6A.2): preset baseline vs. effective value for the Control Room. Descriptive only, so a
+            // failure here must never stop a run.
+            try
+            {
+                PresetDiffWriter.Write(workingDirectory, context);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException || ex is JsonException)
+            {
+                Console.WriteLine($"{OutputConventions.WarningTag} Could not write {PresetDiffWriter.FileName}: {ex.Message}");
+            }
+
             return path;
         }
 
