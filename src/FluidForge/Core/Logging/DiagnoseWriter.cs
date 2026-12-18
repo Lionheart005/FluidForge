@@ -48,12 +48,19 @@ namespace FluidForge.Core
             /// <summary>Optional per-record specification version (same order as <see cref="Records"/>).</summary>
             public IReadOnlyList<string?>? SpecVersions { get; init; }
 
+            /// <summary>
+            /// The specification version the run currently uses. Only records of this version can be the champion
+            /// (SI-6: champion status is valid only under the current specification). Null: the latest version found in
+            /// <see cref="SpecVersions"/>; no versions at all (runs before Phase 6): every record competes.
+            /// </summary>
+            public string? CurrentSpecVersion { get; init; }
+
             /// <summary>Optional extra JSON (e.g. the 6A.5 outcome) merged in under <c>Outcome</c>.</summary>
             public JsonObject? Outcome { get; init; }
         }
 
         /// <summary>Writes <c>diagnose.json</c> for a live run; never throws on I/O problems.</summary>
-        public static string? TryWrite(SimulationContext context, JsonObject? outcome = null)
+        public static string? TryWrite(SimulationContext context, JsonObject? outcome = null, string? currentSpecVersion = null)
         {
             try
             {
@@ -67,6 +74,7 @@ namespace FluidForge.Core
                     ResultGrades = context.History.Select(r =>
                         (string?)ResultGrading.ForResult(context.ConfigResultGrade, r.PassiveParameters, !r.SimulationFailed, r.Feasible).Grade).ToList(),
                     SpecVersions = context.History.Select(r => r.SpecVersion).ToList(),
+                    CurrentSpecVersion = currentSpecVersion,
                     Outcome = outcome
                 };
                 return Write(context.WorkingDirectory, input);
@@ -109,8 +117,24 @@ namespace FluidForge.Core
                                      .GroupBy(r => r.FailureReason.Trim()).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
                 reasons[g.Key] = g.Count();
 
-            ModelRecord? champion = WorkflowController.SelectBestRecord(records);
+            // SI-6: the champion is chosen among the records of the current specification version only; the best valid
+            // record of an earlier version is reported separately and is not a champion until re-evaluated.
+            string? currentSpec = input.CurrentSpecVersion ?? LatestSpecVersion(input.SpecVersions);
+            string? SpecOf(int i) => input.SpecVersions != null && i < input.SpecVersions.Count ? input.SpecVersions[i] : null;
+            List<int> currentIdx = Enumerable.Range(0, records.Count).Where(i => currentSpec == null || SpecOf(i) == currentSpec).ToList();
+            ModelRecord? champion = WorkflowController.SelectBestRecord(currentIdx.Select(i => records[i]));
             int championIndex = champion == null ? -1 : IndexOf(records, champion);
+            ModelRecord? former = currentSpec == null ? null
+                : WorkflowController.SelectBestRecord(Enumerable.Range(0, records.Count)
+                    .Where(i => SpecOf(i) != currentSpec && IsValid(records[i]) && !Specification.OutcomeClassifier.IsBaseline(records[i])).Select(i => records[i]));
+            int formerIndex = former == null ? -1 : IndexOf(records, former);
+            JsonObject? formerJson = null;
+            if (former != null)
+            {
+                formerJson = BuildChampion(former, formerIndex < (input.ResultGrades?.Count ?? 0) ? input.ResultGrades![formerIndex] : null, SpecOf(formerIndex));
+                formerJson["NotReEvaluatedUnder"] = currentSpec;
+                formerJson["Note"] = $"Best valid variant of {SpecOf(formerIndex) ?? "an earlier specification"}; not a champion under {currentSpec} until it is re-evaluated with the current specification.";
+            }
 
             return new JsonObject
             {
@@ -137,14 +161,31 @@ namespace FluidForge.Core
                 ["Constraints"] = BuildConstraints(records, champion),
                 ["BoundaryHits"] = BuildBoundaryHits(records, champion, input.ParameterBounds),
                 ["ParameterImportance"] = BuildImportance(input.WorkingDirectory),
+                ["CurrentSpecVersion"] = currentSpec,
                 ["Champion"] = champion == null ? null : BuildChampion(champion,
                     championIndex >= 0 && input.ResultGrades != null && championIndex < input.ResultGrades.Count ? input.ResultGrades[championIndex] : null,
                     championIndex >= 0 && input.SpecVersions != null && championIndex < input.SpecVersions.Count ? input.SpecVersions[championIndex] : null),
+                ["FormerChampion"] = formerJson,
                 ["Pareto"] = BuildPareto(input.WorkingDirectory),
                 ["Iterations"] = BuildIterations(records),
                 ["SpecVersions"] = BuildSpecVersionCounts(input.SpecVersions),
                 ["Outcome"] = input.Outcome?.DeepClone()
             };
+        }
+
+        /// <summary>Latest <c>vN</c> among the stamped versions (by number), or null when none is stamped.</summary>
+        public static string? LatestSpecVersion(IReadOnlyList<string?>? versions)
+        {
+            if (versions == null) return null;
+            string? best = null;
+            int bestN = -1;
+            foreach (string? v in versions)
+            {
+                if (string.IsNullOrWhiteSpace(v)) continue;
+                int n = v.Length > 1 && (v[0] == 'v' || v[0] == 'V') && int.TryParse(v.AsSpan(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
+                if (n > bestN || best == null) { best = v; bestN = n; }
+            }
+            return best;
         }
 
         /// <summary>Valid = solver chain succeeded, not disqualified and all constraints satisfied.</summary>

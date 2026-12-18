@@ -77,7 +77,11 @@ namespace FluidForge.Cli
                 Records = rows.Select(r => r.Record).ToList(),
                 ParameterBounds = bounds,
                 ResultGrades = rows.Select(r => r.ResultGrade).ToList(),
-                SpecVersions = rows.Select(r => r.SpecVersion).ToList()
+                SpecVersions = rows.Select(r => r.SpecVersion).ToList(),
+                // SI-6: the run's current version is the latest one in spec-history.json (it can have no rows yet).
+                CurrentSpecVersion = File.Exists(Core.Specification.SpecHistory.PathFor(directory))
+                    ? Core.Specification.SpecHistory.Load(directory).Versions.LastOrDefault()?.Version
+                    : null
             });
         }
     }

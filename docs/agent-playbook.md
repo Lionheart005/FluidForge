@@ -48,6 +48,8 @@ The **specification** is everything that defines *what is measured and what coun
 - **Every specification change needs a `SpecChange` logbook entry** that names the new `specVersion` and says *why*. Without it the Control Room shows *"No justification given"*.
 - With `SpecChangePolicy = ApprovalRequired` the runner pauses before the next evaluation until the engineer approves the new version in the Control Room.
 
+**Champion only under the current specification.** A variant is the champion only under the specification version it was evaluated with. After a specification change the previous best variant is no longer the champion: `diagnose.json` lists it as `FormerChampion` ("not re-evaluated under vN") and the Control Room shows it that way. Never report it as the champion of the new version. Re-evaluating it under the current specification costs server hours, so **do not start that on your own**: propose it in a `Question` logbook entry (which variant, why, estimated cost) and let the engineer start it.
+
 **Honest outcomes.** A run is classified against the reference specification as `Improved`, `NoSignificantImprovement` (nothing beat the baseline by more than the numerical uncertainty band) or `Infeasible` (no variant met the reference requirements). A well-documented negative result is a valid, complete deliverable. Do not change the goal to manufacture an improvement; if the goal itself looks wrong, say so in a `Question` entry.
 
 ## 5. Logbook (Your Report to the Engineer)

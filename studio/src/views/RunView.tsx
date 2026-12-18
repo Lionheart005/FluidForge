@@ -123,6 +123,13 @@ function Kpis({ data }: { data: RunData }) {
   const c = (data.diagnose?.Counts ?? {}) as Record<string, number>;
   const count = (f: (r: VariantRow) => boolean) => rows.filter(f).length;
   const champ = (data.diagnose?.Champion ?? null) as { Id?: string; Fitness?: number; Valid?: boolean } | null;
+  // SI-6: the champion is only valid under the current specification version; an earlier version's best variant is
+  // shown as "not re-evaluated" and never as the champion.
+  const spec = (data.diagnose?.CurrentSpecVersion ?? null) as string | null;
+  const former = (data.diagnose?.FormerChampion ?? null) as { Id?: string; SpecVersion?: string } | null;
+  const champValue = champ?.Id && champ.Valid !== false
+    ? `${champ.Id} (${fmt(champ.Fitness)})`
+    : former?.Id ? `none under ${spec} yet · ${former.SpecVersion} best ${former.Id} not re-evaluated` : "none (no valid variant)";
   const items: { label: string; value: string; tone: Tone }[] = [
     { label: "Evaluated", value: String(n), tone: "neutral" },
     { label: "Valid", value: pct(count(r => r.status === "Valid" || (r.status === "Baseline" && r.feasible)) / n), tone: "ok" },
@@ -130,7 +137,7 @@ function Kpis({ data }: { data: RunData }) {
     { label: "Meshing failed", value: pct((c.MeshingFailed ?? count(r => r.failedStage === "Mesh")) / n), tone: "bad" },
     { label: "Solver failed", value: pct((c.SolverFailed ?? count(r => r.failedStage === "Solver")) / n), tone: "bad" },
     { label: "Infeasible", value: pct(count(r => r.status === "Infeasible") / n), tone: "warn" },
-    { label: "Best feasible champion", value: champ?.Id && champ.Valid !== false ? `${champ.Id} (${fmt(champ.Fitness)})` : "none (no valid variant)", tone: "accent" }
+    { label: spec ? `Champion under ${spec}` : "Best feasible champion", value: champValue, tone: "accent" }
   ];
   return (
     <div className="grid grid-cols-4 gap-px bg-border min-[1600px]:grid-cols-7" data-testid="kpi-strip">

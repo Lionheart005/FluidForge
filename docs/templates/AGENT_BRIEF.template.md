@@ -38,6 +38,7 @@ Approved deviations from the presets (anything else is shown to the engineer as 
 - **Baseline (run 0):** {{Baseline}}
 - **Budget:** {{Budget}}
 - **Specification change policy:** `{{SpecChangePolicy}}` — every change of objectives, constraints, load cases, presets, gates, workflow or evaluator code is versioned automatically (`SpecVersion`) and needs a `SpecChange` logbook entry with your reason.
+- **Champion only under the current specification:** after a specification change the previous best variant is no longer the champion until it is re-evaluated under the new version. Do not start that re-evaluation yourself (it costs server hours); propose it in a `Question` logbook entry.
 
 ## Where you may work
 

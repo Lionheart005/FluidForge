@@ -324,7 +324,7 @@ namespace FluidForge.Core
                 lastIterationWinner = trueWinner;
 
                 _context.ExportToCsv();
-                DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context)); // Phase 6 (6A.2)
+                DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context), SpecVersion); // Phase 6 (6A.2), SI-6
 
                 RunScheduledJanitor("EachIteration");
 
@@ -378,7 +378,7 @@ namespace FluidForge.Core
 
             RunScheduledJanitor("PostWorkflow");
 
-            DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context)); // Phase 6 (6A.2): final diagnostics
+            DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context), SpecVersion); // Phase 6 (6A.2): final diagnostics; SI-6
         }
 
         private void RunScheduledJanitor(string trigger)

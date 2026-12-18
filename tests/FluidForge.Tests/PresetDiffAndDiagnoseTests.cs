@@ -187,5 +187,48 @@ namespace FluidForge.Tests
 
             Assert.Equal(1, DiagnoseCommand.Run(context, Path.Combine(_root, "results", "Missing")));
         }
+
+        // ------------------------------------------------------------------ SI-6: champion only under the current spec
+
+        [Fact]
+        public void Champion_Is_Chosen_Only_Among_Records_Of_The_Current_Spec_Version()
+        {
+            // v1 has the better variant (fitness 5); after the change to v2 only v2 records can be the champion.
+            var records = new[] { R(1, 1, 5.0f), R(1, 2, 1.0f), R(2, 1, 2.0f), R(2, 2, 0.5f) };
+            var versions = new string?[] { "v1", "v1", "v2", "v2" };
+            JsonObject d = DiagnoseWriter.Build(new DiagnoseWriter.DiagnoseInput { Records = records, SpecVersions = versions });
+
+            Assert.Equal("v2", d["CurrentSpecVersion"]!.GetValue<string>());
+            Assert.Equal("Gen2_Var1", d["Champion"]!["Id"]!.GetValue<string>());
+            Assert.Equal("v2", d["Champion"]!["SpecVersion"]!.GetValue<string>());
+            Assert.Equal("Gen1_Var1", d["FormerChampion"]!["Id"]!.GetValue<string>());
+            Assert.Equal("v1", d["FormerChampion"]!["SpecVersion"]!.GetValue<string>());
+            Assert.Equal("v2", d["FormerChampion"]!["NotReEvaluatedUnder"]!.GetValue<string>());
+        }
+
+        [Fact]
+        public void New_Spec_Version_Without_Records_Has_No_Champion_Yet()
+        {
+            var records = new[] { R(1, 1, 5.0f) };
+            JsonObject d = DiagnoseWriter.Build(new DiagnoseWriter.DiagnoseInput
+            {
+                Records = records, SpecVersions = new string?[] { "v1" }, CurrentSpecVersion = "v2"
+            });
+            Assert.Null(d["Champion"]);
+            Assert.Equal("Gen1_Var1", d["FormerChampion"]!["Id"]!.GetValue<string>());
+        }
+
+        [Fact]
+        public void Runs_Without_Spec_Versions_Keep_The_Old_Champion_Selection()
+        {
+            JsonObject d = DiagnoseWriter.Build(new DiagnoseWriter.DiagnoseInput { Records = new[] { R(1, 1, 5.0f), R(1, 2, 1.0f) } });
+            Assert.Null(d["CurrentSpecVersion"]);
+            Assert.Equal("Gen1_Var1", d["Champion"]!["Id"]!.GetValue<string>());
+            Assert.Null(d["FormerChampion"]);
+        }
+
+        [Fact]
+        public void Versions_Are_Compared_By_Number()
+            => Assert.Equal("v10", DiagnoseWriter.LatestSpecVersion(new string?[] { "v2", null, "v10", "v9" }));
     }
 }
