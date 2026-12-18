@@ -163,6 +163,24 @@ Before launching an expensive server optimization, the engineer reviews the **Pr
   - Approve / edit candidate selection at a `PauseForApproval` HITL checkpoint,
   - Edit simple, safe operational overrides directly in UI (e.g., `MaxIterations`, `VariantsPerIteration`, preset tier, server target) with immediate `effective-config.json` preview.
 
+### 3.4 Visual Design Language — "Engineering Control Room", Not AI Software
+The UI must look like a sober, modern instrument panel that an engineer trusts — not like typical AI-generated software.
+
+- **Character:** calm, dense, information-first. Every screen answers within ~5 seconds: *What is running? Is it valid? What changed? What needs me?* Every warning is clickable and leads to its source (file, variant, spec version, gate).
+- **Shape:** square everything — `border-radius: 0` for windows, panels, buttons, inputs, badges, checkboxes, and status markers (Tailwind theme: all radii `0`). Panels are **tiled windows** separated by 1 px borders, not floating cards. Shadows only where something truly overlaps (menus, the confirm dialog).
+- **Dark mode** only for the MVP, built entirely on design tokens (CSS custom properties) so a light theme can be added later without touching components.
+- **Color — starting tokens (tune for contrast, keep the roles):**
+  - Neutral graphite, not pure black: background `#0F1114`, panel `#161A1E`, raised `#1D2227`, border `#2A3038`; text primary `#D8DDE3`, secondary `#8B949E`, disabled `#5A626C`.
+  - **One** accent for interaction, focus, and selection: a desaturated steel cyan (e.g. `#4FA8BF`).
+  - **Status colors carry meaning only, never decoration:** green = verified/passed, amber = override/objective changed/warning, red = failure/requirement relaxed/core modified, gray-blue = running/pending. Shown as small square markers + text label (never color alone).
+  - Data plots use a separate colorblind-safe categorical palette (e.g. Okabe–Ito) and a perceptually uniform sequential map (viridis/cividis). Plotly gets a custom theme matching the tokens (thin gridlines, minimal mode bar, no default Plotly colors).
+  - Text contrast at least WCAG AA (4.5 : 1).
+- **Typography:** **IBM Plex Sans** for UI text, **IBM Plex Mono** for numbers, IDs, file paths, config keys, and values; tabular figures everywhere numbers line up. Fonts self-hosted via `@fontsource` (offline, no CDN). Compact base size (13–14 px). Units always shown (mm, MPa, Pa, N, K) in secondary color; numbers right-aligned in tables with consistent significant digits.
+- **Layout:** persistent top bar (project, run state, `ResultGrade`, current `SpecVersion`, Core Integrity badge); a narrow left navigation with few fixed views (Brief · Pre-Flight · Pipeline · Run · Config); the Agent Logbook (§2a.4) docked on the right, collapsible. Keyboard-navigable. No modal dialogs except confirmations for destructive actions (Stop/Abort run).
+- **Icons & motion:** one restrained line-icon set (e.g. Lucide), always paired with or replaceable by text labels. No decorative animation; state transitions ≤ 120 ms; a plain progress bar instead of spinners where progress is known.
+- **Explicit don'ts (anti-"AI slop"):** no gradients, glassmorphism, blur, or glow; no rounded/pill buttons or cards; no purple-blue "AI" palette; no sparkle/magic/robot icons; no emoji in the UI (the 🔴🟠⚪ in §2a are document shorthand — the UI uses square color markers); no hero sections, marketing copy, or illustrations; no generic icon-card grids; no chat-bubble styling for the Agent Logbook (it is a technical log, not a chat).
+- **Acceptance:** screenshots of every view (Playwright, 1920×1080 and 1366×768) are produced by the test suite and checked against this list before 6B is called done.
+
 ---
 
 ## 4. Recommended Tech Stack (`studio/`)
@@ -229,3 +247,51 @@ Keeping the entire Control Room in **TypeScript** inside a dedicated top-level `
 - [ ] **Policy Test:** The same change lets an `Autonomous` run continue and pauses an `ApprovalRequired` run at the next evaluation.
 - [ ] **Reference Verification Test:** A champion found under a relaxed spec is verified against the reference spec; the change card shows the flag result.
 - [ ] **Negative Result Test:** A project where no variant beats the baseline beyond the uncertainty band ends as `NoSignificantImprovement`, not `Improved`.
+- [ ] **Visual Design Test:** Playwright screenshots of every view meet §3.4 (square shapes, token colors, status colors only with meaning, no "AI slop" elements).
+
+---
+
+## 8. Autonomous Implementation Protocol (Unattended Run)
+
+This section makes Phase 6 implementable by one AI coding agent in a single unattended run, without asking questions. Any agent can use it.
+
+### 8.1 Fixed Decisions (2026-12-18)
+- **Scope:** all of Phase 6 — 6a, 6b **and** 6c.
+- **Git:** create branch `phase6-control-room` from `main`; one commit per work package (`feat(phase6): 6A.1 - <summary>`); **never push, never commit to `main`**. Commits contain no AI co-author/attribution trailers. Never commit `results/`, `node_modules/`, build output, or Playwright artifacts (extend `.gitignore`).
+- **UI language:** English.
+- **Default `SpecChangePolicy`:** `Autonomous`.
+- **Package manager:** `npm` (bundled with Node). **MCP facade (6C.2):** .NET console project `tools/FluidForge.Mcp/` using the official `ModelContextProtocol` NuGet SDK over stdio; it calls the FluidForge CLI as a subprocess and does not reference core internals.
+- Do **not** create agent configuration files in the repository (`CLAUDE.md`, `AGENTS.md`, `.cursorrules`, …). `docs/agent-playbook.md` is a product document and is explicitly in scope.
+
+### 8.2 Environment (prepared by the user before the run)
+- WSL Ubuntu 24.04; repo at `~/Documents/FluidForge`. `node`, `npm`, and `dotnet` are on the PATH of `bash -lc` (configured in `~/.profile`).
+- Python for rendering: `~/miniconda/envs/opt-py/bin/python` with `pyvista` installed. Headless rendering: `pyvista` off-screen (WSLg display, `xvfb`, or OSMesa are available).
+- System libraries for Playwright Chromium are installed. The agent itself installs only **project-local** packages (`npm install` inside `studio/`, `npx playwright install chromium`) — no `sudo`, no global installs. If something needs `sudo`, record it in §9 and continue.
+- `ccx` and `gmsh` are installed in WSL; the .NET suite must stay green with and without external solvers (Phase 5.1 §0.3).
+
+### 8.3 Execution Order
+`6A.1 → 6A.2 → 6A.5 → 6A.6 → 6A.3 → 6A.4 → 6B.1 → 6B.2 → 6B.3 → 6B.4 → 6B.5 → 6C.3 → 6C.2 → 6C.1`
+Contracts and schemas first, then the core data the UI consumes (spec versioning, diagnostics), then the renderer and sync, then the UI, then the extras. If a work package is blocked, record it in §9 and continue with the next one that does not depend on it.
+
+### 8.4 Binding Rules
+1. **Phase 5.1 §0 applies unchanged** ([`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)): preset policy, gate philosophy, deterministic environment-independent tests, honest verification claims.
+2. **Phase 6 adds transparency, not physics.** Do not change solver settings, presets, gate thresholds, meshing, or material data. If a core physics bug is found, document it in §9 instead of changing behavior in passing.
+3. **Zero LLM** in `src/FluidForge/`, `studio/`, and `tools/` — no LLM SDKs, no AI API calls.
+4. **Backward compatibility:** new columns/files (e.g. `SpecVersion`) must not break reading older run outputs, `--resume`, or `scripts/plot_*.py`. The full existing .NET test suite stays green.
+5. **Declarative objectives migration (6A.5):** migrate an existing project's objectives/constraints to `project.json` only if a unit test proves that the declarative definition yields identical objective values to the old evaluator on recorded metric records. Otherwise keep the code evaluator (still hashed) and note it in §9.
+6. **Compute budget:** no long simulations. Develop the UI against the existing local run outputs in `results/` (e.g. `results/WindTower/workflow/opt/results.csv`, `resume/journal.jsonl`, `workflow-graph.json`, STLs; gitignored) and against small, trimmed fixtures committed under `studio/test-fixtures/`. The end-to-end dry run (§7) uses the smallest template project with `FastConcept` — an integration test, not an engineering result. Never run two simulations at the same time.
+7. **Artifact names in this plan are indicative.** Use the names the code actually emits (e.g. `resume/journal.jsonl` rather than `run-journal.jsonl`) and update this plan accordingly.
+8. **Server sync (6A.4):** no server is reachable during the run. Implement the transport so it can be swapped, and test the file selection (what is pulled, what is excluded: `processor*`, VTK dumps) against a local directory. The real-server test is left to the user and listed in §9.
+9. **Tests:** .NET (`dotnet test`), `studio/` with Vitest (unit) and Playwright (end-to-end + screenshots of every view at 1920×1080 and 1366×768), and a renderer test that produces the inspection PNG from a test geometry. The agent inspects its own screenshots against §3.4 and fixes deviations.
+10. **Never weaken a test or gate to get green.** Fix the cause, or record the failure in §9.
+
+### 8.5 Done Criteria and Handover
+- Each work package gets one status in §9: `Done — verified: <command + observed result>`, `Done — not verified: <reason>`, or `Blocked: <reason>`. "Verified" means the agent ran it and saw the output — never self-certify without evidence.
+- At the end, §9 contains: status per work package, test results (counts), deviations from this plan and why, open issues, what the user must do (real server sync test, visual sign-off), how to start the Control Room (`cd studio && npm install && npm run dev`), and where the screenshots are.
+- Tick the §6/§7 checkboxes only for verified items. Update the Phase 6 status in [`ROADMAP.md`](ROADMAP.md) only if everything is done and verified.
+
+---
+
+## 9. Implementation Log & Handover
+
+_To be filled by the implementing agent._
