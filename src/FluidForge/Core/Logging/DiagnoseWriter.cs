@@ -82,7 +82,7 @@ namespace FluidForge.Core
         {
             Directory.CreateDirectory(workingDirectory);
             string path = Path.Combine(workingDirectory, FileName);
-            File.WriteAllText(path, Build(input).ToJsonString(Options), Encoding.UTF8);
+            File.WriteAllText(path, Build(input).ToJsonString(Options), new UTF8Encoding(false)); // no BOM: plain JSON for every reader
             return path;
         }
 

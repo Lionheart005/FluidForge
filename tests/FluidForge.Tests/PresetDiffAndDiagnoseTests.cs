@@ -178,6 +178,7 @@ namespace FluidForge.Tests
             });
 
             Assert.Equal(0, DiagnoseCommand.Run(context, root));
+            Assert.Equal((byte)'{', File.ReadAllBytes(Path.Combine(step, DiagnoseWriter.FileName))[0]); // plain JSON, no BOM
             JsonObject d = (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(step, DiagnoseWriter.FileName)))!;
             Assert.Equal("results.csv", d["Source"]!.GetValue<string>());
             Assert.Equal(1, d["Counts"]!["MeshingFailed"]!.GetValue<int>());
