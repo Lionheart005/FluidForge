@@ -215,6 +215,39 @@ namespace FluidForge.Tests
             Assert.Equal("Weight MassKg 0.5 → 0.3", change.Text);
         }
 
+        [Fact]
+        public void Failed_Variants_Are_Never_A_Champion_And_Setup_Changes_Keep_Flag_One_Pending()
+        {
+            var entry = new SpecVersionEntry { Version = "v2", PreviousVersion = "v1" };
+            ChangeCardFlags none = SpecTracker.ComputeFlags(entry, null, new List<SpecObjective>(), new List<SpecConstraint>());
+            Assert.Null(none.MeetsReferenceRequirements);
+            Assert.Equal("Pending", none.Verdict);
+
+            entry.Champion = new SpecChampion { Id = "Gen1_Var1", Objectives = { ["Drag"] = 1 } };
+            entry.ChangesFromPrevious.Add(new SpecChange { Category = "Setup", Item = "solvers/openfoam.json", DisplayClass = SpecDisplayClasses.RequirementRelaxed });
+            ChangeCardFlags setup = SpecTracker.ComputeFlags(entry, null, new List<SpecObjective>(), new List<SpecConstraint>());
+            Assert.Null(setup.MeetsReferenceRequirements);
+            Assert.Contains(setup.Notes, n => n.Contains("re-evaluation under the reference setup"));
+        }
+
+        [Fact]
+        public void Update_Ignores_Failed_Records_When_Choosing_The_Version_Champion()
+        {
+            CopyProject("WindTower");
+            SpecTracker t = SpecTracker.Start(Load("WindTower"), _work);
+            var sim = new SimulationContext(new SimulationConfig(), new ProjectConfig { ProjectName = "WindTower" }, _work);
+            ModelRecord failed = Record(1, 1, drag: 1f, mass: 1f, stress: 0f, failed: true);
+            failed.SpecVersion = t.Version;
+            sim.History.Add(failed);
+            t.Update(sim);
+            Assert.Null(t.Entry.Champion);
+            ModelRecord ok = Record(1, 2, drag: 9f, mass: 1f, stress: 100f);
+            ok.SpecVersion = t.Version;
+            sim.History.Add(ok);
+            t.Update(sim);
+            Assert.Equal("Gen1_Var2", t.Entry.Champion!.Id);
+        }
+
         // ------------------------------------------------------------------ policy
 
         private void WriteLock(string projectDir, string policy, BaselineSpec? baseline = null)

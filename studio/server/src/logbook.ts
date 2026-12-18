@@ -116,7 +116,8 @@ export function sinceLastVisit(since: string | null, runs: RunData[]): SinceLast
     const rows = run.rows.filter(r => !since || (r.specVersion != null && recentVersions.has(r.specVersion)) || isNewerRun(run, since));
     result.evaluations += rows.length;
     valid += rows.filter(r => r.status === "Valid").length;
-    result.failures += rows.filter(r => r.status === "Failed").length;
+    // A failed baseline is a failure too (its status is "Baseline", its failed stage tells).
+    result.failures += rows.filter(r => r.status === "Failed" || (r.status === "Baseline" && ["Geometry", "Mesh", "Solver", "StageGate"].includes(r.failedStage))).length;
     const o = history?.Outcome;
     if (o && !result.bestImprovement) result.bestImprovement = { classification: o.Classification, text: o.Reason };
   }

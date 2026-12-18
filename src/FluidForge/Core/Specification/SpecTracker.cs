@@ -232,8 +232,10 @@ namespace FluidForge.Core.Specification
                 List<SpecObjective> refObjectives = reference.Objectives.Count > 0 ? reference.Objectives : _entry.Snapshot.Objectives;
                 List<SpecConstraint> refConstraints = reference.ConstraintsSource != "None" ? reference.Constraints : _entry.Snapshot.Constraints;
 
-                ModelRecord? champion = WorkflowController.SelectBestRecord(mine.Where(r => !OutcomeClassifier.IsBaseline(r)));
-                if (champion != null) _entry.Champion = ToChampion(champion, refObjectives, refConstraints);
+                // Only a valid evaluation can be a version's champion: a failed or infeasible "best" record would
+                // otherwise make the change card claim that it meets the reference requirements.
+                ModelRecord? champion = WorkflowController.SelectBestRecord(mine.Where(r => !OutcomeClassifier.IsBaseline(r) && DiagnoseWriter.IsValid(r)));
+                _entry.Champion = champion == null ? null : ToChampion(champion, refObjectives, refConstraints);
                 _entry.Flags = ComputeFlags(_entry, previous, refObjectives, refConstraints);
 
                 double floor = (_lock?.Baseline ?? _brief?.Baseline)?.MinSignificantImprovement ?? 0f;
@@ -337,11 +339,14 @@ namespace FluidForge.Core.Specification
             SpecChampion? now = entry.Champion;
             if (now == null)
             {
-                flags.Notes.Add("No champion under this specification version yet.");
+                flags.Notes.Add("No valid evaluation under this specification version yet: nothing to compare.");
                 return flags;
             }
 
-            bool setupDiffers = entry.ChangesFromReference.Any(c => c.Category is "Setup" or "Preset" or "GateThreshold" or "PresetOverride");
+            // A reference built from the brief knows no load cases or gates, so setup changes against the previous
+            // version count as well (conservative: the champion's metrics were computed under a different setup).
+            bool setupDiffers = entry.ChangesFromReference.Concat(entry.ChangesFromPrevious)
+                .Any(c => c.Category is "Setup" or "Preset" or "GateThreshold" or "PresetOverride");
             bool? meets = true;
             foreach (SpecConstraint rc in refConstraints.Where(c => !c.IsGate))
             {
