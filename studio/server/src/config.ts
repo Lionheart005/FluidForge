@@ -20,6 +20,8 @@ export interface StudioConfig {
   /** FluidForge application DLL started by "Launch run" (local target). */
   appDll: string;
   dotnet: string;
+  /** Built web app (vite build), served by the API server in production and in the e2e tests. */
+  distDir: string;
   port: number;
   /** Remote directory of the repo on servers (sim.ps1 -RemoteDir). */
   remoteDir: string;
@@ -46,6 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     templatesDir: path.join(repoRoot, "docs", "templates"),
     appDll: path.join(repoRoot, "src", "FluidForge", "bin", "Debug", "net9.0", "FluidForge.dll"),
     dotnet: env.STUDIO_DOTNET ?? "dotnet",
+    distDir: path.resolve(here, "..", "..", "dist"),
     port: Number(env.STUDIO_PORT ?? 5180),
     remoteDir: env.STUDIO_REMOTE_DIR ?? "Documents/FluidForge",
     ...overrides

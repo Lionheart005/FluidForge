@@ -28,7 +28,7 @@ export function makeTestRepo(overrides: Partial<StudioConfig> = {}): { cfg: Stud
   copyDir(path.join(realRepo, "scripts", "sync"), path.join(root, "scripts", "sync"));
   fs.mkdirSync(path.join(root, "src", "FluidForge", "Core"), { recursive: true });
   fs.writeFileSync(path.join(root, "src", "FluidForge", "Core", "Gate.cs"), "namespace FluidForge.Core { public static class Gate { public const double MaxMassBalanceError = 0.005; } }\n");
-  fs.writeFileSync(path.join(root, ".gitignore"), "results/\nserver-results/\n.state/\n");
+  fs.writeFileSync(path.join(root, ".gitignore"), "results/\nserver-results/\n.state/\nbin/\nobj/\n");
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "user.email", "test@example.invalid");
   git(root, "config", "user.name", "Studio Test");

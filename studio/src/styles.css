@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+/* FluidForge Control Room design tokens (plan section 3.4). Dark only for the MVP, but every colour is a token so a
+   light theme only needs a second set of these variables. Square everything: all radii are 0. */
+@theme {
+  --color-bg: #0f1114;
+  --color-panel: #161a1e;
+  --color-raised: #1d2227;
+  --color-border: #2a3038;
+  --color-fg: #d8dde3;
+  --color-fg-2: #8b949e;
+  --color-fg-3: #5a626c;
+  --color-accent: #4fa8bf;
+  --color-accent-dim: #2b5f6d;
+  --color-ok: #3fb950;
+  --color-warn: #d29922;
+  --color-bad: #e5534b;
+  --color-run: #7d93ad;
+
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-lg: 15px;
+
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  border-radius: 0 !important;
+}
+
+::selection {
+  background: var(--color-accent-dim);
+}
+
+:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* State transitions only, no decorative motion. */
+button,
+a,
+input,
+select,
+textarea {
+  transition: background-color 100ms linear, border-color 100ms linear, color 100ms linear;
+}
+
+input,
+select,
+textarea {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-fg);
+  font: inherit;
+  padding: 3px 6px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+/* Square checkboxes and radio buttons (native radios are round). */
+input[type="checkbox"],
+input[type="radio"] {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--color-fg-3);
+  background: var(--color-bg);
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+input[type="checkbox"]:checked,
+input[type="radio"]:checked {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+input[type="checkbox"]:checked::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border-left: 2px solid var(--color-bg);
+  border-bottom: 2px solid var(--color-bg);
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+input[type="radio"]:checked::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: var(--color-bg);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Scrollbars: thin, square, token coloured */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+
+/* Markdown rendered from design_summary.md / status.md */
+.md h1 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+.md h2 { font-size: 12px; font-weight: 600; margin: 14px 0 4px; color: var(--color-fg); text-transform: uppercase; letter-spacing: 0.04em; }
+.md p { margin: 0 0 6px; }
+.md code { font-family: var(--font-mono); font-size: 12px; color: var(--color-fg); background: var(--color-raised); padding: 0 3px; }
+.md table { border-collapse: collapse; margin: 4px 0 8px; }
+.md th, .md td { border: 1px solid var(--color-border); padding: 2px 8px; font-size: 12px; }
+.md th { color: var(--color-fg-2); font-weight: 500; text-align: left; }
+.md ul { margin: 0 0 6px; padding-left: 18px; }
+
+/* React Flow: square, token coloured, no default glow */
+.react-flow__node { border-radius: 0 !important; }
+.react-flow__attribution { display: none; }
+.react-flow__controls-button { background: var(--color-raised) !important; border-color: var(--color-border) !important; fill: var(--color-fg-2) !important; }
+.react-flow__edge-path { stroke: var(--color-fg-3) !important; }
+.react-flow__edge-text { fill: var(--color-fg-2); font-family: var(--font-mono); font-size: 10px; }
+.react-flow__edge-textbg { fill: var(--color-bg); }

@@ -46,6 +46,22 @@ export function createApp(cfg: StudioConfig) {
 
   app.get("/api/projects", c => c.json(listProjects(cfg)));
 
+  // Tested presets from schemas/simulation.schema.json (generated from SimulationPresets), material presets from the
+  // FEM material library source, optimizer names from OptimizationAlgorithmFactory. Read as data, never executed.
+  app.get("/api/catalog", c => {
+    const sim = readJson<{ properties?: { Preset?: { enum?: string[] } } }>(path.join(cfg.schemasDir, "simulation.schema.json"));
+    const presets = (sim?.properties?.Preset?.enum ?? []).filter(p => p.split(":").length === 3);
+    const lib = readText(path.join(cfg.repoRoot, "src", "FluidForge", "Solvers", "Fem", "MaterialLibrary.cs")) ?? "";
+    const materials = [...new Set([...lib.matchAll(/new\("([A-Za-z0-9_]+)",\s*[0-9]/g)].map(m => m[1]))];
+    return c.json({
+      simulationPresets: presets.filter(p => !p.startsWith("Fem:")),
+      femPresets: presets.filter(p => p.startsWith("Fem:")),
+      materials,
+      optimizers: ["Bayes", "BoTorch", "Pymoo", "IdwBaseline", "Rsm", "ExternalPython"],
+      physicsIntents: PHYSICS_INTENTS
+    });
+  });
+
   app.get("/api/projects/:p/overview", c => {
     const p = c.req.param("p");
     projectDir(cfg, p);
@@ -244,7 +260,7 @@ export function createApp(cfg: StudioConfig) {
   });
 
   // ---- built web app (npm run build) -----------------------------------------------------------------------------
-  const dist = path.join(cfg.repoRoot, "studio", "dist");
+  const dist = cfg.distDir;
   app.get("*", c => {
     if (c.req.path.startsWith("/api/")) throw new HttpError(404, "Unknown API route.");
     const rel = c.req.path === "/" ? "index.html" : c.req.path.replace(/^\//, "");
