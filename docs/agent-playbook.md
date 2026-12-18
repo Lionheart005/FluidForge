@@ -63,7 +63,7 @@ File-only contract under `src/projects/<Name>/.control-room/logbook/` (schema: [
 - **`entries.jsonl`** — append-only, one JSON object per line:
 
   ```json
-  {"timestamp":"2026-12-18T03:12:00Z","type":"SpecChange","title":"Relaxed max. stress to 220 MPa","text":"The 160 MPa limit came from cast aluminium; the brief specifies LPBF AlSi10Mg (yield 230 MPa, safety 1.05 on the FEM peak).","specVersion":"v2","runId":"WindTower/opt"}
+  {"timestamp":"2026-12-18T03:12:00Z","type":"SpecChange","title":"Relaxed max. stress to 220 MPa","text":"The 160 MPa limit came from cast aluminium; the brief specifies LPBF AlSi10Mg (yield 230 MPa, safety 1.05 on the FEM peak).","specVersion":"v2","runId":"TwoTierRing/cfd_opt"}
   ```
 
   | Field | Required | Rule |
@@ -73,7 +73,7 @@ File-only contract under `src/projects/<Name>/.control-room/logbook/` (schema: [
   | `title` | yes | ≤ 80 characters |
   | `text` | yes | ≤ 600 characters |
   | `specVersion` | for `SpecChange` | the version label from `spec-history.json` |
-  | `runId`, `variantIds` | optional | e.g. `"WindTower/opt"`, `["Gen3_Var2"]` |
+  | `runId`, `variantIds` | optional | e.g. `"TwoTierRing/cfd_opt"`, `["Gen3_Var2"]` |
   | `attachments` | optional | file names inside `logbook/media/` (PNG or SVG you generated) |
 
   Invalid or oversized entries are shown collapsed with a hint.

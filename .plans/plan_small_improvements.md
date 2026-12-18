@@ -9,13 +9,17 @@ Created 2026-12-18 from the Phase 6 hand-over review ([`plan_control_room_and_ag
 
 | ID | Topic | Priority | Status |
 | :--- | :--- | :--- | :--- |
-| SI-1 | Rename the preset accuracy tiers | Low (later) | Open — not urgent |
-| SI-2 | Core gate/preset key lists use names that do not exist | **High** (results can be graded too well) | Open |
-| SI-3 | Guiding principle: an OpenFOAM/CalculiX expert understands every setting without a FluidForge manual | Principle | Open (applies to SI-4, SI-5) |
-| SI-4 | Naming audit: FluidForge keys vs. native OpenFOAM / Gmsh / CalculiX keywords | Medium | Open — audit below, decisions pending |
-| SI-5 | Control Room shows the native keyword and the value actually written for every setting | Medium | Open |
-| SI-6 | Champion status is only valid under the current specification version | Medium | Open — rule to be written down, display to be fixed |
-| SI-7 | Attach documents, images and drawings to the project brief | **High** (must-have) | Open — not implemented yet |
+| SI-1 | Rename the preset accuracy tiers | Low (later) | Open — not urgent (user decision 2026-12-18) |
+| SI-2 | Core gate/preset key lists use names that do not exist | **High** (results can be graded too well) | **Done** — `0cb1a53` |
+| SI-3 | Guiding principle: an OpenFOAM/CalculiX expert understands every setting without a FluidForge manual | Principle | **Applied** in SI-4/SI-5 (`7bbe007`) |
+| SI-4 | Naming audit: FluidForge keys vs. native OpenFOAM / Gmsh / CalculiX keywords | Medium | **Done** for OpenFOAM + FEM — `7bbe007` (SU2 / CFD-Gmsh open, see §SI-4.7) |
+| SI-5 | Control Room shows the native keyword and the value actually written for every setting | Medium | **Mostly done** — `7bbe007` (native keyword, explanation, fixed values); reading the written value from a variant's case files is open |
+| SI-6 | Champion status is only valid under the current specification version | Medium | **Done** — `34fa4b7` |
+| SI-7 | Attach documents, images and drawings to the project brief | **High** (must-have) | **Done** — `a5d9f62` |
+| SI-8 | Projects are local by default; only templates + report-launch projects are public | High (user decision) | **Done** — `5695c95` (old GitHub history still contains WindTower/BiDirPipe, see §SI-8) |
+
+Implementation log (2026-12-18, branch `phase6-control-room`, not pushed): one commit per item, as listed above. Verification
+per item is given in its section; the full .NET suite and the studio tests are recorded in §Verification at the end.
 
 ---
 
@@ -82,6 +86,15 @@ workaround because Phase 6 was not allowed to change gate behaviour.
 
 Behaviour change: projects that loosen these gates are graded `Exploration` from then on — that is the intended
 Phase 5.1 rule ("projects may not lower gate thresholds"), not a weakening.
+
+
+**Implemented (`0cb1a53`).** `QualityGateKeys` now names `MaxMassBalanceErrorPercent`, `MinLayerCoveragePercent`,
+`LayerCoverageGate`, `TreatUnconvergedAsFailed`, `MinUnsteadyIterations/Periods`, the FEM gates and clamp keys; dead
+names (`MaxMassBalanceError`, `MinBoundaryLayerCoverage`, `MaxAspectRatio`, `ConvergenceTolerance`) removed.
+`PresetOwnedKeys["solvers/openfoam.json"]` additionally owns the OpenFOAM gates the presets leave at the code default, so
+loosening one grades the run `Exploration`. `PresetDiffWriter.AdditionalGateLeaves` shrank to `EndTime`. Tests:
+`GateKeyNamesTests` (reflection: every list entry is a real option; two-sided: untouched TwoTierRing stays `Final`, each
+loosened gate → gate override + `Exploration`). No project sets these keys, so no existing grade changes.
 
 ---
 
@@ -178,6 +191,25 @@ These must be visible (SI-5), otherwise "what is set" is only half the truth.
   `*DLOAD`); descriptive FluidForge names (`YoungsModulusMPa`, `EquationSolver`, `AnalysisType`, …) are fine, but each
   should show the card it ends up in (SI-5). The full card mapping is still to be checked against the deck generator.
 
+
+### 4.7 Decisions and implementation (`7bbe007`)
+
+- **Renamed to the native name** (value written 1:1, native name unambiguous): `Solver` → `Application`,
+  `SlipFeatureAngleDeg` → `SlipFeatureAngle`, `MinMedialAxisAngleDeg` → `MinMedialAxisAngle`, `LayerRelaxIterations` →
+  `NRelaxIter`, `LayerRelaxedIterations` → `NRelaxedIter`, `LayerMedialAxisIterations` → `NMedialAxisIter`; FEM false friend
+  `MeshSizeFromCurvature` → `CurvatureElementsPerCircle`. Former names keep loading (`[FormerName]`, rename hint, error
+  when both are set; deprecated entries in the schemas).
+- **Not renamed, marked `Derived`:** the layer keys of 4.2 (`BoundaryLayerLayers`, `BoundaryLayerExpansionRatio`,
+  `RelativeLayerSizes`, `MinLayerThickness`, `FirstLayerThickness`): the code review showed that the layer planner
+  recomputes them from y+ whenever `TargetYPlus > 0` and (`BaseCellSizeMm <= 0` or `BoundaryLayerLayers <= 0`), so a
+  native name would promise a 1:1 value that is not written. `MaxNonOrthogonality` / `MaxSkewness` keep their names
+  because they are FluidForge gates as well. `LayerFeatureAngleDeg` keeps the prefix because snappyHexMeshDict has two
+  feature angles. `MinElementSizeMm` / `TargetElementSizeMm` stay (scaled, derived).
+- **Corrections to the audit above:** `TurbulenceModel` → `constant/turbulenceProperties` `RAS.RASModel` (verified);
+  Gmsh `Mesh.Algorithm3D` is `1` (Delaunay) by default and `10` (HXT) only for classified surfaces (found by the new test).
+- **Open:** SU2 (`su2.json`) and CFD-Gmsh (`gmsh.json`) options are not annotated yet (same mechanism; the
+  `NativeSettingsTests` completeness test can simply be extended to `Su2SolverOptions` / `GmshMesherOptions`).
+
 ---
 
 ## SI-5 Control Room: native keyword and written value for every setting
@@ -200,6 +232,17 @@ two attributes.
 
 The Control Room keeps working whatever the names are: it reads keys from `preset-diff.json` / `effective-config.json`
 and the mapping from the schema, so SI-4 renames only need the aliases in one place.
+
+
+**Implemented (`7bbe007`).** Single source of truth = attributes on the option properties (`[Setting(kind, note)]`,
+`[NativeKey(file, key)]`, `[FormerName]`, class `[NativeTool]`), `FixedEntries` lists in `OpenFoamCaseGenerator` and
+`GmshFemMesher`. `--export-schemas` writes `schemas/native-keywords.json` and puts the one-line explanation into each
+schema property description (editor hover). Control Room Config view: "Native keyword" column (hover = explanation, a
+`COMPUTED` tag for derived values) in the preset table and the effective configuration, plus the panel "Always written by
+FluidForge (not configurable)". Tests: `NativeSettingsTests` (completeness for all 121 settings, map in sync, schema
+description, former names, both-names error), fixed entries checked against a generated OpenFOAM case and Gmsh `.geo`,
+e2e "native OpenFOAM keyword". **Open:** showing the value actually written into a variant's dictionaries (needs the case
+files locally or a small `native-values.json` per variant; the meta sync does not pull case directories).
 
 ---
 
@@ -233,6 +276,15 @@ hours of compute); it is an explicit step that the agent proposes in the logbook
 5. Tests: two spec versions, better variant in v1 → `diagnose.json` champion is the v2 best, v1 best appears as
    `FormerChampion`.
 
+
+**Implemented (`34fa4b7`).** `diagnose.json`: `Champion` only among records of the current spec version (live: the
+runner's version; `--diagnose`: latest version in `spec-history.json`, else the highest stamped `vN`), plus
+`CurrentSpecVersion` and `FormerChampion` (best valid variant of an earlier version, `NotReEvaluatedUnder`, note). Runs
+without spec versions keep the old selection. Control Room KPI "Champion under vN" / "none under vN yet · v1 best …
+not re-evaluated". Rule in `docs/agent-playbook.md` and `AGENT_BRIEF.template.md` (no automatic re-evaluation; propose it
+in a `Question` entry). Tests: 4 new in `PresetDiffAndDiagnoseTests`. Not changed: the run's own final "best" printout
+(`WorkflowController.FinishOptimization`) still uses all records of the run directory.
+
 ---
 
 ## SI-7 Attach documents, images and drawings to the project brief (must-have)
@@ -263,9 +315,56 @@ sign-off, `constraints_lock.json` with the brief's hash. No upload endpoint, no 
    For CAD formats the agent cannot read well (`.dwg`, `.step`), the view suggests also attaching a PDF/PNG export of
    the drawing.
 5. **View:** thumbnails for images, inline PDF viewer, STL in the existing 3D viewer, download link for the rest.
-6. **Git / sync:** decide whether attachments are committed (they belong to the brief, so probably yes; large files
-   maybe via a size warning or Git LFS). They are not needed on the simulation server: exclude them in
-   `scripts/sync/meta-filter.rules` and the sim-runner packing.
+6. **Git / sync (decided 2026-12-18):** attachments are **never committed** (`**/.control-room/attachments/` in
+   `.gitignore`; projects are local anyway, SI-8) and never deployed to the server (excluded in `sim.ps1`
+   `Get-DeployFiles`).
 7. **Tests:** upload + hash + sign-off change detection (server unit tests), refused file types and size limit,
    `AGENT_BRIEF.md` lists attachments, e2e: drag & drop a PDF and a PNG, sign off, replace the PNG → "changed since
    sign-off".
+
+**Implemented (`a5d9f62`).** As specified above: upload/serve/delete endpoints and `studio/server/src/attachments.ts`,
+`ProjectBrief.Attachments` / `ConstraintsLock.Attachments` (schemas regenerated), sign-off stores hashes and refuses
+missing/changed files, change detection after sign-off (Brief view + lock panel), `AGENT_BRIEF.md` section
+"Attachments (read these before you start)", playbook row "read first, never edit", previews (image, PDF, STL), CAD-only
+warning. Tests: `studio/server/test/attachments.test.ts` (3) + e2e "brief attachments" (1).
+
+---
+
+## SI-8 Projects stay local; the public repository holds templates and report-launch projects only
+
+**Decision (user, 2026-12-18).** Projects do not belong in the public repository. Public are the templates and the projects
+that were public at the technical-report launch (commit `5392233`, 2026-12-10: `TwoTierRing`). `WindTower` and `BiDirPipe`
+(added 2026-12-16) must not be on GitHub; brief attachments never go into git.
+
+**Implemented (`5695c95`).**
+- `.gitignore`: `src/projects/*` with exceptions for `README.md`, the four templates and `TwoTierRing`; plus
+  `**/.control-room/attachments/`. A new project is local by default; publishing one is a deliberate `!` line.
+- `WindTower` and `BiDirPipe` removed from the index only (`git rm --cached`): the folders stay on disk and still deploy
+  (`sim.ps1` packs files from disk, not from git).
+- Project tests live in the project folder (`src/projects/<Name>/Tests/`), excluded from the app build and compiled by
+  `FluidForge.Tests`, so a clone without the project still builds: `ScenarioBWindTowerTests` and the BiDirPipe workflow
+  test moved there; `SpecificationVersioningTests` use a copy of `TwoTierRing` with injected stress/displacement targets;
+  `ProjectRegistryTests` only require `TwoTierRing`.
+- Verified: the staged tree (what a public clone gets, without WindTower/BiDirPipe) builds with 0 errors and the 162
+  affected tests pass.
+
+**Open (user decision, not done autonomously):**
+- The **existing GitHub history** (`origin/main`, pushed 2026-12-16..18) still contains `WindTower` and `BiDirPipe`.
+  Removing them from history needs a history rewrite (`git filter-repo`) and a force push — a destructive action that
+  only the user may decide. Merging this branch removes them from the current tree on GitHub, not from the history.
+- Switching between `main` (still tracks the two folders) and this branch makes git delete/restore the tracked files of
+  the two folders in the working tree. Nothing is lost (they are in `main`'s history), but do not keep uncommitted edits in
+  those folders while switching; after the merge the problem is gone.
+
+---
+
+## Verification (2026-12-18)
+
+- **.NET full suite** (repo, head `7bbe007`, local WSL): **1764 passed, 7 failed, 1771 total** (23 min 36 s). The 7
+  failures are exactly the pre-existing set recorded in the Phase 6 plan §9.1/§9.6 (WindTower Live_B1/B2,
+  DoubleWedge3D, FEM PlateWithHole VerificationFine, TwoTierRing 6-step live, CantileverBridge, VascularRuntime timing);
+  no new failure. +21 tests compared with the Phase 6 hand-over (1750).
+- **Public-clone check:** staged tree without WindTower/BiDirPipe builds with 0 errors; the 162 affected tests pass.
+- **studio/:** `tsc` clean, 31 unit tests pass (+3 attachments), 23 Playwright e2e tests pass (+1 attachments,
+  +1 native keywords); screenshots reviewed (`studio/screenshots/attachments.png`, `native-keywords.png`, config view at
+  1920x1080 — the preset table overflow into the right column was found here and fixed).
