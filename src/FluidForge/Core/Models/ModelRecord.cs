@@ -28,7 +28,8 @@ namespace FluidForge.Core
         }
 
         /// <summary>
-        /// Returns <c>true</c> for coarse/low-fidelity labels (<c>Coarse</c>, <c>FastAndDirty</c>, <c>Low</c>).
+        /// Returns <c>true</c> for coarse/low-fidelity labels (<c>Coarse</c>, <c>FastAndDirty</c>, its former name
+        /// <c>FastConcept</c> as found in older results, <c>Low</c>).
         /// </summary>
         public static bool IsCoarse(string? level)
         {
@@ -36,6 +37,7 @@ namespace FluidForge.Core
             string trimmed = level.Trim();
             return trimmed.Equals(Coarse, StringComparison.OrdinalIgnoreCase)
                 || trimmed.Equals("FastAndDirty", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("FastConcept", StringComparison.OrdinalIgnoreCase)
                 || trimmed.Equals("Low", StringComparison.OrdinalIgnoreCase);
         }
     }

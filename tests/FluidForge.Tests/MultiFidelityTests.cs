@@ -61,6 +61,7 @@ namespace FluidForge.Tests
 
             Assert.True(FidelityLevels.IsCoarse("Coarse"));
             Assert.True(FidelityLevels.IsCoarse("fastconcept"));
+            Assert.True(FidelityLevels.IsCoarse("FastAndDirty"));
             Assert.True(FidelityLevels.IsCoarse("LOW"));
             Assert.False(FidelityLevels.IsCoarse(FidelityLevels.High));
             Assert.False(FidelityLevels.IsCoarse(FidelityLevels.Verification));

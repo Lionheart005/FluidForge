@@ -418,6 +418,12 @@ list), (B) one nested private repository per project inside `src/projects/<Name>
 
 ## Verification (2026-12-18)
 
+**After SI-1 (tier rename) and SI-9, head `1358dd5`:** .NET full suite **1776 passed, 8 failed, 1784 total** (23 min 54 s).
+Seven failures are the known pre-existing set (WindTower Live_B1/B2, DoubleWedge3D, FEM PlateWithHole StandardFine,
+TwoTierRing 6-step live, CantileverBridge, VascularRuntime timing). The eighth was caused by the rename and is fixed:
+`FidelityLevels.IsCoarse` no longer accepted the former label `FastConcept` found in older results; it now accepts both
+(`MultiFidelityTests` 115/115 with the preset and ranking tests). studio: `tsc` clean, 31 unit + 24 e2e tests pass.
+
 - **.NET full suite** (repo, head `7bbe007`, local WSL): **1764 passed, 7 failed, 1771 total** (23 min 36 s). The 7
   failures are exactly the pre-existing set recorded in the Phase 6 plan §9.1/§9.6 (WindTower Live_B1/B2,
   DoubleWedge3D, FEM PlateWithHole StandardFine, TwoTierRing 6-step live, CantileverBridge, VascularRuntime timing);
