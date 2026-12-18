@@ -82,7 +82,7 @@ radius profile; 0 = former mode that rebuilds the terminal profiles as one ramp 
 less uniform outlet flow).
 
 `solvers/openfoam.json`: fluid density / viscosity and the inlet volumetric flow rate. Mesh and solver settings come
-from the preset `Internal3D:Turbulent:StandardRans` (`docs/physics-presets.md`).
+from the preset `Internal3D:Turbulent:Medium` (`docs/physics-presets.md`).
 
 ## Step 5 — Verify and run
 

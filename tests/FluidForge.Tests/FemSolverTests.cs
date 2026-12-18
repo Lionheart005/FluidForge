@@ -208,8 +208,8 @@ namespace FluidForge.Tests
             var context = new ProjectContext("FemStageTest", null, null, SimulationConfig.CreateDefault(), new ProjectConfig());
             var dtos = new List<StageConfigDto>
             {
-                new() { Id = "FemFast", Solver = "CalculiX", Preset = "Fem:StaticLinear:FastConcept", SolverOverrides = MaterialOverlay() },
-                new() { Id = "FemFine", Solver = "Fem", Preset = "Fem:StaticLinear:VerificationFine", SolverOverrides = MaterialOverlay() }
+                new() { Id = "FemFast", Solver = "CalculiX", Preset = "Fem:StaticLinear:FastAndDirty", SolverOverrides = MaterialOverlay() },
+                new() { Id = "FemFine", Solver = "Fem", Preset = "Fem:StaticLinear:StandardFine", SolverOverrides = MaterialOverlay() }
             };
 
             SolverStage[] stages = SolverStageFactory.Default.BuildStages(context, dtos);

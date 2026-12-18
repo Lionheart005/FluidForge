@@ -5,10 +5,10 @@
   //  MantaAuv -- Framework Settings for This Project
   // ===================================================================
   //
-  // Inherits External3D:Turbulent:StandardRans (Prism y+ ~ 1.5, Cauchy 5e-5, AutoRestartOnDrift).
+  // Inherits External3D:Turbulent:Medium (Prism y+ ~ 1.5, Cauchy 5e-5, AutoRestartOnDrift).
   // Project overrides tune voxel kernel, SU2 iteration budget, and 3D calibration limits.
 
-  "Preset": "External3D:Turbulent:StandardRans",
+  "Preset": "External3D:Turbulent:Medium",
 
   // --- Iterations & budget ---
   "MaxIterations": 10,

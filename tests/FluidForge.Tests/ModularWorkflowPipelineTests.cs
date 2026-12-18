@@ -582,7 +582,7 @@ namespace FluidForge.Tests
         public void WorkflowValidator_Detects_Cycle_InvalidRefs_BadReuseOrder_Unknowns_BudgetWarning_And_PresetDiffs()
         {
             var simConfig = SimulationConfig.CreateDefault();
-            simConfig.Preset = "Internal3D:Turbulent:StandardRans";
+            simConfig.Preset = "Internal3D:Turbulent:Medium";
             simConfig.OptimizationAlgorithm = "Bayes";
             simConfig.MaxIterations = 1;
             simConfig.VariantsPerIteration = 2; // Budget = 2 <= InitialSamples (6) -> Warning!
@@ -595,7 +595,7 @@ namespace FluidForge.Tests
             report.Origins["MaxNonOrthogonality"] = "openfoam.json";
             report.PresetOverrides.Add(new PresetOverride(
                 "MaxNonOrthogonality",
-                "preset:Internal3D:Turbulent:StandardRans",
+                "preset:Internal3D:Turbulent:Medium",
                 "openfoam.json",
                 "65",
                 "72"));
@@ -664,11 +664,11 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Override_Detection_Ignores_A_Project_That_Repeats_The_Preset_Value()
         {
-            // TwoTierRing case: top-level Internal3D VerificationFine preset, simulation.json repeats
+            // TwoTierRing case: top-level Internal3D StandardFine preset, simulation.json repeats
             // UseStlSmoothing / UseRubberBandScaler = false (the preset's values). The merge reports no override,
             // and the fallback must not invent one (it used to flag every key the project sets -> Exploration).
             var simConfig = SimulationConfig.CreateDefault();
-            simConfig.Preset = "Internal3D:Turbulent:VerificationFine";
+            simConfig.Preset = "Internal3D:Turbulent:StandardFine";
             simConfig.UseStlSmoothing = false;
             simConfig.UseRubberBandScaler = false;
             var context = new ProjectContext("Repeat", null, null, simConfig, new ProjectConfig());

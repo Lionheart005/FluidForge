@@ -84,10 +84,10 @@ describe("Control Room API (createApp against a temporary fixture repository)", 
     const t = makeTestRepo(); cleanup = t.cleanup;
     const app = createApp(t.cfg);
     const post = (url: string, body: unknown) => app.request(url, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
-    const preview = await json(await post("/api/projects/DemoManifold/operational/preview", { MaxIterations: 12, PresetTier: "FastConcept" }));
+    const preview = await json(await post("/api/projects/DemoManifold/operational/preview", { MaxIterations: 12, PresetTier: "FastAndDirty" }));
     expect(preview.body.changes).toEqual([
       { key: "MaxIterations", before: "6", after: "12" },
-      { key: "Preset", before: "Internal3D:Turbulent:VerificationFine", after: "Internal3D:Turbulent:FastConcept" }
+      { key: "Preset", before: "Internal3D:Turbulent:StandardFine", after: "Internal3D:Turbulent:FastAndDirty" }
     ]);
     expect(preview.body.warnings.join(" ")).toContain("requirement relaxed");
     await post("/api/projects/DemoManifold/operational/apply", { MaxIterations: 12 });

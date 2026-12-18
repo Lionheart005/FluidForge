@@ -1662,7 +1662,7 @@ namespace FluidForge.Solvers.OpenFoam
         /// whole; the boxes then start at the plane. For a compact body (cross-flow extents equal, at least 0.5 L)
         /// this reproduces the former centre ± 0.6 / 1.5 × size boxes. The former rule used the largest cross-flow
         /// extent for both axes and centred the box on the symmetry plane, so a tall slender mast on a ground plane
-        /// got a box ± its height wide in the thin direction (24 M cells at VerificationFine) that still ended at
+        /// got a box ± its height wide in the thin direction (24 M cells at StandardFine) that still ended at
         /// 0.6 × its height.
         /// </summary>
         internal static (Vector3 NearMin, Vector3 NearMax, Vector3 WakeMin, Vector3 WakeMax) ComputeRefinementBoxes(

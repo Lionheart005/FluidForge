@@ -213,8 +213,8 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Tier_Lowered_Is_Red_Raised_Is_Logged_Only()
         {
-            var a = new SpecificationSnapshot { Presets = { ["(single stage)"] = "Internal3D:Turbulent:VerificationFine" } };
-            var b = new SpecificationSnapshot { Presets = { ["(single stage)"] = "Internal3D:Turbulent:FastConcept" } };
+            var a = new SpecificationSnapshot { Presets = { ["(single stage)"] = "Internal3D:Turbulent:StandardFine" } };
+            var b = new SpecificationSnapshot { Presets = { ["(single stage)"] = "Internal3D:Turbulent:FastAndDirty" } };
             Assert.Equal(SpecDisplayClasses.RequirementRelaxed, SpecificationDiff.Compare(a, b).Single().DisplayClass);
             Assert.Equal(SpecDisplayClasses.LoggedOnly, SpecificationDiff.Compare(b, a).Single().DisplayClass);
         }
@@ -273,7 +273,7 @@ namespace FluidForge.Tests
                 SignedOffUtc = "2026-12-18T00:00:00Z",
                 SpecChangePolicy = policy,
                 Baseline = baseline ?? new BaselineSpec { Mode = BaselineModes.Nominal },
-                Presets = new BriefPresets { Fem = "Fem:StaticLinear:VerificationFine" },
+                Presets = new BriefPresets { Fem = "Fem:StaticLinear:StandardFine" },
                 Objectives = { new BriefObjective { Name = "Drag" }, new BriefObjective { Name = "MassKg" } },
                 Constraints = { new BriefConstraint { Name = "MaxVonMisesMPa", Kind = "AtMost", Limit = 160 } }
             }));
@@ -420,7 +420,7 @@ namespace FluidForge.Tests
         {
             foreach (string preset in FluidForge.Solvers.Fem.Verification.FemBenchmarkSuite.Presets)
                 Assert.Equal(FluidForge.Solvers.Fem.Verification.FemBenchmarkSuite.ToleranceFor(preset), PresetAccuracy.DocumentedRelativeAccuracy(preset));
-            Assert.Null(PresetAccuracy.DocumentedRelativeAccuracy("Internal3D:Turbulent:VerificationFine"));
+            Assert.Null(PresetAccuracy.DocumentedRelativeAccuracy("Internal3D:Turbulent:StandardFine"));
         }
 
         // ------------------------------------------------------------------ controller integration

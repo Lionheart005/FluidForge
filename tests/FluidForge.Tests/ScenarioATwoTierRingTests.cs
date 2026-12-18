@@ -113,7 +113,7 @@ namespace FluidForge.Tests
             WorkflowStepConfig cfdOptStep = workflow.Steps.Single(s => s.Id == "cfd_opt");
             cfdOptStep.SimulationOverrides = new JsonObject
             {
-                ["Preset"] = "Internal3D:Turbulent:FastConcept",
+                ["Preset"] = "Internal3D:Turbulent:FastAndDirty",
                 ["OptimizationAlgorithm"] = "Bayes",
                 ["MaxIterations"] = 1,
                 ["VariantsPerIteration"] = 1,

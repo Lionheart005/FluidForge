@@ -3,6 +3,7 @@ import path from "node:path";
 import type { StudioConfig } from "./config.js";
 import { parseJsonc, readText, writeTextAtomic } from "./fsx.js";
 import { HttpError, projectDir } from "./projects.js";
+import { canonicalTier as tierOf, TIERS } from "../../shared/presets.js";
 
 /**
  * Safe operational overrides (6B.4): MaxIterations, VariantsPerIteration and the preset accuracy tier, edited in
@@ -11,7 +12,6 @@ import { HttpError, projectDir } from "./projects.js";
  */
 export const OPERATIONAL_KEYS = ["MaxIterations", "VariantsPerIteration", "PresetTier"] as const;
 export type OperationalKey = (typeof OPERATIONAL_KEYS)[number];
-const TIERS = ["FastConcept", "Standard", "StandardRans", "VerificationFine"];
 
 export interface OperationalPreview {
   file: string;
@@ -72,14 +72,14 @@ export function previewOperational(cfg: StudioConfig, project: string, input: Pa
   }
   if (input.PresetTier != null) {
     const tier = String(input.PresetTier);
-    if (!TIERS.includes(tier)) throw new HttpError(400, `PresetTier must be one of ${TIERS.join(", ")}.`);
+    if (!(TIERS as readonly string[]).includes(tier)) throw new HttpError(400, `PresetTier must be one of ${TIERS.join(", ")}.`);
     if (!current.Preset) throw new HttpError(409, "simulation.json has no top-level Preset; stage presets are edited by hand.");
     const parts = current.Preset.split(":");
     const nextPreset = [...parts.slice(0, -1), tier].join(":");
     if (nextPreset !== current.Preset) {
       next = setTopLevel(next, "Preset", JSON.stringify(nextPreset));
       changes.push({ key: "Preset", before: current.Preset, after: nextPreset });
-      if (TIERS.indexOf(tier) < TIERS.indexOf(parts.at(-1) ?? "")) warnings.push("Lowering the preset tier is a specification change (requirement relaxed) and makes every result Exploration-grade.");
+      if (TIERS.indexOf(tier as typeof TIERS[number]) < TIERS.indexOf(tierOf(parts.at(-1) ?? "") as typeof TIERS[number])) warnings.push("Lowering the preset tier is a specification change (requirement relaxed) and makes every result Exploration-grade.");
       else warnings.push("Changing the preset tier creates a new specification version.");
     }
   }

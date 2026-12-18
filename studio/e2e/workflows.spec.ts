@@ -138,7 +138,7 @@ test("config: unapproved gate override is red, approved deviation amber; operati
   const table = page.getByTestId("preset-table");
   await expect(table.locator("tr", { hasText: "MinLayerCoveragePercent" })).toContainText("unapproved gate override");
   await expect(table.locator("tr", { hasText: "UseStlSmoothing" })).toContainText("approved override");
-  await page.getByLabel("Preset tier").selectOption("FastConcept");
+  await page.getByLabel("Preset tier").selectOption("FastAndDirty");
   await page.getByRole("button", { name: "Preview change" }).click();
   await expect(page.getByTestId("operational-preview")).toContainText("requirement relaxed");
 });

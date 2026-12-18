@@ -3,7 +3,7 @@
 > **Status:** **Complete (2026-12-17)** — all 5 work packages implemented, Peer-Reviewer approved, live-verified against `gmsh` + `ccx` in WSL, and committed atomically (`e4c95aa`..`17374f3`). Phase 5.3 (`plan_phase5_3_fem_multiphysics_and_solver_speed.md`) is also **Complete**; proceed to **Phase 6** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)).
 > **Origin:** Follow-ups from Phase 5.1 ([`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) §6.8), user review (`Kommentare.txt`, 2026-12-17), and practical FEM capability audit (2026-12-17).
 > **Binding Principles:** All Phase 5.1 principles remain strictly in force:
-> 1. `VerificationFine` is the production default; anything degraded or uncapped-converged is honestly graded `ResultGrade: "Exploration"`.
+> 1. `StandardFine` is the production default; anything degraded or uncapped-converged is honestly graded `ResultGrade: "Exploration"`.
 > 2. Gates protect physical plausibility and are **never** lowered per project.
 > 3. `src/FluidForge/Core/` stays 100% solver-free and LLM-free; new config keys update `schemas/` and `docs/config-reference.md`.
 > 4. One atomic local commit per work package on `main` (no `Co-Authored-By`, no push), with reproducible test/benchmark evidence.
@@ -12,11 +12,11 @@
 
 ## 1. Goal & Context
 
-Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36-run verification suite (`34/36` pass, `11/12 VerificationFine`, `WindTower` VF `Final`). Five concrete gaps still limit real-world, day-1 engineering use of static FEM & AM-SIMP:
+Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36-run verification suite (`34/36` pass, `11/12 StandardFine`, `WindTower` StandardFine `Final`). Five concrete gaps still limit real-world, day-1 engineering use of static FEM & AM-SIMP:
 
 1. **Hard abort on `MaxElements`:** `GmshFemMesher` discards valid variants when `N > MaxElements` instead of scaling cleanly to the finest feasible mesh.
 2. **Marching-cubes surface lock-in on PicoGK/SIMP parts:** `TwoTierRing`'s reconstructed STL (1.9 M facets, 650 cm³) cannot be reparametrized by Gmsh and blows up the resample fallback (`6.49 M` tets).
-3. **Last 2/36 FEM benchmark checks (`PlateWithHole @ VF` +2.39 %, `KirschSmallHole @ Standard` +5.08 %):** Conservative C3D10 Gauss-point-to-node extrapolation + 48-segment STL faceting at `ν = 0`.
+3. **Last 2/36 FEM benchmark checks (`PlateWithHole @ StandardFine` +2.39 %, `KirschSmallHole @ Medium` +5.08 %):** Conservative C3D10 Gauss-point-to-node extrapolation + 48-segment STL faceting at `ν = 0`.
 4. **Single load case & missing everyday load primitives:** Real parts almost always need **multiple load cases** (cross-winds, operating vs. hydrotest pressure, wrench torque; single-load SIMP creates mechanisms that fail under cross-loads!) plus **moments/torque / remote forces** (`*COUPLING, TYPE=DISTRIBUTING`, which also avoids fake clamp singularities at bolt seats) and **centrifugal loads** (`*DLOAD, CENTRIF` for rotors/impellers).
 5. **AM / Polymer failure realism:** Today only isotropic elasticity and ductile von Mises stress are evaluated. 3D-printed FDM parts are strongly orthotropic (`*ELASTIC, TYPE=ENGINEERING CONSTANTS`), and brittle polymers / layered prints fail by **maximum principal tensile stress (Rankine)** and **interlayer Z-tensile stress ($\sigma_{zz}$ along build direction)** rather than von Mises alone.
 
@@ -28,8 +28,8 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 
 ### WP5.2.1 — Controlled Element-Budget Scaling (`ElementBudgetPolicy`)
 **Problem**
-- `GmshFemMesher.EnsureElementBudget` (`GmshFemMesher.cs:169`) and the post-Gmsh check (`:232`) throw `FemTooManyElements` whenever `N > MaxElements` (2 M for `VerificationFine`, 1 M for `Standard`).
-- Silently coarsening individual variants inside an optimization loop would bias the optimizer (apples-to-oranges discretization error) and violate the `VerificationFine` guarantee if unmarked.
+- `GmshFemMesher.EnsureElementBudget` (`GmshFemMesher.cs:169`) and the post-Gmsh check (`:232`) throw `FemTooManyElements` whenever `N > MaxElements` (2 M for `StandardFine`, 1 M for `Medium`).
+- Silently coarsening individual variants inside an optimization loop would bias the optimizer (apples-to-oranges discretization error) and violate the `StandardFine` guarantee if unmarked.
 
 **Fix**
 1. Add `ElementBudgetPolicy` enum (`Fail` | `ScaleToFit`, default `Fail` for strict preset compliance or opt-in `ScaleToFit` — confirm default during Pre-Decision Review) to `FemOptions` (`src/FluidForge/Solvers/Fem/FemOptions.cs`), `schemas/fem.schema.json`, and `docs/config-reference.md`.
@@ -56,7 +56,7 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 ### WP5.2.2 — Surface Remeshing of PicoGK / SIMP Reconstructed Parts before Gmsh
 **Problem**
 - Reconstructed marching-cubes STLs from PicoGK (e.g. `TwoTierRing` `reconstructed_solid.stl`: 1.9 M facets, 650 cm³) fail Gmsh's `ClassifySurfaces` / `CreateGeometry` ("Wrong topology of boundary mesh").
-- The current ray-parity resample fallback meshes at `0.4 × h` (0.85 mm) as a discrete surface kept 1:1 by Gmsh → `6.49 M` tets even at `Standard` numerics.
+- The current ray-parity resample fallback meshes at `0.4 × h` (0.85 mm) as a discrete surface kept 1:1 by Gmsh → `6.49 M` tets even at `Medium` numerics.
 
 **Fix**
 1. Evaluate and select the cleanest deterministic, zero-external-bloat surface remeshing path during Pre-Decision Review:
@@ -66,7 +66,7 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
    - Watertight & manifold check,
    - Volume preservation within `±1 %`,
    - Hausdorff / max surface deviation check (logged as `Fem_SurfaceRemeshMaxDevMm` and `Fem_UsedSurfaceRemesh = 1`).
-3. Live-verify on `TwoTierRing`'s `reconstructed_solid.stl` (at `Standard` and/or with WP5.2.1 `ScaleToFit` at `VerificationFine`): confirm Gmsh meshes cleanly within `MaxElements` and CalculiX solves with passing equilibrium & energy gates!
+3. Live-verify on `TwoTierRing`'s `reconstructed_solid.stl` (at `Medium` and/or with WP5.2.1 `ScaleToFit` at `StandardFine`): confirm Gmsh meshes cleanly within `MaxElements` and CalculiX solves with passing equilibrium & energy gates!
 
 **Acceptance**
 - Synthetic marching-cubes / high-facet STL unit & integration test: volume preserved within 1 %, watertight, Gmsh produces element count consistent with target `h` (not locked to input facet size).
@@ -76,7 +76,7 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 
 ### WP5.2.3 — C3D10 Notch Stress Evaluation & 3D `ν > 0` Hole-Plate Reference
 **Problem**
-- 34/36 `--verify-fem` checks pass; the only 2 failures are `PlateWithHole @ VerificationFine` (`+2.39 %` nodal peak vs. 2 % tol; mid-plane hole edge `+1.82 %`) and `KirschSmallHole @ Standard` (`+5.08 %` nodal peak vs. 5 % tol; hole edge `+1.25 %`).
+- 34/36 `--verify-fem` checks pass; the only 2 failures are `PlateWithHole @ StandardFine` (`+2.39 %` nodal peak vs. 2 % tol; mid-plane hole edge `+1.82 %`) and `KirschSmallHole @ Medium` (`+5.08 %` nodal peak vs. 5 % tol; hole edge `+1.25 %`).
 - Both use `ν = 0` (`Steel_nu0`), so `σ_zz ≡ 0` everywhere and exact 3D = 2D. The overshoot comes from CalculiX's C3D10 Gauss-point-to-node stress extrapolation at the curved hole-face edge (plus 48-segment STL faceting).
 
 **Fix**
@@ -111,8 +111,8 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 
 **Acceptance**
 - Analytical verification tests (`FemIntegration`):
-  - Cantilever under pure tip **moment** $M$ (`Moment` via distributing coupling): tip deflection $u = M L^2 / (2 E I)$ and bending stress $\sigma = M c / I$ within ≤ 2 % at `VerificationFine`.
-  - Rotating solid disk / ring (`Centrifugal`): radial & hoop stress vs. Timoshenko analytical rotating-disk formula within ≤ 2 % at `VerificationFine`.
+  - Cantilever under pure tip **moment** $M$ (`Moment` via distributing coupling): tip deflection $u = M L^2 / (2 E I)$ and bending stress $\sigma = M c / I$ within ≤ 2 % at `StandardFine`.
+  - Rotating solid disk / ring (`Centrifugal`): radial & hoop stress vs. Timoshenko analytical rotating-disk formula within ≤ 2 % at `StandardFine`.
   - 2-load-case cantilever (+Z and +Y) produces exact envelope metrics and equilibrium pass for both cases on a single mesh.
   - Multi-load SIMP Python unit test: finite-difference adjoint check (`< 1e-6`) and symmetric 2-load design.
 
@@ -156,7 +156,7 @@ Phase 5.1 hardened the FEM presets, physics gates, SIMP load consistency, and 36
 
 - [x] WP5.2.1: `ElementBudgetPolicy` (`Fail` | `ScaleToFit`, default `ScaleToFit`), `t_min` floor, `Fem_BudgetCapped` + `ResultGrading` (prefix-scoped), OpenFOAM `maxGlobalCells` audit (`Mesh_BudgetCapped`), unit tests & schema. *(Done & Reviewer `APPROVE`)*
 - [x] WP5.2.2: Deterministic pure-C# QEM surface remeshing (`StlSurfaceRemesher`) for high-facet/PicoGK STLs with watertight/volume/deviation checks + `FemZoneMatcher.PatchStlIndex` spatial grid; live `TwoTierRing` reconstructed-part CalculiX validation (`1.88 M -> 59.5 k` facets, `0.062%` vol err, `303.9 k` C3D10 tets in `45.9 s`, eq `4.01e-6`, en `1.78e-7`). *(Done & Reviewer `APPROVE`)*
-- [x] WP5.2.3: C3D10 notch extrapolation / integration-point evaluation (`OutputIntegrationPointStress` -> `Fem_MaxVonMisesIpMPa`, `-0.95%` / `-1.78%` at VF) & `ν = 0.3` 3D hole-plate reference (`PlateWithHole3D`, 3/3 PASS, `+0.79%` VF); pre-remesh threshold raised to `100,000`; `--verify-fem` report & `docs/fem-guide.md` updated. *(Done & Reviewer `APPROVE`)*
+- [x] WP5.2.3: C3D10 notch extrapolation / integration-point evaluation (`OutputIntegrationPointStress` -> `Fem_MaxVonMisesIpMPa`, `-0.95%` / `-1.78%` at StandardFine) & `ν = 0.3` 3D hole-plate reference (`PlateWithHole3D`, 3/3 PASS, `+0.79%` StandardFine); pre-remesh threshold raised to `100,000`; `--verify-fem` report & `docs/fem-guide.md` updated. *(Done & Reviewer `APPROVE`)*
 - [x] WP5.2.4: Multi-load-case `LoadCases[]` (single-mesh CalculiX multi-`*STEP` envelope + multi-load SIMP, FD adjoint `6.65e-11`), `Moment` / `RemoteForce` (`*COUPLING, TYPE=DISTRIBUTING` `1, 6`, cantilever moment `-0.58%` u / `-0.00%` σ), `Centrifugal` (`*DLOAD, CENTRIF`, rotating disk `+0.06%`/`-0.02%` vs Timoshenko), analytical benchmarks & tests. *(Done & Reviewer `APPROVE`)*
 - [x] WP5.2.5: `OrthotropicFdm` (`*ELASTIC, TYPE=ENGINEERING CONSTANTS` + `*ORIENTATION`), `Fem_MaxPrincipalStressMPa` / `Fem_MinPrincipalStressMPa` / `Fem_MaxBuildDirStressMPa` / `Fem_MinInterlayerSafetyFactor` + `.vtu` export & live CalculiX tests (`0.0001–0.0002%` err). *(Done & Reviewer `APPROVE`)*
 - [x] Handover: `ROADMAP.md` & `FUTURE_IMPROVEMENTS.md` updated; `1625/1625` C# unit tests + `25/25` Python `test_voxel_simp.py` green in WSL, Windows .NET 9 Release build 0 errors.

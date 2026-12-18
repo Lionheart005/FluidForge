@@ -97,7 +97,7 @@ Evaluates forward and reverse flow on the same OpenFOAM mesh via `ReuseMeshFromS
 
 ```json
 {
-  "Preset": "Internal3D:Turbulent:StandardRans",
+  "Preset": "Internal3D:Turbulent:Medium",
   "MaxIterations": 8,
   "VariantsPerIteration": 8,
   "Stages": [

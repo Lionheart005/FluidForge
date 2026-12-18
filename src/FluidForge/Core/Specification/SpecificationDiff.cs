@@ -14,9 +14,6 @@ namespace FluidForge.Core.Specification
     {
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        /// <summary>Accuracy tiers from cheapest to finest; lowering the tier relaxes the requirement.</summary>
-        private static readonly string[] TierOrder = { "FastConcept", "Standard", "StandardRans", "VerificationFine" };
-
         /// <summary>
         /// Changes from <paramref name="before"/> to <paramref name="after"/>. Objectives and constraints are compared
         /// whenever both sides know them (declared or observed); a side with <c>Source = None</c> is skipped. Hashes of
@@ -197,9 +194,8 @@ namespace FluidForge.Core.Specification
 
         private static int Tier(string? preset)
         {
-            string accuracy = (preset ?? "").Split(':').Last().Trim();
-            int idx = Array.FindIndex(TierOrder, t => t.Equals(accuracy, StringComparison.OrdinalIgnoreCase));
-            return idx < 0 ? -1 : idx;
+            // Cheapest to finest; former names (VerificationFine, StandardRans, Standard, FastConcept) rank like the new ones.
+            return SimulationPresets.AccuracyRank(preset);
         }
 
         private static void CompareMaps(string category, SortedDictionary<string, string> a, SortedDictionary<string, string> b,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AttachmentChange, BriefAttachment, BriefConstraint, BriefObjective, ConstraintsLock, ProjectBrief } from "../../shared/types";
+import { isProductionPreset } from "../../shared/presets";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
@@ -110,8 +111,8 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             <PresetSelect label="Material" value={brief.Presets.Material} options={cat?.materials} onChange={v => set({ Presets: { ...brief.Presets, Material: v } })} />
             <PresetSelect label="Optimizer" value={brief.Presets.Optimizer} options={cat?.optimizers} onChange={v => set({ Presets: { ...brief.Presets, Optimizer: v } })} />
           </div>
-          {[brief.Presets.Simulation, brief.Presets.Fem].some(x => x && !x.endsWith("VerificationFine")) && (
-            <div className="mt-2 text-sm"><Marker tone="warn" label="FastConcept / Standard presets give Exploration-grade results only. VerificationFine is the production default." /></div>
+          {[brief.Presets.Simulation, brief.Presets.Fem].some(x => x && !isProductionPreset(x)) && (
+            <div className="mt-2 text-sm"><Marker tone="warn" label="FastAndDirty/Medium presets give Exploration-grade results only. StandardFine is the production default." /></div>
           )}
           <div className="mt-3">
             <div className="mb-1 flex items-center justify-between text-xs text-fg-2">

@@ -42,8 +42,8 @@ Completes the structural multiphysics and large-model performance triad from `FU
   - Companion modes on `StaticLinear`: when `ComputeBucklingModes > 0` (appends `*BUCKLE` on governing/active load case) and/or `ComputeModalModes > 0` (appends `*FREQUENCY` with supports only, `OP=NEW` on loads), runs on the **same mesh** in one CalculiX solve!
   - Optional mode-shape vector fields in `job.vtu` (`Mode1_Disp_mm` / `BuckleMode1_Disp_mm`) when parsed from `.frd`.
 - Live CalculiX analytical verification tests (`FemIntegration`):
-  - Fixed-free slender Euler column buckling: $P_{\text{cr}} = \pi^2 E I / (4 L^2)$ within $\le 2\%$ at `VerificationFine`.
-  - Fixed-free cantilever beam first bending natural frequency: $f_1 = \frac{1.875104^2}{2\pi L^2}\sqrt{\frac{E I}{\rho A}}$ within $\le 2\%$ at `VerificationFine`.
+  - Fixed-free slender Euler column buckling: $P_{\text{cr}} = \pi^2 E I / (4 L^2)$ within $\le 2\%$ at `StandardFine`.
+  - Fixed-free cantilever beam first bending natural frequency: $f_1 = \frac{1.875104^2}{2\pi L^2}\sqrt{\frac{E I}{\rho A}}$ within $\le 2\%$ at `StandardFine`.
 
 ### WP5.3.3 — 1-Way CFD → FEM Spatial Surface Pressure Mapping (`LoadSource: CfdSurfacePressureField`)
 - **Pure Core Contract** (`src/FluidForge/Core/Models/SurfacePressureField.cs`, zero solver dependencies):

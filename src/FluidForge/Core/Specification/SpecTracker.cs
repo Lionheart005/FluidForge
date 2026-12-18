@@ -405,9 +405,9 @@ namespace FluidForge.Core.Specification
         public static double? DocumentedRelativeAccuracy(string? preset)
         {
             if (string.IsNullOrWhiteSpace(preset) || !preset.Trim().StartsWith("Fem", StringComparison.OrdinalIgnoreCase)) return null;
-            string p = preset.Trim();
-            if (p.EndsWith("VerificationFine", StringComparison.OrdinalIgnoreCase)) return 0.02;
-            if (p.EndsWith("Standard", StringComparison.OrdinalIgnoreCase)) return 0.05;
+            string p = SimulationPresets.CanonicalName(preset.Trim());
+            if (p.EndsWith("StandardFine", StringComparison.OrdinalIgnoreCase)) return 0.02;
+            if (p.EndsWith("Medium", StringComparison.OrdinalIgnoreCase)) return 0.05;
             return 0.15;
         }
     }

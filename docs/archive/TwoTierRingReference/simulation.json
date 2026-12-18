@@ -1,7 +1,7 @@
 {
   // TwoTierRingReference -- same preset as TwoTierRing, one run
   "$schema": "../../../schemas/simulation.schema.json",
-  "Preset": "Internal3D:Turbulent:VerificationFine",
+  "Preset": "Internal3D:Turbulent:StandardFine",
   "UseRubberBandScaler": false,
   "UseStlSmoothing": false,
   "BaseVoxelResolution": 0.4,

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { LockCheck, NativeMap, NativeValuesRecord, RunData } from "../../shared/types";
+import { canonicalTier } from "../../shared/presets";
 import { FixedValuesPanel, findNative, findWritten, NativeCell, writtenIndex } from "../components/NativeKeys";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
@@ -108,7 +109,7 @@ function OperationalEditor({ ctx }: { ctx: AppCtx }) {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const c = cur.data?.current;
-  const tier = c?.Preset?.split(":").at(-1);
+  const tier = c?.Preset ? canonicalTier(c.Preset.split(":").at(-1) ?? "") : undefined;
   const run = async (apply: boolean) => {
     setError(null); setDone(null);
     try {
@@ -125,7 +126,7 @@ function OperationalEditor({ ctx }: { ctx: AppCtx }) {
         <label className="flex flex-col gap-1">Variants / iteration<input className="num" type="number" min={1} placeholder={String(c?.VariantsPerIteration ?? "")} value={form.VariantsPerIteration ?? ""} onChange={e => setForm({ ...form, VariantsPerIteration: e.target.value ? Number(e.target.value) : undefined })} /></label>
         <label className="flex flex-col gap-1">Preset tier
           <select disabled={!c?.Preset} value={form.PresetTier ?? tier ?? ""} onChange={e => setForm({ ...form, PresetTier: e.target.value === tier ? undefined : e.target.value })}>
-            {c?.Preset ? ["FastConcept", "StandardRans", "Standard", "VerificationFine"].filter(t => t !== "Standard" || c.Preset!.startsWith("Fem")).filter(t => t !== "StandardRans" || !c.Preset!.startsWith("Fem")).map(t => <option key={t}>{t}</option>) : <option value="">(stage presets)</option>}
+            {c?.Preset ? ["FastAndDirty", "Medium", "StandardFine"].map(t => <option key={t}>{t}</option>) : <option value="">(stage presets)</option>}
           </select>
         </label>
       </div>

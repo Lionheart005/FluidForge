@@ -33,26 +33,26 @@ namespace FluidForge.Solvers.Fem.Verification
     /// Phase 5.1 WP9 FEM verification benchmark suite (real Gmsh + CalculiX). Every case is run with the preset's
     /// own settings (no per-case numerical overrides; only geometry, material, loads and supports are defined by the
     /// case). Results go to a machine-readable <c>verification-report.json</c>.
-    /// Reproduce with: <c>dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:VerificationFine] [--case Name] [--out dir]</c>.
+    /// Reproduce with: <c>dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:StandardFine] [--case Name] [--out dir]</c>.
     /// </summary>
     public static class FemBenchmarkSuite
     {
         public static readonly string[] Presets =
         {
-            "Fem:StaticLinear:VerificationFine",
-            "Fem:StaticLinear:Standard",
-            "Fem:StaticLinear:FastConcept"
+            "Fem:StaticLinear:StandardFine",
+            "Fem:StaticLinear:Medium",
+            "Fem:StaticLinear:FastAndDirty"
         };
 
         /// <summary>Documented accuracy per preset (relative error on deflection/compliance and stress at the reference point).</summary>
-        public static double ToleranceFor(string preset) => preset switch
+        public static double ToleranceFor(string preset) => SimulationPresets.CanonicalName(preset) switch
         {
-            var p when p.EndsWith("VerificationFine", StringComparison.OrdinalIgnoreCase) => 0.02,
-            var p when p.EndsWith("Standard", StringComparison.OrdinalIgnoreCase) => 0.05,
+            var p when p.EndsWith("StandardFine", StringComparison.OrdinalIgnoreCase) => 0.02,
+            var p when p.EndsWith("Medium", StringComparison.OrdinalIgnoreCase) => 0.05,
             _ => 0.15
         };
 
-        public static bool IsVerificationFine(string preset) => preset.EndsWith("VerificationFine", StringComparison.OrdinalIgnoreCase);
+        public static bool IsStandardFine(string preset) => SimulationPresets.CanonicalName(preset).EndsWith("StandardFine", StringComparison.OrdinalIgnoreCase);
 
         public const string Material = "AlSi10Mg_LPBF_StressRelieved";
 
@@ -261,7 +261,7 @@ namespace FluidForge.Solvers.Fem.Verification
             }
             if (p.TryGetValue("Fem_EnergyError", out float en))
                 yield return new FemBenchmarkCheck("Energy |½fᵀu−U|/U", en, 0.0, en, 0.01, en <= 0.01);
-            if (IsVerificationFine(preset))
+            if (IsStandardFine(preset))
             {
                 bool has = p.TryGetValue("Fem_MeshConverged", out float conv);
                 yield return BoolCheck("Fem_MeshConverged", has && conv >= 0.5f, has ? conv : double.NaN, 1.0,
@@ -585,7 +585,7 @@ namespace FluidForge.Solvers.Fem.Verification
         /// <summary>
         /// L-bracket (legs 100 × 40 mm, 20 mm thick), fixed at the top of the vertical leg, end load on the horizontal leg.
         /// Sharp re-entrant corner: the elastic peak does not converge (σ ~ r^(λ−1), λ ≈ 0.544) and must be detected and
-        /// localised by the VerificationFine singularity check. Filleted corner (r = 10 mm): must not be flagged.
+        /// localised by the StandardFine singularity check. Filleted corner (r = 10 mm): must not be flagged.
         /// </summary>
         private static FemBenchmarkOutcome LBracket(string preset, string dir, int threads, bool sharp)
         {
@@ -604,7 +604,7 @@ namespace FluidForge.Solvers.Fem.Verification
             CaseRun run = Solve(preset, dir, stl, zones, bcs, threads);
             var p = run.Record.PassiveParameters;
             var checks = new List<FemBenchmarkCheck>();
-            if (IsVerificationFine(preset))
+            if (IsStandardFine(preset))
             {
                 bool has = p.TryGetValue("Fem_StressSingularityDetected", out float sing);
                 if (sharp)
@@ -628,7 +628,7 @@ namespace FluidForge.Solvers.Fem.Verification
             }
             else
             {
-                checks.Add(BoolCheck("Solve completes (singularity detection runs in VerificationFine only)", true, 1, 1, "informational"));
+                checks.Add(BoolCheck("Solve completes (singularity detection runs in StandardFine only)", true, 1, 1, "informational"));
             }
             return Outcome(name, preset, sharp ? "re-entrant corner singularity (Williams 1952)" : "filleted corner (converging concentration)", run, checks);
         }

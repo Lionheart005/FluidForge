@@ -123,10 +123,10 @@ namespace FluidForge.Core.ControlRoom
     /// <summary>Tested presets selected in the brief.</summary>
     public sealed class BriefPresets
     {
-        /// <summary>CFD / simulation preset, e.g. <c>Internal3D:Turbulent:VerificationFine</c>.</summary>
+        /// <summary>CFD / simulation preset, e.g. <c>Internal3D:Turbulent:StandardFine</c>.</summary>
         public string? Simulation { get; set; }
 
-        /// <summary>FEM preset, e.g. <c>Fem:StaticLinear:VerificationFine</c>.</summary>
+        /// <summary>FEM preset, e.g. <c>Fem:StaticLinear:StandardFine</c>.</summary>
         public string? Fem { get; set; }
 
         /// <summary>Material preset, e.g. <c>AlSi10Mg</c>.</summary>

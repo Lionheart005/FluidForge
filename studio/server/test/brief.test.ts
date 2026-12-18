@@ -55,8 +55,8 @@ describe("project brief, AGENT_BRIEF.md and sign-off (6B.2, 6B.1 lock verificati
     // UseStlSmoothing is allowed by the brief; the layer-coverage gate override is not.
     expect(check.approvedOverrides.map(o => o.key)).toEqual(["UseStlSmoothing"]);
     expect(check.unapprovedOverrides).toEqual([expect.objectContaining({ key: "MinLayerCoveragePercent", qualityGate: true })]);
-    // The brief asks for Fem VerificationFine; the run uses Standard for FemStatic.
-    expect(check.presetChecks.find(p => p.role === "FEM")).toMatchObject({ ok: false, actual: ["Fem:StaticLinear:Standard"] });
+    // The brief asks for Fem StandardFine; the run uses Standard for FemStatic.
+    expect(check.presetChecks.find(p => p.role === "FEM")).toMatchObject({ ok: false, actual: ["Fem:StaticLinear:Medium"] });
 
     // An agent loosening the lock by hand breaks its self-hash.
     const lockPath = path.join(t.root, "src/projects/DemoManifold/.control-room/constraints_lock.json");

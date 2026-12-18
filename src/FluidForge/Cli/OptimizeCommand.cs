@@ -75,7 +75,7 @@ namespace FluidForge.Cli
         {
             if (grade.IsFinal)
             {
-                Console.WriteLine($"{OutputConventions.ConfigTag} ResultGrade: Final (all stages at VerificationFine, no preset-owned overrides).");
+                Console.WriteLine($"{OutputConventions.ConfigTag} ResultGrade: Final (all stages at StandardFine, no preset-owned overrides).");
                 return;
             }
             Console.WriteLine(ResultGrading.Banner);

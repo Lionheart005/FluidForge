@@ -576,7 +576,7 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>
         /// WP2.5: solve a second mesh at h / 1.5 and report the relative change of compliance, displacement and peak
-        /// stress (<c>Fem_MeshConverged</c>); also enables stress-singularity detection. On in <c>VerificationFine</c>.
+        /// stress (<c>Fem_MeshConverged</c>); also enables stress-singularity detection. On in <c>StandardFine</c>.
         /// </summary>
         [Setting(SettingKind.FluidForgeOnly, "Solves a second mesh at h/1.5 and compares compliance, displacement and peak stress.")]
         public bool MeshConvergenceCheck { get; set; } = false;

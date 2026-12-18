@@ -244,7 +244,7 @@ namespace FluidForge.Core.Workflow
         /// <summary>
         /// Phase 5.1 WP10: grades every candidate. Solver steps grade their own result (presets, overrides, gates,
         /// FEM convergence); Select / Transform steps keep the upstream grade; topology-optimization output is
-        /// Exploration until it has been validated by a VerificationFine FEM evaluation. Every geometry artifact gets a
+        /// Exploration until it has been validated by a StandardFine FEM evaluation. Every geometry artifact gets a
         /// <c>&lt;file&gt;.resultgrade.json</c> sidecar so an exported part always carries its grade.
         /// </summary>
         internal static void AnnotateResultGrades(WorkflowStepConfig step, ProjectContext baseContext, CandidateCollection output)
@@ -254,7 +254,7 @@ namespace FluidForge.Core.Workflow
                 WorkflowStepType.Optimize or WorkflowStepType.Evaluate => ResultGrading.ForConfiguration(
                     baseContext.Simulation, step.Stages ?? baseContext.Simulation.Stages, WorkflowValidator.CollectPresetOverrides(baseContext)),
                 WorkflowStepType.TopologyOptimize => new ResultGradeReport(ResultGrading.Exploration,
-                    new[] { $"topology-optimization output of step '{step.Id}' is not yet validated by a VerificationFine FEM evaluation" }),
+                    new[] { $"topology-optimization output of step '{step.Id}' is not yet validated by a StandardFine FEM evaluation" }),
                 _ => null
             };
 
@@ -290,8 +290,8 @@ namespace FluidForge.Core.Workflow
                             ["Step"] = step.Id,
                             ["Artifact"] = art.Key,
                             ["Note"] = grade.IsFinal
-                                ? "Computed at VerificationFine with all gates passed."
-                                : "EXPLORATION ONLY: not a final design. Recompute at *:VerificationFine."
+                                ? "Computed at StandardFine with all gates passed."
+                                : "EXPLORATION ONLY: not a final design. Recompute at *:StandardFine."
                         };
                         File.WriteAllText(art.Value + ".resultgrade.json", sidecar.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
                     }

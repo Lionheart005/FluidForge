@@ -122,7 +122,7 @@ namespace FluidForge.Cli
                     Console.WriteLine($"  {item.Name,-38} {item.Domain,-12} {item.Accuracy,-18} {status,-20} {item.Description}");
                 }
                 Console.WriteLine();
-                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardRans'; 'Fem' -> 'Fem:StaticLinear:Standard'.");
+                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:Medium'; 'Fem' -> 'Fem:StaticLinear:Medium'.");
                 Console.WriteLine("Dump full JSONs: --dump-preset <PresetName> [--out <Directory>]");
                 return;
             }

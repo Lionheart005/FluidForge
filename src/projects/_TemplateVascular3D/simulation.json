@@ -1,7 +1,7 @@
 {
   // MyVascularProject -- Framework Settings. Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
   "$schema": "../../../schemas/simulation.schema.json",
-  "Preset": "Internal3D:Turbulent:VerificationFine",
+  "Preset": "Internal3D:Turbulent:StandardFine",
   "OptimizationAlgorithm": "BoTorch",
   "ExternalOptimizer": {
     "Acquisition": "qNEHVI",

@@ -1,6 +1,6 @@
 {
   // TwoTierRing -- structural load case (CalculiX C3D10 validation + Voxel-SIMP topology optimization), Phase 5.1 WP8.
-  // Numerics (mesh, element order, gates) come from the stage preset (Fem:StaticLinear:VerificationFine).
+  // Numerics (mesh, element order, gates) come from the stage preset (Fem:StaticLinear:StandardFine).
   //
   // Internal design pressure on the fluid-wetted surfaces (zone fluid_wetted = the exported fluid void):
   //   p = (p_system + dp_CFD) * gamma = (1.0 MPa + CfdForward_PressureDrop [Pa] * 1e-6) * 1.5

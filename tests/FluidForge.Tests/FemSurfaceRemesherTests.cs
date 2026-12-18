@@ -182,7 +182,7 @@ namespace FluidForge.Tests
             List<BoundaryZoneSpec> zones = JsonSerializer.Deserialize<List<BoundaryZoneSpec>>(File.ReadAllText(zonesPath), jsonOpts)!;
             FemOptions femOptions = JsonSerializer.Deserialize<FemOptions>(File.ReadAllText(femJsonPath), jsonOpts)!;
 
-            // Apply Standard preset numerics (with ScaleToFit) to validate full remesh -> Gmsh -> CalculiX live
+            // Apply Medium preset numerics (with ScaleToFit) to validate full remesh -> Gmsh -> CalculiX live
             femOptions.ElementsPerCharacteristicLength = 25;
             femOptions.ElementsThroughThickness = 2;
             femOptions.CurvatureElementsPerCircle = 24;
@@ -235,7 +235,7 @@ namespace FluidForge.Tests
             Assert.True(record.PassiveParameters["Fem_MinSafetyFactor"] > 0f);
 
             _output.WriteLine(
-                $"TwoTierRing Live FEM (Standard): facets {origFacets:N0} -> {remeshedFacets:N0}, "
+                $"TwoTierRing Live FEM (Medium): facets {origFacets:N0} -> {remeshedFacets:N0}, "
                 + $"maxDev={record.PassiveParameters["Fem_SurfaceRemeshMaxDevMm"]:F3} mm, "
                 + $"h={record.PassiveParameters["Fem_TargetElementSizeMm"]:F3} mm, "
                 + $"elements={elemCount:N0}, nodes={(int)mesher.LastMeshMetrics["Fem_Nodes"]:N0}, "

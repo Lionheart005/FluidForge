@@ -28,14 +28,14 @@ namespace FluidForge.Core
         }
 
         /// <summary>
-        /// Returns <c>true</c> for coarse/low-fidelity labels (<c>Coarse</c>, <c>FastConcept</c>, <c>Low</c>).
+        /// Returns <c>true</c> for coarse/low-fidelity labels (<c>Coarse</c>, <c>FastAndDirty</c>, <c>Low</c>).
         /// </summary>
         public static bool IsCoarse(string? level)
         {
             if (string.IsNullOrWhiteSpace(level)) return false;
             string trimmed = level.Trim();
             return trimmed.Equals(Coarse, StringComparison.OrdinalIgnoreCase)
-                || trimmed.Equals("FastConcept", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("FastAndDirty", StringComparison.OrdinalIgnoreCase)
                 || trimmed.Equals("Low", StringComparison.OrdinalIgnoreCase);
         }
     }

@@ -63,7 +63,7 @@ namespace FluidForge.Tests
             Assert.Equal("false", stl["EffectiveValue"]!.GetValue<string>());
             Assert.False((bool)diff["HasLock"]!);
             Assert.Null(stl["AllowedByBrief"]);
-            Assert.Equal("Internal3D:Turbulent:VerificationFine", diff["Presets"]![0]!["Preset"]!.GetValue<string>());
+            Assert.Equal("Internal3D:Turbulent:StandardFine", diff["Presets"]![0]!["Preset"]!.GetValue<string>());
         }
 
         [Fact]

@@ -15,7 +15,7 @@ namespace FluidForge.Core
     /// Phase 5.1 WP10: <c>ResultGrade</c> (<c>"Final"</c> / <c>"Exploration"</c>).
     /// <para>
     /// A result is <b>Final</b> only if (1) every stage that produced the reported metrics ran at
-    /// <c>*:VerificationFine</c>, (2) no preset-owned numerical key was overridden — unless the FEM mesh-convergence
+    /// <c>*:StandardFine</c>, (2) no preset-owned numerical key was overridden — unless the FEM mesh-convergence
     /// check passed for that result, and (3) all gates passed (solve succeeded, constraints feasible, FEM mesh
     /// converged). Everything else is <b>Exploration</b>: useful for testing and screening, never a final design.
     /// </para>
@@ -29,8 +29,8 @@ namespace FluidForge.Core
         public const string MetricName = "ResultGradeFinal";
 
         public const string Banner =
-            "[PRESET] EXPLORATION ONLY — results of FastConcept/Standard presets are for testing and must not be used as a final design. "
-            + "Use *:VerificationFine for real optimizations.";
+            "[PRESET] EXPLORATION ONLY — results of FastAndDirty/Medium presets are for testing and must not be used as a final design. "
+            + "Use *:StandardFine for real optimizations.";
 
         /// <summary>Effective preset per stage: the stage's own preset, else the simulation-level preset.</summary>
         public static IReadOnlyList<(string StageId, string? Preset)> ActivePresets(SimulationConfig simulation, IReadOnlyList<StageConfigDto>? stages)
@@ -57,7 +57,7 @@ namespace FluidForge.Core
                 if (preset == null)
                     reasons.Add($"stage '{stageId}' has no curated preset (Custom)");
                 else if (!SimulationPresets.IsProduction(preset))
-                    reasons.Add($"stage '{stageId}' runs '{preset}' (not VerificationFine)");
+                    reasons.Add($"stage '{stageId}' runs '{preset}' (not StandardFine)");
             }
 
             foreach (PresetOverrideSummary ov in presetOverrides ?? Array.Empty<PresetOverrideSummary>())

@@ -1,23 +1,23 @@
 # Phase 5.1 Implementation Plan: Physics & Verification Hardening (FEM, SIMP, Presets, Gates, Tests)
 
-> **Status:** **Complete (2026-12-17)** — ready to proceed to Phase 6 ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)). Two cleanly scoped follow-up items are tracked in `FUTURE_IMPROVEMENTS.md` (§2.4): surface remeshing of large PicoGK/SIMP parts before Gmsh (for `TwoTierRing` CalculiX VF validation) and a 3D elasticity reference for the hole-plate free-surface nodal peaks.
+> **Status:** **Complete (2026-12-17)** — ready to proceed to Phase 6 ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)). Two cleanly scoped follow-up items are tracked in `FUTURE_IMPROVEMENTS.md` (§2.4): surface remeshing of large PicoGK/SIMP parts before Gmsh (for `TwoTierRing` CalculiX StandardFine validation) and a 3D elasticity reference for the hole-plate free-surface nodal peaks.
 > **Origin:** Independent review (2026-12-16) of the agent-implemented commits `bbfb923` (Phase 4.7), `ea2741d` (5a), `df488db` (5b), and `830b2e9` (5c), which had been marked "Complete & Live-Verified". The review read the code, built the solution in WSL Ubuntu-24.04, ran all 1,437 unit tests, and ran its own probe cases with the real Gmsh + CalculiX toolchain.
 > **Verdict:** The architecture and the numerical core are sound, but the FEM presets, the stress metric, several gates, both multi-physics scenarios, and the verification suite do **not** meet the "tested, literature-grade, problem-independent" claim. Phase 5 is therefore reclassified as **functional prototype — verification incomplete** until this plan is done.
-> **Scope:** FEM presets & mesher, stress evaluation, load/BC consistency, material library, Voxel-SIMP/Langelaar, multi-stage pipeline layering, the two scenario projects, the verification benchmark suite, the preset policy ("VerificationFine is the production default"), gate philosophy, test hygiene, and documentation/status corrections.
+> **Scope:** FEM presets & mesher, stress evaluation, load/BC consistency, material library, Voxel-SIMP/Langelaar, multi-stage pipeline layering, the two scenario projects, the verification benchmark suite, the preset policy ("StandardFine is the production default"), gate philosophy, test hygiene, and documentation/status corrections.
 
 ---
 
 ## 0. Binding Principles (apply to this phase and to every later phase)
 
-### 0.1 Preset Policy — `VerificationFine` Is the Production Default
-- **Real optimizations run with `VerificationFine`.** A component is only meaningful as an engineering result when it was computed at the highest preset level.
-- `FastConcept` and `Standard` / `StandardRans` exist **only for trying things out and testing**: smoke runs, pipeline/plumbing checks, debugging a new project, and rough parameter-space exploration. Their results are never a final design.
-- Acceleration features (`TwoStageFilter` screening, `MeshCalibration: Auto`, coarse first loops in a `workflow.json`) remain allowed, but **the reported champions and every exported part must be recomputed at `VerificationFine`**. Anything else is labelled `ResultGrade: "Exploration"` (see WP10).
+### 0.1 Preset Policy — `StandardFine` Is the Production Default
+- **Real optimizations run with `StandardFine`.** A component is only meaningful as an engineering result when it was computed at the highest preset level.
+- `FastAndDirty` and `Medium` exist **only for trying things out and testing**: smoke runs, pipeline/plumbing checks, debugging a new project, and rough parameter-space exploration. Their results are never a final design.
+- Acceleration features (`TwoStageFilter` screening, `MeshCalibration: Auto`, coarse first loops in a `workflow.json`) remain allowed, but **the reported champions and every exported part must be recomputed at `StandardFine`**. Anything else is labelled `ResultGrade: "Exploration"` (see WP10).
 - This must be stated **everywhere**: `README.md`, `docs/physics-presets.md`, `docs/fem-guide.md`, `docs/creating-a-project.md`, `docs/config-reference.md`, preset `description` strings in `SimulationPresets.cs`, `--dump-preset` / `--print-config` output, templates, and (Phase 6) the Control Room.
 
 ### 0.2 Gate Philosophy — Gates Protect Physical Plausibility, They Must Not Prevent It
 - A gate exists to reject results that are **physically implausible or numerically invalid** (non-finite values, violated equilibrium, mass/energy imbalance, unconverged solutions, mechanisms, inverted elements that make the solve meaningless).
-- A gate must **never block a computation that would produce a physically valid result.** Review evidence: the FEM scaled-Jacobian gate rejects a plain 100 × 4 × 2 mm box for `Standard` and `VerificationFine`, although the same mesh with the gate relaxed gives −0.39 % deflection error (WP2). The OpenFOAM aspect-ratio gate rejects wall-resolved meshes that gave the best literature agreement (`docs/physics-presets.md` §2.3).
+- A gate must **never block a computation that would produce a physically valid result.** Review evidence: the FEM scaled-Jacobian gate rejects a plain 100 × 4 × 2 mm box for `Medium` and `StandardFine`, although the same mesh with the gate relaxed gives −0.39 % deflection error (WP2). The OpenFOAM aspect-ratio gate rejects wall-resolved meshes that gave the best literature agreement (`docs/physics-presets.md` §2.3).
 - Rules:
   1. Every gate threshold has a **documented physical/numerical justification** (what goes wrong beyond it), not just a number that made a run pass.
   2. Every gate is tested **on both sides**: one case it must reject, one valid case it must accept (including thin/small/large geometry).
@@ -44,7 +44,7 @@
 
 ### 1.1 What Is Correct and Should Be Kept
 - **FEM core:** Gmsh MSH 2.2 → CalculiX `C3D10` node mapping (swap 9 ↔ 10), face labels S1–S4, consistent orientation repair (corner 1 ↔ 2, mid-edges 4 ↔ 6 and 8 ↔ 9), consistent T6/T3 nodal traction weights (0 on corners / A/3 on mid-edge nodes), SI-mm unit system, `*DLOAD GRAV`, `*DSLOAD` sign convention, ENER/EVOL parsing.
-- **Benchmarks as formulated:** Timoshenko cantilever with Cowper shear coefficient and the open-ended Lamé cylinder are physically correct. The reported `Standard` numbers are real (review reproduced −0.67 % deflection for the 100 × 10 × 10 mm cantilever).
+- **Benchmarks as formulated:** Timoshenko cantilever with Cowper shear coefficient and the open-ended Lamé cylinder are physically correct. The reported `Medium` numbers are real (review reproduced −0.67 % deflection for the 100 × 10 × 10 mm cantilever).
 - **SIMP mathematics:** exact 2 × 2 × 2 Gauss H8 stiffness (isotropic + transversely isotropic), Langelaar (2016) smooth max/min in its exact form with a correct vectorized adjoint, OC bisection on the **physical** (post-filter) volume fraction.
 - **Architecture:** `Core/` stays free of solvers/kernels; `SolverStageFactory` stage presets apply only solver overlays; `CandidateSelector` algorithms (TopK, Pareto front, knee, spread) are sound.
 
@@ -52,14 +52,14 @@
 
 | Case | Preset | Result |
 |---|---|---|
-| Cantilever 100 × 10 × 10 mm (agent's own benchmark) | `Standard` | deflection −0.67 %, stress at exclusion boundary −0.25 % ✔ |
-| same | `FastConcept` (`C3D4`) | deflection **−33 %**, stress **−39 %** ✘ |
-| Thin strut 100 × 4 × 2 mm (bending in the thin direction) | `Standard`, `VerificationFine` | **meshing aborts**: `FemInvertedElement`, scaled Jacobian 0.041 / 0.046 < 0.05 ✘ |
-| same, gate relaxed to 0.005 | `Standard`, `VerificationFine` | deflection −0.39 %, stress −0.04 % / −0.31 % ✔ (the element is fine; the gate is wrong) |
-| same, gate relaxed | `FastConcept` | deflection **−69 %**, stress **−62 %** ✘ |
-| Micro cantilever 10 × 1 × 1 mm (valve scale) | `Standard` | deflection −1.2 %, but reported `Fem_MaxVonMisesMPa` = 3.0 MPa while the nominal root bending stress is **6.0 MPa** (5 mm exclusion radius = half the beam) ✘ |
+| Cantilever 100 × 10 × 10 mm (agent's own benchmark) | `Medium` | deflection −0.67 %, stress at exclusion boundary −0.25 % ✔ |
+| same | `FastAndDirty` (`C3D4`) | deflection **−33 %**, stress **−39 %** ✘ |
+| Thin strut 100 × 4 × 2 mm (bending in the thin direction) | `Medium`, `StandardFine` | **meshing aborts**: `FemInvertedElement`, scaled Jacobian 0.041 / 0.046 < 0.05 ✘ |
+| same, gate relaxed to 0.005 | `Medium`, `StandardFine` | deflection −0.39 %, stress −0.04 % / −0.31 % ✔ (the element is fine; the gate is wrong) |
+| same, gate relaxed | `FastAndDirty` | deflection **−69 %**, stress **−62 %** ✘ |
+| Micro cantilever 10 × 1 × 1 mm (valve scale) | `Medium` | deflection −1.2 %, but reported `Fem_MaxVonMisesMPa` = 3.0 MPa while the nominal root bending stress is **6.0 MPa** (5 mm exclusion radius = half the beam) ✘ |
 
-Consequences: `FastConcept` is not usable even for ranking (its error depends on the geometry: −33 % stocky vs. −69 % thin, so thin, under-dimensioned variants look relatively better). The absolute-mm presets and the h-scaled stress exclusion are not problem-independent.
+Consequences: `FastAndDirty` is not usable even for ranking (its error depends on the geometry: −33 % stocky vs. −69 % thin, so thin, under-dimensioned variants look relatively better). The absolute-mm presets and the h-scaled stress exclusion are not problem-independent.
 
 ### 1.3 Unit-Test Baseline (WSL Ubuntu-24.04, tools installed)
 `1420 / 1437` pass. All 17 failures assume that SU2/Gmsh/MPI are **not** installed (see WP11). None was introduced by Phase 4.7/5, but they exposed a real resolver issue (silent binary substitution).
@@ -75,8 +75,8 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 **Problem**
 - All three FEM presets use absolute millimetres ([`SimulationPresets.cs:718`](../src/FluidForge/Core/Configuration/SimulationPresets.cs#L718), [`:761`](../src/FluidForge/Core/Configuration/SimulationPresets.cs#L761), [`:805`](../src/FluidForge/Core/Configuration/SimulationPresets.cs#L805)): target 4.0 / 2.5 / 1.5 mm, minimum 1.5 / 0.8 / 0.5 mm. The CFD presets already scale relatively (cells per $D_h$ / per characteristic length); FEM does not.
   - **Aircraft wing** (span in metres, skins 1–3 mm): a solid printed 1 m wing at 2.5 mm gives ~1.8 M quadratic tets (~7 M DOF); a hollow skin with ≥ 2 elements through 1.5 mm gives > 10⁷ elements. Not runnable in an optimization loop.
-  - **Hydraulic valve** (tens of mm, bores of a few mm, fillets < 1 mm, high internal pressure): stress concentrations at cross-bore intersections need local sizes far below the `Standard` minimum of 0.8 mm.
-- `FastConcept` uses linear `C3D4` tets, which are known to lock in bending (measured −33 % / −69 %). It was never tested.
+  - **Hydraulic valve** (tens of mm, bores of a few mm, fillets < 1 mm, high internal pressure): stress concentrations at cross-bore intersections need local sizes far below the `Medium` minimum of 0.8 mm.
+- `FastAndDirty` uses linear `C3D4` tets, which are known to lock in bending (measured −33 % / −69 %). It was never tested.
 - There is no criterion for elements through the wall thickness.
 
 **Fix**
@@ -90,9 +90,9 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 
    | Preset | Element | `N_L` | `n_t` (elements through `t_min`) | `MeshSizeFromCurvature` (elements per full circle) | Extra |
    |---|---|---|---|---|---|
-   | `Fem:StaticLinear:FastConcept` | `C3D10` | 12 | ≥ 1 | 12 | exploration only |
-   | `Fem:StaticLinear:Standard` | `C3D10` | 25 | ≥ 2 | 16 | exploration only |
-   | `Fem:StaticLinear:VerificationFine` | `C3D10` | 50 | ≥ 3 | 24 | mesh-convergence check (WP2.5), production default |
+   | `Fem:StaticLinear:FastAndDirty` | `C3D10` | 12 | ≥ 1 | 12 | exploration only |
+   | `Fem:StaticLinear:Medium` | `C3D10` | 25 | ≥ 2 | 16 | exploration only |
+   | `Fem:StaticLinear:StandardFine` | `C3D10` | 50 | ≥ 3 | 24 | mesh-convergence check (WP2.5), production default |
 
 4. Add an element-count guard `MaxElements` (per preset) that fails fast **before** CalculiX with a clear message, e.g. `"Geometry needs ~N elements for n_t through-thickness elements; thin-walled shell structures (e.g. wings) need shell elements, which are not supported yet."`
 5. Document the scope honestly: the FEM module targets **compact, solid, printed parts**. Thin-walled shell structures (wings, large panels) need shell elements (CalculiX `S6`/`S8R`), listed as a future extension (out of scope here).
@@ -121,7 +121,7 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 - Thin strut, micro cantilever, NAFEMS LE1/LE10, and a marching-cubes SIMP output (from WP6) mesh without lowering any gate.
 - A deliberately inverted mesh (unit test with a synthetic MSH) is still rejected.
 
-**WP2.5 — Mesh-Convergence Check (VerificationFine only)**
+**WP2.5 — Mesh-Convergence Check (StandardFine only)**
 - Run a second mesh at `h / 1.5` (optionally a third for Richardson/GCI per Roache) and report the relative change of `Fem_ComplianceNmm`, `Fem_MaxDisplacementMm`, and the evaluated peak stress. Flag `Fem_MeshConverged = 0` if displacement/compliance changes by > 2 %. Re-use the existing CFD GCI utilities if possible.
 
 ### WP3 — Conservative, Mesh-Independent Stress Evaluation and Physics-Based Solver Gates
@@ -142,7 +142,7 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
    - `Fem_MaxVonMisesEvalMPa` — peak outside explicit exclusions,
    - `Fem_VonMisesP99MPa` — **volume-weighted** (element/integration-point volumes),
    - `Fem_VonMisesPNormMPa` — p-norm aggregate (p ≈ 8–16), the standard smooth stress measure for optimization (Le et al. 2010; Holmberg et al. 2013).
-3. **Singularity detection instead of blind exclusion (VerificationFine):** using the WP2.5 second mesh, flag nodes whose stress grows by > X % while displacement/compliance are converged as `Fem_StressSingularityDetected` (with location). Exclude only those nodes plus one element layer, and report it. Real stress concentrations (fillets, bores) converge and stay in the evaluation.
+3. **Singularity detection instead of blind exclusion (StandardFine):** using the WP2.5 second mesh, flag nodes whose stress grows by > X % while displacement/compliance are converged as `Fem_StressSingularityDetected` (with location). Exclude only those nodes plus one element layer, and report it. Real stress concentrations (fillets, bores) converge and stay in the evaluation.
 4. Pressure-retaining parts (valves, manifolds): note stress linearization (ASME VIII-2 membrane + bending) / hot-spot evaluation as a later extension; until then do not exclude internal hot spots.
 5. **Physics-based solver gates** (replace or complement the heuristics):
    - Equilibrium: add `*NODE PRINT, NSET=N_<support>, TOTALS=ONLY` with `RF` for each support zone and require `|ΣRF + ΣF_applied| / |ΣF_applied| < 1e-3` (including gravity and pressure resultants).
@@ -207,7 +207,7 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 1. Stencil option `OverhangStencil: "Cross5" | "Moore9"`, with the effective allowed angle (axial and diagonal) reported. Default to the conservative choice and check the stencil definition against Langelaar's 3D formulation (Additive Manufacturing, 2017) while implementing. For angles other than 45°, use anisotropic voxels (`h_z = h_xy / tan(θ)`) so the angle is exact; reject angles that would be silently quantized.
 2. **Independent printability check** on the reconstructed STL: downward-facing area fraction whose facet normal violates the angle against the build direction (excluding the build-plate contact), plus `FloatingStartDetector` **before** repair. Report `Reconstructed_FloatingStartsBeforeRepair`, `Reconstructed_FloatingStartsFixed`, `Reconstructed_OverhangAreaViolationPercent`.
 3. `FilterRadiusMm` (physical) replaces `FilterRadiusVoxels` (keep the old key as deprecated alias with a warning).
-4. Voxel-size guard: `VoxelSizeMm ≤ t_min(non-design) / 2`, otherwise warning (Exploration) or error (VerificationFine).
+4. Voxel-size guard: `VoxelSizeMm ≤ t_min(non-design) / 2`, otherwise warning (Exploration) or error (StandardFine).
 5. Voxelization: if a mesh is not watertight and the fill fallback fails, **error out**; log which voxelization path was used.
 6. Unify compliance naming and units across FEM and SIMP: `*_ComplianceNmm` = fᵀu [N·mm] and `*_StrainEnergyJ` = U [J], both reported where available.
 7. Add penalty continuation (p: 1 → 3) and optional Heaviside projection with β-continuation; set iteration limits per preset level; report grayness and stop on combined change + compliance criteria.
@@ -219,12 +219,12 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP7 — Multi-Stage Pipeline: Preset Layering Transparency and Per-Physics Refinement
 
 **Problem**
-- Layer order is defaults → preset → project file → machine → inline ([`ProjectContext.cs`](../src/FluidForge/Core/Models/ProjectContext.cs)). Project `fem.json` files override the numerical keys of the stage preset, so the scenario "validation" did **not** run at preset quality: `TwoTierRing` validated with 4.5 mm elements on 1.8 mm walls and `MinJacobianThreshold 0.001` while declaring `Fem:StaticLinear:Standard`; `WindTower` uses 6 mm on 4 mm walls.
+- Layer order is defaults → preset → project file → machine → inline ([`ProjectContext.cs`](../src/FluidForge/Core/Models/ProjectContext.cs)). Project `fem.json` files override the numerical keys of the stage preset, so the scenario "validation" did **not** run at preset quality: `TwoTierRing` validated with 4.5 mm elements on 1.8 mm walls and `MinJacobianThreshold 0.001` while declaring `Fem:StaticLinear:Medium`; `WindTower` uses 6 mm on 4 mm walls.
 - `stageRefinement = EffectiveMeshRefinementFactor × multiplier` ([`WorkflowController.cs:737`](../src/FluidForge/Core/Pipeline/WorkflowController.cs#L737)): a CFD-calibrated factor also scales the FEM element size in mixed pipelines.
 - Load case (material, BCs, gravity) and numerics (mesh, element, gates) share one file, which invites overriding preset numerics when only the load case should be defined.
 
 **Fix**
-1. Classify preset-owned numerical keys. When a project file overrides one, print a `[PRESET-OVERRIDE]` warning in `--print-config`, `--check`, `effective-config.json`, and `preset-diff.json`; `WorkflowValidator` emits `WF_PRESET_OVERRIDDEN`. Overriding a preset-owned key under `VerificationFine` sets `ResultGrade: "Exploration"` unless the run also passes the WP2.5 convergence check.
+1. Classify preset-owned numerical keys. When a project file overrides one, print a `[PRESET-OVERRIDE]` warning in `--print-config`, `--check`, `effective-config.json`, and `preset-diff.json`; `WorkflowValidator` emits `WF_PRESET_OVERRIDDEN`. Overriding a preset-owned key under `StandardFine` sets `ResultGrade: "Exploration"` unless the run also passes the WP2.5 convergence check.
 2. Separate load case from numerics in the docs/templates (`fem.json` = material + BCs + gravity; numerics come from the preset). Keep backward compatibility.
 3. Refinement factor per physics: a stage inherits the calibrated factor only from a calibrated stage of the **same solver family** (or explicit `InheritCalibration: true`). FEM stages default to their own preset sizing.
 
@@ -235,13 +235,13 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP8 — Scenario Projects That Are Physically Meaningful
 
 **Problem**
-- **`WindTower`:** FEM load 250 N in **Y** ([`WindTower/solvers/fem.json:20`](../src/projects/WindTower/solvers/fem.json#L20)) vs. CFD drag ≈ 0.16 N with the flow along **X** (`InletVelocity` 15 m/s): no coupling, ~1500 × apart, different direction. The mast base is excluded from stress evaluation (clamp radius + [`WindTowerGeometryGenerator.cs:91`](../src/projects/WindTower/WindTowerGeometryGenerator.cs#L91)). CFD runs `External3D:Turbulent:FastConcept`. The mast base sits in free stream instead of on a ground wall.
+- **`WindTower`:** FEM load 250 N in **Y** ([`WindTower/solvers/fem.json:20`](../src/projects/WindTower/solvers/fem.json#L20)) vs. CFD drag ≈ 0.16 N with the flow along **X** (`InletVelocity` 15 m/s): no coupling, ~1500 × apart, different direction. The mast base is excluded from stress evaluation (clamp radius + [`WindTowerGeometryGenerator.cs:91`](../src/projects/WindTower/WindTowerGeometryGenerator.cs#L91)). CFD runs `External3D:Turbulent:FastAndDirty`. The mast base sits in free stream instead of on a ground wall.
 - **`TwoTierRing`:** no internal pressure, the defining load of a fluid distributor. Instead 300 N on the inlet hex plus gravity → σ_max ≈ 1.9 MPa, safety factor ≈ 130, so the topology optimization optimizes an essentially unloaded part. The new reverse-flow objective (inflow into one of 20 outlets, [`TwoTierRingFitnessCalculator.cs:58`](../src/projects/TwoTierRing/TwoTierRingFitnessCalculator.cs#L58)) has no engineering justification and changes the showcase objective in the workflow (third objective + scalar penalty). `RequiredMetricNames` was emptied instead of using `GetRequiredMetrics(activeStageIds)`.
 
 **Fix**
-1. `WindTower`: derive the structural load from the flow — at minimum the same direction as the drag and a magnitude from a documented design wind speed and safety factor (q = ½ρv², F = C_D·q·A·γ, using the CFD `C_D`), or implement the WP4 pressure mapping. Remove the base exclusion; evaluate the base cross-section per WP3. Use `VerificationFine` for both stages. Model the ground as a wall or use a symmetry/ground plane at the mast base.
+1. `WindTower`: derive the structural load from the flow — at minimum the same direction as the drag and a magnitude from a documented design wind speed and safety factor (q = ½ρv², F = C_D·q·A·γ, using the CFD `C_D`), or implement the WP4 pressure mapping. Remove the base exclusion; evaluate the base cross-section per WP3. Use `StandardFine` for both stages. Model the ground as a wall or use a symmetry/ground plane at the mast base.
 2. `TwoTierRing`: add a documented internal design pressure (system pressure + CFD pressure drop, with a safety factor) on the fluid-wetted surfaces (`PatchStl` zones from the fluid export) for both SIMP and CalculiX; keep mounting loads as a second load case if needed. Remove the reverse-flow objective or justify it in the project README with a real use case. Restore `RequiredMetrics` via `GetRequiredMetrics`. Choose the voxel size per WP6.4.
-3. Both scenarios run their final steps at `VerificationFine` without preset-owned overrides (WP7) and without lowered gates (WP2).
+3. Both scenarios run their final steps at `StandardFine` without preset-owned overrides (WP7) and without lowered gates (WP2).
 
 **Acceptance**
 - Each scenario README states the load case, its physical origin, and the resulting safety factor; FEM loads and CFD results are consistent in direction and magnitude.
@@ -264,9 +264,9 @@ Replace "two stocky benchmarks" by a suite that covers geometry classes, scales,
 | Under-constrained model | must fail | equilibrium/energy gates (WP3.5) |
 
 Tolerances (deflection/compliance and evaluated stress at the reference point):
-- `VerificationFine`: ≤ 2 % on every benchmark, including thin and scaled cases, plus `Fem_MeshConverged = 1`.
-- `Standard`: ≤ 5 % (exploration).
-- `FastConcept`: ≤ 15 % (exploration); the documented accuracy is part of the preset description.
+- `StandardFine`: ≤ 2 % on every benchmark, including thin and scaled cases, plus `Fem_MeshConverged = 1`.
+- `Medium`: ≤ 5 % (exploration).
+- `FastAndDirty`: ≤ 15 % (exploration); the documented accuracy is part of the preset description.
 
 SIMP verification:
 - Keep the finite-difference adjoint check.
@@ -277,16 +277,16 @@ SIMP verification:
 
 All results are written to a machine-readable `verification-report.json` (benchmark, preset, value, reference, error, tolerance, pass) so the Phase 6 Control Room can display them.
 
-### WP10 — Implement the Preset Policy (`VerificationFine` = Production Default)
+### WP10 — Implement the Preset Policy (`StandardFine` = Production Default)
 
 **Fix**
-1. Shorthands `External2D`, `External3D`, `Internal3D`, `Fem` resolve to `…:VerificationFine` (breaking change: announce it in `--print-config` and the changelog).
-2. All templates (`_Template2D`, `_Template3D`, `_TemplateInternal3D`, `_TemplateVascular3D`) and showcase/scenario projects use `VerificationFine`. Today the templates use `StandardRans` and `WindTower` uses `FastConcept`.
-3. **Separate budget from accuracy:** presets currently also set optimizer budget (`MaxIterations`, `VariantsPerIteration`, `AutoStop`). `VerificationFine` carries a verification-run budget (10 × 10). Move budget keys out of the presets into project/template defaults so that a production run at `VerificationFine` has a budget chosen for the problem.
-4. **`ResultGrade`** (`"Final"` / `"Exploration"`) in `effective-config.json`, run summary, CSV metadata, `candidates.json`, and exported STL sidecar files. `Final` requires: `VerificationFine` for every stage that produced the reported metrics, no preset-owned overrides (WP7) or a passed convergence check, and all gates passed.
-5. Console banner at startup when any active stage is not `VerificationFine`:
-   `[PRESET] EXPLORATION ONLY — results of FastConcept/Standard presets are for testing and must not be used as a final design. Use *:VerificationFine for real optimizations.`
-6. `WorkflowValidator`: warning `WF_NON_FINAL_PRESET` if the last `Evaluate` step (or the step that produces the exported part) does not run `VerificationFine`.
+1. Shorthands `External2D`, `External3D`, `Internal3D`, `Fem` resolve to `…:StandardFine` (breaking change: announce it in `--print-config` and the changelog).
+2. All templates (`_Template2D`, `_Template3D`, `_TemplateInternal3D`, `_TemplateVascular3D`) and showcase/scenario projects use `StandardFine`. Today the templates use `Medium` and `WindTower` uses `FastAndDirty`.
+3. **Separate budget from accuracy:** presets currently also set optimizer budget (`MaxIterations`, `VariantsPerIteration`, `AutoStop`). `StandardFine` carries a verification-run budget (10 × 10). Move budget keys out of the presets into project/template defaults so that a production run at `StandardFine` has a budget chosen for the problem.
+4. **`ResultGrade`** (`"Final"` / `"Exploration"`) in `effective-config.json`, run summary, CSV metadata, `candidates.json`, and exported STL sidecar files. `Final` requires: `StandardFine` for every stage that produced the reported metrics, no preset-owned overrides (WP7) or a passed convergence check, and all gates passed.
+5. Console banner at startup when any active stage is not `StandardFine`:
+   `[PRESET] EXPLORATION ONLY — results of FastAndDirty/Medium presets are for testing and must not be used as a final design. Use *:StandardFine for real optimizations.`
+6. `WorkflowValidator`: warning `WF_NON_FINAL_PRESET` if the last `Evaluate` step (or the step that produces the exported part) does not run `StandardFine`.
 7. Documentation everywhere listed in §0.1; Phase 6 Control Room shows the grade as a badge.
 
 **Acceptance**
@@ -324,7 +324,7 @@ Root cause, which is a **real bug**: `ExecutableResolver` ([`ExecutableResolver.
    - preset table and the §0.1 policy;
    - FEM scope (compact solid printed parts; shell structures such as wings not supported yet);
    - remove the outdated "FEM integration is not yet implemented" statement;
-   - state that only `VerificationFine` results are design results.
+   - state that only `StandardFine` results are design results.
 3. `docs/fem-guide.md`, `docs/physics-presets.md`, `docs/config-reference.md`, `docs/creating-a-project.md`: new relative sizing keys, stress metrics, gate philosophy, material conditions, result grade, and per-preset documented accuracy from WP9.
 4. Gate audit for the existing CFD gates under §0.2. Example: the OpenFOAM aspect-ratio gate rejects wall-resolved meshes, which gave the best literature agreement (`physics-presets.md` §2.3). List each gate with its justification and two-sided test; fix the ones that block valid physics.
 
@@ -340,7 +340,7 @@ Root cause, which is a **real bug**: `ExecutableResolver` ([`ExecutableResolver.
 6. **WP10** — preset policy, `ResultGrade`, banner, validator warning, budgets out of presets.
 7. **WP6 + WP4.2–4.5** — SIMP loads, printability check, physical filter radius, compliance units.
 8. **WP7** — preset override transparency, per-physics refinement factor.
-9. **WP8** — rebuild both scenarios on the hardened core and rerun them at `VerificationFine`.
+9. **WP8** — rebuild both scenarios on the hardened core and rerun them at `StandardFine`.
 10. **WP12** — documentation, gate audit, status updates.
 
 One work package per commit, each with its verification evidence (commands + measured values) in the commit message or in §4 below.
@@ -356,9 +356,9 @@ One work package per commit, each with its verification evidence (commands + mea
 - [x] WP5: material name bug fixed; incomplete custom materials rejected; sources/conditions documented. *(commit `4bab1bb`)*
 - [x] WP6: independent printability metric; floating starts reported before and after repair; filter radius in mm; voxelization never silently fills the bounding box; unified compliance units.
 - [x] WP7: preset overrides visible in `--check`; FEM refinement independent of CFD calibration.
-- [x] WP8: both scenarios have physically justified, consistent load cases and run at `VerificationFine` without overrides *(WindTower VF end-to-end verified with `ResultGrade: Final`, 0 overrides, §6.8; TwoTierRing CFD + SIMP + Reconstruction verified with port-integral load check, CalculiX VF validation of the 650 cm³ PicoGK part deferred to Phase 5.2 surface-remeshing + HPC/workstation budget in `FUTURE_IMPROVEMENTS.md` §2.4)*.
-- [x] WP9: `verification-report.json` (`docs/verification/fem-verification-report.json`) with all benchmarks; documented accuracy for all presets (`docs/fem-guide.md` §6). 34/36 checks pass, **11/12 `VerificationFine`** benchmarks pass (`KirschSmallHole @ VF` now passes at +1.77 % after the `MeshSizeExtendFromBoundary = 0` fix; only `PlateWithHole @ VF` nodal peak +2.39 % and `KirschSmallHole @ Standard` nodal peak +5.08 % exceed the 2D plane-stress reference, both conservative; documented, not tuned).
-- [x] WP10: shorthands/templates → `VerificationFine`; `ResultGrade`, banner, and validator warning implemented; budgets separated from presets; policy stated in all docs.
+- [x] WP8: both scenarios have physically justified, consistent load cases and run at `StandardFine` without overrides *(WindTower StandardFine end-to-end verified with `ResultGrade: Final`, 0 overrides, §6.8; TwoTierRing CFD + SIMP + Reconstruction verified with port-integral load check, CalculiX StandardFine validation of the 650 cm³ PicoGK part deferred to Phase 5.2 surface-remeshing + HPC/workstation budget in `FUTURE_IMPROVEMENTS.md` §2.4)*.
+- [x] WP9: `verification-report.json` (`docs/verification/fem-verification-report.json`) with all benchmarks; documented accuracy for all presets (`docs/fem-guide.md` §6). 34/36 checks pass, **11/12 `StandardFine`** benchmarks pass (`KirschSmallHole @ StandardFine` now passes at +1.77 % after the `MeshSizeExtendFromBoundary = 0` fix; only `PlateWithHole @ StandardFine` nodal peak +2.39 % and `KirschSmallHole @ Medium` nodal peak +5.08 % exceed the 2D plane-stress reference, both conservative; documented, not tuned).
+- [x] WP10: shorthands/templates → `StandardFine`; `ResultGrade`, banner, and validator warning implemented; budgets separated from presets; policy stated in all docs.
 - [x] WP12: README/docs/plans updated; gate audit done (`docs/physics-presets.md` §2.4).
 
 ---
@@ -378,7 +378,7 @@ Decisions taken with the user before implementation (binding for the rest of thi
 - Commits: one local commit per WP on `main`, **no Co-Authored-By trailer**, no push; evidence in the commit message.
 - TwoTierRing (WP8): internal design pressure **PN10 × 1.5** (system 1.0 MPa + CFD Δp, × 1.5 ≈ 1.5 MPa) on the fluid-wetted surfaces; **remove** the reverse-flow stage/objective.
 - WindTower (WP8): FEM load from a **design wind of 40 m/s, γ = 1.5**: F = C_D(from CFD) · ½ρv² · A · γ, in the drag direction (+X); CFD stays at 15 m/s.
-- WP8 runs: VerificationFine with **1–2 optimizer iterations / a few variants only** (plausibility, not optimization). No full runs.
+- WP8 runs: StandardFine with **1–2 optimizer iterations / a few variants only** (plausibility, not optimization). No full runs.
 
 ### 6.1 Committed
 | Commit | WP | Evidence |
@@ -387,25 +387,25 @@ Decisions taken with the user before implementation (binding for the rest of thi
 | `4bab1bb` | WP4.1 + WP5 | `FemOptions.Validate()` rejects `LoadSource != Fixed` (stage build + `--check`); material library split by condition with sources (Ultimaker PLA/CPE TDS v2.00, EOS PA 2200, Colibrium AlSi10Mg MDS RevA, EOS 316L MDS, ASTM A240/B348/F2924); `Name` default null; custom materials need all 4 props. 1467/1467. |
 
 ### 6.2 Implemented but NOT yet committed (working tree; builds; unit suite last seen 10 known failures, fixes applied but not re-run)
-- **WP1** relative sizing: `ElementsPerCharacteristicLength`, `ElementsThroughThickness`, `CharacteristicLengthMm`, `MinWallThicknessMm`, `MaxElements`; `TargetElementSizeMm`/`MinElementSizeMm` nullable expert overrides; `MaxElementSizeMm`/`ClampExclusionMultiplier` deprecated (warning). `WallThicknessEstimator` (inward ray casting, area-weighted P5). Presets: C3D10 everywhere, N_L 12/25/50, n_t 1/2/3, curvature 12/16/24, MaxElements 300k/1M/2M, VF `MeshConvergenceCheck=true`.
+- **WP1** relative sizing: `ElementsPerCharacteristicLength`, `ElementsThroughThickness`, `CharacteristicLengthMm`, `MinWallThicknessMm`, `MaxElements`; `TargetElementSizeMm`/`MinElementSizeMm` nullable expert overrides; `MaxElementSizeMm`/`ClampExclusionMultiplier` deprecated (warning). `WallThicknessEstimator` (inward ray casting, area-weighted P5). Presets: C3D10 everywhere, N_L 12/25/50, n_t 1/2/3, curvature 12/16/24, MaxElements 300k/1M/2M, StandardFine `MeshConvergenceCheck=true`.
 - **WP2** `GmshFemMesher.BuildCase` retry ladder (a → b algorithm swap/OptimizeThreshold 0.3/smoothing → c 0.7h → `FemInvertedElement`); validity bound 0.01 (`MinJacobianThreshold` may not be lowered → `[CONFIG]` error; removed from both project fem.json and the tests); C3D10 Gauss-point Jacobian check; `Fem_JacobianP01`, `Fem_SliverFraction`; `SecondOrderLinear` default true; element budget checked before Gmsh and on the real mesh.
 - **WP2 finding:** Gmsh's own `Mesh.MeshSizeFromCurvature` is broken on STL input (refined even flat caps; quarter cylinder 1.19 M instead of 83 k tets). Replaced by `CurvatureSizeField` (dihedral-angle radius at smooth STL edges → `2πr/N`, clamped [h/4, h], written as Gmsh PostView background field `size_field_<attempt>.pos`). **Just built, not yet verified on the cylinder.**
 - **WP2.5** convergence mesh `refined/` at h/1.5, finer mesh reported, `Fem_MeshConverged`, `Fem_MeshDelta*`.
 - **Toolchain bug found & fixed:** CalculiX 2.21 multithreaded SPOOLES is non-deterministic (8 solver threads: wrong displacement field in 2–3 of 16 identical runs; 1 thread: 16/16 correct). `CCX_NPROC_EQUATION_SOLVER=1` always (`CalculixSolver.SolveCase`). Earlier Phase-5 results with `Threads>1` may have been affected.
-- **WP3** `Fem_MaxVonMisesMPa` = all nodes minus detected singularities (conservative); `Fem_MaxVonMisesEvalMPa` (explicit exclusions); volume-weighted `Fem_VonMisesP99MPa`; `Fem_VonMisesPNormMPa`; `Fem_ComplianceNmm` (= fᵀu) and `Fem_StrainEnergyJ`; `Fem_ExcludedStressVolumeFraction`; `.vtu` field `StressExcluded`. `FemPhysicsGates`: equilibrium (`*NODE PRINT, NSET=N_FF_SUPPORTS, TOTALS=ONLY, GLOBAL=YES` RF; **ccx RF = K·u includes loads on support nodes – verified with a gravity deck – so exact consistent nodal loads on supports are subtracted**), energy ½fᵀu vs U, ccx log scan. `FemSingularityDetector` (VF only, growth > 10 % with converged compliance → node + 1 element layer excluded, location reported).
+- **WP3** `Fem_MaxVonMisesMPa` = all nodes minus detected singularities (conservative); `Fem_MaxVonMisesEvalMPa` (explicit exclusions); volume-weighted `Fem_VonMisesP99MPa`; `Fem_VonMisesPNormMPa`; `Fem_ComplianceNmm` (= fᵀu) and `Fem_StrainEnergyJ`; `Fem_ExcludedStressVolumeFraction`; `.vtu` field `StressExcluded`. `FemPhysicsGates`: equilibrium (`*NODE PRINT, NSET=N_FF_SUPPORTS, TOTALS=ONLY, GLOBAL=YES` RF; **ccx RF = K·u includes loads on support nodes – verified with a gravity deck – so exact consistent nodal loads on supports are subtracted**), energy ½fᵀu vs U, ccx log scan. `FemSingularityDetector` (StandardFine only, growth > 10 % with converged compliance → node + 1 element layer excluded, location reported).
 - **WP9** suite as product code: `Solvers/Fem/Verification/{BenchmarkGeometry,FemFieldSampler,FemBenchmarkSuite}.cs`, CLI `dotnet run --project src/FluidForge -- --verify-fem [--preset P] [--case C] [--out DIR]` → `verification-report.json`.
 - **WP7** (partial): `WorkflowValidator.PresetOwnedKeys` + `IsPresetOwnedKey`, owned-key overrides reported even when the preset relies on code defaults, `WF_PRESET_OVERRIDDEN`; `[PRESET-OVERRIDE]` in `--print-config` and `effective-config.json` (`PresetOverrides`); `StageConfigDto/SolverStage.InheritCalibration` + `WorkflowController.ResolveInheritedRefinement` (same solver family only).
-- **WP10** (partial): shorthands → VerificationFine; budget keys removed from all presets; descriptions prefixed `PRODUCTION DEFAULT` / `EXPLORATION ONLY` (FEM descriptions carry documented accuracy); `ResultGrading` (Core) with `ResultGrade` in `effective-config.json`, `results.csv` (last column), candidate metadata + `ResultGradeFinal` metric + `<stl>.resultgrade.json` sidecars, banner at run start / `--check` / `--print-config` / `--dump-preset`, `WF_NON_FINAL_PRESET`. FEM Standard preset: `MeshCalibration` Manual + `MeshRefinementFactor` 1.0.
+- **WP10** (partial): shorthands → StandardFine; budget keys removed from all presets; descriptions prefixed `PRODUCTION DEFAULT` / `EXPLORATION ONLY` (FEM descriptions carry documented accuracy); `ResultGrading` (Core) with `ResultGrade` in `effective-config.json`, `results.csv` (last column), candidate metadata + `ResultGradeFinal` metric + `<stl>.resultgrade.json` sidecars, banner at run start / `--check` / `--print-config` / `--dump-preset`, `WF_NON_FINAL_PRESET`. FEM Medium preset: `MeshCalibration` Manual + `MeshRefinementFactor` 1.0.
 - Tests added/updated: `FemHardeningTests.cs` (sizing, thickness, validity two-sided, gates two-sided, log scan, gravity loads, P99), `FemSolverTests` (parser semantics, consistent mock with reactions), `PresetAndSchemaTests` (shorthands, budget-free presets), `SurrogateDataTests` (CSV `ResultGrade`). Docs: `config-reference.md` FEM keys + `InheritCalibration`. Schemas regenerated.
 - **Delete before committing:** `tests/FluidForge.Tests/TmpDebugTests.cs` (temporary debug test).
 
 ### 6.3 Measured so far (real Gmsh 4.11 + CalculiX 2.21, WSL; before the curvature-field change)
-| Case | VerificationFine | Standard | FastConcept (now C3D10) |
+| Case | StandardFine | Medium | FastAndDirty (now C3D10) |
 |---|---|---|---|
 | Cantilever 100×10×10, deflection / σ_xx(L/2) | −0.87 % / −0.03 %, converged (Δ 0.05 %) | −0.99 % / −0.02 % | −1.10 % / +0.04 % |
 | Thin strut 100×4×2 (no lowered gate!) | −0.34 % / +0.01 %, converged (Δ 0.01 %) | −0.37 % / 0.00 % | −0.40 % / 0.00 % |
-| Scale ×0.1 / ×1 / ×10 (VF) | error −0.87 % at all scales, element counts within 1 % | – | – |
-Peak `Fem_MaxVonMisesMPa` vs. nominal root stress: VF cantilever +21 % (clamped-edge singularity; detector not yet active in that run), others +1…+3 %.
+| Scale ×0.1 / ×1 / ×10 (StandardFine) | error −0.87 % at all scales, element counts within 1 % | – | – |
+Peak `Fem_MaxVonMisesMPa` vs. nominal root stress: StandardFine cantilever +21 % (clamped-edge singularity; detector not yet active in that run), others +1…+3 %.
 
 ### 6.4 Session 2026-12-17 (02:25 –): findings and fixes
 
@@ -414,18 +414,18 @@ Real-tool findings (Gmsh 4.11, CalculiX 2.21, OpenFOAM, WSL), each fixed in the 
 | Finding | Evidence | Fix |
 |---|---|---|
 | Energy gate never received a strain energy from real ccx | `*EL PRINT ... ENER` prints a per-integration-point **density**; ccx 2.21 never totals it (`U = NaN`, mocks hid it) | deck uses `ELSE` (element energy) → "total internal energy"; test asserts `ELSE, EVOL` |
-| Curvature field works | Lamé quarter cylinder VF: 58 k elements (was 987 k with Gmsh discrete curvature) | — |
-| SPOOLES (1 thread) too slow/large for the VF convergence mesh | 803 k equations: > 600 s, > 12 GB (timeout) | `EquationSolver: Auto` = SPOOLES ≤ 300 k equations, else ccx `ITERATIVE CHOLESKY` (59 s / 1 GB; energy equal to 6e-7, nodal von Mises within 0.16 %); unconverged PCG → rejected by flag/energy/equilibrium gate → SPOOLES retry |
+| Curvature field works | Lamé quarter cylinder StandardFine: 58 k elements (was 987 k with Gmsh discrete curvature) | — |
+| SPOOLES (1 thread) too slow/large for the StandardFine convergence mesh | 803 k equations: > 600 s, > 12 GB (timeout) | `EquationSolver: Auto` = SPOOLES ≤ 300 k equations, else ccx `ITERATIVE CHOLESKY` (59 s / 1 GB; energy equal to 6e-7, nodal von Mises within 0.16 %); unconverged PCG → rejected by flag/energy/equilibrium gate → SPOOLES retry |
 | Lamé benchmark error +5.5 % | loaded inner-wall area 1734 instead of 1257 mm²: my ±3.75 mm load band caught symmetry planes and end caps | band ±0.0025 r_i; new bookkeeping check "pressure zone area = π/2·r_i·H" (now −0.01 %) → u_r −0.04 %, σ_vM +0.06 % |
 | L-bracket fillet "singularity" | flagged at (40, 100, 20) = clamped edge of the fixed face (a genuine singularity) | check is now "no excluded node within 15 mm of the fillet" |
 | Kirsch plate (r = 5) mesh invalid (13 slivers, all 3 retries) | Gmsh: "Poor input mesh quality (min gamma 4.9e-5)": the benchmark STL used a fan triangulation | structured hole→rectangle mapping with geometric grading (`BenchmarkGeometry.QuarterPlateWithHole`, test: closed, oriented, exact volume, quality > 0.02) |
 | Singularity detector false positive at a hole | pointwise fine-vs-interpolated-coarse comparison: 15 % on the Kirsch hole although the global peak changed 0.4 % | criterion = growth of the **local peak** (max within one coarse element size); synthetic two-sided unit test (r^(λ−1) corner flagged with 20.3 %, resolved concentration not) |
-| Hole stress concentration under-resolved | Kirsch ligament: first node layers ±5–6 % vs. analytic field, hole edge +2.1 %; curvature N = 24 → h ≈ 0.26 r | curvature resolution per preset 12 / 24 / **48** (h ≈ 0.13 r in VF) |
+| Hole stress concentration under-resolved | Kirsch ligament: first node layers ±5–6 % vs. analytic field, hole edge +2.1 %; curvature N = 24 → h ≈ 0.26 r | curvature resolution per preset 12 / 24 / **48** (h ≈ 0.13 r in StandardFine) |
 | OpenFOAM reference area halved for every `SymmetryPlane` | a mast standing on a Z0 ground plane would get 2 × C_D | halve only when the plane cuts the body (`HalfClipResult.InputWasFullBody`); unit test |
 | `GetRequiredMetrics` of BiDirPipe never called | default interface method wins unless the class re-declares `IFitnessCalculator` | re-declared (BiDirPipe, TwoTierRing); test calls through the interface |
 | `checkMesh` aspect-ratio check blocked wall-resolved meshes (gate audit) | AR 3000–7000 in prism layers, §2.3 of physics-presets | aspect ratio as the only failed check → warning; non-orthogonality/skewness stay hard; two-sided test |
 | `SymmetryPlane` reported as preset override | it is the physical problem (ground plane), not numerics | problem-definition keys (symmetry, domain, fluid, inflow, reference quantities, result metrics) are never preset overrides |
-| Template test expected `Auto` calibration | templates now use `VerificationFine` (fixed verified mesh) | test asserts VF + Manual + project budget |
+| Template test expected `Auto` calibration | templates now use `StandardFine` (fixed verified mesh) | test asserts StandardFine + Manual + project budget |
 
 SIMP (WP4.2–4.5, WP6), all in `scripts/topology/voxel_simp_langelaar.py` + C#:
 - Loads with CalculiX semantics on voxel boundary faces (face ∈ zone ⇔ all 4 corners match): pressure p·h² along −n_out (closed cavity net force 0; flat face p·A; wetted faces only when the zone touches the fluid void, so a coarse zone cannot load both sides of a thin wall), TotalForce area-weighted on zone faces, supports on boundary nodes, oblique `Sliding` rejected.
@@ -437,19 +437,19 @@ SIMP (WP4.2–4.5, WP6), all in `scripts/topology/voxel_simp_langelaar.py` + C#:
 - Tests: 16 Python unit tests (incl. Langelaar adjoint FD 4e-10, cavity, flat face, thin wetted wall, TotalForce faces, sliding, stencil, voxelization, self-weight FD, symmetric design); C# `CrossSolverLoadConsistencyTests` (SIMP vs. CalculiX resultants/reactions, FemIntegration+PythonOpt) and `OverhangAreaAnalyzerTests`.
 
 WP8 scenarios:
-- **WindTower:** CFD first, then FEM. F = C_D(CfdWind_Drag) · ½ρ(40 m/s)² · A(FrontalArea) · 1.5 along +X via `LoadFromMetrics` (`LoadMetricScale` 1.47e-3), spread over the lateral outer skin (`wind_surface` PatchStl); base exclusion removed; Z0 slip ground plane; both stages VF; budget 2 × 3 (plausibility).
-- **TwoTierRing:** reverse-flow stage and objective removed; `GetRequiredMetrics` restored; internal design pressure p = 1.5 MPa + 1.5e-6 · CfdForward_PressureDrop[Pa] on the fluid-wetted zone (PatchStl of the fluid void, added by the prep transformer); bolt holes fixed, 300 N hex load, gravity; FEM validation VF. **Topology step is Exploration by design:** the 1.8 mm non-design walls need VoxelSizeMm ≤ 0.9 mm (> 1 M active voxels, > 20 GB in the Python voxel solver); it runs at 2 mm with `VoxelSizeGuard: Warn`.
+- **WindTower:** CFD first, then FEM. F = C_D(CfdWind_Drag) · ½ρ(40 m/s)² · A(FrontalArea) · 1.5 along +X via `LoadFromMetrics` (`LoadMetricScale` 1.47e-3), spread over the lateral outer skin (`wind_surface` PatchStl); base exclusion removed; Z0 slip ground plane; both stages StandardFine; budget 2 × 3 (plausibility).
+- **TwoTierRing:** reverse-flow stage and objective removed; `GetRequiredMetrics` restored; internal design pressure p = 1.5 MPa + 1.5e-6 · CfdForward_PressureDrop[Pa] on the fluid-wetted zone (PatchStl of the fluid void, added by the prep transformer); bolt holes fixed, 300 N hex load, gravity; FEM validation StandardFine. **Topology step is Exploration by design:** the 1.8 mm non-design walls need VoxelSizeMm ≤ 0.9 mm (> 1 M active voxels, > 20 GB in the Python voxel solver); it runs at 2 mm with `VoxelSizeGuard: Warn`.
 
 ### 6.5 Status at 04:05 (2026-12-17) and next steps
 **Committed** (local `main`, author Leonardo Pleißner, no Co-Author trailer): `8b5cf27` WP1/2/2.5/3/9, `9df3eae` WP7/10, `bd164b4` WP4.2–4.5/6, `7206c8b` WP8 (configs/code), `bab29a7` WP12. Evidence: unit suite WSL 1505/1505 and Windows 1505/1505; `--verify-fem` 34/36 (report in `docs/verification/`); `CrossSolverLoadConsistencyTests` live green.
 
-**Running (detached in WSL, started 03:55):** WP8 plausibility runs, VerificationFine, 1 iteration × 2 variants via the gitignored `src/projects/{WindTower,TwoTierRing}/simulation.local.json` (MaxIterations 1, VariantsPerIteration 2, MpiCores 8). Script: scratchpad `wp8run.sh`; logs `/tmp/wp8/WindTower.log`, `/tmp/wp8/TwoTierRing.log`; progress `/tmp/wp8/status.txt` ("=== <Project> exit <code>"); results under `results/WindTower/…`, `results/TwoTierRing/…` (`results.csv`, `workflow/…/candidates.json`, `effective-config.json`).
+**Running (detached in WSL, started 03:55):** WP8 plausibility runs, StandardFine, 1 iteration × 2 variants via the gitignored `src/projects/{WindTower,TwoTierRing}/simulation.local.json` (MaxIterations 1, VariantsPerIteration 2, MpiCores 8). Script: scratchpad `wp8run.sh`; logs `/tmp/wp8/WindTower.log`, `/tmp/wp8/TwoTierRing.log`; progress `/tmp/wp8/status.txt` ("=== <Project> exit <code>"); results under `results/WindTower/…`, `results/TwoTierRing/…` (`results.csv`, `workflow/…/candidates.json`, `effective-config.json`).
 
 **Next (in this order):**
 1. When `status.txt` shows both exits: extract per candidate — WindTower: `CfdWind_Drag` (C_D), FrontalArea, resolved FEM force (log line `[FEM] TotalForce on 'wind_surface' = …`), `FemStatic_MaxVonMisesMPa`, `FemStatic_MinSafetyFactor`, singularity report, `ResultGrade`; TwoTierRing: `CfdForward_PressureDrop`, resolved pressure (`[FEM] Pressure on 'fluid_wetted' = …`), `TopoOpt_*` (incl. `TopoOpt_VoxelSizeGuardViolated`, surface force/reaction), `Reconstructed_FloatingStartsBeforeRepair`, `Reconstructed_OverhangAreaViolationPercent`, `FemValidate_MaxVonMisesMPa`, safety factor, `ResultGrade`.
 2. Check plausibility: FEM force direction +X and magnitude = C_D·A·1.47e-3 N; pressure = 1.5 MPa + 1.5e-6·Δp; equilibrium/energy gates passed; stresses vs. hand estimates (mast root bending σ ≈ M·c/I; ring wall hoop σ ≈ p·r/t). If a run failed, find the cause in the log and fix it in the core (never by lowering a gate), rerun only the failing scenario.
 3. Record the numbers in a table in §6 and in both project READMEs ("Plausibility run"), tick WP8 in §4 if consistent, delete the two `simulation.local.json` files, commit ("docs(scenarios): Phase 5.1 WP8 plausibility runs").
-4. If the WindTower CFD at VerificationFine turns out to take many hours per variant, note the measured run time in the README (it is information for the user, not a reason to lower the preset).
+4. If the WindTower CFD at StandardFine turns out to take many hours per variant, note the measured run time in the README (it is information for the user, not a reason to lower the preset).
 
 ### 6.6 Session 2026-12-17 (06:55 –): WP8 first-run findings (each fixed in the core)
 
@@ -463,7 +463,7 @@ The first WP8 runs (03:55–06:53) failed in both scenarios; neither failure was
 | TwoTierRing graded `Exploration` for `UseStlSmoothing`/`UseRubberBandScaler` | The project repeats the preset values (`false`). The fallback in `WorkflowValidator.CollectPresetOverlayOverrides` runs exactly when the merge found **no** override, and it reported every key the project sets. | Fallback compares values (`JsonLeafValuesEqual`: numbers relative 1e-6, strings case-insensitive). Test: repeated value → no override; differing value → override with effective value. |
 | TwoTierRing SIMP > 600 s | Default process timeout `max(600, Fem TimeoutSeconds)`. Direct worker run: 17 min 22 s, 11.2 GB peak, 186 k active voxels, 45 iterations | `TimeoutSeconds: 3600` in the `topopt_am` options (run budget, documented in `config-reference.md`) |
 
-Evidence: Python 19/19 (3 new); unit suite WSL **1515/1515**. Committed as `884b79e` (author Leonardo Pleißner, no trailer). Resume: `dotnet <bin> TwoTierRing --resume` skips the completed CFD (2 h 9 min for 2 VF variants).
+Evidence: Python 19/19 (3 new); unit suite WSL **1515/1515**. Committed as `884b79e` (author Leonardo Pleißner, no trailer). Resume: `dotnet <bin> TwoTierRing --resume` skips the completed CFD (2 h 9 min for 2 StandardFine variants).
 
 **SIMP direct run (TwoTierRing, base candidate Gen1_Var2, 2 mm voxels):**
 - Load: applied force (174.0, 64.4, −149.5) N = pressure resultant (174.0, 64.4, +167.5) N + 300 N hex load − 17.0 N self-weight. Reaction = −applied to 2·10⁻⁴ N; equilibrium error 9·10⁻⁹.
@@ -471,15 +471,15 @@ Evidence: Python 19/19 (3 new); unit suite WSL **1515/1515**. Committed as `884b
 - Design: volume fraction 0.349, grayness 14.3 %, overhang violation 0.16 %, not converged after 45 iterations (expected for a plausibility budget).
 - Voxelization: `DesignEnvelope` and `FluidVoid` use the exact path. `NonDesign` uses the approximate fill path because its STL is not watertight; the response reports this as a warning.
 
-**WindTower at VerificationFine with the fixed boxes (variant 1, base design):**
+**WindTower at StandardFine with the fixed boxes (variant 1, base design):**
 - snappyHexMesh: 11 372 130 cells, max non-orthogonality 65.0°, layer coverage 95.1 %. It took 40 min on 8 ranks with 15.5–18.6 GB in use (the previous attempt was SIGKILLed with more than 24 M cells).
 - simpleFoam (k-ω SST, second order, 8 ranks, 14.6 GB): **14.7 s per iteration**, i.e. about 4 h per 1000-iteration convergence block. `EndTime` 10 000 would mean at most ~41 h per variant.
 - The run was stopped at iteration ~30 so that TwoTierRing could use the memory (the two scenarios do not fit into 23 GB together).
 - Next: rerun WindTower with **1 variant** (`simulation.local.json` VariantsPerIteration 1), detached, until the convergence judge stops it. The run time is information for the user, not a reason to lower the preset.
 
 **TwoTierRing FEM validation (reconstructed part, 650 cm³, t_min 4.23 mm):**
-- At `VerificationFine` the step is rejected by the element budget before meshing: an estimated 2.32 M C3D10 elements (h = t_min/3 = 1.41 mm) against a maximum of 2 M. The h/1.5 convergence mesh would need about 7.8 M. Not feasible on this machine; documented, not tuned.
-- Plausibility check at `Standard` mesh numerics instead, through a gitignored `solvers/fem.local.json`. The override is visible and the result is graded `Exploration`.
+- At `StandardFine` the step is rejected by the element budget before meshing: an estimated 2.32 M C3D10 elements (h = t_min/3 = 1.41 mm) against a maximum of 2 M. The h/1.5 convergence mesh would need about 7.8 M. Not feasible on this machine; documented, not tuned.
+- Plausibility check at `Medium` mesh numerics instead, through a gitignored `solvers/fem.local.json`. The override is visible and the result is graded `Exploration`.
 - First attempt: Gmsh's direct and repaired meshing of the PicoGK STL (1.9 M facets) failed with "Wrong topology of boundary mesh". The ray-parity resample fallback then hit the 600 s Gmsh timeout three times. The mesher budget was raised with `TimeoutSeconds` 3600 in `fem.local.json` (a run budget).
 - Second attempt: Gmsh created 1.57 M nodes (about 9 M linear tets) instead of about 0.7 M elements. **Root cause: `CurvatureSizeField`.** Its per-edge estimate r = d/θ treats the facet-normal noise of marching-cubes slivers as curvature: 32 % of the surface vertices sat at h_min, median 1.14 mm against h = 2.11 mm.
 - Fix: curvature from vertex **positions**.
@@ -493,31 +493,31 @@ Evidence: Python 19/19 (3 new); unit suite WSL **1515/1515**. Committed as `884b
   - On the real part: share at h_min 32 % → 16 % (left: genuine radii < 2 mm, i.e. channels and holes), median 1.14 → 1.87 mm; 12 s for 1.9 M facets.
 - `--verify-fem` repeated with the new field (all presets, report in `docs/verification/`). **34/36 checks pass, as before, but a different pair fails:**
   - Kirsch Standard hole edge: −8.40 % → +1.76 % (now passes; the old value was a size-field artefact).
-  - VF nodal peaks: plate +2.10 % → +2.15 %, Kirsch +1.31 % → **+2.52 %**. Both are conservative.
+  - StandardFine nodal peaks: plate +2.10 % → +2.15 %, Kirsch +1.31 % → **+2.52 %**. Both are conservative.
   - The Kirsch peak sits one node layer below the free plate faces; the mid-plane hole-edge maximum is +1.06 %, the interpolated value +0.66 %. A 2D plane-stress K_t versus a 3D von Mises peak near a free surface: documented in `docs/fem-guide.md` §6 as the open point, not tuned.
   - All other values are unchanged within the run-to-run scatter of Gmsh with 4 threads (±0.2 pp).
-- **Benchmark check fixed:** the suite's equilibrium check used 1e-3 even when the production gate correctly uses 1e-2 for PCG. It failed four VF cases whose h/1.5 meshes (~800 k equations) are solved by PCG (residual 0.12–0.15 %). It now mirrors `FemPhysicsGates`. Evidence that PCG is not the cause of any stress difference: the same refined decks re-solved with SPOOLES agree in the peak to −0.08 % (Kirsch) / −0.008 % (plate) and nodally within 0.22 % / 0.09 % (3 min, 6 GB each).
-- **TwoTierRing FEM at Standard numerics with the new field: still 6.49 M elements (budget 1 M) → aborted, correctly.** The remaining driver is not the size field.
+- **Benchmark check fixed:** the suite's equilibrium check used 1e-3 even when the production gate correctly uses 1e-2 for PCG. It failed four StandardFine cases whose h/1.5 meshes (~800 k equations) are solved by PCG (residual 0.12–0.15 %). It now mirrors `FemPhysicsGates`. Evidence that PCG is not the cause of any stress difference: the same refined decks re-solved with SPOOLES agree in the peak to −0.08 % (Kirsch) / −0.008 % (plate) and nodally within 0.22 % / 0.09 % (3 min, 6 GB each).
+- **TwoTierRing FEM at Medium numerics with the new field: still 6.49 M elements (budget 1 M) → aborted, correctly.** The remaining driver is not the size field.
   - Gmsh cannot reparametrize the PicoGK STL ("Wrong topology of boundary mesh").
   - The ray-parity resample fallback (pitch 0.4 h = 0.85 mm) is then meshed as a discrete surface whose triangulation is kept 1:1 as the boundary mesh. Its 0.85 mm triangles, not h = 2.11 mm, set the element count.
-  - **Open work package:** remesh the surface of reconstructed parts to the target size before Gmsh (e.g. fTetWild, or decimation/isotropic remeshing of the PicoGK mesh, or exporting the PicoGK voxel field at a coarser voxel size for FEM). Until then, `VerificationFine` CalculiX validation of SIMP/PicoGK parts of this size is not feasible on a workstation.
+  - **Open work package:** remesh the surface of reconstructed parts to the target size before Gmsh (e.g. fTetWild, or decimation/isotropic remeshing of the PicoGK mesh, or exporting the PicoGK voxel field at a coarser voxel size for FEM). Until then, `StandardFine` CalculiX validation of SIMP/PicoGK parts of this size is not feasible on a workstation.
 
 ### 6.7 Status at 10:35 (2026-12-17) and next steps
 
-**Plausibility results so far (VerificationFine unless stated):**
+**Plausibility results so far (StandardFine unless stated):**
 
 | Scenario | Quantity | Value | Check |
 |---|---|---|---|
-| TwoTierRing | CFD Δp (base candidate, 2 VF variants, 2 h 9 min) | 73.8 kPa; flow-distribution CV 32 % | plausible for 20 outlets; the poor balance is a design result, not a load issue |
+| TwoTierRing | CFD Δp (base candidate, 2 StandardFine variants, 2 h 9 min) | 73.8 kPa; flow-distribution CV 32 % | plausible for 20 outlets; the poor balance is a design result, not a load issue |
 | TwoTierRing | design pressure on `fluid_wetted` | 1.5 MPa + 1.5·10⁻⁶ · 73 824 Pa = **1.611 MPa** | = (1.0 MPa + Δp) · 1.5 ✓ |
 | TwoTierRing | SIMP (2 mm voxels, Exploration by design) | applied (174.0, 64.4, −149.5) N = pressure (174.0, 64.4, +167.5) N + 300 N hex + self-weight −17.0 N; reaction = −applied to 2·10⁻⁴ N | equilibrium 9·10⁻⁹ ✓; horizontal pressure resultant 185 N to be explained (port asymmetry vs. voxel discretization), see the open item below |
 | TwoTierRing | reconstruction | floating starts 5 → 0 after repair; facet overhang violation 5.15 % (5 773 mm²) vs. 0.16 % voxel-stencil violation | both reported, as WP6 requires |
-| TwoTierRing | CalculiX validation | **not feasible**: VF estimate 2.32 M elements (budget 2 M, convergence mesh ~7.8 M); even Standard numerics give 6.49 M because the resampled surface triangulation sets the size | open work package: surface remeshing of PicoGK parts |
+| TwoTierRing | CalculiX validation | **not feasible**: StandardFine estimate 2.32 M elements (budget 2 M, convergence mesh ~7.8 M); even Medium numerics give 6.49 M because the resampled surface triangulation sets the size | open work package: surface remeshing of PicoGK parts |
 | TwoTierRing | `ResultGrade` | Exploration (topology voxel guard; no FEM validation) | correct |
-| WindTower | VF mesh (base design) | 11.37 M cells, non-ortho 65.0°, layer coverage 95.1 % | ✓ (before the box fix: OOM at > 24 M) |
+| WindTower | StandardFine mesh (base design) | 11.37 M cells, non-ortho 65.0°, layer coverage 95.1 % | ✓ (before the box fix: OOM at > 24 M) |
 | WindTower | CFD run time | 14.7 s/iteration on 8 cores | ~4 h per 1000-iteration block |
 
-**Running (started 10:31, detached in a minimized Windows console, survives this session):** WindTower, VerificationFine, 1 iteration × 1 variant (base design). It was started by `wsl.exe` → `scratchpad/wt_long.sh`, with `simulation.local.json` set to VariantsPerIteration 1 and a timeout of 48 h. Files:
+**Running (started 10:31, detached in a minimized Windows console, survives this session):** WindTower, StandardFine, 1 iteration × 1 variant (base design). It was started by `wsl.exe` → `scratchpad/wt_long.sh`, with `simulation.local.json` set to VariantsPerIteration 1 and a timeout of 48 h. Files:
 - log: `/tmp/wp8/WindTower_long.log`
 - progress: `/tmp/wp8/status.txt` ("=== WindTower long exit …")
 - memory: `/tmp/wp8/wt_long_mem.log`
@@ -539,15 +539,15 @@ Stop it if needed with `wsl -d Ubuntu-24.04 -- pkill -f ffbin_wt/FluidForge.dll`
 ### 6.8 Phase 5.1 Closure & Final Verification (2026-12-17, autonomous `/delegate` completion)
 
 **1. Core fix — `GmshFemMesher.cs` (`Mesh.MeshSizeExtendFromBoundary = 0` + `Mesh.MeshSizeFromPoints = 0` when `SizeFieldPos` is active):**
-- The WindTower VF CFD run finished and converged cleanly at 1000 iterations (`12.32 M` cells, `97.5 %` BL coverage, `C_D = 0.21872 ± 0.00138`, `FrontalArea = 2851.2 mm²`, ~5 h 33 min), but `FemStatic` aborted in `refined/` (`3.07 M` C3D10 tets > `MaxElements = 2 M`; primary mesh `1.68 M` tets for only `60.6 cm³`).
+- The WindTower StandardFine CFD run finished and converged cleanly at 1000 iterations (`12.32 M` cells, `97.5 %` BL coverage, `C_D = 0.21872 ± 0.00138`, `FrontalArea = 2851.2 mm²`, ~5 h 33 min), but `FemStatic` aborted in `refined/` (`3.07 M` C3D10 tets > `MaxElements = 2 M`; primary mesh `1.68 M` tets for only `60.6 cm³`).
 - Root cause: `GmshFemMesher.BuildGmshGeo` set `Mesh.MeshSizeExtendFromBoundary = 1` even when the `PostView` background field (`CurvatureSizeField`) was active, propagating `h_min = 0.286 mm` (only 2 % of vertices at the elliptical nose) across the entire surface/volume (5.2× triangle blowup vs. the `size_field_a.pos` surface integral of 71k tris).
 - Fix: emit `Mesh.MeshSizeExtendFromBoundary = 0` and `Mesh.MeshSizeFromPoints = 0` when `SizeFieldPos` is non-empty (keep `= 1` when no size field is present); two-sided unit test in `FemHardeningTests`.
-- Re-verification (`--verify-fem`, full 36-run suite → `docs/verification/fem-verification-report.json`, `docs/fem-guide.md` §6): **34/36 pass**, **11/12 `VerificationFine` pass**, 0.000 % slivers and `attempts = 1` on every curved benchmark (`minJac ≥ 0.091`, `P01 ≈ 0.28–0.34`). `KirschSmallHole @ VF` now passes (`+1.77 %`, hole edge `+0.32 %`); the 2 open checks are `PlateWithHole @ VF` (`+2.39 %`, conservative; hole edge `+1.82 %`) and `KirschSmallHole @ Standard` (`+5.08 %`, conservative; hole edge `+1.25 %`).
+- Re-verification (`--verify-fem`, full 36-run suite → `docs/verification/fem-verification-report.json`, `docs/fem-guide.md` §6): **34/36 pass**, **11/12 `StandardFine` pass**, 0.000 % slivers and `attempts = 1` on every curved benchmark (`minJac ≥ 0.091`, `P01 ≈ 0.28–0.34`). `KirschSmallHole @ StandardFine` now passes (`+1.77 %`, hole edge `+0.32 %`); the 2 open checks are `PlateWithHole @ StandardFine` (`+2.39 %`, conservative; hole edge `+1.82 %`) and `KirschSmallHole @ Medium` (`+5.08 %`, conservative; hole edge `+1.25 %`).
 
-**2. WindTower `VerificationFine` end-to-end verification (`ResultGrade: Final`, 0 preset overrides):**
-- `TimeoutSeconds: 3600` (run budget, not preset-owned) added to `src/projects/WindTower/solvers/fem.json`; `FemStatic` replayed via the product path (`SolverStageFactory`, `solvers/fem.json`, `LoadFromMetrics`) on the converged VF CFD result (`Gen1_Var1`):
+**2. WindTower `StandardFine` end-to-end verification (`ResultGrade: Final`, 0 preset overrides):**
+- `TimeoutSeconds: 3600` (run budget, not preset-owned) added to `src/projects/WindTower/solvers/fem.json`; `FemStatic` replayed via the product path (`SolverStageFactory`, `solvers/fem.json`, `LoadFromMetrics`) on the converged StandardFine CFD result (`Gen1_Var1`):
 
-| Quantity | Measured (`VerificationFine`) | Check |
+| Quantity | Measured (`StandardFine`) | Check |
 |---|---|---|
 | CFD `CfdWind_Drag` ($C_D$) / `FrontalArea` | `0.21872 ± 0.00138` / `2851.2 mm²` (12.32 M cells, 1000 iters, 5 h 33 min) | converged, `MassBalanceError = 3.25e-6`, `BL = 97.5 %` ✓ |
 | Coupled wind load (`wind_surface`) | `0.916695 N` along `+X` | `= 0.21871561 × 2851.2 × 1.47e-3` exact ✓ |
@@ -566,5 +566,5 @@ Stop it if needed with `wsl -d Ubuntu-24.04 -- pkill -f ffbin_wt/FluidForge.dll`
 - SIMP's pressure resultant `(+174.0, +64.4, +167.5) N` physically captures the real unrestrained `+X` inlet thrust and `+Z` outlet thrust. Because `Σ(A · n) ≡ 0` on any closed voxel grid, the `64.4 N` Y-component (~10 voxel faces of `4 mm²` ≈ 0.23 % of wetted area) and `+57 N` Z-offset stem specifically from port-opening truncation / `fluid_wetted` masking on the 2 mm grid. Documented in `src/projects/TwoTierRing/README.md`.
 
 **4. Follow-up items moved cleanly to `FUTURE_IMPROVEMENTS.md` §2.4:**
-- Surface remeshing of PicoGK/SIMP parts to the FEM target size before Gmsh (and HPC/workstation budget for `TwoTierRing`'s 650 cm³ `VerificationFine` CalculiX validation).
+- Surface remeshing of PicoGK/SIMP parts to the FEM target size before Gmsh (and HPC/workstation budget for `TwoTierRing`'s 650 cm³ `StandardFine` CalculiX validation).
 - C3D10 Gauss-point-to-node stress extrapolation at curved hole edges (the two `ν = 0` hole-plate benchmarks have `σ_zz ≡ 0`, so the conservative +2.39 % / +5.08 % nodal peaks are extrapolation + STL faceting rather than 3D triaxiality; a 3D elasticity benchmark with `ν > 0` per Sternberg & Sadowsky 1949 / Folias & Wang 1990 is tracked alongside it).

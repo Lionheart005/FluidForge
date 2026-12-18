@@ -10,12 +10,12 @@ using FluidForge.Core;
 namespace FluidForge.Cli
 {
     /// <summary>
-    /// Runs designs with the finest preset of the project's domain (<c>&lt;Domain&gt;:&lt;Flow&gt;:VerificationFine</c>) including the project's own
+    /// Runs designs with the finest preset of the project's domain (<c>&lt;Domain&gt;:&lt;Flow&gt;:StandardFine</c>) including the project's own
     /// overrides. Used as calibration reference and for the final verification of the best designs.
     /// </summary>
     internal sealed class FineReference
     {
-        public const string Accuracy = "VerificationFine";
+        public const string Accuracy = "StandardFine";
 
         private readonly Lazy<WorkflowController> _controller;
         private readonly Lazy<SimulationContext> _simulationContext;

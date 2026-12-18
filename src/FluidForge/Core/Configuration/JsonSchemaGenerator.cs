@@ -140,7 +140,7 @@ namespace FluidForge.Core
                         enumValues.Add(JsonValue.Create(preset.Name));
 
                     strSchema["enum"] = enumValues;
-                    strSchema["description"] = "Physics & workflow preset (Layer 1.5), e.g. 'External3D:Turbulent:StandardRans', 'External2D:Turbulent:StandardRans', or 'Custom'/empty for none.";
+                    strSchema["description"] = "Physics & workflow preset (Layer 1.5), Domain:FlowRegime:Tier with tier FastAndDirty, Medium or StandardFine (production), e.g. 'External3D:Turbulent:StandardFine', or 'Custom'/empty for none. Former tier names (VerificationFine, StandardRans, Standard, FastConcept) still load.";
                 }
                 return strSchema;
             }

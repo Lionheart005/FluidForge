@@ -10,8 +10,8 @@ namespace FluidForge.Core
     public class SimulationConfig
     {
         /// <summary>
-        /// Optional physics &amp; workflow preset (Layer 1.5), e.g. <c>"External3D:Turbulent:StandardRans"</c>,
-        /// <c>"External2D:Turbulent:StandardRans"</c>, or <c>"Custom"</c> / empty for none.
+        /// Optional physics &amp; workflow preset (Layer 1.5), e.g. <c>"External3D:Turbulent:Medium"</c>,
+        /// <c>"External2D:Turbulent:Medium"</c>, or <c>"Custom"</c> / empty for none.
         /// </summary>
         public string Preset { get; set; } = "";
 
@@ -348,7 +348,7 @@ namespace FluidForge.Core
 
         /// <summary>
         /// <c>"Ranking"</c> (default): cheapest mesh that reproduces the differences between designs predicted by the domain's
-        /// <c>VerificationFine</c> preset. <c>"Absolute"</c>: grid convergence of the base design against the finest level
+        /// <c>StandardFine</c> preset. <c>"Absolute"</c>: grid convergence of the base design against the finest level
         /// (<see cref="Tolerance"/>), also used without a curated preset and with <see cref="Use2DPrecalibration"/>.
         /// </summary>
         public string Criterion { get; set; } = "Ranking";
@@ -413,7 +413,7 @@ namespace FluidForge.Core
         public int TopN { get; set; } = 3;
 
         /// <summary>
-        /// <c>"Auto"</c> (default): verify with the domain's <c>VerificationFine</c> preset. <c>"Off"</c>, or no curated preset:
+        /// <c>"Auto"</c> (default): verify with the domain's <c>StandardFine</c> preset. <c>"Off"</c>, or no curated preset:
         /// refine the optimization mesh by <see cref="RefinementSteps"/>.
         /// </summary>
         public string Reference { get; set; } = "Auto";

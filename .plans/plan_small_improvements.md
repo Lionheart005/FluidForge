@@ -9,7 +9,7 @@ Created 2026-12-18 from the Phase 6 hand-over review ([`plan_control_room_and_ag
 
 | ID | Topic | Priority | Status |
 | :--- | :--- | :--- | :--- |
-| SI-1 | Rename the preset accuracy tiers | Low (later) | Open — not urgent (user decision 2026-12-18) |
+| SI-1 | Rename the preset accuracy tiers | Low → done on request | **Done** — `FastAndDirty` / `Medium` / `StandardFine`, former names still load |
 | SI-2 | Core gate/preset key lists use names that do not exist | **High** (results can be graded too well) | **Done** — `0cb1a53` |
 | SI-3 | Guiding principle: an OpenFOAM/CalculiX expert understands every setting without a FluidForge manual | Principle | **Applied** in SI-4/SI-5 (`7bbe007`) |
 | SI-4 | Naming audit: FluidForge keys vs. native OpenFOAM / Gmsh / CalculiX keywords | Medium | **Done** — OpenFOAM + FEM `7bbe007`, SU2 + CFD-Gmsh see SI-9 |
@@ -25,23 +25,30 @@ per item is given in its section; the full .NET suite and the studio tests are r
 
 ---
 
-## SI-1 Rename the preset accuracy tiers (later)
+## SI-1 Rename the preset accuracy tiers
 
-**Today:** `FastConcept`, `Standard` / `StandardRans`, `VerificationFine` (e.g. `Internal3D:Turbulent:FastConcept`,
-[`SimulationPresets.cs`](../src/FluidForge/Core/Configuration/SimulationPresets.cs)). The names do not say how
-coarse a tier is; `Standard` in particular suggests the normal/production choice, which it is not.
+**Before:** `FastConcept`, `Standard` (FEM) / `StandardRans` (CFD), `VerificationFine` (e.g.
+`Internal3D:Turbulent:FastConcept`). The names did not say how coarse a tier is; `Standard` in particular suggested
+the normal/production choice, which it is not.
 
-**Idea (user, 2026-12-18):** names that describe the accuracy directly, e.g. `StandardFine` (production) /
-`Medium` / `FastAndDirty`. Final names still to be decided.
+**Decision (user, 2026-12-18):** names that describe the accuracy directly — **`FastAndDirty`** (coarse, quick checks),
+**`Medium`** (screening; replaces both `Standard` and `StandardRans`), **`StandardFine`** (production default, verified).
 
-**When renaming:**
-- Keep the old names as accepted aliases (project files, `results/**/effective-config.json`, result-grade strings,
-  `ResultGrading`, schemas, docs, Control Room, tests) — backward compatibility, no silent break of existing projects.
-- `--check` prints a deprecation hint for the old names instead of failing.
-- One commit; `PresetAndSchemaTests` + `HandbookCoverageTests` green.
+**Implemented (2026-12-18).**
+- Renamed everywhere: preset catalog and shorthands (`SimulationPresets`), `ProductionAccuracy`, result-grade texts,
+  spec diff tier ranking, FEM benchmark suite tolerances, schemas (`Preset` enum), all project files and templates,
+  local projects, docs, plans, tests, the Control Room (operational tier editor, brief warning) and the test fixtures.
+- **Backward compatibility:** `SimulationPresets.FormerAccuracyNames` maps the former names; `TryGet`/`Resolve` accept
+  every former three-part and two-part name and print one notice (`Preset 'X' is now called 'Y'`). Tier ranking
+  (`AccuracyRank`) and `IsProduction` treat former and current names alike, so older `spec-history.json`,
+  `effective-config.json` and `results.csv` files compare correctly. The Control Room uses the same mapping
+  (`studio/shared/presets.ts`).
+- Tests: `PresetAndSchemaTests.Former_Tier_Names_Resolve_To_The_Renamed_Presets` (7 cases) and
+  `Accuracy_Tiers_Are_Ordered_Coarse_To_Fine_And_Only_StandardFine_Is_Production`.
+- Not renamed: archived plans in `.plans/.oldOrNotPursued/` (historical record).
 
 **Note:** That the coarsest tier fails the layer-coverage gate on the `_TemplateInternal3D` tube (53 % < 85 %,
-Phase 6 dry run) is expected for a quick tier and needs no fix; the template README could mention it.
+Phase 6 dry run) is expected for a quick tier and needs no fix.
 
 ---
 
@@ -409,7 +416,7 @@ list), (B) one nested private repository per project inside `src/projects/<Name>
 
 - **.NET full suite** (repo, head `7bbe007`, local WSL): **1764 passed, 7 failed, 1771 total** (23 min 36 s). The 7
   failures are exactly the pre-existing set recorded in the Phase 6 plan §9.1/§9.6 (WindTower Live_B1/B2,
-  DoubleWedge3D, FEM PlateWithHole VerificationFine, TwoTierRing 6-step live, CantileverBridge, VascularRuntime timing);
+  DoubleWedge3D, FEM PlateWithHole StandardFine, TwoTierRing 6-step live, CantileverBridge, VascularRuntime timing);
   no new failure. +21 tests compared with the Phase 6 hand-over (1750).
 - **Public-clone check:** staged tree without WindTower/BiDirPipe builds with 0 errors; the 162 affected tests pass.
 - **studio/:** `tsc` clean, 31 unit tests pass (+3 attachments), 23 Playwright e2e tests pass (+1 attachments,

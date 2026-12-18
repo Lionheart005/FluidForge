@@ -44,7 +44,7 @@ namespace FluidForge.Core
             }
         }
 
-        /// <summary>Canonical preset name, e.g. <c>"External3D:Turbulent:StandardRans"</c>.</summary>
+        /// <summary>Canonical preset name, e.g. <c>"External3D:Turbulent:Medium"</c>.</summary>
         public string Name { get; }
 
         /// <summary>Physical domain: <c>"External2D"</c>, <c>"External3D"</c>, or <c>"Internal3D"</c>.</summary>
@@ -53,10 +53,10 @@ namespace FluidForge.Core
         /// <summary>Flow regime the preset is made for; currently always <c>"Turbulent"</c>.</summary>
         public string FlowRegime { get; }
 
-        /// <summary>Name used before the flow regime became part of it, e.g. <c>"External3D:StandardRans"</c>; still accepted as an alias.</summary>
+        /// <summary>Name used before the flow regime became part of it, e.g. <c>"External3D:Medium"</c>; still accepted as an alias.</summary>
         public string LegacyName => $"{Domain}:{Accuracy}";
 
-        /// <summary>Accuracy/budget tier: <c>"FastConcept"</c>, <c>"StandardRans"</c>, or <c>"VerificationFine"</c>.</summary>
+        /// <summary>Accuracy/budget tier: <c>"FastAndDirty"</c>, <c>"Medium"</c>, or <c>"StandardFine"</c>.</summary>
         public string Accuracy { get; }
 
         /// <summary>Human-readable summary of intended use and key settings.</summary>
@@ -110,24 +110,63 @@ namespace FluidForge.Core
         private static readonly ConcurrentDictionary<string, bool> ReportedLegacyNames = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, string> Shorthands = new(StringComparer.OrdinalIgnoreCase)
         {
-            // Phase 5.1 WP10: shorthands resolve to the production preset. FastConcept / Standard(Rans) must be named
+            // Phase 5.1 WP10: shorthands resolve to the production preset. FastAndDirty / Medium must be named
             // explicitly and are for trying things out only.
-            ["External2D"] = "External2D:Turbulent:VerificationFine",
-            ["External3D"] = "External3D:Turbulent:VerificationFine",
-            ["Internal3D"] = "Internal3D:Turbulent:VerificationFine",
-            ["Fem"] = "Fem:StaticLinear:VerificationFine"
+            ["External2D"] = "External2D:Turbulent:StandardFine",
+            ["External3D"] = "External3D:Turbulent:StandardFine",
+            ["Internal3D"] = "Internal3D:Turbulent:StandardFine",
+            ["Fem"] = "Fem:StaticLinear:StandardFine"
         };
 
+        /// <summary>
+        /// Former accuracy tier names (renamed 2026-12-18 so the name says how fine a tier is) mapped to the current ones.
+        /// Old preset names (e.g. <c>Internal3D:Turbulent:VerificationFine</c>, <c>Fem:StaticLinear:Standard</c>) keep
+        /// working: they resolve to the renamed preset and print a notice once.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> FormerAccuracyNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["VerificationFine"] = "StandardFine",
+            ["StandardRans"] = "Medium",
+            ["Standard"] = "Medium",
+            ["FastConcept"] = "FastAndDirty"
+        };
+
+        /// <summary>Accuracy tiers from coarsest to finest.</summary>
+        public static readonly IReadOnlyList<string> AccuracyTiers = new[] { "FastAndDirty", "Medium", "StandardFine" };
+
+        /// <summary>The current accuracy tier name for a current or former one (unknown names unchanged).</summary>
+        public static string CanonicalAccuracy(string accuracy)
+            => FormerAccuracyNames.TryGetValue(accuracy.Trim(), out string? current) ? current : accuracy.Trim();
+
+        /// <summary>The preset name with a former accuracy tier replaced by the current one (<c>Fem:StaticLinear:Standard</c> → <c>Fem:StaticLinear:Medium</c>).</summary>
+        public static string CanonicalName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return name;
+            string[] parts = name.Trim().Split(':');
+            parts[^1] = CanonicalAccuracy(parts[^1]);
+            return string.Join(":", parts);
+        }
+
+        /// <summary>Rank of a (current or former) tier: 0 = FastAndDirty, 1 = Medium, 2 = StandardFine, -1 unknown.</summary>
+        public static int AccuracyRank(string? presetOrAccuracy)
+        {
+            if (string.IsNullOrWhiteSpace(presetOrAccuracy)) return -1;
+            string accuracy = CanonicalAccuracy(presetOrAccuracy.Split(':').Last());
+            for (int i = 0; i < AccuracyTiers.Count; i++)
+                if (string.Equals(AccuracyTiers[i], accuracy, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+
         /// <summary>Accuracy tier of production runs. Only results computed with it may be called a design result.</summary>
-        public const string ProductionAccuracy = "VerificationFine";
+        public const string ProductionAccuracy = "StandardFine";
 
         /// <summary>Prefix of every non-production preset description.</summary>
-        public const string ExplorationNote = "EXPLORATION ONLY (testing, smoke runs, parameter-space exploration; never a final design; recompute at VerificationFine). ";
+        public const string ExplorationNote = "EXPLORATION ONLY (testing, smoke runs, parameter-space exploration; never a final design; recompute at StandardFine). ";
 
         /// <summary>Prefix of every production preset description.</summary>
         public const string ProductionNote = "PRODUCTION DEFAULT (results may be used as a design result if all gates pass). ";
 
-        /// <summary>True for the production tier (<c>*:VerificationFine</c>).</summary>
+        /// <summary>True for the production tier (<c>*:StandardFine</c>).</summary>
         public static bool IsProduction(string? presetName)
             => !string.IsNullOrWhiteSpace(presetName)
                && TryGet(presetName, out PresetDefinition? p)
@@ -150,6 +189,7 @@ namespace FluidForge.Core
 
             if (Shorthands.TryGetValue(trimmed, out string? canonical))
                 trimmed = canonical;
+            trimmed = CanonicalName(trimmed); // former tier names (VerificationFine, StandardRans, Standard, FastConcept)
 
             return ByName.TryGetValue(trimmed, out preset) || ByLegacyName.TryGetValue(trimmed, out preset);
         }
@@ -168,8 +208,9 @@ namespace FluidForge.Core
 
             if (TryGet(trimmed, out PresetDefinition? preset))
             {
-                if (trimmed.Equals(preset!.LegacyName, StringComparison.OrdinalIgnoreCase)
-                    && ReportedLegacyNames.TryAdd(preset.LegacyName, true))
+                bool former = !trimmed.Equals(preset!.Name, StringComparison.OrdinalIgnoreCase)
+                              && !Shorthands.ContainsKey(trimmed);
+                if (former && ReportedLegacyNames.TryAdd(trimmed, true))
                     Console.WriteLine($"{OutputConventions.ConfigTag} Notice: Preset '{trimmed}' is now called '{preset.Name}'; the old name still works.");
                 return preset;
             }
@@ -178,7 +219,7 @@ namespace FluidForge.Core
             throw new InvalidOperationException(
                 $"{OutputConventions.ConfigTag} Unknown Preset '{name}'. "
                 + $"Valid presets are: {validList} "
-                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:VerificationFine' and 'Fem' maps to 'Fem:StaticLinear:VerificationFine').");
+                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:StandardFine' and 'Fem' maps to 'Fem:StaticLinear:StandardFine').");
         }
 
         private static Dictionary<string, PresetDefinition> BuildLookup(IReadOnlyList<PresetDefinition> items)
@@ -193,10 +234,10 @@ namespace FluidForge.Core
         {
             // --- External2D ---
             new(
-                name: "External2D:Turbulent:FastConcept",
+                name: "External2D:Turbulent:FastAndDirty",
                 domain: "External2D",
                 flowRegime: "Turbulent",
-                accuracy: "FastConcept",
+                accuracy: "FastAndDirty",
                 description: ExplorationNote + "Fast 2D aerodynamic screening with coarse manual mesh (1.5x), relaxed SU2 budget, and verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -231,10 +272,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "External2D:Turbulent:StandardRans",
+                name: "External2D:Turbulent:Medium",
                 domain: "External2D",
                 flowRegime: "Turbulent",
-                accuracy: "StandardRans",
+                accuracy: "Medium",
                 description: ExplorationNote + "Balanced 2D RANS optimization with auto mesh calibration (5%), y+ ~ 1.0, 500c farfield, and Top-3 verification.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -270,10 +311,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "External2D:Turbulent:VerificationFine",
+                name: "External2D:Turbulent:StandardFine",
                 domain: "External2D",
                 flowRegime: "Turbulent",
-                accuracy: "VerificationFine",
+                accuracy: "StandardFine",
                 description: ProductionNote + "High-accuracy 2D RANS (NASA-TMR aligned) with manual fine 0.5x mesh (surface cells 0.0015 chord), calibration & verification off, y+ ~ 0.8, BL growth 1.15, SlopeLimiterFlow VAN_ALBADA_EDGE (parameter-free; VenkatLimiterCoeff 0.5), SA nu_tilde/nu=3, 10k iters (Cauchy 5e-6 / floor 2e-6). Optimizer budget (MaxIterations, VariantsPerIteration, AutoStop) is set by the project, not the preset.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -325,10 +366,10 @@ namespace FluidForge.Core
 
             // --- External3D ---
             new(
-                name: "External3D:Turbulent:FastConcept",
+                name: "External3D:Turbulent:FastAndDirty",
                 domain: "External3D",
                 flowRegime: "Turbulent",
-                accuracy: "FastConcept",
+                accuracy: "FastAndDirty",
                 description: ExplorationNote + "Fast 3D external CFD smoke-test/concept run with manual 1.5x mesh, prism y+ ~ 2.0 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 2k iters in 500-iter blocks, 30% trailing window), DetailBox off, and verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -386,10 +427,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "External3D:Turbulent:StandardRans",
+                name: "External3D:Turbulent:Medium",
                 domain: "External3D",
                 flowRegime: "Turbulent",
-                accuracy: "StandardRans",
+                accuracy: "Medium",
                 description: ExplorationNote + "Balanced 3D external RANS optimization with auto mesh calibration (5%), prism y+ ~ 1.5 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 4k iters in 1k blocks, 30% trailing window), and Top-3 verification.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -448,10 +489,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "External3D:Turbulent:VerificationFine",
+                name: "External3D:Turbulent:StandardFine",
                 domain: "External3D",
                 flowRegime: "Turbulent",
-                accuracy: "VerificationFine",
+                accuracy: "StandardFine",
                 description: ProductionNote + "High-accuracy 3D external RANS with manual fine 0.8x mesh, calibration & verification off, prism y+ ~ 1.0, smooth off-body growth (0.15), VAN_ALBADA_EDGE limiter, DetailBox on, 8k SU2 iterations (Cauchy 1e-5 / floor 1e-6), and up to 10k OpenFOAM iterations in 1k blocks with 30% trailing window.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -516,10 +557,10 @@ namespace FluidForge.Core
 
             // --- Internal3D (OpenFOAM internal flow) ---
             new(
-                name: "Internal3D:Turbulent:FastConcept",
+                name: "Internal3D:Turbulent:FastAndDirty",
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
-                accuracy: "FastConcept",
+                accuracy: "FastAndDirty",
                 description: ExplorationNote + "Fast 3D internal OpenFOAM screening with manual 1.5x mesh, automatic wall layers, wall functions at y+ ~ 50, up to 2k simpleFoam iterations in 500-iter convergence blocks, 30% trailing window, and verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -565,10 +606,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "Internal3D:Turbulent:StandardRans",
+                name: "Internal3D:Turbulent:Medium",
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
-                accuracy: "StandardRans",
+                accuracy: "Medium",
                 description: ExplorationNote + "Balanced 3D internal OpenFOAM RANS optimization with auto mesh calibration (5%), automatic wall layers, wall functions at y+ ~ 50, up to 4k simpleFoam iterations in 1k convergence blocks, 30% trailing window, and Top-3 verification.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -615,10 +656,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "Internal3D:Turbulent:VerificationFine",
+                name: "Internal3D:Turbulent:StandardFine",
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
-                accuracy: "VerificationFine",
+                accuracy: "StandardFine",
                 description: ProductionNote + "High-accuracy 3D internal OpenFOAM RANS with manual fine 1.0x mesh (32 wall cells per inlet diameter, at least 12 across the smallest port, automatic wall layers, wall functions at y+ ~ 30, 2nd-order turbulence, up to 10k simpleFoam iterations in 1k convergence blocks, 30% trailing window), calibration & verification off.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -666,10 +707,10 @@ namespace FluidForge.Core
 
             // --- Fem (CalculiX + Gmsh structural FEM) ---
             new(
-                name: "Fem:StaticLinear:FastConcept",
+                name: "Fem:StaticLinear:FastAndDirty",
                 domain: "Fem",
                 flowRegime: "StaticLinear",
-                accuracy: "FastConcept",
+                accuracy: "FastAndDirty",
                 description: ExplorationNote + "Fast 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/12, t_min/1), curvature 12 per circle, element budget 300k, no convergence check. Documented accuracy (WP9 suite): <= 15 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -702,10 +743,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "Fem:StaticLinear:Standard",
+                name: "Fem:StaticLinear:Medium",
                 domain: "Fem",
                 flowRegime: "StaticLinear",
-                accuracy: "Standard",
+                accuracy: "Medium",
                 description: ExplorationNote + "Balanced 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/25, t_min/2), curvature 24 per circle, element budget 1M, no convergence check. Documented accuracy (WP9 suite): <= 5 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
@@ -715,7 +756,7 @@ namespace FluidForge.Core
                     ["MeshRefinementFactor"] = 1.0f,
                     ["MeshCalibration"] = new JsonObject
                     {
-                        ["Mode"] = "Manual", // FEM sizing is relative to the geometry; mesh adequacy is checked by the VerificationFine convergence check
+                        ["Mode"] = "Manual", // FEM sizing is relative to the geometry; mesh adequacy is checked by the StandardFine convergence check
                         ["Tolerance"] = 0.05f
                     },
                     ["ChampionVerification"] = new JsonObject
@@ -740,10 +781,10 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "Fem:StaticLinear:VerificationFine",
+                name: "Fem:StaticLinear:StandardFine",
                 domain: "Fem",
                 flowRegime: "StaticLinear",
-                accuracy: "VerificationFine",
+                accuracy: "StandardFine",
                 description: ProductionNote + "3D linear static FEM: quadratic C3D10, relative sizing h = min(L/50, t_min/3), curvature 48 per circle, element budget 2M, mesh-convergence check at h/1.5 with stress-singularity detection, equilibrium/energy gates. Verified (WP9 suite): <= 2 % on every benchmark incl. thin-walled and x0.1/x10 scaled parts.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject

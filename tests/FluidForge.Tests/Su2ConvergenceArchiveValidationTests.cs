@@ -11,8 +11,8 @@ using Xunit.Abstractions;
 namespace FluidForge.Tests
 {
     /// <summary>
-    /// Validates preset-tiered Cauchy stopping criteria (<c>5e-5</c> for StandardRans,
-    /// <c>1e-4</c> for FastConcept with <c>AutoRestartOnDrift</c> stationarity guard)
+    /// Validates preset-tiered Cauchy stopping criteria (<c>5e-5</c> for Medium,
+    /// <c>1e-4</c> for FastAndDirty with <c>AutoRestartOnDrift</c> stationarity guard)
     /// against archived 3D <c>MantaAuv</c> SU2 convergence histories.
     /// </summary>
     public class Su2ConvergenceArchiveValidationTests

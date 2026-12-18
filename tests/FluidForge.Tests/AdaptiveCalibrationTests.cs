@@ -16,7 +16,7 @@ namespace FluidForge.Tests
         public void OpenFoam_Calibration_Uses_The_OpenFoam_YPlus_Limit_Not_The_Su2_Default()
         {
             SimulationConfig sim = SimulationConfig.CreateDefault();
-            sim.Preset = "Internal3D:Turbulent:StandardRans";
+            sim.Preset = "Internal3D:Turbulent:Medium";
             var context = new ProjectContext("T", Path.GetTempPath(), null, sim, new ProjectConfig());
             var openFoam = context.LoadSolverOptions<FluidForge.Solvers.OpenFoam.OpenFoamOptions>("openfoam");
 

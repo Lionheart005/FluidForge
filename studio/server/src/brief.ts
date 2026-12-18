@@ -34,7 +34,7 @@ export function emptyBrief(project: string): ProjectBrief {
     ProjectName: project,
     ProblemStatement: "",
     PhysicsIntent: "InternalCfd",
-    Presets: { Simulation: "Internal3D:Turbulent:VerificationFine", Optimizer: "Bayes" },
+    Presets: { Simulation: "Internal3D:Turbulent:StandardFine", Optimizer: "Bayes" },
     AllowedDeviations: [],
     Objectives: [],
     Constraints: [],

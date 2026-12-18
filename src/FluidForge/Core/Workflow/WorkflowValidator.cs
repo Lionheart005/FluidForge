@@ -365,7 +365,7 @@ namespace FluidForge.Core.Workflow
                     + "Numerics belong to the preset; results are graded 'Exploration' (FEM: unless the mesh-convergence check passes)."));
             }
 
-            // Phase 5.1 WP10: the step that produces the reported metrics / exported part must run VerificationFine.
+            // Phase 5.1 WP10: the step that produces the reported metrics / exported part must run StandardFine.
             WorkflowStepConfig? finalStep = result.TopologicalOrder
                 .LastOrDefault(st => st.Type is WorkflowStepType.Evaluate or WorkflowStepType.Optimize);
             if (finalStep != null)
@@ -379,7 +379,7 @@ namespace FluidForge.Core.Workflow
                             WorkflowDiagnosticSeverity.Warning,
                             "WF_NON_FINAL_PRESET",
                             finalStep.Id,
-                            $"Step '{finalStep.Id}' produces the reported results, but stage '{stageId}' runs '{preset ?? "Custom"}' instead of *:VerificationFine. "
+                            $"Step '{finalStep.Id}' produces the reported results, but stage '{stageId}' runs '{preset ?? "Custom"}' instead of *:StandardFine. "
                             + "Results will be graded 'Exploration' and must not be used as a final design."));
                     }
                 }

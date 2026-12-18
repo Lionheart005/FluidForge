@@ -181,9 +181,9 @@ namespace FluidForge.Tests
         }
 
         [Fact]
-        public void The_Templates_Use_The_VerificationFine_Production_Preset_And_Leave_Out_The_Factor()
+        public void The_Templates_Use_The_StandardFine_Production_Preset_And_Leave_Out_The_Factor()
         {
-            // Phase 5.1 WP10: templates start at the production default. VerificationFine fixes its own verified mesh
+            // Phase 5.1 WP10: templates start at the production default. StandardFine fixes its own verified mesh
             // (MeshCalibration Manual with the preset's factor), so the project must not set MeshRefinementFactor.
             foreach (string folder in new[] { "_Template3D", "_Template2D", "_TemplateInternal3D", "_TemplateVascular3D" })
             {
@@ -199,7 +199,7 @@ namespace FluidForge.Tests
                 Assert.False(string.IsNullOrWhiteSpace(presetName));
                 PresetDefinition? preset = SimulationPresets.Resolve(presetName);
                 Assert.NotNull(preset);
-                Assert.EndsWith(":VerificationFine", preset!.Name);
+                Assert.EndsWith(":StandardFine", preset!.Name);
                 Assert.Equal("Manual", preset.SimulationOverrides["MeshCalibration"]?["Mode"]?.GetValue<string>());
                 Assert.Contains("MaxIterations", keys); // the budget is the project's, not the preset's
             }

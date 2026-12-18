@@ -45,8 +45,8 @@ namespace FluidForge.Tests
             };
             double[] expected = { 0.0, -50.0, -800.0 };
 
-            // CalculiX (production FEM path, Standard preset is enough for resultants)
-            FemBenchmarkSuite.CaseRun fem = FemBenchmarkSuite.Solve("Fem:StaticLinear:Standard", Sub("fem"), bar, zones, bcs, threads: 4);
+            // CalculiX (production FEM path, Medium preset is enough for resultants)
+            FemBenchmarkSuite.CaseRun fem = FemBenchmarkSuite.Solve("Fem:StaticLinear:Medium", Sub("fem"), bar, zones, bcs, threads: 4);
             FemGateReport gates = fem.Result.Gates!;
 
             // Voxel SIMP worker (h = 1 mm resolves the bar exactly), two iterations are enough for the bookkeeping

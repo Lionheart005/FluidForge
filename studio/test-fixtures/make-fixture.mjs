@@ -44,7 +44,7 @@ write(`src/projects/${P}/project.json`, `{
 write(`src/projects/${P}/simulation.json`, `{
   // ${P} -- Framework Settings (SYNTHETIC fixture)
   "$schema": "../../../schemas/simulation.schema.json",
-  "Preset": "Internal3D:Turbulent:VerificationFine",
+  "Preset": "Internal3D:Turbulent:StandardFine",
   // Optimizer budget belongs to the project
   "MaxIterations": 6,
   "VariantsPerIteration": 8,
@@ -86,7 +86,7 @@ const brief = {
   KeepOuts: "Battery cell envelope 120 x 80 x 30 mm above the manifold.",
   ManufacturingMethod: "LPBF AlSi10Mg, build direction +Z, no supports inside channels.",
   PhysicsIntent: "CoupledCfdFem",
-  Presets: { Simulation: "Internal3D:Turbulent:VerificationFine", Fem: "Fem:StaticLinear:VerificationFine", Material: "AlSi10Mg_LPBF_StressRelieved", Optimizer: "BoTorch" },
+  Presets: { Simulation: "Internal3D:Turbulent:StandardFine", Fem: "Fem:StaticLinear:StandardFine", Material: "AlSi10Mg_LPBF_StressRelieved", Optimizer: "BoTorch" },
   AllowedDeviations: [{ Section: "simulation.json", Key: "UseStlSmoothing", Reason: "smoothing distorts the 6 mm outlet ports" }],
   Objectives: [{ Name: "PressureDrop", Direction: "Minimize", Weight: 0.5, Unit: "Pa" }, { Name: "MassKg", Direction: "Minimize", Weight: 0.5, Unit: "kg" }],
   Constraints: [{ Name: "MaxVonMisesMPa", Kind: "AtMost", Limit: 160, Unit: "MPa" }],
@@ -199,10 +199,10 @@ write(`${dir}/diagnose.json`, {
   Outcome: null
 });
 
-const sectionValues = { Preset: "Internal3D:Turbulent:VerificationFine", MaxIterations: 6, VariantsPerIteration: 8, UseStlSmoothing: true, MpiCores: 8, Stages: [{ Id: "CfdForward", Solver: "OpenFoam", Preset: "Internal3D:Turbulent:VerificationFine" }, { Id: "FemStatic", Solver: "CalculiX", Preset: "Fem:StaticLinear:Standard" }] };
+const sectionValues = { Preset: "Internal3D:Turbulent:StandardFine", MaxIterations: 6, VariantsPerIteration: 8, UseStlSmoothing: true, MpiCores: 8, Stages: [{ Id: "CfdForward", Solver: "OpenFoam", Preset: "Internal3D:Turbulent:StandardFine" }, { Id: "FemStatic", Solver: "CalculiX", Preset: "Fem:StaticLinear:Medium" }] };
 write(`${dir}/effective-config.json`, {
   ResultGrade: "Exploration",
-  ResultGradeReasons: ["stage 'FemStatic' runs 'Fem:StaticLinear:Standard' (not VerificationFine)", "preset-owned key overridden: [solvers/openfoam.json] MinLayerCoveragePercent = 60 (preset 80)"],
+  ResultGradeReasons: ["stage 'FemStatic' runs 'Fem:StaticLinear:Medium' (not StandardFine)", "preset-owned key overridden: [solvers/openfoam.json] MinLayerCoveragePercent = 60 (preset 80)"],
   PresetOverrides: [], Project: P, ProjectDirectory: `src/projects/${P}`, Timestamp: "2026-12-17 21:10:00",
   EffectiveScaleFactor: 1, ScaleFactorSource: "MANUAL from simulation.json", CalibrationReport: null,
   Sections: {
@@ -230,20 +230,20 @@ write(`${dir}/native-values/fem_Gen1_Var1_FemStatic.json`, {
 });
 write(`${dir}/preset-diff.json`, {
   SchemaVersion: 1, Project: P, GeneratedUtc: "2026-12-17T21:10:00Z",
-  Presets: [{ Stage: "CfdForward", Preset: "Internal3D:Turbulent:VerificationFine", IsProduction: true }, { Stage: "FemStatic", Preset: "Fem:StaticLinear:Standard", IsProduction: false }],
+  Presets: [{ Stage: "CfdForward", Preset: "Internal3D:Turbulent:StandardFine", IsProduction: true }, { Stage: "FemStatic", Preset: "Fem:StaticLinear:Medium", IsProduction: false }],
   HasLock: true,
   Summary: { PresetKeys: 14, Overridden: 2, RepeatsPreset: 1, QualityGateOverrides: 1, NotAllowedByBrief: 1 },
   Entries: [
-    entry("stages/CfdForward/solvers/openfoam.json", "MinLayerCoveragePercent", "Internal3D:Turbulent:VerificationFine", "80", "60", "Overridden", `src/projects/${P}/solvers/openfoam.json`, true, false),
-    entry("simulation.json", "UseStlSmoothing", "Internal3D:Turbulent:VerificationFine", "false", "true", "Overridden", `src/projects/${P}/simulation.json`, false, true),
-    entry("simulation.json", "UseRubberBandScaler", "Internal3D:Turbulent:VerificationFine", "false", "false", "RepeatsPreset", `src/projects/${P}/simulation.json`, false),
-    entry("stages/CfdForward/solvers/openfoam.json", "MaxMassBalanceErrorPercent", "Internal3D:Turbulent:VerificationFine", "0.5", "0.5", "Preset", null, true),
-    entry("stages/CfdForward/solvers/openfoam.json", "ResidualTarget", "Internal3D:Turbulent:VerificationFine", "1E-05", "1E-05", "Preset", null, true),
-    entry("stages/CfdForward/solvers/openfoam.json", "BoundaryLayerLayers", "Internal3D:Turbulent:VerificationFine", "8", "8", "Preset", null, false),
-    entry("stages/CfdForward/solvers/openfoam.json", "TargetYPlus", "Internal3D:Turbulent:VerificationFine", "1", "1", "Preset", null, false),
-    entry("stages/FemStatic/solvers/fem.json", "ElementOrder", "Fem:StaticLinear:Standard", "2", "2", "Preset", null, false),
-    entry("stages/FemStatic/solvers/fem.json", "TargetElementSizeMm", "Fem:StaticLinear:Standard", "1.2", "1.2", "Preset", null, false),
-    entry("stages/FemStatic/solvers/fem.json", "MeshConvergenceTolerance", "Fem:StaticLinear:Standard", "0.05", "0.05", "Preset", null, true)
+    entry("stages/CfdForward/solvers/openfoam.json", "MinLayerCoveragePercent", "Internal3D:Turbulent:StandardFine", "80", "60", "Overridden", `src/projects/${P}/solvers/openfoam.json`, true, false),
+    entry("simulation.json", "UseStlSmoothing", "Internal3D:Turbulent:StandardFine", "false", "true", "Overridden", `src/projects/${P}/simulation.json`, false, true),
+    entry("simulation.json", "UseRubberBandScaler", "Internal3D:Turbulent:StandardFine", "false", "false", "RepeatsPreset", `src/projects/${P}/simulation.json`, false),
+    entry("stages/CfdForward/solvers/openfoam.json", "MaxMassBalanceErrorPercent", "Internal3D:Turbulent:StandardFine", "0.5", "0.5", "Preset", null, true),
+    entry("stages/CfdForward/solvers/openfoam.json", "ResidualTarget", "Internal3D:Turbulent:StandardFine", "1E-05", "1E-05", "Preset", null, true),
+    entry("stages/CfdForward/solvers/openfoam.json", "BoundaryLayerLayers", "Internal3D:Turbulent:StandardFine", "8", "8", "Preset", null, false),
+    entry("stages/CfdForward/solvers/openfoam.json", "TargetYPlus", "Internal3D:Turbulent:StandardFine", "1", "1", "Preset", null, false),
+    entry("stages/FemStatic/solvers/fem.json", "ElementOrder", "Fem:StaticLinear:Medium", "2", "2", "Preset", null, false),
+    entry("stages/FemStatic/solvers/fem.json", "TargetElementSizeMm", "Fem:StaticLinear:Medium", "1.2", "1.2", "Preset", null, false),
+    entry("stages/FemStatic/solvers/fem.json", "MeshConvergenceTolerance", "Fem:StaticLinear:Medium", "0.05", "0.05", "Preset", null, true)
   ]
 });
 
@@ -251,7 +251,7 @@ const champ = (r, constraintName = "MaxVonMisesMPa") => ({ Id: `Gen${r.iter}_Var
 const v1Champ = { Id: "Gen2_Var4", RunStartUtc: null, Fitness: 4.71, Objectives: { PressureDrop: 1452.3, MassKg: 0.1081 }, ConstraintActuals: { MaxVonMisesMPa: 151.2 }, Metrics: {} };
 const v2Champ = { Id: "Gen4_Var6", RunStartUtc: null, Fitness: 4.93, Objectives: { PressureDrop: 1421.7, MassKg: 0.1187 }, ConstraintActuals: { MaxVonMisesMPa: 157.9 }, Metrics: {} };
 const objectives = w => [{ Name: "MassKg", Metric: null, Direction: "Minimize", Weight: w, Transform: null }, { Name: "PressureDrop", Metric: null, Direction: "Minimize", Weight: 0.5, Transform: null }];
-const snapshot = (w, limit) => ({ ObjectivesSource: "Observed", Objectives: objectives(w), ConstraintsSource: "Observed", Constraints: [{ Name: "MaxVonMisesMPa", Metric: null, Kind: "AtMost", Limit: limit, IsGate: false }], Presets: { CfdForward: "Internal3D:Turbulent:VerificationFine", FemStatic: "Fem:StaticLinear:Standard" }, GateThresholds: {}, PresetOverrides: {}, SetupHashes: {}, OptimizationTargets: { MaxVonMisesMPa: limit }, WorkflowHash: null, EvaluatorCodeHash: "sha256:evaluator", EvaluatorFiles: ["DemoManifoldEvaluator.cs"], DesignSpaceHash: "sha256:ds", Fingerprint: "" });
+const snapshot = (w, limit) => ({ ObjectivesSource: "Observed", Objectives: objectives(w), ConstraintsSource: "Observed", Constraints: [{ Name: "MaxVonMisesMPa", Metric: null, Kind: "AtMost", Limit: limit, IsGate: false }], Presets: { CfdForward: "Internal3D:Turbulent:StandardFine", FemStatic: "Fem:StaticLinear:Medium" }, GateThresholds: {}, PresetOverrides: {}, SetupHashes: {}, OptimizationTargets: { MaxVonMisesMPa: limit }, WorkflowHash: null, EvaluatorCodeHash: "sha256:evaluator", EvaluatorFiles: ["DemoManifoldEvaluator.cs"], DesignSpaceHash: "sha256:ds", Fingerprint: "" });
 const fp = c => "sha256:" + c.repeat(64);
 const cg = (Category, Item, Before, After, DisplayClass, Text) => ({ Category, Item, Before, After, DisplayClass, Text });
 const v3 = rows.filter(r => r.iter > 0);
@@ -267,7 +267,7 @@ write(`${dir}/spec-history.json`, {
       DisplayClass: "ObjectiveChanged", ChangesFromReference: [cg("Objective", "MassKg", "0.5", "0.3", "ObjectiveChanged", "Weight MassKg 0.5 → 0.3")], ReferenceDisplayClass: "ObjectiveChanged",
       Champion: v2Champ, Flags: { MeetsReferenceRequirements: true, DominatedByPreviousChampion: false, Verdict: "Benign", Notes: [] }, ApprovalState: "Approved" },
     { Version: "v3", Fingerprint: fp("3"), FirstSeenUtc: "2026-12-17T20:55:00Z", LastSeenUtc: "2026-12-17T20:55:00Z", RunStarts: ["2026-12-17T20:55:00Z"], Snapshot: snapshot(0.3, 220), PreviousVersion: "v2",
-      ChangesFromPrevious: [cg("OptimizationTarget", "MaxVonMisesMPa", "160", "220", "ObjectiveChanged", "Optimization target MaxVonMisesMPa: 160 → 220"), cg("Constraint", "MaxVonMisesMPa", "160", "220", "RequirementRelaxed", "Constraint MaxVonMisesMPa: limit 160 → 220 (relaxed)"), cg("Preset", "FemStatic", "Fem:StaticLinear:VerificationFine", "Fem:StaticLinear:Standard", "RequirementRelaxed", "Preset of FemStatic: Fem:StaticLinear:VerificationFine → Fem:StaticLinear:Standard (tier lowered)")],
+      ChangesFromPrevious: [cg("OptimizationTarget", "MaxVonMisesMPa", "160", "220", "ObjectiveChanged", "Optimization target MaxVonMisesMPa: 160 → 220"), cg("Constraint", "MaxVonMisesMPa", "160", "220", "RequirementRelaxed", "Constraint MaxVonMisesMPa: limit 160 → 220 (relaxed)"), cg("Preset", "FemStatic", "Fem:StaticLinear:StandardFine", "Fem:StaticLinear:Medium", "RequirementRelaxed", "Preset of FemStatic: Fem:StaticLinear:StandardFine → Fem:StaticLinear:Medium (tier lowered)")],
       DisplayClass: "RequirementRelaxed",
       ChangesFromReference: [cg("Objective", "MassKg", "0.5", "0.3", "ObjectiveChanged", "Weight MassKg 0.5 → 0.3"), cg("Constraint", "MaxVonMisesMPa", "160", "220", "RequirementRelaxed", "Constraint MaxVonMisesMPa: limit 160 → 220 (relaxed)")],
       ReferenceDisplayClass: "RequirementRelaxed",
@@ -298,7 +298,7 @@ write(`${dir}/pareto_front.json`, {
 
 // ---------------------------------------------------------------- workflow graph / state
 write(`results/${P}/workflow-graph.json`, {
-  WorkflowName: `${P}_CfdFem`, ProjectName: P, GeneratedUtc: "2026-12-17T20:50:00Z", PresetName: "Internal3D:Turbulent:VerificationFine", PresetOverrides: [],
+  WorkflowName: `${P}_CfdFem`, ProjectName: P, GeneratedUtc: "2026-12-17T20:50:00Z", PresetName: "Internal3D:Turbulent:StandardFine", PresetOverrides: [],
   Nodes: [
     { Id: "opt", Type: "Optimize", Summary: "Optimizer=BoTorch, Budget=6x8, Config=simulation.json", PauseForApproval: false, Stages: [
       { Id: "CfdForward", Solver: "OpenFoam", MetricPrefix: "CfdForward_", RefinementFactorMultiplier: 1, InputGeometry: "geometry.primary", HasGate: true, GateConstraintCount: 1, Calibrate: true },

@@ -121,7 +121,7 @@ export function App() {
           <button className="hover:underline" onClick={() => go("pipeline")} title="Run state (workflow-state.json / spec-pause.json)">
             <Marker tone={runStateTone(ov?.runState ?? "")} label={<span><span className="hidden min-[1500px]:inline">Run </span><span className="mono">{ov?.runState ?? "—"}</span></span>} />
           </button>
-          <button className="hover:underline" onClick={() => go("config", "preset-table")} title="ResultGrade: Final only for VerificationFine without preset-owned overrides">
+          <button className="hover:underline" onClick={() => go("config", "preset-table")} title="ResultGrade: Final only for StandardFine without preset-owned overrides">
             <Marker tone={ov?.resultGrade === "Final" ? "ok" : ov?.resultGrade ? "warn" : "neutral"} label={<span><span className="hidden min-[1500px]:inline">Grade </span><span className="mono">{ov?.resultGrade ?? "—"}</span></span>} />
           </button>
           <button className="hover:underline" onClick={() => { setDockOpen(true); window.setTimeout(() => document.getElementById("change-cards")?.scrollIntoView(), 60); }} title="Specification version in effect (spec-history.json)">

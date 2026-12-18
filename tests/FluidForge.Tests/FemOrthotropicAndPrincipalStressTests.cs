@@ -403,7 +403,7 @@ namespace FluidForge.Tests
                     : new("load", BoundaryZoneRole.Load, BoundaryZoneShape.Plane, Origin: new Vector3(0f, 0f, (float)lz), Axis: Vector3.UnitZ, LengthMm: tol)
             };
 
-            FemOptions options = FemBenchmarkSuite.LoadPresetOptions("Fem:StaticLinear:Standard");
+            FemOptions options = FemBenchmarkSuite.LoadPresetOptions("Fem:StaticLinear:Medium");
             options.Material = CreateOrthotropicFdmMaterial(buildDirection);
             options.GravityMmS2 = null;
             options.Threads = 4;
