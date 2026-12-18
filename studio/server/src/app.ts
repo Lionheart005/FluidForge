@@ -71,6 +71,9 @@ export function createApp(cfg: StudioConfig) {
     const primary = dirs.find(d => d.hasResults);
     const run = primary ? loadRunData(cfg, p, source, primary.id) : null;
     const state = readJson<{ OverallStatus?: string }>(path.join(root, "workflow-state.json"));
+    // Single-loop runs have no workflow-state.json: run-info.json carries running / completed / aborted.
+    const info = primary ? readJson<{ Status?: string }>(path.join(runDirPath(root, primary.id), "run-info.json")) : null;
+    const infoState = info?.Status === "completed" ? "Completed" : info?.Status === "aborted" ? "Failed" : info?.Status === "running" ? "Running" : null;
     const pause = dirs.map(d => readJson<{ State: string; SpecVersion: string }>(path.join(runDirPath(root, d.id), "spec-pause.json"))).find(Boolean) ?? null;
     const brief = readBrief(cfg, p);
     const lock = readLock(cfg, p);
@@ -84,7 +87,7 @@ export function createApp(cfg: StudioConfig) {
       resultGrade: run?.resultGrade ?? null,
       specVersion: run?.specHistory?.CurrentVersion ?? null,
       outcome: run?.specHistory?.Outcome?.Classification ?? null,
-      runState: pause ? (pause.State === "Rejected" ? "Rejected" : "PausedForApproval") : state?.OverallStatus ?? (run ? (run.rows.length > 0 ? "HasResults" : "Empty") : "NoResults"),
+      runState: pause ? (pause.State === "Rejected" ? "Rejected" : "PausedForApproval") : state?.OverallStatus ?? infoState ?? (run ? (run.rows.length > 0 ? "HasResults" : "Empty") : "NoResults"),
       syncInfo: readJson(path.join(root, ".sync-info.json")),
       control: runStatus(cfg, p),
       lastVisit: loadState(cfg).lastVisit[p] ?? null

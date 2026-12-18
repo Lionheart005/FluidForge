@@ -71,4 +71,6 @@ test("confirmation dialog is the only overlay and uses the token shadow", async 
   expect(await designViolations(page)).toEqual([]);
   await page.screenshot({ path: path.join(OUT, "1920x1080", "confirm-stop.png") });
   await page.getByRole("button", { name: "Cancel" }).click();
+  // Leave no (fake) run behind for later specs that expect an idle project.
+  expect((await page.request.post("/api/projects/DemoManifold/control/stop")).ok()).toBe(true);
 });

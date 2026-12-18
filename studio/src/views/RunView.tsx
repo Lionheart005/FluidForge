@@ -122,7 +122,7 @@ function Kpis({ data }: { data: RunData }) {
   const n = rows.length;
   const c = (data.diagnose?.Counts ?? {}) as Record<string, number>;
   const count = (f: (r: VariantRow) => boolean) => rows.filter(f).length;
-  const champ = (data.diagnose?.Champion ?? null) as { Id?: string; Fitness?: number } | null;
+  const champ = (data.diagnose?.Champion ?? null) as { Id?: string; Fitness?: number; Valid?: boolean } | null;
   const items: { label: string; value: string; tone: Tone }[] = [
     { label: "Evaluated", value: String(n), tone: "neutral" },
     { label: "Valid", value: pct(count(r => r.status === "Valid" || (r.status === "Baseline" && r.feasible)) / n), tone: "ok" },
@@ -130,7 +130,7 @@ function Kpis({ data }: { data: RunData }) {
     { label: "Meshing failed", value: pct((c.MeshingFailed ?? count(r => r.failedStage === "Mesh")) / n), tone: "bad" },
     { label: "Solver failed", value: pct((c.SolverFailed ?? count(r => r.failedStage === "Solver")) / n), tone: "bad" },
     { label: "Infeasible", value: pct(count(r => r.status === "Infeasible") / n), tone: "warn" },
-    { label: "Best feasible champion", value: champ?.Id ? `${champ.Id} (${fmt(champ.Fitness)})` : "—", tone: "accent" }
+    { label: "Best feasible champion", value: champ?.Id && champ.Valid !== false ? `${champ.Id} (${fmt(champ.Fitness)})` : "none (no valid variant)", tone: "accent" }
   ];
   return (
     <div className="grid grid-cols-4 gap-px bg-border min-[1600px]:grid-cols-7" data-testid="kpi-strip">
