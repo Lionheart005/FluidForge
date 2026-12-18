@@ -404,6 +404,10 @@ namespace FluidForge.Core
                     },
                     ["solvers/openfoam.json"] = new JsonObject
                     {
+                        // E6: at this tier the 85 % layer coverage gate only warns (the hard minimum
+                        // MinLayerCoveragePercent stays). FastAndDirty results are Exploration-grade screening anyway;
+                        // docs/physics-presets.md explains why the gate makes no sense here.
+                        ["LayerCoverageGate"] = "Warn",
                         ["DomainMode"] = "External3D",
                         ["SymmetryPlane"] = "None",
                         ["TurbulenceModel"] = "kOmegaSST",
@@ -582,6 +586,10 @@ namespace FluidForge.Core
                 {
                     ["solvers/openfoam.json"] = new JsonObject
                     {
+                        // E6: at this tier the 85 % layer coverage gate only warns (the hard minimum
+                        // MinLayerCoveragePercent stays). FastAndDirty results are Exploration-grade screening anyway;
+                        // docs/physics-presets.md explains why the gate makes no sense here.
+                        ["LayerCoverageGate"] = "Warn",
                         ["DomainMode"] = "Internal3D",
                         ["MesherBackend"] = "SnappyHexMesh",
                         ["TurbulenceModel"] = "kOmegaSST",

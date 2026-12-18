@@ -272,7 +272,7 @@ write(`${dir}/spec-history.json`, {
       DisplayClass: "RequirementRelaxed",
       ChangesFromReference: [cg("Objective", "MassKg", "0.5", "0.3", "ObjectiveChanged", "Weight MassKg 0.5 → 0.3"), cg("Constraint", "MaxVonMisesMPa", "160", "220", "RequirementRelaxed", "Constraint MaxVonMisesMPa: limit 160 → 220 (relaxed)")],
       ReferenceDisplayClass: "RequirementRelaxed",
-      Champion: champ(champion), Flags: { MeetsReferenceRequirements: champion.vm <= 160, DominatedByPreviousChampion: false, Verdict: champion.vm <= 160 ? "Pending" : "Flagged", Notes: [champion.vm <= 160 ? "Setup, preset or gates differ from the reference: meeting the reference requirements needs a re-evaluation under the reference setup (pending)." : `Champion violates reference constraint MaxVonMisesMPa (AtMost 160, actual ${round(champion.vm, 1)}).`] },
+      Champion: champ(champion), Flags: { MeetsReferenceRequirements: champion.vm <= 160, DominatedByPreviousChampion: false, Verdict: champion.vm <= 160 ? "Pending" : "Flagged", Notes: [champion.vm <= 160 ? "Setup, preset or gates differ from the reference: whether the champion meets the reference requirements can only be decided by re-evaluating it under the reference setup. FluidForge does not do that automatically yet (known limitation, docs/control-room.md), so this flag stays pending." : `Champion violates reference constraint MaxVonMisesMPa (AtMost 160, actual ${round(champion.vm, 1)}).`] },
       ApprovalState: "Unapproved" }
   ],
   Log: [{ TimestampUtc: "2026-12-17T20:55:00Z", Kind: "DesignSpaceChanged", SpecVersion: "v3", Text: "Design space changed (parameters, bounds or geometry code); not a specification change." }],

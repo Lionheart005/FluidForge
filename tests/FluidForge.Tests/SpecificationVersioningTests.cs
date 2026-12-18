@@ -290,7 +290,7 @@ namespace FluidForge.Tests
             entry.ChangesFromPrevious.Add(new SpecChange { Category = "Setup", Item = "solvers/openfoam.json", DisplayClass = SpecDisplayClasses.RequirementRelaxed });
             ChangeCardFlags setup = SpecTracker.ComputeFlags(entry, null, new List<SpecObjective>(), new List<SpecConstraint>());
             Assert.Null(setup.MeetsReferenceRequirements);
-            Assert.Contains(setup.Notes, n => n.Contains("re-evaluation under the reference setup"));
+            Assert.Contains(setup.Notes, n => n.Contains("re-evaluating it under the reference setup") && n.Contains("stays pending"));
         }
 
         [Fact]

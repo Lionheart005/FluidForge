@@ -369,7 +369,7 @@ namespace FluidForge.Core.Specification
             if (setupDiffers && meets != false)
             {
                 meets = null;
-                flags.Notes.Add("Setup, preset or gates differ from the reference: meeting the reference requirements needs a re-evaluation under the reference setup (pending).");
+                flags.Notes.Add("Setup, preset or gates differ from the reference: whether the champion meets the reference requirements can only be decided by re-evaluating it under the reference setup. FluidForge does not do that automatically yet (known limitation, docs/control-room.md), so this flag stays pending.");
             }
             flags.MeetsReferenceRequirements = meets;
 
