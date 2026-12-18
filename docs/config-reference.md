@@ -207,6 +207,12 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `ParameterBounds` | `Dictionary<string, {Min, Max}>` | `{}` | Hard parameter bounds (`Min`, `Max`). Setting `Min == Max` fixes a parameter. |
 | `OptimizationTargets` | `Dictionary<string, float>` | `{}` | Named constants read by `*FitnessCalculator.cs`. |
 | `DimensionalParameters` | `string[]` | `[]` | Parameter names carrying physical length units (mm) scaled by `RubberBandScaler`. |
+| `Objectives` | `ObjectiveDeclaration[]` | `[]` | Phase 6: objectives declared as data (`Name`, optional `Metric` and `FallbackMetrics`, `Direction` `Minimize`/`Maximize`, `Weight`, `Transform` `None`/`Abs`, `Unit`). Evaluated by `DeclarativeObjectiveEvaluator` when the project's `CreateFitness` returns it; always part of the specification fingerprint, so a change reads as a plain-language diff (e.g. "Weight MassKg 0.5 → 0.3"). Empty = objectives are defined in evaluator code (still versioned via the evaluator code hash). |
+| `Constraints` | `ConstraintDeclaration[]` | `[]` | Phase 6: hard constraints declared as data (`Name`, optional `Metric`/`FallbackMetrics`, exactly one of `AtMost` / `AtLeast`, `Unit`). Moving a limit in the permissive direction is classified *requirement relaxed* in `spec-history.json`. |
+
+### 2.1 Specification versioning (Phase 6)
+
+Every run fingerprints its **specification** — declared `Objectives`/`Constraints`, active presets, quality-gate thresholds and stage gates, preset overrides, load cases/BCs/material (`solvers/*.json` without preset-owned and machine keys such as `*Path`, `*Cores`, `Threads`), `OptimizationTargets`, `workflow.json` (comment-insensitive) and the project's evaluator source files. The result is a `SpecVersion` (`v1`, `v2`, …) stamped into `results.csv` (last column) and `resume/journal.jsonl`, and a deterministic diff with display class in `results/<Name>/…/spec-history.json`. Parameters, bounds and geometry code are the design space: logged, never versioned. Policy, baseline and reference specification come from `.control-room/` (see [Agent Playbook](agent-playbook.md) and [Control Room](control-room.md)); without that folder the behavior is unchanged (`Autonomous`, no baseline run).
 
 ---
 

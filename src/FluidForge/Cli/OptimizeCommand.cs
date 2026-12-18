@@ -130,6 +130,7 @@ namespace FluidForge.Cli
             };
             controller.FineVerification = CreateFineVerification(
                 definition, context, simulationContext, fitness, validator, optimizer, journal);
+            AttachSpecification(controller, context, workingDirectory);
 
             float effectiveVoxelResolution = VoxelResolutionAdvisor.Resolve(context.Simulation, context.Project, stages);
 
@@ -223,6 +224,21 @@ namespace FluidForge.Cli
             RunInfo info = RunInfoWriter.Create(context.Name, seed, args, source, toolVersions, ConfigFingerprint.Combine(configurationSections));
             RunInfoWriter.Write(workingDirectory, info);
             return true;
+        }
+
+        /// <summary>
+        /// Phase 6 (6A.5): specification versioning, <c>SpecChangePolicy</c>, baseline run 0 and honest outcome for one
+        /// optimization loop (one working directory).
+        /// </summary>
+        internal static Core.Specification.SpecTracker AttachSpecification(
+            WorkflowController controller, ProjectContext context, string workingDirectory, string? workflowFile = null)
+        {
+            var tracker = Core.Specification.SpecTracker.Start(context, workingDirectory, workflowFile);
+            controller.SpecVersion = tracker.Version;
+            controller.BeforeEvaluation = tracker.BeforeEvaluation;
+            controller.BaselineParameters = tracker.ResolveBaseline(context.Project);
+            controller.OutcomeProvider = tracker.Update;
+            return tracker;
         }
 
         /// <summary>Verification of the best designs with the finest preset; <c>null</c> keeps the mesh refinement steps.</summary>

@@ -20,6 +20,12 @@ namespace FluidForge.Core
         public Dictionary<string, float> OptimizationTargets { get; set; } = new();
         public List<string> DimensionalParameters { get; set; } = new();
 
+        /// <summary>Phase 6 (6A.5): objectives declared as data (see <see cref="ObjectiveDeclaration"/>).</summary>
+        public List<ObjectiveDeclaration> Objectives { get; set; } = new();
+
+        /// <summary>Phase 6 (6A.5): hard constraints declared as data (see <see cref="ConstraintDeclaration"/>).</summary>
+        public List<ConstraintDeclaration> Constraints { get; set; } = new();
+
         public static ProjectConfigDto FromProjectConfig(ProjectConfig config) => new ProjectConfigDto
         {
             ProjectName = config.ProjectName,
@@ -29,7 +35,9 @@ namespace FluidForge.Core
                 entry => entry.Key,
                 entry => new ParameterBoundsDto { Min = entry.Value.Min, Max = entry.Value.Max }),
             OptimizationTargets = new Dictionary<string, float>(config.OptimizationTargets),
-            DimensionalParameters = config.DimensionalParameters.ToList()
+            DimensionalParameters = config.DimensionalParameters.ToList(),
+            Objectives = config.Objectives.ToList(),
+            Constraints = config.Constraints.ToList()
         };
 
         public ProjectConfig ToProjectConfig()
@@ -52,7 +60,9 @@ namespace FluidForge.Core
                     entry => entry.Key,
                     entry => (entry.Value.Min, entry.Value.Max)),
                 OptimizationTargets = new Dictionary<string, float>(OptimizationTargets),
-                DimensionalParameters = new HashSet<string>(DimensionalParameters)
+                DimensionalParameters = new HashSet<string>(DimensionalParameters),
+                Objectives = (Objectives ?? new List<ObjectiveDeclaration>()).ToList(),
+                Constraints = (Constraints ?? new List<ConstraintDeclaration>()).ToList()
             };
         }
     }

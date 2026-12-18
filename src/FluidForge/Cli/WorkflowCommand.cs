@@ -431,6 +431,12 @@ namespace FluidForge.Cli
                 };
 
                 EffectiveConfigWriter.Write(stepWorkingDirectory, stepContext, simContext);
+
+                // Phase 6 (6A.5): specification versioning per step working directory; a baseline (run 0) only for
+                // Optimize steps (Evaluate steps re-evaluate given candidates).
+                OptimizeCommand.AttachSpecification(controller, stepContext, stepWorkingDirectory);
+                if (step.Type != WorkflowStepType.Optimize) controller.BaselineParameters = null;
+
                 return new WorkflowControllerSession(controller, simContext, stepContext, journal);
             }
 

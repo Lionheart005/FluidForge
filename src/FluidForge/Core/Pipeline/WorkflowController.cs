@@ -85,6 +85,18 @@ namespace FluidForge.Core
         /// </summary>
         public Func<SimulationContext, System.Text.Json.Nodes.JsonObject?>? OutcomeProvider { get; set; }
 
+        /// <summary>Phase 6 (6A.5): iteration number of the baseline evaluation (run 0).</summary>
+        public const int BaselineIteration = 0;
+
+        /// <summary>Phase 6 (6A.5): specification version stamped on every evaluated record (<c>null</c> = not tracked).</summary>
+        public string? SpecVersion { get; set; }
+
+        /// <summary>Phase 6 (6A.5): called before every evaluation; enforces <c>SpecChangePolicy</c> (may block or throw).</summary>
+        public Action? BeforeEvaluation { get; set; }
+
+        /// <summary>Phase 6 (6A.5): parameters of the baseline (run 0), or <c>null</c> for no baseline evaluation.</summary>
+        public Dictionary<string, float>? BaselineParameters { get; set; }
+
         /// <param name="requiredMetrics">
         /// Metric names required by the project's <see cref="IFitnessCalculator"/>
         /// (<see cref="IFitnessCalculator.RequiredMetrics"/>). If any is missing after the first
@@ -166,6 +178,19 @@ namespace FluidForge.Core
             // (see EnsureRequiredMetrics).
             bool requiredMetricsChecked = false;
 
+            // Phase 6 (6A.5): baseline evaluation (run 0) of the reference design before the optimizer proposes anything,
+            // so every later variant can be judged against it (honest outcome classification).
+            if (BaselineParameters != null && !_context.History.Any(r => r.Iteration == BaselineIteration && r.Variant == 0))
+            {
+                SimulationLog.PrintBanner("BASELINE (RUN 0)", "Reference design from the brief, evaluated with the same pipeline as every variant.");
+                BeforeEvaluation?.Invoke();
+                var baselineParams = new Dictionary<string, float>(BaselineParameters);
+                SimulationLog.PrintVariantHeader(BaselineIteration, _context.Config.MaxIterations, 0, _context.Config.VariantsPerIteration);
+                SimulationLog.PrintGeneLine(baselineParams);
+                ModelRecord baseline = RunPipeline(baselineParams, BaselineIteration, 0);
+                EvaluateAndRecordVariant(baseline, new List<ModelRecord>(), ref requiredMetricsChecked);
+            }
+
             // =========================================================
             // OUTER LOOP: ITERATIONS (e.g., generations)
             // =========================================================
@@ -182,6 +207,7 @@ namespace FluidForge.Core
                         Stopwatch timer = Stopwatch.StartNew();
 
                         // 1. Generate parameters from the optimization algorithm
+                        BeforeEvaluation?.Invoke(); // Phase 6 (6A.5): SpecChangePolicy pause
                         var activeParams = _optimizer.GenerateParameters(_context, iter, var, _context.Config.VariantsPerIteration);
 
                         SimulationLog.PrintVariantHeader(iter, _context.Config.MaxIterations, var, _context.Config.VariantsPerIteration);
@@ -208,6 +234,7 @@ namespace FluidForge.Core
                     {
                         Stopwatch timer = Stopwatch.StartNew();
 
+                        BeforeEvaluation?.Invoke(); // Phase 6 (6A.5): SpecChangePolicy pause
                         var activeParams = _optimizer.GenerateParameters(_context, iter, var, _context.Config.VariantsPerIteration);
 
                         SimulationLog.PrintVariantHeader(iter, _context.Config.MaxIterations, var, _context.Config.VariantsPerIteration);
@@ -385,6 +412,7 @@ namespace FluidForge.Core
                 EnsureRequiredMetrics(record);
             }
 
+            if (SpecVersion != null) record.SpecVersion = SpecVersion; // Phase 6 (6A.5)
             _context.History.Add(record);
             targetList.Add(record);
             _context.ExportToCsv();
