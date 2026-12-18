@@ -36,11 +36,14 @@ namespace FluidForge.Tests
 
         private static string RepoRoot => ProjectPaths.ResolveRepositoryRoot() ?? throw new InvalidOperationException();
 
-        /// <summary>Public project used as the specification fixture.</summary>
-        private const string Fixture = "TwoTierRing";
+        /// <summary>
+        /// Test-only project (tests/FluidForge.Tests/Fixtures/SpecFixture/): these tests check FluidForge's versioning,
+        /// not an example project, so public examples can change freely (K11 criterion 7).
+        /// </summary>
+        private const string Fixture = FluidForge.Tests.Fixtures.SpecFixture.SpecFixtureProject.ProjectName;
 
         /// <summary>
-        /// Copies the public fixture project into a temp projects root (so it can be edited) and adds a stress and a
+        /// Copies the fixture project into a temp projects root (so it can be edited) and adds a stress and a
         /// displacement limit to its <c>OptimizationTargets</c> (the requirements the versioning tests change).
         /// </summary>
         private string CopyProject(string name)
@@ -53,7 +56,7 @@ namespace FluidForge.Tests
 
         private string CopyProjectFolder(string name)
         {
-            string source = Path.Combine(RepoRoot, "src", "projects", name);
+            string source = Path.Combine(RepoRoot, "tests", "FluidForge.Tests", "Fixtures", name);
             string target = Path.Combine(_root, "projects", name);
             foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
             {
@@ -68,7 +71,7 @@ namespace FluidForge.Tests
 
         private ProjectContext Load(string name)
         {
-            IProjectDefinition definition = ProjectRegistry.Discover(typeof(Program).Assembly).Resolve(name);
+            IProjectDefinition definition = ProjectRegistry.FromDefinitions(new IProjectDefinition[] { new FluidForge.Tests.Fixtures.SpecFixture.SpecFixtureProject() }).Resolve(name);
             ProjectContext context = OptimizeCommand.LoadConfiguration(definition, Path.Combine(_root, "projects"));
             definition.CreateStages(context); // loads solvers/*.json sections into context.Loaded
             return context;
@@ -105,14 +108,14 @@ namespace FluidForge.Tests
             SpecificationSnapshot b = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.Equal(a.Fingerprint, b.Fingerprint);
             Assert.StartsWith("sha256:", a.Fingerprint);
-            Assert.Contains("TwoTierRingFitnessCalculator.cs", a.EvaluatorFiles);
+            Assert.Contains("SpecFixtureFitnessCalculator.cs", a.EvaluatorFiles);
             Assert.NotNull(a.WorkflowHash);
             Assert.NotEmpty(a.SetupHashes);
 
             // A comment in workflow.json is not a specification change.
             File.WriteAllText(Path.Combine(dir, "workflow.json"), "// reviewed\n" + File.ReadAllText(Path.Combine(dir, "workflow.json")));
             // Bounds are design space: logged, not versioned.
-            Replace(Path.Combine(dir, "project.json"), "\"BranchingAlpha\":       { \"Min\": 0.22,", "\"BranchingAlpha\":       { \"Min\": 0.20,");
+            Replace(Path.Combine(dir, "project.json"), "\"WidthMm\": { \"Min\": 10.0,", "\"WidthMm\": { \"Min\": 9.0,");
             SpecificationSnapshot c = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.Equal(a.Fingerprint, c.Fingerprint);
             Assert.NotEqual(a.DesignSpaceHash, c.DesignSpaceHash);
@@ -131,7 +134,7 @@ namespace FluidForge.Tests
             Assert.Equal(a.Fingerprint, b.Fingerprint);
 
             // The flow rate is part of the load case.
-            Replace(Path.Combine(dir, "solvers", "openfoam.json"), "\"InletVolumetricFlowRate\": 0.00083333", "\"InletVolumetricFlowRate\": 0.0007");
+            Replace(Path.Combine(dir, "solvers", "openfoam.json"), "\"InletVolumetricFlowRate\": 0.001", "\"InletVolumetricFlowRate\": 0.0008");
             SpecificationSnapshot c = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.NotEqual(a.Fingerprint, c.Fingerprint);
             List<SpecChange> diff = SpecificationDiff.Compare(a, c);
@@ -199,11 +202,11 @@ namespace FluidForge.Tests
         public void Evaluator_Code_Change_Stores_Its_Diff_In_The_Spec_History()
         {
             string dir = CopyProject(Fixture);
-            string evaluator = Path.Combine(dir, "TwoTierRingFitnessCalculator.cs");
+            string evaluator = Path.Combine(dir, "SpecFixtureFitnessCalculator.cs");
             SpecTracker v1 = SpecTracker.Start(Load(Fixture), _work);
             Assert.Null(v1.Entry.EvaluatorDiff);
             Assert.Equal("v1", v1.History.EvaluatorSources!.Version);
-            Assert.Contains("TwoTierRingFitnessCalculator.cs", v1.History.EvaluatorSources.Files.Keys);
+            Assert.Contains("SpecFixtureFitnessCalculator.cs", v1.History.EvaluatorSources.Files.Keys);
 
             Replace(evaluator, "public const float MaxDisplacementLimitMm = 2.0f;", "public const float MaxDisplacementLimitMm = 3.0f;");
             SpecTracker v2 = SpecTracker.Start(Load(Fixture), _work);
@@ -211,13 +214,13 @@ namespace FluidForge.Tests
             Assert.Equal("v2", v2.Version);
             Assert.Contains(v2.Entry.ChangesFromPrevious, c => c.Category == "EvaluatorCode" && c.Text == "Evaluator code changed (code diff in the change card)");
             string diff = v2.Entry.EvaluatorDiff!;
-            Assert.StartsWith("--- a/TwoTierRingFitnessCalculator.cs\n+++ b/TwoTierRingFitnessCalculator.cs\n@@ ", diff);
+            Assert.StartsWith("--- a/SpecFixtureFitnessCalculator.cs\n+++ b/SpecFixtureFitnessCalculator.cs\n@@ ", diff);
             Assert.Contains("\n-        public const float MaxDisplacementLimitMm = 2.0f;\n+        public const float MaxDisplacementLimitMm = 3.0f;\n", diff);
 
             SpecHistory stored = SpecHistory.Load(_work);
             Assert.Equal(diff, stored.Find("v2")!.EvaluatorDiff);
             Assert.Equal("v2", stored.EvaluatorSources!.Version);
-            Assert.Contains("MaxDisplacementLimitMm = 3.0f", stored.EvaluatorSources.Files["TwoTierRingFitnessCalculator.cs"]);
+            Assert.Contains("MaxDisplacementLimitMm = 3.0f", stored.EvaluatorSources.Files["SpecFixtureFitnessCalculator.cs"]);
 
             // The same sources again: the same version, nothing new to diff.
             SpecTracker again = SpecTracker.Start(Load(Fixture), _work);
@@ -234,7 +237,7 @@ namespace FluidForge.Tests
             old.EvaluatorSources = null; // as written before K2
             old.Save(_work);
 
-            Replace(Path.Combine(dir, "TwoTierRingFitnessCalculator.cs"), "MaxDisplacementLimitMm = 2.0f;", "MaxDisplacementLimitMm = 3.0f;");
+            Replace(Path.Combine(dir, "SpecFixtureFitnessCalculator.cs"), "MaxDisplacementLimitMm = 2.0f;", "MaxDisplacementLimitMm = 3.0f;");
             SpecTracker v2 = SpecTracker.Start(Load(Fixture), _work);
             Assert.Null(v2.Entry.EvaluatorDiff);
             Assert.Contains("were not recorded", v2.Entry.EvaluatorDiffNote);

@@ -25,7 +25,8 @@ namespace FluidForge.Tests
 
         private string CopyProject(string name)
         {
-            string source = Path.Combine(ProjectPaths.ResolveRepositoryRoot()!, "src", "projects", name);
+            // Test-only fixture project (K11 criterion 7): public examples may change without breaking these tests.
+            string source = Path.Combine(ProjectPaths.ResolveRepositoryRoot()!, "tests", "FluidForge.Tests", "Fixtures", name);
             string target = Path.Combine(_root, "projects", name);
             foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
             {
@@ -40,17 +41,19 @@ namespace FluidForge.Tests
 
         private ProjectContext Load(string name)
         {
-            IProjectDefinition definition = ProjectRegistry.Discover(typeof(Program).Assembly).Resolve(name);
+            IProjectDefinition definition = ProjectRegistry.FromDefinitions(new IProjectDefinition[] { new FluidForge.Tests.Fixtures.SpecFixture.SpecFixtureProject() }).Resolve(name);
             ProjectContext context = OptimizeCommand.LoadConfiguration(definition, Path.Combine(_root, "projects"));
             definition.CreateStages(context);
             return context;
         }
 
+        private const string Fixture = FluidForge.Tests.Fixtures.SpecFixture.SpecFixtureProject.ProjectName;
+
         [Fact]
         public void Preset_Diff_Lists_Preset_Keys_And_Highlights_Overrides_With_Effective_Values()
         {
-            CopyProject("TwoTierRing");
-            JsonObject diff = PresetDiffWriter.Build(Load("TwoTierRing"));
+            CopyProject(Fixture);
+            JsonObject diff = PresetDiffWriter.Build(Load(Fixture));
 
             JsonArray entries = (JsonArray)diff["Entries"]!;
             Assert.True(entries.Count > 5, "every key the preset sets is listed, not only overrides");
@@ -58,7 +61,7 @@ namespace FluidForge.Tests
             Assert.Contains(entries, e => e!["Status"]!.GetValue<string>() == PresetDiffWriter.StatusPreset);
             JsonNode? stl = entries.FirstOrDefault(e => e!["Key"]!.GetValue<string>() == "UseStlSmoothing" && e["Section"]!.GetValue<string>() == "simulation.json");
             Assert.NotNull(stl);
-            // TwoTierRing repeats the preset value: not an override.
+            // The fixture repeats the preset value: not an override.
             Assert.Equal(PresetDiffWriter.StatusPreset, stl!["Status"]!.GetValue<string>());
             Assert.Equal("false", stl["EffectiveValue"]!.GetValue<string>());
             Assert.False((bool)diff["HasLock"]!);
@@ -69,17 +72,17 @@ namespace FluidForge.Tests
         [Fact]
         public void Quality_Gate_Override_Is_Flagged_And_Brief_Approval_Is_Recorded()
         {
-            string dir = CopyProject("TwoTierRing");
+            string dir = CopyProject(Fixture);
             string of = Path.Combine(dir, "solvers", "openfoam.json");
             File.WriteAllText(of, File.ReadAllText(of).Replace("\"ExportVtk\": true,", "\"ExportVtk\": true, \"MaxMassBalanceErrorPercent\": 5.0,"));
             Directory.CreateDirectory(ControlRoomPaths.DirectoryFor(dir));
             File.WriteAllText(ControlRoomPaths.LockPath(dir), ControlRoomFiles.Serialize(new ConstraintsLock
             {
-                Project = "TwoTierRing",
+                Project = Fixture,
                 AllowedDeviations = { new AllowedDeviation { Section = "simulation.json", Key = "UseStlSmoothing", Reason = "smoothing distorts the 0.5 mm outlets" } }
             }));
 
-            JsonObject diff = PresetDiffWriter.Build(Load("TwoTierRing"));
+            JsonObject diff = PresetDiffWriter.Build(Load(Fixture));
             JsonArray entries = (JsonArray)diff["Entries"]!;
             JsonNode gate = entries.First(e => e!["Key"]!.GetValue<string>().EndsWith("MaxMassBalanceErrorPercent", StringComparison.Ordinal))!;
             Assert.Equal(PresetDiffWriter.StatusOverridden, gate["Status"]!.GetValue<string>());
@@ -93,9 +96,9 @@ namespace FluidForge.Tests
         [Fact]
         public void Effective_Config_Writer_Also_Writes_Preset_Diff()
         {
-            CopyProject("TwoTierRing");
+            CopyProject(Fixture);
             string work = Path.Combine(_root, "work");
-            EffectiveConfigWriter.Write(work, Load("TwoTierRing"));
+            EffectiveConfigWriter.Write(work, Load(Fixture));
             Assert.True(File.Exists(Path.Combine(work, PresetDiffWriter.FileName)));
         }
 

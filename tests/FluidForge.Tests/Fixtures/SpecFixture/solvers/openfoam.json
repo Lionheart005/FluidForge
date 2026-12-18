@@ -1,0 +1,11 @@
+// SpecFixture: water, volumetric inflow (load case).
+{
+  "Density": 998.0,
+  "DynamicViscosity": 0.001,
+  "InletCondition": "VolumetricFlowRate",
+  "InletVolumetricFlowRate": 0.001,
+  "ExportVtk": true,
+  "ResultMetrics": {
+    "PressureDrop": "PressureDrop"
+  }
+}

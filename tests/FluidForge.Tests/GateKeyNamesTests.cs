@@ -92,10 +92,13 @@ namespace FluidForge.Tests
 
         // ------------------------------------------------------------------ behaviour (two-sided)
 
-        private string CopyTwoTierRing()
+        private const string Fixture = FluidForge.Tests.Fixtures.SpecFixture.SpecFixtureProject.ProjectName;
+
+        /// <summary>Copies the test-only fixture project (K11 criterion 7) into a temporary projects root.</summary>
+        private string CopyFixture()
         {
-            string source = Path.Combine(ProjectPaths.ResolveRepositoryRoot()!, "src", "projects", "TwoTierRing");
-            string target = Path.Combine(_root, "projects", "TwoTierRing");
+            string source = Path.Combine(ProjectPaths.ResolveRepositoryRoot()!, "tests", "FluidForge.Tests", "Fixtures", Fixture);
+            string target = Path.Combine(_root, "projects", Fixture);
             foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
             {
                 string rel = Path.GetRelativePath(source, file);
@@ -109,7 +112,7 @@ namespace FluidForge.Tests
 
         private ProjectContext Load()
         {
-            IProjectDefinition definition = ProjectRegistry.Discover(typeof(Program).Assembly).Resolve("TwoTierRing");
+            IProjectDefinition definition = ProjectRegistry.FromDefinitions(new IProjectDefinition[] { new FluidForge.Tests.Fixtures.SpecFixture.SpecFixtureProject() }).Resolve(Fixture);
             ProjectContext context = OptimizeCommand.LoadConfiguration(definition, Path.Combine(_root, "projects"));
             definition.CreateStages(context);
             return context;
@@ -121,7 +124,7 @@ namespace FluidForge.Tests
         [Fact]
         public void Untouched_Project_Has_No_Gate_Override_And_Stays_Final()
         {
-            CopyTwoTierRing();
+            CopyFixture();
             ProjectContext context = Load();
             List<PresetOverrideSummary> overrides = WorkflowValidator.CollectPresetOverrides(context);
             Assert.DoesNotContain(overrides, o => o.IsQualityGateOverride);
@@ -135,7 +138,7 @@ namespace FluidForge.Tests
         [InlineData("\"TreatUnconvergedAsFailed\": false", "TreatUnconvergedAsFailed")]
         public void Loosening_An_OpenFoam_Gate_Is_Reported_And_Graded_Exploration(string setting, string key)
         {
-            string dir = CopyTwoTierRing();
+            string dir = CopyFixture();
             string of = Path.Combine(dir, "solvers", "openfoam.json");
             string text = File.ReadAllText(of);
             Assert.Contains("\"Density\"", text);

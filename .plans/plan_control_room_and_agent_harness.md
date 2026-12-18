@@ -374,7 +374,7 @@ Screenshots: `studio/screenshots/1920x1080/`, `studio/screenshots/1366x768/` (ev
 ### 9.7 What the user has to do
 1. **Visual sign-off** of the Control Room: in WSL `cd studio && npm install && npm run dev`, open http://localhost:5173 (or look at `studio/screenshots/` after `npm run test:e2e`). New since the review: *New project* panel, amber/red findings in the integrity panel with *Adopt into register…*, code origin in the top bar for server sources, evaluator code diff in change cards.
 2. **Real-server test** (after K1, see §9.8): `.\scripts\sim.ps1 deploy` once (the deploy hash changed: ordinal sort), then *Sync from server* and *Launch on server* in the Control Room (WSL `~/.ssh/config`); optionally install the agent's read-only key (`scripts/README.md`).
-3. **Decisions still open:** the PlateWithHole check quantity (test audit, `docs/known-issues.md`) and the separate fixture for the specification tests (K11 criterion 7, deferred).
+3. **Decided:** PlateWithHole keeps the 2 % tolerance, the deviation stays a known issue; the specification tests have their own fixture.
 4. Then: move `.plans/` to `.old/plans/` (review §3.3), merge and push (review §3.5). The agent does neither.
 
 ### 9.8 Review corrections (2026-12-18, autonomous run after the review)
@@ -394,4 +394,4 @@ Order K1 → K3 → K2 → K5 → K4 → K6 → K11 stage 1 / K8 → §3.1 → �
 | §3.4 clean clone | `0a5827c` | the Linux PicoGK runtime is copied into the build output from `$PICOGK_BUILD_DIR`; voxel tests skip honestly without it. Clean clone WSL 1725/1 skipped/0 failed, studio 78/78; Windows without solvers 1724/2 skipped/0 failed. |
 | §3.2 / K7 / K9 / E3 | `51e8e5c` | README usage A/B, roadmap, WSL operation, CONTRIBUTING rules, third-party notices. |
 
-**Deviation:** K11 criterion 7 (own fixture instead of TwoTierRing for three specification test files) is deferred: it needs a separate test project definition, not only frozen files; reason and proposal in `.plans/test_audit.md`. TwoTierRing stays unchanged (E1), so nothing breaks now.
+**K11 criterion 7** (first deferred) done afterwards: the specification, preset-diff and gate-key tests use their own test-only project `tests/FluidForge.Tests/Fixtures/SpecFixture/` instead of TwoTierRing; 1725 unit tests green.
