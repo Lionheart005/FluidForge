@@ -12,11 +12,13 @@ Created 2026-12-18 from the Phase 6 hand-over review ([`plan_control_room_and_ag
 | SI-1 | Rename the preset accuracy tiers | Low (later) | Open — not urgent (user decision 2026-12-18) |
 | SI-2 | Core gate/preset key lists use names that do not exist | **High** (results can be graded too well) | **Done** — `0cb1a53` |
 | SI-3 | Guiding principle: an OpenFOAM/CalculiX expert understands every setting without a FluidForge manual | Principle | **Applied** in SI-4/SI-5 (`7bbe007`) |
-| SI-4 | Naming audit: FluidForge keys vs. native OpenFOAM / Gmsh / CalculiX keywords | Medium | **Done** for OpenFOAM + FEM — `7bbe007` (SU2 / CFD-Gmsh open, see §SI-4.7) |
-| SI-5 | Control Room shows the native keyword and the value actually written for every setting | Medium | **Mostly done** — `7bbe007` (native keyword, explanation, fixed values); reading the written value from a variant's case files is open |
+| SI-4 | Naming audit: FluidForge keys vs. native OpenFOAM / Gmsh / CalculiX keywords | Medium | **Done** — OpenFOAM + FEM `7bbe007`, SU2 + CFD-Gmsh see SI-9 |
+| SI-5 | Control Room shows the native keyword and the value actually written for every setting | Medium | **Done** — `7bbe007` (keyword, explanation, fixed values) + SI-9 (values as written) |
 | SI-6 | Champion status is only valid under the current specification version | Medium | **Done** — `34fa4b7` |
 | SI-7 | Attach documents, images and drawings to the project brief | **High** (must-have) | **Done** — `a5d9f62` |
 | SI-8 | Projects are local by default; only templates + report-launch projects are public | High (user decision) | **Done** — `5695c95` (old GitHub history still contains WindTower/BiDirPipe, see §SI-8) |
+| SI-9 | SU2 / CFD-Gmsh mapping and the values actually written into every generated input | Medium | **Done** — see §SI-9 |
+| SI-10 | Private GitHub home for local projects (develop privately, present publicly) | High (user request) | **Proposed** — see §SI-10, waiting for the user's choice |
 
 Implementation log (2026-12-18, branch `phase6-control-room`, not pushed): one commit per item, as listed above. Verification
 per item is given in its section; the full .NET suite and the studio tests are recorded in §Verification at the end.
@@ -355,6 +357,51 @@ that were public at the technical-report launch (commit `5392233`, 2026-12-10: `
 - Switching between `main` (still tracks the two folders) and this branch makes git delete/restore the tracked files of
   the two folders in the working tree. Nothing is lost (they are in `main`'s history), but do not keep uncommitted edits in
   those folders while switching; after the merge the problem is gone.
+
+---
+
+## SI-9 SU2 / CFD-Gmsh mapping and the values actually written
+
+**Request (user, 2026-12-18).** SU2 and Gmsh settings get the same mapping (at least where values are passed 1:1), and the
+Control Room shows the values actually written.
+
+**Implemented.**
+- `Su2SolverOptions` (35), `GmshMesherOptions` (40) and `Gmsh2DMesherOptions` (21) carry `[Setting]`/`[NativeKey]`; the
+  completeness test covers all five option classes. No renames were needed: the SU2 names already are the config keys in
+  PascalCase (`CflNumber` = `CFL_NUMBER`, `SlopeLimiterFlow`, `FreestreamNuFactor`, `HistoryOutput`, …). Most Gmsh keys
+  are `Derived` (scaled by mesh factor and geometry scale into size fields / extruded layers); only
+  `Gmsh2DMesherOptions.BoundaryLayerGrowthRate` → `Field[1].Ratio` is 1:1. `Su2ConfigGenerator.FixedEntries` lists the
+  fixed config lines (checked against a generated config).
+- **Values as written:** `Solvers/Common/NativeValuesWriter` reads the generated text back (OpenFOAM dictionary reader,
+  `.geo` assignments, `.cfg` keys, CalculiX cards) for every `[NativeKey]` and fixed entry and writes
+  `<run dir>/native-values/<tool>_<case>.json` (OpenFOAM after case generation, CalculiX after the deck, SU2 after the
+  config, Gmsh after the script). Small JSON files, so `sim.ps1 pull-meta` / the Control Room sync bring them along;
+  case directories stay excluded. Recorded "as generated" (automatic restarts may later tighten `residualControl` or move
+  `endTime`).
+- **Control Room:** variant drawer "Written to the solver input" (per tool); Config view shows `= value` next to the
+  native keyword from the newest recorded case per tool. API `GET /api/projects/:p/native-values?dir=&variant=`.
+- Tests: SU2 record + fixed lines, OpenFOAM record (written `nSurfaceLayers`, `application`, all fixed entries equal),
+  CalculiX record (`*EL PRINT`, `*STATIC`), dictionary-reader unit test, 2 e2e tests. The CalculiX card matcher first read
+  `*EL PRINT` as `*EL` (matched `*EL FILE`); the test found it, fixed (exact line → line prefix → card name).
+
+**Found, not changed (core behaviour, needs a decision):** in `Threshold` boundary-layer mode the CFD Gmsh script writes
+`Mesh.MeshSizeFromCurvature = 1` when `MeshSizeFromCurvature = true` (`Gmsh3DGeoScriptBuilder`, threshold branch). In
+Gmsh ≥ 4 this option is the number of elements per 2π, so `1` requests almost no curvature refinement, and
+`CurvatureElements` (used by the Hexa/Prism branch) is ignored. Probably the Threshold branch should also write
+`CurvatureElements`; changing it changes meshes of existing SU2 projects, so it is left for an explicit decision.
+
+---
+
+## SI-10 Private GitHub home for local projects
+
+**Request (user, 2026-12-18).** Projects should be on GitHub privately (to develop on them from anywhere) but not in the
+public repository; development and presentation should be cleanly separated.
+
+**Proposal (not implemented yet):** see the answer of 2026-12-18 in the session; options compared there: (A) one private
+repository with the private project folders as a nested repository under `src/projects-private/` plus a second project
+root in FluidForge (cleanest, needs a small core change: `ProjectPaths`, csproj glob, `sim.ps1` deploy, Control Room project
+list), (B) one nested private repository per project inside `src/projects/<Name>/` (works today, no core change),
+(C) private development fork with a curated public mirror (not recommended: history mixing, leak risk).
 
 ---
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createColumnHelper, flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type SortingState } from "@tanstack/react-table";
-import type { RunData, SyncStatus, VariantRow } from "../../shared/types";
+import type { NativeValuesRecord, RunData, SyncStatus, VariantRow } from "../../shared/types";
+import { WrittenValues } from "../components/NativeKeys";
 import { api, fileUrl, fmt, pct, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { Plot, STATUS_STYLE } from "../components/Plot";
@@ -333,6 +334,7 @@ function VariantTable({ data, selected, onSelect }: { data: RunData; selected: s
 
 function VariantDrawer({ ctx, data, row, onClose }: { ctx: AppCtx; data: RunData; row: VariantRow; onClose: () => void }) {
   const [show3d, setShow3d] = useState(false);
+  const written = useApi<NativeValuesRecord[]>(`/api/projects/${encodeURIComponent(ctx.project)}/native-values${qs({ dir: data.dir.id, variant: row.id, source: ctx.source === "local" ? null : ctx.source })}`);
   const stlRel = row.stlPath ? row.stlPath.replace(/\\/g, "/").split("/").pop() : null;
   const relDir = data.dir.id ? `${data.dir.id}/` : "";
   return (
@@ -349,6 +351,7 @@ function VariantDrawer({ ctx, data, row, onClose }: { ctx: AppCtx; data: RunData
       <Section title="Constraint margins (≥ 0 feasible)" values={row.constraints} bad={v => v < 0} />
       <Section title="Design parameters" values={row.parameters} />
       <Section title="Metrics" values={row.metrics} />
+      <WrittenValues records={written.data} />
       <KV k="Spec version" v={row.specVersion ?? "—"} />
       <KV k="Result grade" v={row.resultGrade ?? "—"} />
       <KV k="Fidelity" v={row.fidelity} />

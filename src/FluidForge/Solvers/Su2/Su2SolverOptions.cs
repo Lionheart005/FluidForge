@@ -11,22 +11,34 @@ namespace FluidForge.Solvers.Su2
     /// and result metric mapping.
     /// Loaded from <c>src/projects/&lt;Name&gt;/solvers/su2.json</c> and injected via constructor.
     /// </summary>
+    [NativeTool("SU2")]
     public class Su2SolverOptions : ICalibrationSolverOptions
     {
         // --- Fluid properties ---
         /// <summary>Fluid density in kg/m³ (1025 = seawater).</summary>
+        [Setting(SettingKind.Native, "An operating point may override it.")]
+        [NativeKey("current_config.cfg (SU2)", "FREESTREAM_DENSITY")]
+        [NativeKey("current_config.cfg (SU2)", "INC_DENSITY_INIT")]
         public float Density { get; set; } = 1025.0f;
         /// <summary>Dynamic viscosity in Pa·s.</summary>
+        [Setting(SettingKind.Native, "An operating point may override it.")]
+        [NativeKey("current_config.cfg (SU2)", "MU_CONSTANT")]
         public float DynamicViscosity { get; set; } = 1.001e-3f;
         /// <summary>Turbulence model, e.g. SA or SST.</summary>
+        [Setting(SettingKind.Derived, "Validated alias (e.g. SA, SST) written as the SU2 model name.")]
+        [NativeKey("current_config.cfg (SU2)", "KIND_TURB_MODEL")]
         public string TurbulenceModel { get; set; } = "SA";
         /// <summary>
         /// Optional Spalart-Allmaras freestream viscosity ratio (<c>FREESTREAM_NU_FACTOR</c>,
         /// $\tilde{\nu}_\infty / \nu_\infty$). <c>null</c> (default) omits the key so SU2's built-in
         /// default applies; ignored when <see cref="TurbulenceModel"/> is not <c>"SA"</c>.
         /// </summary>
+        [Setting(SettingKind.Native, "Only for SA; null omits the key.")]
+        [NativeKey("current_config.cfg (SU2)", "FREESTREAM_NU_FACTOR")]
         public float? FreestreamNuFactor { get; set; } = null;
         /// <summary>Speed of sound in m/s — converts Mach number into a freestream velocity.</summary>
+        [Setting(SettingKind.Derived, "Converts MachNumber into the inflow speed.")]
+        [NativeKey("current_config.cfg (SU2)", "INC_VELOCITY_INIT")]
         public float SpeedOfSound { get; set; } = 343.2f;
 
         /// <summary>
@@ -42,6 +54,8 @@ namespace FluidForge.Solvers.Su2
         /// in <b>air</b>; Mach 0.1 yields 34.3 m/s, which is unrealistic for an underwater vehicle.
         /// </para>
         /// </summary>
+        [Setting(SettingKind.Derived, "Inflow speed, written as the velocity vector (with the angle of attack).")]
+        [NativeKey("current_config.cfg (SU2)", "INC_VELOCITY_INIT")]
         public float FreestreamVelocity { get; set; } = 2.0f;
 
         // --- Dimensions & Angle of Attack ---
@@ -49,6 +63,8 @@ namespace FluidForge.Solvers.Su2
         /// Spatial dimension of the simulation: 3 (default, 3D volume mesh) or 2 (2D planar mesh).
         /// In 2D lift is along the y-axis; in 3D lift is along the z-axis.
         /// </summary>
+        [Setting(SettingKind.Derived, "2 or 3: number of velocity components and 2D handling.")]
+        [NativeKey("current_config.cfg (SU2)", "INC_VELOCITY_INIT")]
         public int Dimensions { get; set; } = 3;
 
         /// <summary>
@@ -56,22 +72,30 @@ namespace FluidForge.Solvers.Su2
         /// Default: 0.0°. For alpha != 0, the velocity vector in FREESTREAM_VELOCITY and
         /// INC_VELOCITY_INIT is rotated (in the xy-plane for 2D, xz-plane for 3D).
         /// </summary>
+        [Setting(SettingKind.Derived, "Rotates the inflow vector; AOA is written for rotated or 2D cases.")]
+        [NativeKey("current_config.cfg (SU2)", "AOA")]
+        [NativeKey("current_config.cfg (SU2)", "INC_VELOCITY_INIT")]
         public float AngleOfAttackDeg { get; set; } = 0.0f;
 
         /// <summary>
         /// Symmetry plane for 3D half-model simulations: <c>"None"</c> (default), <c>"Y0"</c>, or <c>"Z0"</c>.
         /// Emits <c>MARKER_SYM= ( Symmetry )</c> and halves <c>REF_AREA</c> when clipped from a full body.
         /// </summary>
+        [Setting(SettingKind.Derived, "Half model: clips the geometry and adds the symmetry marker.")]
+        [NativeKey("current_config.cfg (SU2)", "MARKER_SYM")]
         public string SymmetryPlane { get; set; } = "None";
 
         /// <summary>
         /// Optional multi-point operating conditions evaluated sequentially on the same mesh.
         /// When empty, the single-point <see cref="FreestreamVelocity"/> / <see cref="AngleOfAttackDeg"/> path runs.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Runs one SU2 case per operating point and combines the metrics.")]
         public List<OperatingPointOptions> OperatingPoints { get; set; } = new();
 
         // --- Reference values ---
         /// <summary>SU2 REF_LENGTH.</summary>
+        [Setting(SettingKind.Native)]
+        [NativeKey("current_config.cfg (SU2)", "REF_LENGTH")]
         public float ReferenceLength { get; set; } = 0.01f;
 
         /// <summary>
@@ -80,6 +104,8 @@ namespace FluidForge.Solvers.Su2
         /// Projects using a different reference area name configure it here; if missing at runtime,
         /// <see cref="Su2Solver"/> logs a warning.
         /// </summary>
+        [Setting(SettingKind.Derived, "Geometry metric used as reference area.")]
+        [NativeKey("current_config.cfg (SU2)", "REF_AREA")]
         public string ReferenceAreaMetric { get; set; } = "FrontalArea";
 
         // --- Result metrics ---
@@ -102,6 +128,7 @@ namespace FluidForge.Solvers.Su2
         /// default entirely: a project specifying only <c>{"Lift":"CL"}</c> gets exactly <c>Lift</c>.
         /// </para>
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Maps FluidForge metric names to SU2 history columns (e.g. Drag = CD).")]
         public Dictionary<string, string> ResultMetrics { get; set; } = new() { ["Drag"] = "CD" };
 
         /// <inheritdoc />
@@ -115,6 +142,8 @@ namespace FluidForge.Solvers.Su2
         /// <c>DRAG</c> for column <c>CD</c> and <c>LIFT</c> for column <c>CL</c>, otherwise
         /// <see cref="DefaultConvergenceField"/>.
         /// </summary>
+        [Setting(SettingKind.Native, "Auto derives the fields from ResultMetrics (CD -> DRAG, CL -> LIFT).")]
+        [NativeKey("current_config.cfg (SU2)", "CONV_FIELD")]
         public string ConvergenceField { get; set; } = AutoConvergenceField;
 
         /// <summary>Value of <see cref="ConvergenceField"/> that derives <c>CONV_FIELD</c> from <see cref="ResultMetrics"/>.</summary>
@@ -124,18 +153,21 @@ namespace FluidForge.Solvers.Su2
         /// Length in iterations of the long window for the linear-slope drift check
         /// (<c>0</c> disables it). Histories shorter than this window are judged by the short-window check only.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Convergence judge: window for the drift check.")]
         public int DriftWindowIterations { get; set; } = 1000;
 
         /// <summary>
         /// Allowed linear drift of a result metric per 1000 iterations, relative to the long-window mean
         /// (judged as <c>rtol * |mean| + atol</c>; default 2e-4 = 0.02 % per 1000 iterations).
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Convergence judge: allowed relative slope per 1000 iterations.")]
         public float DriftSlopeRtolPer1000 { get; set; } = 2e-4f;
 
         /// <summary>
         /// Number of consecutive half-overlapping <see cref="DriftWindowIterations"/> windows that must be stationary
         /// before a run counts as plateaued (<see cref="Su2PlateauDetector.ShouldStopOnPlateau"/>).
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Convergence judge: windows without progress before a plateau is accepted.")]
         public int PlateauConsecutiveWindows { get; set; } = 3;
 
         /// <summary>
@@ -146,6 +178,7 @@ namespace FluidForge.Solvers.Su2
         /// as usual. Never shorter than <c>CauchyElements + 100</c> (otherwise Cauchy could not trigger inside a block);
         /// ignored for time-accurate and control runs and when <see cref="DriftWindowIterations"/> is <c>0</c>.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Convergence judge: iterations per restart chunk.")]
         public int PlateauChunkIterations { get; set; } = 0;
 
         /// <summary>
@@ -153,6 +186,8 @@ namespace FluidForge.Solvers.Su2
         /// <c>AERO_COEFF</c> provides all aerodynamic coefficients. Empty list = unconfigured,
         /// falling back to <see cref="DefaultHistoryOutput"/>.
         /// </summary>
+        [Setting(SettingKind.Native)]
+        [NativeKey("current_config.cfg (SU2)", "HISTORY_OUTPUT")]
         public string[] HistoryOutput { get; set; } = (string[])DefaultHistoryOutput.Clone();
 
         /// <summary>
@@ -160,6 +195,7 @@ namespace FluidForge.Solvers.Su2
         /// (default: 0.05 = 5%). If (max - min) / |mean| exceeds this limit, the solver warns
         /// about potential unsteady flow.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Warns when the oscillation amplitude exceeds this fraction.")]
         public float OscillationWarnLimit { get; set; } = 0.05f;
 
         /// <summary>
@@ -167,6 +203,7 @@ namespace FluidForge.Solvers.Su2
         /// window is marked as failed (<see cref="ModelRecord.SimulationFailed"/> = true). Runs that
         /// only oscillate (unsteady but statistically stationary) are not marked failed.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gate: unconverged runs count as failed.")]
         public bool TreatUnconvergedAsFailed { get; set; } = true;
 
         /// <summary>
@@ -174,11 +211,13 @@ namespace FluidForge.Solvers.Su2
         /// <c>Su2MaxIterations</c> while still drifting systematically is automatically continued via
         /// <c>RESTART_SOL= YES</c> with a tighter <c>CONV_CAUCHY_EPS</c>.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Restarts SU2 when the trailing window drifts.")]
         public bool AutoRestartOnDrift { get; set; } = true;
 
         /// <summary>
         /// Maximum number of automatic steady restart blocks per variant (<c>0</c> = disabled).
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Maximum automatic restarts.")]
         public int MaxConvergenceRestarts { get; set; } = 3;
 
         /// <summary>
@@ -190,6 +229,7 @@ namespace FluidForge.Solvers.Su2
         /// </list>
         /// An unknown value logs a warning and falls back to <c>"Last"</c>.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "How FluidForge averages the reported metric over the trailing window.")]
         public string ResultAveraging { get; set; } = "TailMean";
 
         // --- CFL & numerical flux control ---
@@ -198,6 +238,8 @@ namespace FluidForge.Solvers.Su2
         /// Default <c>"VENKATAKRISHNAN"</c>; e.g. <c>"NONE"</c>, <c>"VENKATAKRISHNAN"</c>,
         /// <c>"VENKATAKRISHNAN_WANG"</c>, <c>"BARTH_JESPERSEN"</c>, or <c>"VAN_ALBADA_EDGE"</c>.
         /// </summary>
+        [Setting(SettingKind.Native, "Validated against the SU2 limiter names.")]
+        [NativeKey("current_config.cfg (SU2)", "SLOPE_LIMITER_FLOW")]
         public string SlopeLimiterFlow { get; set; } = "VENKATAKRISHNAN";
 
         /// <summary>
@@ -205,35 +247,56 @@ namespace FluidForge.Solvers.Su2
         /// <see cref="SlopeLimiterFlow"/> starts with <c>"VENKATAKRISHNAN"</c>.
         /// Must be finite and &gt; 0 (default <c>0.05f</c>).
         /// </summary>
+        [Setting(SettingKind.Native)]
+        [NativeKey("current_config.cfg (SU2)", "VENKAT_LIMITER_COEFF")]
         public float VenkatLimiterCoeff { get; set; } = 0.05f;
 
+        [Setting(SettingKind.Native)]
+        [NativeKey("current_config.cfg (SU2)", "CFL_NUMBER")]
         public float CflNumber { get; set; } = 5.0f;
+        [Setting(SettingKind.Native)]
+        [NativeKey("current_config.cfg (SU2)", "CFL_ADAPT")]
         public bool CflAdapt { get; set; } = true;
         /// <summary>CFL_ADAPT_PARAM: reduction factor.</summary>
+        [Setting(SettingKind.Native, "First value of CFL_ADAPT_PARAM.")]
+        [NativeKey("current_config.cfg (SU2)", "CFL_ADAPT_PARAM")]
         public float CflAdaptFactorDown { get; set; } = 0.5f;
         /// <summary>CFL_ADAPT_PARAM: growth factor.</summary>
+        [Setting(SettingKind.Native, "Second value of CFL_ADAPT_PARAM.")]
+        [NativeKey("current_config.cfg (SU2)", "CFL_ADAPT_PARAM")]
         public float CflAdaptFactorUp { get; set; } = 1.2f;
         /// <summary>CFL_ADAPT_PARAM: lower bound.</summary>
+        [Setting(SettingKind.Native, "Third value of CFL_ADAPT_PARAM.")]
+        [NativeKey("current_config.cfg (SU2)", "CFL_ADAPT_PARAM")]
         public float CflAdaptMin { get; set; } = 1.0f;
         /// <summary>CFL_ADAPT_PARAM: upper bound.</summary>
+        [Setting(SettingKind.Native, "Fourth value of CFL_ADAPT_PARAM.")]
+        [NativeKey("current_config.cfg (SU2)", "CFL_ADAPT_PARAM")]
         public float CflAdaptMax { get; set; } = 50.0f;
 
         // --- y+ target and boundary-layer check ---
         /// <summary>
         /// Target y+ for wall boundary-layer resolution (default 1.5 in 3D).
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "y+ warning threshold (the wall cell height comes from gmsh.json).")]
         public float TargetYPlus { get; set; } = 1.5f;
 
         /// <summary>
         /// Warning multiplier for post-simulation y+ check (default 3.0).
         /// If the 95th percentile (P95) exceeds TargetYPlus * YPlusWarnFactor, the solver logs a warning.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Warns when y+ exceeds TargetYPlus times this factor.")]
         public float YPlusWarnFactor { get; set; } = 3.0f;
 
         // --- Time-accurate mode / URANS ---
         /// <summary>
         /// Settings for time-accurate simulations (URANS with dual time-stepping).
         /// </summary>
+        [Setting(SettingKind.Derived, "Unsteady run: time step from TimeStep or the Strouhal estimate.")]
+        [NativeKey("current_config.cfg (SU2)", "TIME_DOMAIN")]
+        [NativeKey("current_config.cfg (SU2)", "TIME_STEP")]
+        [NativeKey("current_config.cfg (SU2)", "TIME_ITER")]
+        [NativeKey("current_config.cfg (SU2)", "INNER_ITER")]
         public Su2TimeDomainOptions TimeDomain { get; set; } = new();
 
         /// <summary>

@@ -13,7 +13,7 @@ import { recordDecision, type Decision } from "./approvals.js";
 import { applyOperational, approveCandidates, previewOperational, readOperational } from "./operational.js";
 import { controlRoomDir, HttpError, listProjects, projectDir, resultsRoot, syncedServers } from "./projects.js";
 import { initialBuildPrompt, refinementPrompt } from "./prompts.js";
-import { listRunDirs, loadPipeline, loadRunData, runDirPath } from "./runs.js";
+import { listRunDirs, loadNativeValues, loadPipeline, loadRunData, runDirPath } from "./runs.js";
 import { runStatus, startRun, stopRun } from "./runControl.js";
 import { SchemaRegistry } from "./schemas.js";
 import { loadState, saveState } from "./state.js";
@@ -225,6 +225,14 @@ export function createApp(cfg: StudioConfig) {
   app.get("/api/projects/:p/run", c => {
     const p = c.req.param("p");
     return c.json(loadRunData(cfg, p, src(c), c.req.query("dir") ?? ""));
+  });
+
+  // SI-5: values as written into the generated solver input (per variant, or the newest record per tool).
+  app.get("/api/projects/:p/native-values", c => {
+    const p = c.req.param("p");
+    const variant = c.req.query("variant") || null;
+    if (variant && !/^Gen\d+_Var\d+$/.test(variant)) throw new HttpError(400, "Invalid variant id.");
+    return c.json(loadNativeValues(runDirPath(resultsRoot(cfg, p, src(c)), c.req.query("dir") ?? ""), variant));
   });
 
   app.get("/api/projects/:p/control", c => c.json(runStatus(cfg, c.req.param("p"))));

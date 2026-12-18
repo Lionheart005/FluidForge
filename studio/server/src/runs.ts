@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { RunData, RunDirInfo, VariantRow } from "../../shared/types.js";
+import type { NativeValuesRecord, RunData, RunDirInfo, VariantRow } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
 import { exists, listDirs, readJson, readText, safeJoin } from "./fsx.js";
 import { HttpError, projectDir, resultsRoot } from "./projects.js";
@@ -88,6 +88,28 @@ export function listRunDirs(root: string): RunDirInfo[] {
       dirs.push({ id: `workflow/${step}`, label: step, relPath: `workflow/${step}`, hasResults: exists(path.join(p, "results.csv")) });
   }
   return dirs;
+}
+
+/**
+ * SI-5: values FluidForge actually wrote into the generated solver input, recorded per case as
+ * <run dir>/native-values/<tool>_<case>.json. With a variant id only that variant's records are returned; otherwise the
+ * newest record per tool (a representative sample for the Config view).
+ */
+export function loadNativeValues(runDir: string, variant: string | null): NativeValuesRecord[] {
+  const dir = path.join(runDir, "native-values");
+  if (!exists(dir)) return [];
+  const files = fs.readdirSync(dir).filter(f => f.endsWith(".json"));
+  const pick = variant
+    ? files.filter(f => new RegExp(`(^|_)${variant.replace(/[^A-Za-z0-9_]/g, "")}(_|\\.json$)`).test(f))
+    : [...new Map(files
+        .map(f => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
+        .sort((a, b) => b.t - a.t)
+        .map(x => [x.f.split("_")[0], x.f] as const)
+        .reverse()).values()];
+  return pick.sort().flatMap(f => {
+    const rec = readJson<NativeValuesRecord>(path.join(dir, f));
+    return rec ? [{ ...rec, File: f }] : [];
+  });
 }
 
 export function runDirPath(root: string, id: string): string {

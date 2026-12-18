@@ -152,7 +152,18 @@ test("config: native OpenFOAM keyword next to each key and the values FluidForge
   await expect(table).toContainText("FluidForge only");
   await page.getByTestId("fixed-values").first().locator("summary").click();
   await expect(page.getByTestId("fixed-values").first()).toContainText("snapControls.nRelaxIter");
+  await expect(table.getByTestId("written-value").first()).toContainText("= 8"); // nSurfaceLayers as written by the layer planner
   await page.screenshot({ path: "screenshots/native-keywords.png", fullPage: false });
+});
+
+test("run view: the variant drawer shows the values written to the solver input (SI-5)", async ({ page }) => {
+  await page.goto("/#/DemoManifold/run");
+  await page.getByTestId("variant-table").getByText("Gen1_Var1", { exact: true }).click();
+  const written = page.getByTestId("written-values");
+  await expect(written).toContainText("Written to the solver input");
+  await written.locator("summary").first().click();
+  await expect(written).toContainText("addLayersControls.expansionRatio");
+  await expect(written).toContainText("1.18");
 });
 
 test("6C.1: the lazy-loaded 3D preview opens a variant STL", async ({ page }) => {

@@ -1534,5 +1534,1130 @@
         "Note": ""
       }
     ]
+  },
+  "solvers/su2.json": {
+    "Tool": "SU2",
+    "Keys": {
+      "AngleOfAttackDeg": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "AOA"
+          },
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "INC_VELOCITY_INIT"
+          }
+        ],
+        "Note": "Rotates the inflow vector; AOA is written for rotated or 2D cases.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 AOA; current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). Rotates the inflow vector; AOA is written for rotated or 2D cases."
+      },
+      "AutoRestartOnDrift": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Restarts SU2 when the trailing window drifts.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Restarts SU2 when the trailing window drifts."
+      },
+      "CflAdapt": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "CFL_ADAPT"
+          }
+        ],
+        "Note": "",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT (written 1:1)."
+      },
+      "CflAdaptFactorDown": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "CFL_ADAPT_PARAM"
+          }
+        ],
+        "Note": "First value of CFL_ADAPT_PARAM.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). First value of CFL_ADAPT_PARAM."
+      },
+      "CflAdaptFactorUp": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "CFL_ADAPT_PARAM"
+          }
+        ],
+        "Note": "Second value of CFL_ADAPT_PARAM.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). Second value of CFL_ADAPT_PARAM."
+      },
+      "CflAdaptMax": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "CFL_ADAPT_PARAM"
+          }
+        ],
+        "Note": "Fourth value of CFL_ADAPT_PARAM.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). Fourth value of CFL_ADAPT_PARAM."
+      },
+      "CflAdaptMin": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "CFL_ADAPT_PARAM"
+          }
+        ],
+        "Note": "Third value of CFL_ADAPT_PARAM.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). Third value of CFL_ADAPT_PARAM."
+      },
+      "CflNumber": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "CFL_NUMBER"
+          }
+        ],
+        "Note": "",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 CFL_NUMBER (written 1:1)."
+      },
+      "ConvergenceField": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "CONV_FIELD"
+          }
+        ],
+        "Note": "Auto derives the fields from ResultMetrics (CD -\u003E DRAG, CL -\u003E LIFT).",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 CONV_FIELD (written 1:1). Auto derives the fields from ResultMetrics (CD -\u003E DRAG, CL -\u003E LIFT)."
+      },
+      "Density": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "FREESTREAM_DENSITY"
+          },
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "INC_DENSITY_INIT"
+          }
+        ],
+        "Note": "An operating point may override it.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 FREESTREAM_DENSITY; current_config.cfg (SU2) \u2192 INC_DENSITY_INIT (written 1:1). An operating point may override it."
+      },
+      "Dimensions": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "INC_VELOCITY_INIT"
+          }
+        ],
+        "Note": "2 or 3: number of velocity components and 2D handling.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). 2 or 3: number of velocity components and 2D handling."
+      },
+      "DriftSlopeRtolPer1000": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Convergence judge: allowed relative slope per 1000 iterations.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Convergence judge: allowed relative slope per 1000 iterations."
+      },
+      "DriftWindowIterations": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Convergence judge: window for the drift check.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Convergence judge: window for the drift check."
+      },
+      "DynamicViscosity": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "MU_CONSTANT"
+          }
+        ],
+        "Note": "An operating point may override it.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 MU_CONSTANT (written 1:1). An operating point may override it."
+      },
+      "FreestreamNuFactor": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "FREESTREAM_NU_FACTOR"
+          }
+        ],
+        "Note": "Only for SA; null omits the key.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 FREESTREAM_NU_FACTOR (written 1:1). Only for SA; null omits the key."
+      },
+      "FreestreamVelocity": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "INC_VELOCITY_INIT"
+          }
+        ],
+        "Note": "Inflow speed, written as the velocity vector (with the angle of attack).",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). Inflow speed, written as the velocity vector (with the angle of attack)."
+      },
+      "HistoryOutput": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "HISTORY_OUTPUT"
+          }
+        ],
+        "Note": "",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 HISTORY_OUTPUT (written 1:1)."
+      },
+      "MaxConvergenceRestarts": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Maximum automatic restarts.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Maximum automatic restarts."
+      },
+      "OperatingPoints": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Runs one SU2 case per operating point and combines the metrics.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Runs one SU2 case per operating point and combines the metrics."
+      },
+      "OscillationWarnLimit": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Warns when the oscillation amplitude exceeds this fraction.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Warns when the oscillation amplitude exceeds this fraction."
+      },
+      "PlateauChunkIterations": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Convergence judge: iterations per restart chunk.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Convergence judge: iterations per restart chunk."
+      },
+      "PlateauConsecutiveWindows": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Convergence judge: windows without progress before a plateau is accepted.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Convergence judge: windows without progress before a plateau is accepted."
+      },
+      "ReferenceAreaMetric": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "REF_AREA"
+          }
+        ],
+        "Note": "Geometry metric used as reference area.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 REF_AREA (value computed by FluidForge). Geometry metric used as reference area."
+      },
+      "ReferenceLength": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "REF_LENGTH"
+          }
+        ],
+        "Note": "",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 REF_LENGTH (written 1:1)."
+      },
+      "ResultAveraging": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "How FluidForge averages the reported metric over the trailing window.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). How FluidForge averages the reported metric over the trailing window."
+      },
+      "ResultMetrics": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Maps FluidForge metric names to SU2 history columns (e.g. Drag = CD).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Maps FluidForge metric names to SU2 history columns (e.g. Drag = CD)."
+      },
+      "SlopeLimiterFlow": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "SLOPE_LIMITER_FLOW"
+          }
+        ],
+        "Note": "Validated against the SU2 limiter names.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 SLOPE_LIMITER_FLOW (written 1:1). Validated against the SU2 limiter names."
+      },
+      "SpeedOfSound": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "INC_VELOCITY_INIT"
+          }
+        ],
+        "Note": "Converts MachNumber into the inflow speed.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). Converts MachNumber into the inflow speed."
+      },
+      "SymmetryPlane": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "MARKER_SYM"
+          }
+        ],
+        "Note": "Half model: clips the geometry and adds the symmetry marker.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 MARKER_SYM (value computed by FluidForge). Half model: clips the geometry and adds the symmetry marker."
+      },
+      "TargetYPlus": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "y\u002B warning threshold (the wall cell height comes from gmsh.json).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). y\u002B warning threshold (the wall cell height comes from gmsh.json)."
+      },
+      "TimeDomain": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "TIME_DOMAIN"
+          },
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "TIME_STEP"
+          },
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "TIME_ITER"
+          },
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "INNER_ITER"
+          }
+        ],
+        "Note": "Unsteady run: time step from TimeStep or the Strouhal estimate.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 TIME_DOMAIN; current_config.cfg (SU2) \u2192 TIME_STEP; current_config.cfg (SU2) \u2192 TIME_ITER; current_config.cfg (SU2) \u2192 INNER_ITER (value computed by FluidForge). Unsteady run: time step from TimeStep or the Strouhal estimate."
+      },
+      "TreatUnconvergedAsFailed": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Gate: unconverged runs count as failed.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Gate: unconverged runs count as failed."
+      },
+      "TurbulenceModel": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "KIND_TURB_MODEL"
+          }
+        ],
+        "Note": "Validated alias (e.g. SA, SST) written as the SU2 model name.",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 KIND_TURB_MODEL (value computed by FluidForge). Validated alias (e.g. SA, SST) written as the SU2 model name."
+      },
+      "VenkatLimiterCoeff": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "current_config.cfg (SU2)",
+            "Key": "VENKAT_LIMITER_COEFF"
+          }
+        ],
+        "Note": "",
+        "FormerNames": [],
+        "Description": "SU2: current_config.cfg (SU2) \u2192 VENKAT_LIMITER_COEFF (written 1:1)."
+      },
+      "YPlusWarnFactor": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Warns when y\u002B exceeds TargetYPlus times this factor.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Warns when y\u002B exceeds TargetYPlus times this factor."
+      }
+    },
+    "Fixed": [
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "SOLVER",
+        "Value": "INC_RANS",
+        "Note": "Incompressible RANS."
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "MATH_PROBLEM",
+        "Value": "DIRECT",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "INC_DENSITY_MODEL",
+        "Value": "CONSTANT",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "INC_ENERGY_EQUATION",
+        "Value": "NO",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "VISCOSITY_MODEL",
+        "Value": "CONSTANT_VISCOSITY",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "CONV_NUM_METHOD_FLOW",
+        "Value": "FDS",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "MUSCL_FLOW",
+        "Value": "YES",
+        "Note": "Second order (limiter: SlopeLimiterFlow)."
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "TIME_DISCRE_FLOW",
+        "Value": "EULER_IMPLICIT",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "CONV_NUM_METHOD_TURB",
+        "Value": "SCALAR_UPWIND",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "CONV_RESIDUAL_MINVAL",
+        "Value": "-8",
+        "Note": ""
+      },
+      {
+        "File": "current_config.cfg (SU2)",
+        "Key": "MESH_FORMAT",
+        "Value": "SU2",
+        "Note": ""
+      }
+    ]
+  },
+  "solvers/gmsh.json": {
+    "Tool": "Gmsh (CFD 3D)",
+    "Keys": {
+      "BoundaryLayerCoverage": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Extrude ... Layers{...}"
+          }
+        ],
+        "Note": "Total layer thickness relative to the boundary-layer estimate.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Total layer thickness relative to the boundary-layer estimate."
+      },
+      "BoundaryLayerDistMax": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[2].DistMax"
+          }
+        ],
+        "Note": "Scaled with the geometry scale; VolumeGrowthRate \u003E 0 replaces it.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].DistMax (value computed by FluidForge). Scaled with the geometry scale; VolumeGrowthRate \u003E 0 replaces it."
+      },
+      "BoundaryLayerDistMin": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[2].DistMin"
+          }
+        ],
+        "Note": "Scaled with the geometry scale.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].DistMin (value computed by FluidForge). Scaled with the geometry scale."
+      },
+      "BoundaryLayerGrowthRate": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Extrude ... Layers{...}"
+          }
+        ],
+        "Note": "Layer heights grow geometrically with this rate.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Layer heights grow geometrically with this rate."
+      },
+      "BoundaryLayerLayers": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Extrude ... Layers{...}"
+          }
+        ],
+        "Note": "Explicit layer count (0 = planned from y\u002B).",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Explicit layer count (0 = planned from y\u002B)."
+      },
+      "BoundaryLayerMinLayers": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Extrude ... Layers{...}"
+          }
+        ],
+        "Note": "Lower bound of the planned layer count.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Lower bound of the planned layer count."
+      },
+      "BoundaryLayerMode": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Selects the wall treatment: Threshold size field, or extruded Prism/Hexa layers.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). Selects the wall treatment: Threshold size field, or extruded Prism/Hexa layers."
+      },
+      "BoundaryLayerSizeMax": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[2].SizeMax"
+          },
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Mesh.MeshSizeMax"
+          }
+        ],
+        "Note": "Scaled with the mesh refinement factor and the geometry scale before it is written.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].SizeMax; Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeMax (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written."
+      },
+      "BoundaryLayerSizeMin": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[2].SizeMin"
+          }
+        ],
+        "Note": "Scaled with the mesh refinement factor and the geometry scale before it is written. Threshold field near the wall.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].SizeMin (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written. Threshold field near the wall."
+      },
+      "ClassifyAngleDeg": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "ClassifySurfaces{angle, ...}"
+          }
+        ],
+        "Note": "Written in radians; a retry ladder may lower it.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 ClassifySurfaces{angle, ...} (value computed by FluidForge). Written in radians; a retry ladder may lower it."
+      },
+      "CurvatureElements": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Mesh.MeshSizeFromCurvature"
+          }
+        ],
+        "Note": "Written in Hexa/Prism modes; Threshold mode writes 1 instead.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). Written in Hexa/Prism modes; Threshold mode writes 1 instead."
+      },
+      "CurvatureMinSizeFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Mesh.MeshSizeMin"
+          }
+        ],
+        "Note": "Mesh.MeshSizeMin = size x this factor (clamped 0.1..1).",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeMin (value computed by FluidForge). Mesh.MeshSizeMin = size x this factor (clamped 0.1..1)."
+      },
+      "DetailBox": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[5] = Box"
+          }
+        ],
+        "Note": "Adds the detail Box field around the body.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5] = Box (value computed by FluidForge). Adds the detail Box field around the body."
+      },
+      "DetailBoxCellSize": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[5].VIn"
+          }
+        ],
+        "Note": "Scaled with the mesh refinement factor and the geometry scale before it is written. 0 = 2.5 x the base size.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].VIn (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written. 0 = 2.5 x the base size."
+      },
+      "DetailBoxLengthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[5].XMax"
+          }
+        ],
+        "Note": "Detail box extent in body lengths.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].XMax (value computed by FluidForge). Detail box extent in body lengths."
+      },
+      "DetailBoxMinHeightLengthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[5].ZMin/ZMax"
+          }
+        ],
+        "Note": "Minimum detail box height in body lengths.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].ZMin/ZMax (value computed by FluidForge). Minimum detail box height in body lengths."
+      },
+      "DetailBoxWidthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[5].YMin/YMax"
+          }
+        ],
+        "Note": "Detail box extent in body widths.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].YMin/YMax (value computed by FluidForge). Detail box extent in body widths."
+      },
+      "MeshSizeFromCurvature": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Mesh.MeshSizeFromCurvature"
+          }
+        ],
+        "Note": "Threshold mode writes Mesh.MeshSizeFromCurvature = 1; Hexa/Prism modes write CurvatureElements.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). Threshold mode writes Mesh.MeshSizeFromCurvature = 1; Hexa/Prism modes write CurvatureElements."
+      },
+      "SurfaceCellSize": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Mesh.MeshSizeMax (wall step)"
+          },
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[2].SizeMin"
+          }
+        ],
+        "Note": "Scaled with the mesh refinement factor and the geometry scale before it is written. 0 = BoundaryLayerSizeMin.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeMax (wall step); Meshing_*.geo (Gmsh) \u2192 Field[2].SizeMin (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written. 0 = BoundaryLayerSizeMin."
+      },
+      "SymmetryPlane": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "symmetry surface"
+          }
+        ],
+        "Note": "Half model: clips the body and tunnel at the plane.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 symmetry surface (value computed by FluidForge). Half model: clips the body and tunnel at the plane."
+      },
+      "TargetYPlus": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Extrude ... Layers{...}"
+          }
+        ],
+        "Note": "First layer height of the extruded layers from y\u002B (Prism/Hexa modes).",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). First layer height of the extruded layers from y\u002B (Prism/Hexa modes)."
+      },
+      "TunnelCenterX": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelCenterY": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelCenterZ": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelDiameter": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelLength": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelMaxBlockagePercent": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Enlarges the tunnel until the blockage is below this value.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). Enlarges the tunnel until the blockage is below this value."
+      },
+      "TunnelMinDownstreamFactor": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Minimum clearance FluidForge enforces when it builds the tunnel.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). Minimum clearance FluidForge enforces when it builds the tunnel."
+      },
+      "TunnelMinLateralFactor": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Minimum clearance FluidForge enforces when it builds the tunnel.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). Minimum clearance FluidForge enforces when it builds the tunnel."
+      },
+      "TunnelMinUpstreamFactor": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Minimum clearance FluidForge enforces when it builds the tunnel.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). Minimum clearance FluidForge enforces when it builds the tunnel."
+      },
+      "TunnelSegments": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelShape": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelSizeX": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelSizeY": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "TunnelSizeZ": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
+      },
+      "VolumeGrowthRate": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[2].DistMax"
+          }
+        ],
+        "Note": "\u003E 0 computes DistMax from the size difference and this growth rate.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].DistMax (value computed by FluidForge). \u003E 0 computes DistMax from the size difference and this growth rate."
+      },
+      "WakeCellSize": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[3].VIn"
+          }
+        ],
+        "Note": "Scaled with the mesh refinement factor and the geometry scale before it is written.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3].VIn (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written."
+      },
+      "WakeLengthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[3].XMax"
+          }
+        ],
+        "Note": "Wake box length in body lengths.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3].XMax (value computed by FluidForge). Wake box length in body lengths."
+      },
+      "WakeRefinement": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[3] = Box"
+          }
+        ],
+        "Note": "Adds the wake Box field.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3] = Box (value computed by FluidForge). Adds the wake Box field."
+      },
+      "WakeWidthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[3].YMin/YMax/ZMin/ZMax"
+          }
+        ],
+        "Note": "Wake box half width in body widths.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3].YMin/YMax/ZMin/ZMax (value computed by FluidForge). Wake box half width in body widths."
+      }
+    },
+    "Fixed": []
+  },
+  "solvers/gmsh.json (2D projects)": {
+    "Tool": "Gmsh (CFD 2D)",
+    "Keys": {
+      "BoundaryLayerGrowthRate": {
+        "Kind": "Native",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[1].Ratio"
+          }
+        ],
+        "Note": "",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].Ratio (written 1:1)."
+      },
+      "BoundaryLayerLayers": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[1].NbLayers"
+          }
+        ],
+        "Note": "Explicit layer count (0 = planned from y\u002B).",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].NbLayers (value computed by FluidForge). Explicit layer count (0 = planned from y\u002B)."
+      },
+      "BoundaryLayerMinLayers": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[1].NbLayers"
+          }
+        ],
+        "Note": "Lower bound of the planned layer count.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].NbLayers (value computed by FluidForge). Lower bound of the planned layer count."
+      },
+      "DetailBox": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "detail Box field"
+          }
+        ],
+        "Note": "Adds the detail box field.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Adds the detail box field."
+      },
+      "DetailBoxCellSizeFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "detail Box field"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Relative to the chord."
+      },
+      "DetailBoxLengthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "detail Box field"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Relative to the chord."
+      },
+      "DetailBoxWidthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "detail Box field"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Relative to the chord."
+      },
+      "EdgeRefinementDistanceFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "edge Distance/Threshold fields"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 edge Distance/Threshold fields (value computed by FluidForge). Relative to the chord."
+      },
+      "EdgeRefinementFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "edge Distance/Threshold fields"
+          }
+        ],
+        "Note": "Leading/trailing edge cell size relative to the surface size.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 edge Distance/Threshold fields (value computed by FluidForge). Leading/trailing edge cell size relative to the surface size."
+      },
+      "FarfieldCellSizeFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[3].SizeMax"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[3].SizeMax (value computed by FluidForge). Relative to the chord."
+      },
+      "FarfieldCircleSegments": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "farfield Circle"
+          }
+        ],
+        "Note": "Number of arcs of the farfield circle.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 farfield Circle (value computed by FluidForge). Number of arcs of the farfield circle."
+      },
+      "FarfieldRadiusFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "farfield Circle"
+          }
+        ],
+        "Note": "Farfield circle radius in chord lengths.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 farfield Circle (value computed by FluidForge). Farfield circle radius in chord lengths."
+      },
+      "NearfieldCellSizeFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[3].SizeMin"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[3].SizeMin (value computed by FluidForge). Relative to the chord."
+      },
+      "NearfieldGrowthDistanceFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[3].DistMax"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[3].DistMax (value computed by FluidForge). Relative to the chord."
+      },
+      "SurfaceCellSizeFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[1].SizeFar"
+          }
+        ],
+        "Note": "Surface cell size relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].SizeFar (value computed by FluidForge). Surface cell size relative to the chord."
+      },
+      "SurfaceCellSizeMm": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[1].SizeFar"
+          }
+        ],
+        "Note": "Absolute surface cell size (overrides the factor).",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].SizeFar (value computed by FluidForge). Absolute surface cell size (overrides the factor)."
+      },
+      "TargetYPlus": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "Field[1].Size"
+          }
+        ],
+        "Note": "First layer height from y\u002B.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].Size (value computed by FluidForge). First layer height from y\u002B."
+      },
+      "WakeCellSizeFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "wake Box field"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Relative to the chord."
+      },
+      "WakeLengthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "wake Box field"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Relative to the chord."
+      },
+      "WakeRefinement": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "wake Box field"
+          }
+        ],
+        "Note": "Adds the wake refinement field.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Adds the wake refinement field."
+      },
+      "WakeWidthFactor": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "Meshing_*.geo (Gmsh)",
+            "Key": "wake Box field"
+          }
+        ],
+        "Note": "Relative to the chord.",
+        "FormerNames": [],
+        "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Relative to the chord."
+      }
+    },
+    "Fixed": []
   }
 }

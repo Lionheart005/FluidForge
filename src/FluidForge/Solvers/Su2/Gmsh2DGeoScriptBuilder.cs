@@ -201,6 +201,13 @@ namespace FluidForge.Solvers.Su2
                 Directory.CreateDirectory(dir);
 
             File.WriteAllLines(geoScriptPath, geoLines);
+
+            // SI-5: record the values as written.
+            string? runDir = Path.GetDirectoryName(Path.GetFullPath(geoScriptPath));
+            if (runDir != null)
+                NativeValuesWriter.TryWrite(runDir, "gmsh_" + Path.GetFileNameWithoutExtension(geoScriptPath),
+                    () => NativeValuesWriter.Build("solvers/gmsh.json", typeof(Gmsh2DMesherOptions), Array.Empty<FixedNativeEntry>(),
+                        file => file.Contains(".geo", StringComparison.Ordinal) ? File.ReadAllText(geoScriptPath) : null));
         }
 
         /// <summary>

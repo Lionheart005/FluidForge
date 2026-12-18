@@ -676,6 +676,15 @@ namespace FluidForge.Tests
             int occurrences = inpOn.Split("*EL PRINT, ELSET=EALL\nS\n").Length - 1;
             Assert.Equal(2, occurrences);
             Assert.Contains("*EL PRINT, ELSET=EALL, TOTALS=ONLY\nELSE, EVOL", inpOn);
+
+            // SI-5: what was written into job.inp is recorded in <run dir>/native-values/fem_<case>.json.
+            string recorded = Path.Combine(_dir, "native-values", "fem_deck_ip_on.json");
+            Assert.True(File.Exists(recorded), recorded);
+            var values = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(recorded))!["Values"]!.AsArray();
+            Assert.Contains(values, v => v!["Setting"]!.GetValue<string>() == "OutputIntegrationPointStress"
+                                         && v["Written"]!.GetValue<string>().StartsWith("*EL PRINT, ELSET=EALL", StringComparison.Ordinal));
+            Assert.Contains(values, v => v!["Setting"]!.GetValue<string>() == "EquationSolver"
+                                         && v["Written"]!.GetValue<string>().StartsWith("*STATIC", StringComparison.Ordinal));
         }
 
         [Fact]

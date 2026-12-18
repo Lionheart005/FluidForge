@@ -213,6 +213,21 @@ write(`${dir}/effective-config.json`, {
   MachineSpecificOverrides: []
 });
 const entry = (Section, Key, Preset, PresetValue, EffectiveValue, Status, OverriddenBy, QualityGate, AllowedByBrief) => ({ Section, Key, Preset, PresetValue, EffectiveValue, Status, OverriddenBy, QualityGate, ...(AllowedByBrief === undefined ? {} : { AllowedByBrief }) });
+// SI-5: values as written into the generated solver input (FluidForge writes native-values/<tool>_<case>.json).
+write(`${dir}/native-values/openfoam_Gen1_Var1_CfdForward.json`, {
+  SchemaVersion: 1, Section: "solvers/openfoam.json", Tool: "OpenFOAM", GeneratedUtc: "2026-12-17T21:12:00Z",
+  Values: [
+    { Setting: "BoundaryLayerLayers", Kind: "Derived", File: "system/snappyHexMeshDict", Key: "addLayersControls.layers.<wall>.nSurfaceLayers", Written: "8" },
+    { Setting: "BoundaryLayerExpansionRatio", Kind: "Derived", File: "system/snappyHexMeshDict", Key: "addLayersControls.expansionRatio", Written: "1.18" },
+    { Setting: "Application", Kind: "Native", File: "system/controlDict", Key: "application", Written: "simpleFoam" }
+  ],
+  Fixed: [{ File: "system/snappyHexMeshDict", Key: "snapControls.nRelaxIter", Expected: "5", Written: "5" }]
+});
+write(`${dir}/native-values/fem_Gen1_Var1_FemStatic.json`, {
+  SchemaVersion: 1, Section: "solvers/fem.json", Tool: "CalculiX + Gmsh", GeneratedUtc: "2026-12-17T21:13:00Z",
+  Values: [{ Setting: "EquationSolver", Kind: "Native", File: "job.inp (CalculiX)", Key: "*STATIC, SOLVER=", Written: "*STATIC, SOLVER=PASTIX" }],
+  Fixed: []
+});
 write(`${dir}/preset-diff.json`, {
   SchemaVersion: 1, Project: P, GeneratedUtc: "2026-12-17T21:10:00Z",
   Presets: [{ Stage: "CfdForward", Preset: "Internal3D:Turbulent:VerificationFine", IsProduction: true }, { Stage: "FemStatic", Preset: "Fem:StaticLinear:Standard", IsProduction: false }],

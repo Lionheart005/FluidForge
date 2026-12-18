@@ -8,6 +8,8 @@ using FluidForge.Cli;
 using FluidForge.Core;
 using FluidForge.Solvers.Fem;
 using FluidForge.Solvers.OpenFoam;
+using FluidForge.Solvers.Su2;
+using FluidForge.Solvers.Common;
 using Xunit;
 
 namespace FluidForge.Tests
@@ -31,6 +33,9 @@ namespace FluidForge.Tests
         [Theory]
         [InlineData(typeof(OpenFoamOptions))]
         [InlineData(typeof(FemOptions))]
+        [InlineData(typeof(Su2SolverOptions))]
+        [InlineData(typeof(GmshMesherOptions))]
+        [InlineData(typeof(Gmsh2DMesherOptions))]
         public void Every_Setting_Declares_Where_It_Ends_Up(Type type)
         {
             var problems = new List<string>();
@@ -95,6 +100,60 @@ namespace FluidForge.Tests
 
             // New names load directly.
             Assert.Equal("pimpleFoam", JsonConfigLoader.Load(new OpenFoamOptions(), Write("new.json", "{ \"Application\": \"pimpleFoam\" }")).Application);
+        }
+
+        // ------------------------------------------------------------------ written values (native-values/*.json)
+
+        [Fact]
+        public void Su2_Config_Records_The_Written_Values_And_Every_Fixed_Line()
+        {
+            string runDir = Path.Combine(_dir, "run");
+            Directory.CreateDirectory(runDir);
+            string cfg = Path.Combine(runDir, "current_config.cfg");
+            var options = new Su2SolverOptions { Dimensions = 2, FreestreamVelocity = 40f, CflNumber = 7.5f };
+            Su2ConfigGenerator.Generate(cfg, "/tmp/Mesh_Gen1_Var2.su2", 0.05f, new SimulationConfig(), options);
+
+            string text = File.ReadAllText(cfg);
+            foreach (FixedNativeEntry e in Su2ConfigGenerator.FixedEntries)
+                Assert.Matches($@"(?m)^\s*{e.Key}\s*=\s*{System.Text.RegularExpressions.Regex.Escape(e.Value)}\s*$", text);
+
+            string recorded = Path.Combine(runDir, NativeValuesWriter.FolderName, "su2_Mesh_Gen1_Var2.json");
+            Assert.True(File.Exists(recorded));
+            JsonObject record = JsonNode.Parse(File.ReadAllText(recorded))!.AsObject();
+            Assert.Equal("SU2", record["Tool"]!.GetValue<string>());
+            JsonNode cfl = record["Values"]!.AsArray().First(v => v!["Setting"]!.GetValue<string>() == "CflNumber")!;
+            Assert.Equal("7.5", cfl["Written"]!.GetValue<string>());
+            Assert.All(record["Fixed"]!.AsArray(), f => Assert.Equal(f!["Expected"]!.GetValue<string>(), f["Written"]!.GetValue<string>()));
+        }
+
+        [Fact]
+        public void Foam_Dictionary_Reader_Resolves_Nested_Paths_Placeholders_And_Lists()
+        {
+            const string dict = @"/* header */
+FoamFile { version 2.0; format ascii; }
+castellatedMeshControls
+{
+    refinementSurfaces { geometry.stl { level (1 3); } }
+    maxLocalCells 4000000; // comment
+}
+addLayersControls
+{
+    layers { ""wall"" { nSurfaceLayers 7; } }
+    expansionRatio  1.15;
+}
+#include ""other""
+solvers { ""(U|k)"" { solver smoothSolver; } p { $p; } }
+";
+            Dictionary<string, object> root = NativeValuesWriter.FoamDictionary.Parse(dict);
+            var ph = new Dictionary<string, string> { ["<wall>"] = "wall" };
+            Assert.Equal("7", NativeValuesWriter.FoamDictionary.Lookup(root, "addLayersControls.layers.<wall>.nSurfaceLayers", ph));
+            Assert.Equal("1.15", NativeValuesWriter.FoamDictionary.Lookup(root, "addLayersControls.expansionRatio", ph));
+            Assert.Equal("4000000", NativeValuesWriter.FoamDictionary.Lookup(root, "castellatedMeshControls.maxLocalCells", ph));
+            Assert.Equal("smoothSolver", NativeValuesWriter.FoamDictionary.Lookup(root, "solvers.\"(U|k)\".solver", ph));
+            Assert.Null(NativeValuesWriter.FoamDictionary.Lookup(root, "addLayersControls.layers", ph)); // a dictionary, not a value
+            Assert.Null(NativeValuesWriter.FoamDictionary.Lookup(root, "blocks (cell counts)", ph));    // descriptive key
+            Assert.Equal("0.25", NativeValuesWriter.ExtractGeo("Mesh.MeshSizeMin = 0.5;\nMesh.MeshSizeMin = 0.25;\n", "Mesh.MeshSizeMin"));
+            Assert.Equal("*STATIC, SOLVER=PASTIX", NativeValuesWriter.ExtractInp("*STEP\n*STATIC, SOLVER=PASTIX\n1., 1.\n", "*STATIC, SOLVER="));
         }
 
         [Fact]

@@ -61,6 +61,13 @@ namespace FluidForge.Solvers.OpenFoam
         /// Listed so an OpenFOAM engineer sees the complete setup (small-improvements plan SI-4.5); a test checks that
         /// every entry really appears in a generated case.
         /// </summary>
+        private static string? ReadGeneratedFile(string caseDirectory, string file)
+        {
+            if (file.IndexOfAny(new[] { ' ', '*', '<', '|' }) >= 0) return null;
+            string path = Path.Combine(caseDirectory, file.Replace('/', Path.DirectorySeparatorChar));
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+
         public static readonly IReadOnlyList<FixedNativeEntry> FixedEntries = new[]
         {
             new FixedNativeEntry("system/snappyHexMeshDict", "castellatedMeshControls.minRefinementCells", "10"),
@@ -188,6 +195,17 @@ namespace FluidForge.Solvers.OpenFoam
                 caseDirectory, request, options, isExternal, symAxis, scaledPatches,
                 inletName, outletPrefix, outletPatchNames, wallName,
                 locationInMesh, minBounds, maxBounds, diagM, meshPlan, referenceAreaM2, inletDirection);
+
+            // SI-5: record the values as written (Control Room "Written" column; part of the metadata sync).
+            string caseFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(caseDirectory));
+            string caseName = Path.GetFileName(caseFull);
+            string? runDir = Path.GetDirectoryName(caseFull);
+            if (runDir != null)
+            {
+                var placeholders = new Dictionary<string, string> { ["<wall>"] = wallName, ["<inlet>"] = inletName, ["<outlet*>"] = outletPrefix + "*" };
+                NativeValuesWriter.TryWrite(runDir, "openfoam_" + (caseName.StartsWith("OpenFoamCase_", StringComparison.Ordinal) ? caseName["OpenFoamCase_".Length..] : caseName),
+                    () => NativeValuesWriter.Build("solvers/openfoam.json", typeof(OpenFoamOptions), FixedEntries, file => ReadGeneratedFile(caseFull, file), placeholders));
+            }
 
             return new OpenFoamCaseInfo(
                 caseDirectory,

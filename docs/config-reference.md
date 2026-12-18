@@ -218,6 +218,8 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 
 ## 3. `solvers/su2.json` (`Su2SolverOptions`)
 
+> **Where does a setting end up in SU2?** Classified in [`schemas/native-keywords.json`](../schemas/native-keywords.json) like the OpenFOAM keys: the names already follow the SU2 config keys in PascalCase (`CflNumber` → `CFL_NUMBER`, `SlopeLimiterFlow` → `SLOPE_LIMITER_FLOW`, `FreestreamNuFactor` → `FREESTREAM_NU_FACTOR`, `HistoryOutput` → `HISTORY_OUTPUT`); inflow speed, angle of attack and reference area are **Derived** (`INC_VELOCITY_INIT`, `AOA`, `REF_AREA`); convergence-judge keys are **FluidForgeOnly**. Config lines FluidForge always writes (`SOLVER= INC_RANS`, `CONV_NUM_METHOD_FLOW= FDS`, `MUSCL_FLOW= YES`, …) are listed there too; `ITER` and `CONV_CAUCHY_*` come from `simulation.json`.
+
 ### Fluid, Freestream & Reference Values
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -287,6 +289,8 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 
 ## 4. `solvers/gmsh.json` — 3D Mesher (`GmshMesherOptions`)
 
+> **Where does a setting end up in Gmsh?** See [`schemas/native-keywords.json`](../schemas/native-keywords.json): almost every key is **Derived** — FluidForge scales sizes with the mesh factor and the geometry scale and writes them into size fields (`Field[2].SizeMin/SizeMax/DistMin/DistMax`, wake `Field[3]`, detail box `Field[5]`) or extruded layers; the wind-tunnel keys are **FluidForgeOnly** (FluidForge builds the tunnel surface). Note: in `Threshold` mode `MeshSizeFromCurvature = true` writes `Mesh.MeshSizeFromCurvature = 1` (Gmsh: elements per 2π) and ignores `CurvatureElements`; the Hexa/Prism modes write `CurvatureElements`.
+
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `TunnelShape` | `string` | `"Box"` | Domain shape: `"Box"` or `"Cylinder"`. |
@@ -334,6 +338,8 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 
 ## 5. `solvers/gmsh.json` — 2D Mesher (`Gmsh2DMesherOptions`)
 
+> Classified in [`schemas/native-keywords.json`](../schemas/native-keywords.json) (section `solvers/gmsh.json (2D projects)`): `BoundaryLayerGrowthRate` → `Field[1].Ratio` is written 1:1; layer count, first height and the near/far-field sizes are **Derived** (`Field[1].NbLayers`, `Field[1].Size`, `Field[3].SizeMin/SizeMax`).
+
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `FarfieldRadiusFactor` | `float` | `500.0` | Circular farfield radius as a multiple of chord $c$ (500 matches NASA TMR grids). |
@@ -362,6 +368,8 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 
 ## 6. `solvers/openfoam.json` (`OpenFoamOptions`)
 
+> **What was actually written?** For every generated case FluidForge records the values as written into the input files in `results/<Project>/<run>/native-values/<tool>_<case>.json` (read back from the generated dictionaries, `job.inp`, `.geo` and `.cfg`; small, included in `sim.ps1 pull-meta`). The Control Room shows them next to the native keyword and in the variant details.
+>
 > **Where does a setting end up in OpenFOAM?** Every key below is classified in [`schemas/native-keywords.json`](../schemas/native-keywords.json) (generated from the code by `--export-schemas`): **Native** = written 1:1 to the named keyword (e.g. `NRelaxIter` → `system/snappyHexMeshDict` → `addLayersControls.nRelaxIter`), **Derived** = FluidForge computes the written value (e.g. the layer planner sets `nSurfaceLayers`, `expansionRatio` and `minThickness` from `TargetYPlus` unless the layers are set manually), **FluidForgeOnly** = a FluidForge gate, convergence judge or orchestration switch without an OpenFOAM keyword. The same text appears as a hover tooltip in editors that use the schema and in the Control Room's Config view, which also lists the values FluidForge always writes (`snapControls`, fixed `meshQualityControls`, `fvSolution` solvers and relaxation). Keys that are passed 1:1 carry the OpenFOAM name (`Application`, `SlipFeatureAngle`, `MinMedialAxisAngle`, `NRelaxIter`, `NRelaxedIter`, `NMedialAxisIter`); their former names (`Solver`, `SlipFeatureAngleDeg`, `MinMedialAxisAngleDeg`, `LayerRelaxIterations`, `LayerRelaxedIterations`, `LayerMedialAxisIterations`) still load and print a rename hint.
 
 ### Domain, Backend & Turbulence

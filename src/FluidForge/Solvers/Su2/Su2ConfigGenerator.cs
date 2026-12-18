@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 
 using FluidForge.Core;
+using FluidForge.Solvers.Common;
 
 namespace FluidForge.Solvers.Su2
 {
@@ -14,6 +15,25 @@ namespace FluidForge.Solvers.Su2
     /// </summary>
     public static class Su2ConfigGenerator
     {
+        /// <summary>
+        /// Config lines this generator always writes (small-improvements plan SI-4.5); a test checks them against a generated
+        /// config. ITER and CONV_CAUCHY_* come from simulation.json (Su2MaxIterations, CauchyElements, CauchyTolerance).
+        /// </summary>
+        public static readonly IReadOnlyList<FixedNativeEntry> FixedEntries = new[]
+        {
+            new FixedNativeEntry("current_config.cfg (SU2)", "SOLVER", "INC_RANS", "Incompressible RANS."),
+            new FixedNativeEntry("current_config.cfg (SU2)", "MATH_PROBLEM", "DIRECT"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "INC_DENSITY_MODEL", "CONSTANT"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "INC_ENERGY_EQUATION", "NO"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "VISCOSITY_MODEL", "CONSTANT_VISCOSITY"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "CONV_NUM_METHOD_FLOW", "FDS"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "MUSCL_FLOW", "YES", "Second order (limiter: SlopeLimiterFlow)."),
+            new FixedNativeEntry("current_config.cfg (SU2)", "TIME_DISCRE_FLOW", "EULER_IMPLICIT"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "CONV_NUM_METHOD_TURB", "SCALAR_UPWIND"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "CONV_RESIDUAL_MINVAL", "-8"),
+            new FixedNativeEntry("current_config.cfg (SU2)", "MESH_FORMAT", "SU2")
+        };
+
         /// <summary>SU2 output group for time-averaged aerodynamic coefficients (<c>tavg[CD]</c>, etc.).</summary>
         public const string TimeAveragedHistoryGroup = "TAVG_AERO_COEFF";
 
@@ -287,6 +307,13 @@ namespace FluidForge.Solvers.Su2
             }
 
             File.WriteAllLines(configPath, cfgContent);
+
+            // SI-5: record the values as written (native-values/su2_<mesh>.json in the run directory).
+            string? runDir = Path.GetDirectoryName(Path.GetFullPath(configPath));
+            if (runDir != null)
+                NativeValuesWriter.TryWrite(runDir, "su2_" + Path.GetFileNameWithoutExtension(meshPath),
+                    () => NativeValuesWriter.Build("solvers/su2.json", typeof(Su2SolverOptions), FixedEntries,
+                        file => file.Contains(".cfg", StringComparison.Ordinal) ? File.ReadAllText(configPath) : null));
         }
 
         /// <summary>

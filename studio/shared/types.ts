@@ -100,6 +100,12 @@ export interface NativeSetting {
   Note: string; FormerNames: string[]; Description: string;
 }
 export type NativeMap = Record<string, unknown>;
+/** SI-5: <run dir>/native-values/<tool>_<case>.json — values as written into the generated solver input. */
+export interface NativeValuesRecord {
+  File: string; Section: string; Tool: string | null; GeneratedUtc: string;
+  Values: { Setting: string; Kind: string; File: string; Key: string; Written: string }[];
+  Fixed: { File: string; Key: string; Expected: string; Written: string }[];
+}
 
 export interface PresetDiffEntry {
   Section: string; Key: string; Preset: string; PresetValue: string; EffectiveValue: string;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { IntegrityReport, LockCheck, NativeMap, PresetDiffEntry, RunData } from "../../shared/types";
 import { KV, Marker, Panel } from "../ui";
-import { findNative, NativeCell } from "./NativeKeys";
+import { findNative, findWritten, NativeCell } from "./NativeKeys";
 
 /** 6B.1: Core Integrity details -- every path outside the project folder, never hidden. */
 export function IntegrityPanel({ integrity, compact = false }: { integrity: IntegrityReport | null; compact?: boolean }) {
@@ -70,7 +70,7 @@ export function LockPanel({ check }: { check: LockCheck | null }) {
 }
 
 /** Plan §2 Layer 2: every preset parameter with preset vs. effective value; overrides amber (approved) / red (unapproved or gate). */
-export function PresetTable({ run, lock, id, nativeMap }: { run: RunData | null; lock: LockCheck | null; id?: string; nativeMap?: NativeMap | null }) {
+export function PresetTable({ run, lock, id, nativeMap, written, writtenFrom }: { run: RunData | null; lock: LockCheck | null; id?: string; nativeMap?: NativeMap | null; written?: Map<string, string>; writtenFrom?: string }) {
   const [showAll, setShowAll] = useState(false);
   const entries = run?.presetDiff?.Entries ?? [];
   const rows = showAll ? entries : entries.filter(e => e.Status !== "Preset");
@@ -94,7 +94,7 @@ export function PresetTable({ run, lock, id, nativeMap }: { run: RunData | null;
         <div className="overflow-x-auto">
         <table className="w-full text-sm" data-testid="preset-table">
           <thead className="sticky top-0 bg-panel text-left text-xs text-fg-2">
-            <tr className="border-b border-border"><th className="px-3 py-1 font-normal">Status</th><th className="font-normal">Section</th><th className="font-normal">Key</th><th className="num pr-2 font-normal">Preset</th><th className="num pr-2 font-normal">Effective</th><th className="px-2 font-normal" title="Where the value ends up in OpenFOAM / CalculiX / Gmsh; hover a value for the explanation">Native keyword</th><th className="px-2 font-normal">Set by</th></tr>
+            <tr className="border-b border-border"><th className="px-3 py-1 font-normal">Status</th><th className="font-normal">Section</th><th className="font-normal">Key</th><th className="num pr-2 font-normal">Preset</th><th className="num pr-2 font-normal">Effective</th><th className="px-2 font-normal" title={`Where the value ends up in OpenFOAM / CalculiX / Gmsh / SU2; hover for the explanation.${writtenFrom ? ` "= value" is what was written in ${writtenFrom}.` : ""}`}>Native keyword{writtenFrom ? " = written" : ""}</th><th className="px-2 font-normal">Set by</th></tr>
           </thead>
           <tbody>
             {rows.map(e => (
@@ -104,7 +104,7 @@ export function PresetTable({ run, lock, id, nativeMap }: { run: RunData | null;
                 <td className="mono whitespace-nowrap pr-2">{e.Key}{e.QualityGate ? <span className="ml-1.5 border border-border px-1 text-[10px] text-fg-2">GATE</span> : null}</td>
                 <td className="num pr-2">{e.PresetValue}</td>
                 <td className={`num pr-2 ${e.Status === "Overridden" ? "text-fg" : "text-fg-2"}`}>{e.EffectiveValue}</td>
-                <td className="px-2"><NativeCell setting={findNative(nativeMap, e.Section, e.Key)} /></td>
+                <td className="px-2"><NativeCell setting={findNative(nativeMap, e.Section, e.Key)} written={findWritten(written, e.Section, e.Key)} /></td>
                 <td className="mono break-all px-2 text-xs text-fg-2">{e.OverriddenBy ?? ""}</td>
               </tr>
             ))}

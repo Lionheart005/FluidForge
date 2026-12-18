@@ -10,76 +10,94 @@
     },
     "AngleOfAttackDeg": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "SU2: current_config.cfg (SU2) \u2192 AOA; current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). Rotates the inflow vector; AOA is written for rotated or 2D cases."
     },
     "AutoRestartOnDrift": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "FluidForge only (no SU2 keyword). Restarts SU2 when the trailing window drifts."
     },
     "CflAdapt": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT (written 1:1)."
     },
     "CflAdaptFactorDown": {
       "type": "number",
-      "default": 0.5
+      "default": 0.5,
+      "description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). First value of CFL_ADAPT_PARAM."
     },
     "CflAdaptFactorUp": {
       "type": "number",
-      "default": 1.2
+      "default": 1.2,
+      "description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). Second value of CFL_ADAPT_PARAM."
     },
     "CflAdaptMax": {
       "type": "number",
-      "default": 50
+      "default": 50,
+      "description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). Fourth value of CFL_ADAPT_PARAM."
     },
     "CflAdaptMin": {
       "type": "number",
-      "default": 1
+      "default": 1,
+      "description": "SU2: current_config.cfg (SU2) \u2192 CFL_ADAPT_PARAM (written 1:1). Third value of CFL_ADAPT_PARAM."
     },
     "CflNumber": {
       "type": "number",
-      "default": 5
+      "default": 5,
+      "description": "SU2: current_config.cfg (SU2) \u2192 CFL_NUMBER (written 1:1)."
     },
     "ConvergenceField": {
       "type": "string",
-      "default": "Auto"
+      "default": "Auto",
+      "description": "SU2: current_config.cfg (SU2) \u2192 CONV_FIELD (written 1:1). Auto derives the fields from ResultMetrics (CD -\u003E DRAG, CL -\u003E LIFT)."
     },
     "Density": {
       "type": "number",
-      "default": 1025
+      "default": 1025,
+      "description": "SU2: current_config.cfg (SU2) \u2192 FREESTREAM_DENSITY; current_config.cfg (SU2) \u2192 INC_DENSITY_INIT (written 1:1). An operating point may override it."
     },
     "Dimensions": {
       "type": "integer",
-      "default": 3
+      "default": 3,
+      "description": "SU2: current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). 2 or 3: number of velocity components and 2D handling."
     },
     "DriftSlopeRtolPer1000": {
       "type": "number",
-      "default": 0.0002
+      "default": 0.0002,
+      "description": "FluidForge only (no SU2 keyword). Convergence judge: allowed relative slope per 1000 iterations."
     },
     "DriftWindowIterations": {
       "type": "integer",
-      "default": 1000
+      "default": 1000,
+      "description": "FluidForge only (no SU2 keyword). Convergence judge: window for the drift check."
     },
     "DynamicViscosity": {
       "type": "number",
-      "default": 0.001001
+      "default": 0.001001,
+      "description": "SU2: current_config.cfg (SU2) \u2192 MU_CONSTANT (written 1:1). An operating point may override it."
     },
     "FreestreamNuFactor": {
-      "type": "number"
+      "type": "number",
+      "description": "SU2: current_config.cfg (SU2) \u2192 FREESTREAM_NU_FACTOR (written 1:1). Only for SA; null omits the key."
     },
     "FreestreamVelocity": {
       "type": "number",
-      "default": 2
+      "default": 2,
+      "description": "SU2: current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). Inflow speed, written as the velocity vector (with the angle of attack)."
     },
     "HistoryOutput": {
       "type": "array",
       "items": {
         "type": "string"
-      }
+      },
+      "description": "SU2: current_config.cfg (SU2) \u2192 HISTORY_OUTPUT (written 1:1)."
     },
     "MaxConvergenceRestarts": {
       "type": "integer",
-      "default": 3
+      "default": 3,
+      "description": "FluidForge only (no SU2 keyword). Maximum automatic restarts."
     },
     "OperatingPoints": {
       "type": "array",
@@ -103,53 +121,65 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "description": "FluidForge only (no SU2 keyword). Runs one SU2 case per operating point and combines the metrics."
     },
     "OscillationWarnLimit": {
       "type": "number",
-      "default": 0.05
+      "default": 0.05,
+      "description": "FluidForge only (no SU2 keyword). Warns when the oscillation amplitude exceeds this fraction."
     },
     "PlateauChunkIterations": {
       "type": "integer",
-      "default": 0
+      "default": 0,
+      "description": "FluidForge only (no SU2 keyword). Convergence judge: iterations per restart chunk."
     },
     "PlateauConsecutiveWindows": {
       "type": "integer",
-      "default": 3
+      "default": 3,
+      "description": "FluidForge only (no SU2 keyword). Convergence judge: windows without progress before a plateau is accepted."
     },
     "ReferenceAreaMetric": {
       "type": "string",
-      "default": "FrontalArea"
+      "default": "FrontalArea",
+      "description": "SU2: current_config.cfg (SU2) \u2192 REF_AREA (value computed by FluidForge). Geometry metric used as reference area."
     },
     "ReferenceLength": {
       "type": "number",
-      "default": 0.01
+      "default": 0.01,
+      "description": "SU2: current_config.cfg (SU2) \u2192 REF_LENGTH (written 1:1)."
     },
     "ResultAveraging": {
       "type": "string",
-      "default": "TailMean"
+      "default": "TailMean",
+      "description": "FluidForge only (no SU2 keyword). How FluidForge averages the reported metric over the trailing window."
     },
     "ResultMetrics": {
       "type": "object",
       "additionalProperties": {
         "type": "string"
-      }
+      },
+      "description": "FluidForge only (no SU2 keyword). Maps FluidForge metric names to SU2 history columns (e.g. Drag = CD)."
     },
     "SlopeLimiterFlow": {
       "type": "string",
-      "default": "VENKATAKRISHNAN"
+      "default": "VENKATAKRISHNAN",
+      "description": "SU2: current_config.cfg (SU2) \u2192 SLOPE_LIMITER_FLOW (written 1:1). Validated against the SU2 limiter names."
     },
     "SpeedOfSound": {
       "type": "number",
-      "default": 343.2
+      "default": 343.2,
+      "description": "SU2: current_config.cfg (SU2) \u2192 INC_VELOCITY_INIT (value computed by FluidForge). Converts MachNumber into the inflow speed."
     },
     "SymmetryPlane": {
       "type": "string",
-      "default": "None"
+      "default": "None",
+      "description": "SU2: current_config.cfg (SU2) \u2192 MARKER_SYM (value computed by FluidForge). Half model: clips the geometry and adds the symmetry marker."
     },
     "TargetYPlus": {
       "type": "number",
-      "default": 1.5
+      "default": 1.5,
+      "description": "FluidForge only (no SU2 keyword). y\u002B warning threshold (the wall cell height comes from gmsh.json)."
     },
     "TimeDomain": {
       "type": "object",
@@ -187,23 +217,28 @@
           "default": 0
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "SU2: current_config.cfg (SU2) \u2192 TIME_DOMAIN; current_config.cfg (SU2) \u2192 TIME_STEP; current_config.cfg (SU2) \u2192 TIME_ITER; current_config.cfg (SU2) \u2192 INNER_ITER (value computed by FluidForge). Unsteady run: time step from TimeStep or the Strouhal estimate."
     },
     "TreatUnconvergedAsFailed": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "FluidForge only (no SU2 keyword). Gate: unconverged runs count as failed."
     },
     "TurbulenceModel": {
       "type": "string",
-      "default": "SA"
+      "default": "SA",
+      "description": "SU2: current_config.cfg (SU2) \u2192 KIND_TURB_MODEL (value computed by FluidForge). Validated alias (e.g. SA, SST) written as the SU2 model name."
     },
     "VenkatLimiterCoeff": {
       "type": "number",
-      "default": 0.05
+      "default": 0.05,
+      "description": "SU2: current_config.cfg (SU2) \u2192 VENKAT_LIMITER_COEFF (written 1:1)."
     },
     "YPlusWarnFactor": {
       "type": "number",
-      "default": 3
+      "default": 3,
+      "description": "FluidForge only (no SU2 keyword). Warns when y\u002B exceeds TargetYPlus times this factor."
     }
   },
   "additionalProperties": false

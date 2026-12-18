@@ -219,6 +219,18 @@ namespace FluidForge.Tests
                 Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, $@"\b{System.Text.RegularExpressions.Regex.Escape(leaf)}\s+{System.Text.RegularExpressions.Regex.Escape(e.Value)};"),
                     $"{e.File}: '{leaf} {e.Value};' not found");
             }
+
+            // SI-5: the values as written are recorded next to the case (run dir/native-values/openfoam_<case>.json).
+            string recorded = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dir))!, "native-values", "openfoam_" + Path.GetFileName(dir) + ".json");
+            Assert.True(File.Exists(recorded), recorded);
+            var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(recorded))!;
+            var values = record["Values"]!.AsArray();
+            string Written(string setting, string keyEnd) => values.First(v => v!["Setting"]!.GetValue<string>() == setting && v["Key"]!.GetValue<string>().EndsWith(keyEnd))!["Written"]!.GetValue<string>();
+            Assert.Equal("5", Written("NRelaxIter", "nRelaxIter"));
+            Assert.Equal(options.BoundaryLayerLayers.ToString(), Written("BoundaryLayerLayers", "nSurfaceLayers"));
+            Assert.Equal(options.Application, Written("Application", "application"));
+            Assert.Equal(OpenFoamCaseGenerator.FixedEntries.Count, record["Fixed"]!.AsArray().Count);
+            Assert.All(record["Fixed"]!.AsArray(), f => Assert.Equal(f!["Expected"]!.GetValue<string>(), f["Written"]!.GetValue<string>()));
         }
 
         [Fact]
