@@ -272,3 +272,10 @@ For a fresh Linux server without `sudo`:
   Verify `MpiCores` and `MpiRunPath` in `src/projects/<Project>/simulation.json`.
 - **`X connection broken` / `Display already in use`:**
   Always use `xvfb-run -a` (automatic display selection); clean up stale instances with `pkill -9 -f Xvfb` if needed.
+
+## `visualization/` (Phase 6)
+
+| Script | Purpose |
+| :--- | :--- |
+| `render_inspection_sheet.py` | Deterministic headless renderer for the Engineering Inspection Sheet, the parameter strip and variant thumbnails (pyvista/vtk in `opt-py`). Called by `FluidForge <Name> --smoke-test --render`, `--inspect` and `--thumbnails`; usable directly: `python render_inspection_sheet.py --stl part.stl --out sheet.png [--patch inlet=inlet.stl] [--zones zones.json]`. |
+| `test_render_inspection_sheet.py` | Renderer test: builds a tube with known dimensions (60 × 20 × 20 mm, 2 mm wall), renders sheet, strip and thumbnail and checks bounding box, watertightness, volume (±1 %) and the thickness estimate. Run with the `opt-py` interpreter; exit code 0 = passed. |

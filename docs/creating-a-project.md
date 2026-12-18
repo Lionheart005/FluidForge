@@ -101,3 +101,5 @@ dotnet run --project src\FluidForge --no-build -- <Name> --smoke-test
 ```
 
 `--smoke-test` generates geometry at 6 deterministic parameter probes (`Base`, `Min`, `Mid`, `Max`, plus 2 LHS points), verifies mesh watertightness / 2D contour validity, evaluates pre-CFD constraints, and checks ±5 % parameter sensitivity.
+
+Add `--render` (`--smoke-test --render`) to also write the **Engineering Inspection Sheet** (`results/<Name>/inspection/inspection-sheet.png` and `parameter-strip.png`, see [Modular Workflows §3](modular-workflows.md#3-cli-commands)). Look at it before spending server hours: boundary zones, wall thickness and the Min/Max parameter extremes must make physical sense.

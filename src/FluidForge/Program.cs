@@ -103,8 +103,20 @@ namespace FluidForge
                     return WorkflowCommand.CheckProject(definition, context, cli.WorkflowFile) ? 0 : 1;
                 }
 
+                if (cli.Inspect)
+                {
+                    return InspectionCommand.Run(definition, context, requireSmokePass: false);
+                }
+
+                if (cli.Thumbnails)
+                {
+                    return InspectionCommand.RunThumbnails(context);
+                }
+
                 if (cli.SmokeTest)
                 {
+                    if (cli.Render)
+                        return InspectionCommand.Run(definition, context, requireSmokePass: true);
                     return SmokeTestCommand.Run(definition, context) ? 0 : 1;
                 }
 

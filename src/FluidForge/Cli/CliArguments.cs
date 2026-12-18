@@ -34,6 +34,7 @@ namespace FluidForge.Cli
         public const string DiagnoseFlag = "--diagnose";
         public const string RenderFlag = "--render";
         public const string InspectFlag = "--inspect";
+        public const string ThumbnailsFlag = "--thumbnails";
 
         public bool ListProjects { get; init; }
         public bool PrintConfig { get; init; }
@@ -58,6 +59,7 @@ namespace FluidForge.Cli
         public bool Diagnose { get; init; }
         public bool Render { get; init; }
         public bool Inspect { get; init; }
+        public bool Thumbnails { get; init; }
         public string? StorageTargetDirectory { get; init; }
         public string? RecheckVariant { get; init; }
         public int RecheckFiner { get; init; } = 1;
@@ -232,6 +234,7 @@ namespace FluidForge.Cli
                 Diagnose = flags.Contains(DiagnoseFlag),
                 Render = flags.Contains(RenderFlag),
                 Inspect = flags.Contains(InspectFlag),
+                Thumbnails = flags.Contains(ThumbnailsFlag),
                 StorageTargetDirectory = storageTargetDir,
                 RecheckVariant = recheckVariant,
                 RecheckFiner = recheckFiner,
