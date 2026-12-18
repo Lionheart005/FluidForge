@@ -45,11 +45,16 @@ public sealed class FluidForgeTools
 
     [McpServerTool(Name = "explain_workflow"), Description(
         "Resolves the project's Level-1/Level-2 pipeline without running solvers (FluidForge <project> --explain-workflow " +
-        "--format json) and returns the workflow graph JSON (also written to results/<project>/workflow-graph.json).")]
+        "--format json --out results/<project>/workflow-graph.json, where the Control Room reads it) and returns the graph JSON.")]
     public async Task<string> ExplainWorkflow(
         [Description("Project folder name under src/projects/")] string project,
         CancellationToken ct = default)
-        => Format(await _cli.RunAsync(Valid(project), new[] { "--explain-workflow", "--format", "json" }, ct));
+    {
+        string relative = Path.Combine("results", Valid(project), "workflow-graph.json");
+        CliResult run = await _cli.RunAsync(project, new[] { "--explain-workflow", "--format", "json", "--out", relative }, ct);
+        string file = Path.Combine(_cli.RepoRoot, relative);
+        return run.ExitCode == 0 && File.Exists(file) ? $"exit code 0 (passed), written to {relative}\n\n{FluidForgeCli.Tail(File.ReadAllText(file))}" : Format(run);
+    }
 
     [McpServerTool(Name = "get_diagnose_json"), Description(
         "Regenerates and returns diagnose.json for every result directory of the project (FluidForge <project> --diagnose): " +

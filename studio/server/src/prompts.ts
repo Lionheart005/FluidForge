@@ -11,7 +11,7 @@ export function initialBuildPrompt(project: string): string {
     `1. Read docs/agent-playbook.md and src/projects/${project}/.control-room/AGENT_BRIEF.md completely before editing anything.`,
     `2. Work only inside src/projects/${project}/. Never edit src/FluidForge/, schemas/, scripts/, studio/, tools/, tests/ or other projects.`,
     "3. Use the tested presets named in the brief. Every deviation is shown to the engineer; deviations not listed in the brief are marked as unapproved.",
-    `4. Verify before you hand over: dotnet run --project src/FluidForge -- ${project} --check, --explain-workflow --format json, and --smoke-test --render (look at results/${project}/inspection/inspection-sheet.png).`,
+    `4. Verify before you hand over: dotnet run --project src/FluidForge -- ${project} --check, --explain-workflow --format json --out results/${project}/workflow-graph.json, and --smoke-test --render (look at results/${project}/inspection/inspection-sheet.png).`,
     `5. Write src/projects/${project}/design_summary.md (template docs/templates/design_summary.template.md).`,
     `6. Report in src/projects/${project}/.control-room/logbook/: keep status.md current (max ~150 words, fixed headings) and append entries to entries.jsonl. Every specification change needs a SpecChange entry with the spec version and your reason.`,
     "",

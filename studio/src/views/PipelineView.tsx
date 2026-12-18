@@ -108,7 +108,7 @@ export function PipelineView({ ctx }: { ctx: AppCtx }) {
     return (
       <div className="p-4 text-sm text-fg-2" data-testid="pipeline-view">
         No workflow-graph.json for this source yet. Generate it without running solvers:
-        <pre className="mono mt-2 border border-border bg-bg p-2 text-fg">dotnet run --project src/FluidForge -- {ctx.project} --explain-workflow --format json</pre>
+        <pre className="mono mt-2 border border-border bg-bg p-2 text-fg">dotnet run --project src/FluidForge -- {ctx.project} --explain-workflow --format json --out results/{ctx.project}/workflow-graph.json</pre>
       </div>
     );
   }

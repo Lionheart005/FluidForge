@@ -48,7 +48,7 @@ Approved deviations from the presets (anything else is shown to the engineer as 
 
 ```bash
 dotnet run --project src/FluidForge -- {{ProjectName}} --check
-dotnet run --project src/FluidForge -- {{ProjectName}} --explain-workflow --format json
+dotnet run --project src/FluidForge -- {{ProjectName}} --explain-workflow --format json --out results/{{ProjectName}}/workflow-graph.json
 dotnet run --project src/FluidForge -- {{ProjectName}} --smoke-test --render
 ```
 

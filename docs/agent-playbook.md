@@ -25,7 +25,7 @@ Run these from the repository root before you hand over (`<Name>` = your project
 
 ```bash
 dotnet run --project src/FluidForge -- <Name> --check                          # config, workflow, presets, schemas
-dotnet run --project src/FluidForge -- <Name> --explain-workflow --format json # pipeline graph (workflow-graph.json)
+dotnet run --project src/FluidForge -- <Name> --explain-workflow --format json --out results/<Name>/workflow-graph.json  # pipeline graph
 dotnet run --project src/FluidForge -- <Name> --smoke-test --render            # one nominal geometry + inspection sheet
 dotnet run --project src/FluidForge -- <Name> --diagnose                       # diagnose.json of the latest run (after a run)
 ```
