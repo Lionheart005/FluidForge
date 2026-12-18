@@ -8,11 +8,11 @@ export type IntegrityStatus = "verified" | "attention" | "modified" | "unknown";
 
 /**
  * Something the git check cannot see but the engineer must: entries in lock/approvals the Control Room did not record
- * (K2 register) and active machine overrides (K4). `warn` = amber, `bad` = red (blocks launch until acknowledged).
+ * (K2 register), results changed after the fact (K5) and active machine overrides (K4). `warn` = amber, `bad` = red (blocks launch until acknowledged).
  */
 export interface TrustFinding {
   severity: "warn" | "bad";
-  kind: "register" | "override";
+  kind: "register" | "override" | "results";
   title: string;
   detail: string;
   path?: string;

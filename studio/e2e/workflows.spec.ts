@@ -206,7 +206,7 @@ test("K2: lock and approvals the register does not know are listed; adopting the
   await expect(findings).toBeVisible();
   await expect(page.getByTestId("integrity-badge")).not.toHaveText(/^Core Verified @ [0-9a-f]{7}$/);
   await page.getByRole("button", { name: "Adopt into register…" }).click();
-  await expect(page.getByRole("dialog")).toContainText("Adopt lock and approvals into the register?");
+  await expect(page.getByRole("dialog")).toContainText("Adopt lock, approvals and results into the register?");
   await page.getByRole("button", { name: "Adopt", exact: true }).click();
   await expect(page.getByTestId("integrity-badge")).toHaveText(/^Core Verified @ [0-9a-f]{7}$/);
   await expect(findings).toHaveCount(0);

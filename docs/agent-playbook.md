@@ -26,7 +26,9 @@ It copies `src/projects/_Template<…>/` to `src/projects/<Name>/` and replaces 
 | `src/projects/<Name>/.control-room/project_brief.json`, `constraints_lock.json`, `approvals.json`, `AGENT_BRIEF.md` | **read only** | written by the engineer / the Control Room |
 | `src/projects/<Name>/.control-room/attachments/` | **read first, never edit** | documents, images and drawings the engineer attached to the brief (listed in `AGENT_BRIEF.md`; *binding* ones state requirements). Changes after sign-off are reported. Not in git, not on the server. |
 | `src/FluidForge/**`, `schemas/**`, `scripts/**`, `studio/**`, `tools/**`, `tests/**`, `src/projects/_Template*/`, other projects | **never edit** | any change is shown as a red *Core Modified* badge and blocks run launch in the Control Room |
-| `results/**` | read | run outputs; never edit by hand |
+| `results/**`, `server-results/**` | **read only** | run outputs. Finished runs are read-only files; never remove the flag. The Control Room compares every result row with what it saw before and shows any later change red. |
+
+**Watching runs on a server:** use only the read-only key the engineer gave you (`scripts/README.md`, "Read-only key for an agent"): `ssh <alias> "SIM_PROJECT=<Name> status"`, `... log 200`, `... "pack-stream <Name> meta" > meta.tar.gz`. Never start, stop, resume or delete runs yourself; propose it in a `Question` logbook entry.
 
 If you believe the core has a genuine, problem-independent bug: stop, describe it as a `Question` entry in the logbook (§5) and continue within the project. Never patch the core to make one project pass.
 

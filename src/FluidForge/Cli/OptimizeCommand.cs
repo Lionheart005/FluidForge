@@ -98,6 +98,7 @@ namespace FluidForge.Cli
 
             var simulationContext = new SimulationContext(context.Simulation, context.Project);
             simulationContext.EnsureDirectories();
+            ResultProtection.Release(simulationContext.WorkingDirectory); // K5: sealed results of an earlier run
             simulationContext.ConfigResultGrade = ResultGrading.ForConfiguration(
                 context.Simulation, context.Simulation.Stages, Core.Workflow.WorkflowValidator.CollectPresetOverrides(context));
             PrintGradeBanner(simulationContext.ConfigResultGrade);

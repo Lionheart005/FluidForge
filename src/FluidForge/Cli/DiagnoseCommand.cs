@@ -18,6 +18,7 @@ namespace FluidForge.Cli
         public static int Run(ProjectContext context, string? resultsRoot = null)
         {
             string root = resultsRoot ?? SimulationContext.DefaultWorkingDirectory(context.Project);
+            ResultProtection.Release(root); // K5: diagnose.json is rewritten in sealed run directories
             List<string> directories = ResultDirectories(root);
             if (directories.Count == 0)
             {

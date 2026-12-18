@@ -39,7 +39,29 @@ Keys `1`–`5` switch views, `L` toggles the logbook.
 - **Lock check**: the lock's SHA-256 must match its content; editing the brief after sign-off is shown; the brief's presets are compared with the presets in effect.
 - **Specification changes** are never blocked, never hidden: each new `SpecVersion` gets a change card; a missing `SpecChange` logbook entry reads *No justification given*. With `ApprovalRequired` the run pauses until you approve. When the evaluator code changed, the card shows the code diff (FluidForge stores it in `spec-history.json`; project folders have no git history).
 - **Register of sign-offs and approvals.** `.control-room/` lies in the agent's write area and, since projects are local, outside git. The Control Room therefore records every sign-off (content hash of `constraints_lock.json`) and every decision it writes to `approvals.json` in its register outside the repository. A lock that differs from the last recorded sign-off (even with a correctly recomputed self-hash), an approval it did not write, or a recorded decision that disappeared is a **red finding** in the integrity badge and blocks *Launch run* until acknowledged. Lock and approvals from before the register are amber until you review them and click *Adopt into register* (Config view).
+- **Results changed after the fact.** The Control Room remembers every result row it has seen (`results.csv`: the value of every column) and every journal line, locally and in synced server copies, in its register outside the repository. A later change, a removed row or a rewritten journal line is a **red finding** with file, row and column. FluidForge's own legitimate changes are not reported: new rows and columns, appended journal lines, a champion disqualified by the validator, and a new run in the same folder (a new run you started outside the Control Room is amber until you accept it).
 - Optional: `scripts/core-lock.sh lock` / `scripts/core-lock.ps1 lock` make the core read-only during agent sessions (hygiene, not a security boundary).
+
+## What is protected — and what is not
+
+| Threat | Protection |
+| :--- | :--- |
+| Agent edits the core, schemas, scripts or another project | Core Integrity (independent `git status` / `git diff` since sign-off): red, launch blocked until acknowledged. |
+| Agent rewrites `constraints_lock.json` or `approvals.json` (e.g. to unlock an `ApprovalRequired` run) | Register outside the repository: red finding, launch blocked until acknowledged. FluidForge's runner itself cannot tell who wrote `approvals.json` and acts on it. |
+| Agent edits `results.csv` or the journal of a finished run by accident or in passing | FluidForge makes finished results read-only (`run-info.json` status `completed`: CSV, JSON and journal files; Linux: write bits removed, Windows: read-only attribute) — an edit tool fails. FluidForge lifts the flag only while one of its own commands runs. |
+| Results changed anyway (flag removed, other tool) | Control Room result watch: red finding with file, row and column, also for synced server copies. |
+| Agent changes results on the server | Give the agent only the read-only SSH key (`scripts/sim-readonly.sh`, [scripts/README](../scripts/README.md#read-only-key-for-an-agent-phase-6-k5)): it can watch runs, not start, stop, delete or write anything. |
+| Machine overrides (`*.local.json`) change gates | Listed in the integrity panel (see below). |
+
+**Limits, stated honestly.** Locally, the agent runs with your user rights. A process that deliberately removes the read-only flag *and* edits the register in `~/.fluidforge-studio/` before the Control Room sees the change, or edits results while the Control Room is not running and then also rewrites the register, is not detected. The combination above protects against accidental and casual changes (reward hacking the normal way: "just fix the number in the CSV"), not against a determined attacker on your own account. On the server, the read-only key excludes changes. For stronger isolation, run the agent as a separate user or in a container that mounts `results/` read-only.
+
+You can also forbid writes to `results/` in your agent's own permissions. Example for Claude Code (in your user or project-local settings, not in this repository; check the permission syntax of your agent version):
+
+```json
+{ "permissions": { "deny": ["Edit(results/**)", "Write(results/**)"] } }
+```
+
+Shell commands are not covered by such rules; the read-only files and the result watch above are.
 
 ## Server sync
 

@@ -280,6 +280,7 @@ namespace FluidForge.Cli
 
             string resultsRoot = SimulationContext.DefaultWorkingDirectory(context.Project);
             Directory.CreateDirectory(resultsRoot);
+            ResultProtection.Release(resultsRoot); // K5: writers must not fail on sealed results of earlier runs
 
             IGeometryKernel kernel = definition.CreateKernel();
             SolverStage[] baseStages = definition.CreateStages(context);

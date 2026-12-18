@@ -293,3 +293,36 @@ For a fresh Linux server without `sudo`:
 | `core-lock.ps1 lock\|unlock\|status` | Windows equivalent using the read-only file attribute (does not prevent creating new files). |
 
 Hygiene, not a security boundary: the owner can always unlock. The authority on core integrity is the Control Room's independent git check, which works with or without the lock.
+
+## Read-only key for an agent (Phase 6, K5)
+
+An AI agent may **watch** runs on the server (status, log, result metadata), but must never change them. Give it its
+own SSH key whose only possible command is `scripts/sim-readonly.sh`. Your own key stays unrestricted.
+
+1. On your machine, create a key for the agent (no passphrase, so the agent can use it non-interactively):
+
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/fluidforge_agent -N "" -C fluidforge-agent
+   ```
+
+2. On the server, append one line to `~/.ssh/authorized_keys` (adjust the path if you deploy with `-RemoteDir`):
+
+   ```text
+   command="bash ~/Documents/FluidForge/scripts/sim-readonly.sh",restrict ssh-ed25519 AAAA...contents of fluidforge_agent.pub... fluidforge-agent
+   ```
+
+   `restrict` disables port, agent and X11 forwarding and the terminal; `command=` replaces whatever the client asks
+   for. The script is deployed with the other scripts (`sim.ps1 deploy`).
+
+3. Tell the agent to use only this key (e.g. a host alias `fluidforge-ro` with `IdentityFile ~/.ssh/fluidforge_agent`
+   and `IdentitiesOnly yes` in `~/.ssh/config`):
+
+   ```bash
+   ssh fluidforge-ro "SIM_PROJECT=TwoTierRing status"
+   ssh fluidforge-ro "SIM_PROJECT=TwoTierRing log 200"
+   ssh fluidforge-ro "pack-stream TwoTierRing meta" > meta.tar.gz   # CSV, JSON, journal, previews
+   ```
+
+Allowed: `status [N]`, `log [N] [yes|no]`, `results [N]`, `running`, `hash`, `projects`, `lastproject`,
+`pack-stream <Project> meta`. Everything else (start, stop, delete, build, shells, scp, sftp) is refused with exit
+code 126. The Control Room's *Sync* and *Launch on server* use your own key, not this one.

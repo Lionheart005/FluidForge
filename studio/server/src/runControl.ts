@@ -8,6 +8,7 @@ import { HttpError, projectDir } from "./projects.js";
 import { loadState, saveState } from "./state.js";
 import { defaultRunner, SshTransport, type CommandRunner } from "./sync/transports.js";
 import { localDeployHash } from "./sync/deployHash.js";
+import { recordLaunch } from "./resultWatch.js";
 
 /** Starts a detached process; injectable so tests never start a real simulation. */
 export type ProcessLauncher = (cmd: string, args: string[], cwd: string, logFile: string) => number;
@@ -128,6 +129,7 @@ export async function startRun(cfg: StudioConfig, project: string, opts: { targe
     state.runs[project] = { pid: -1, target: "server", startedAt: nowUtc(), logFile, server };
   }
   saveState(cfg, state);
+  recordLaunch(cfg, project, opts.target); // K5: a new run the Control Room started is not a foreign reset
   return runStatus(cfg, project);
 }
 

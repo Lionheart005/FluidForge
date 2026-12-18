@@ -9,6 +9,7 @@ import { checkLock, emptyBrief, lockHash, persistBrief, PHYSICS_INTENTS, readBri
 import { exists, nowUtc, readJson, readText, safeJoin } from "./fsx.js";
 import { headCommit } from "./git.js";
 import { adoptIntoRegister } from "./register.js";
+import { acceptResults } from "./resultWatch.js";
 import { trustReport } from "./trust.js";
 import { buildLogbook } from "./logbook.js";
 import { recordDecision, type Decision } from "./approvals.js";
@@ -134,11 +135,12 @@ export function createApp(cfg: StudioConfig) {
     return c.json(await trustReport(cfg, p));
   });
 
-  // K2: the engineer reviewed lock and approvals that the register does not know and accepts them (explicit action).
+  // K2/K5: the engineer reviewed lock, approvals and result changes the register does not know and accepts them.
   app.post("/api/projects/:p/register/adopt", async c => {
     const p = c.req.param("p");
     projectDir(cfg, p);
     adoptIntoRegister(cfg, p, readLock(cfg, p), lockHash);
+    acceptResults(cfg, p);
     return c.json(await trustReport(cfg, p));
   });
 

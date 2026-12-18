@@ -17,7 +17,7 @@ export function IntegrityPanel({ integrity, compact = false, project, onChanged 
   if (!integrity) return <Panel title="Core integrity" id="integrity"><span className="text-fg-2">Checking…</span></Panel>;
   const all = [...integrity.modified, ...integrity.committedSinceBaseline];
   const findings = integrity.findings ?? [];
-  const registerFindings = findings.filter(f => f.kind === "register");
+  const registerFindings = findings.filter(f => f.kind === "register" || f.kind === "results");
   const adopt = async () => {
     setConfirmAdopt(false); setError(null);
     try { await api(`/api/projects/${encodeURIComponent(project ?? "")}/register/adopt`, { method: "POST" }); onChanged?.(); }
@@ -45,9 +45,9 @@ export function IntegrityPanel({ integrity, compact = false, project, onChanged 
         </div>
       )}
       {error && <p className="mb-2 text-xs text-bad">{error}</p>}
-      <ConfirmDialog open={confirmAdopt} title="Adopt lock and approvals into the register?" confirmLabel="Adopt"
+      <ConfirmDialog open={confirmAdopt} title="Adopt lock, approvals and results into the register?" confirmLabel="Adopt"
         onCancel={() => setConfirmAdopt(false)} onConfirm={adopt}
-        body={<>The current <span className="mono">constraints_lock.json</span> and every decision in <span className="mono">approvals.json</span> are recorded as accepted by you. FluidForge's runner acts on approvals; adopt only what you reviewed.</>} />
+        body={<>The current <span className="mono">constraints_lock.json</span>, every decision in <span className="mono">approvals.json</span> and the current result files are recorded as accepted by you. FluidForge's runner acts on approvals; adopt only what you reviewed.</>} />
       {!compact && (
         <div className="mb-2 text-sm">
           <KV k="HEAD" v={`${integrity.shortSha ?? "—"} (${integrity.branch ?? "—"})`} />

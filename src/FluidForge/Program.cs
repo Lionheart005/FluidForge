@@ -75,6 +75,30 @@ namespace FluidForge
 
                 ProjectContext context = OptimizeCommand.LoadConfiguration(definition, cli.ProjectDirectoryArgument);
 
+                // K5: finished results are read-only between commands. Release them for this command (it may resume,
+                // recheck or write diagnose.json) and seal every completed run again when it ends, successful or not.
+                string resultsRoot = SimulationContext.DefaultWorkingDirectory(context.Project);
+                ResultProtection.Release(resultsRoot);
+                try
+                {
+                    return RunProjectCommand(cli, args, definition, context);
+                }
+                finally
+                {
+                    ResultProtection.SealCompleted(resultsRoot);
+                }
+            }
+            catch (Exception e)
+            {
+                OptimizeCommand.Report(e);
+                return 1;
+            }
+        }
+
+        private static int RunProjectCommand(CliArguments cli, string[] args, IProjectDefinition definition, ProjectContext context)
+        {
+            {
+
                 // --print-config prints the effective configuration and exits without starting a run.
                 if (cli.PrintConfig)
                 {
@@ -144,11 +168,6 @@ namespace FluidForge
 
                 OptimizeCommand.RunOptimization(definition, context, args, resume: cli.Resume);
                 return 0;
-            }
-            catch (Exception e)
-            {
-                OptimizeCommand.Report(e);
-                return 1;
             }
         }
 
