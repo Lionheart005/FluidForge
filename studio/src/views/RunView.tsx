@@ -4,6 +4,7 @@ import type { RunData, SyncStatus, VariantRow } from "../../shared/types";
 import { api, fileUrl, fmt, pct, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { Plot, STATUS_STYLE } from "../components/Plot";
+import { StlViewer } from "../components/StlViewer";
 import { Button, ConfirmDialog, ErrorLine, KV, Marker, outcomeLabel, outcomeTone, Panel, Unit, type Tone } from "../ui";
 
 const statusTone = (s: VariantRow["status"]): Tone => (s === "Valid" ? "ok" : s === "Failed" ? "bad" : s === "Infeasible" ? "warn" : s === "Baseline" ? "accent" : "neutral");
@@ -323,12 +324,20 @@ function VariantTable({ data, selected, onSelect }: { data: RunData; selected: s
   );
 }
 
-function VariantDrawer({ ctx, row, onClose }: { ctx: AppCtx; data: RunData; row: VariantRow; onClose: () => void }) {
+function VariantDrawer({ ctx, data, row, onClose }: { ctx: AppCtx; data: RunData; row: VariantRow; onClose: () => void }) {
+  const [show3d, setShow3d] = useState(false);
+  const stlRel = row.stlPath ? row.stlPath.replace(/\\/g, "/").split("/").pop() : null;
+  const relDir = data.dir.id ? `${data.dir.id}/` : "";
   return (
     <Panel title={`Variant ${row.id}`} actions={<Button variant="ghost" onClick={onClose}>Close</Button>} bodyClass="p-3 overflow-auto max-h-[560px]">
       <div className="mb-2"><Marker strong tone={statusTone(row.status)} label={`${row.status}${row.failedStage !== "None" ? ` · ${row.failedStage}` : ""}`} /></div>
       {row.thumbnail ? <img src={fileUrl(ctx.project, row.thumbnail, ctx.source)} alt={`Isometric thumbnail of ${row.id}`} className="mb-2 block w-full border border-border" />
         : <div className="mb-2 border border-border p-3 text-xs text-fg-2">No thumbnail. Render with <span className="mono">--thumbnails</span>.</div>}
+      {stlRel && ctx.source === "local" && (
+        <div className="mb-2">
+          {show3d ? <StlViewer url={fileUrl(ctx.project, `${relDir}${stlRel}`)} onClose={() => setShow3d(false)} /> : <Button onClick={() => setShow3d(true)}>Open 3D preview</Button>}
+        </div>
+      )}
       <Section title="Objectives" values={row.objectives} />
       <Section title="Constraint margins (≥ 0 feasible)" values={row.constraints} bad={v => v < 0} />
       <Section title="Design parameters" values={row.parameters} />

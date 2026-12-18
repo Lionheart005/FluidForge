@@ -312,7 +312,7 @@ write(`results/${P}/inspection/inspection-summary.json`, { BoundingBoxMm: { X: 1
 
 // ---------------------------------------------------------------- images: real renders of TwoTierRing geometry (illustrative)
 const assets = path.join(here, "assets");
-for (const [from, to] of [["thumbnails", `${dir}/thumbnails`], ["inspection", `results/${P}/inspection`]]) {
+for (const [from, to] of [["thumbnails", `${dir}/thumbnails`], ["inspection", `results/${P}/inspection`], ["geometry", dir]]) {
   const src = path.join(assets, from);
   if (!fs.existsSync(src)) continue;
   for (const f of fs.readdirSync(src)) {

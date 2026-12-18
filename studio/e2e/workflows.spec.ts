@@ -121,3 +121,12 @@ test("config: unapproved gate override is red, approved deviation amber; operati
   await page.getByRole("button", { name: "Preview change" }).click();
   await expect(page.getByTestId("operational-preview")).toContainText("requirement relaxed");
 });
+
+test("6C.1: the lazy-loaded 3D preview opens a variant STL", async ({ page }) => {
+  await page.goto("/#/DemoManifold/run");
+  await page.getByTestId("variant-table").getByText("Gen1_Var1", { exact: true }).click();
+  await page.getByRole("button", { name: "Open 3D preview" }).click();
+  await expect(page.getByTestId("stl-viewer")).toContainText("20.0 × 20.0 × 20.0 mm · 4 triangles", { timeout: 15000 });
+  await page.getByRole("button", { name: "Close 3D" }).click();
+  await expect(page.getByTestId("stl-viewer")).toHaveCount(0);
+});
