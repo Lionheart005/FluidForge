@@ -84,6 +84,9 @@
         "additionalProperties": false
       }
     },
+    "CoreBaselineCommit": {
+      "type": "string"
+    },
     "LockSha256": {
       "type": "string"
     },

@@ -217,6 +217,12 @@ namespace FluidForge.Core.ControlRoom
 
         /// <summary>SHA-256 (hex) of this lock's canonical content without this field (computed by <c>studio/</c>).</summary>
         public string? LockSha256 { get; set; }
+
+        /// <summary>
+        /// Git commit (full SHA) at sign-off. The Control Room independently lists every committed change outside
+        /// <c>src/projects/&lt;Name&gt;/</c> since this commit (Core Integrity), in addition to uncommitted changes.
+        /// </summary>
+        public string? CoreBaselineCommit { get; set; }
     }
 
     /// <summary>One human decision on a specification version (<c>.control-room/approvals.json</c>).</summary>

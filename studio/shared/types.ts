@@ -1,0 +1,213 @@
+// Shared API types of the FluidForge Control Room (server <-> web). Plain data only.
+
+export type IntegrityStatus = "verified" | "modified" | "unknown";
+
+export interface ModifiedPath {
+  path: string;
+  /** git porcelain code, e.g. "M", "A", "D", "??", or "committed" for changes since the baseline commit. */
+  code: string;
+  /** Protected area the path belongs to. */
+  area: "core" | "schemas" | "scripts" | "studio" | "tools" | "tests" | "third_party" | "other-project" | "other";
+}
+
+export interface IntegrityReport {
+  status: IntegrityStatus;
+  gitAvailable: boolean;
+  headSha: string | null;
+  shortSha: string | null;
+  branch: string | null;
+  project: string | null;
+  allowedPrefix: string | null;
+  modified: ModifiedPath[];
+  committedSinceBaseline: ModifiedPath[];
+  baselineCommit: string | null;
+  baselineNote: string;
+  checkedAt: string;
+  message: string;
+}
+
+export interface ProjectSummary {
+  name: string;
+  hasBrief: boolean;
+  hasLock: boolean;
+  hasLogbook: boolean;
+  hasDesignSummary: boolean;
+  hasLocalResults: boolean;
+  syncedServers: string[];
+  isTemplate: boolean;
+}
+
+export interface BriefObjective { Name: string; Metric?: string | null; Direction: "Minimize" | "Maximize"; Weight: number; Unit?: string | null }
+export interface BriefConstraint { Name: string; Metric?: string | null; Kind: "AtMost" | "AtLeast"; Limit: number; Unit?: string | null }
+export interface AllowedDeviation { Section: string; Key: string; Value?: string | null; Reason: string }
+export interface BaselineSpec { Mode: "None" | "Nominal" | "Parameters"; Parameters: Record<string, number>; Description?: string | null; MinSignificantImprovement?: number | null }
+
+export interface ProjectBrief {
+  SchemaVersion: number;
+  ProjectName: string;
+  ProblemStatement: string;
+  Interfaces?: string | null;
+  KeepOuts?: string | null;
+  ManufacturingMethod?: string | null;
+  PhysicsIntent: string;
+  Presets: { Simulation?: string | null; Fem?: string | null; Material?: string | null; Optimizer?: string | null };
+  AllowedDeviations: AllowedDeviation[];
+  Objectives: BriefObjective[];
+  Constraints: BriefConstraint[];
+  Budget: { MaxIterations: number; VariantsPerIteration: number; ServerTarget?: string | null };
+  Baseline: BaselineSpec;
+  SpecChangePolicy: "Autonomous" | "ApprovalRequired";
+  Notes?: string | null;
+  UpdatedUtc?: string | null;
+}
+
+export interface ConstraintsLock extends Omit<ProjectBrief, "ProjectName" | "ProblemStatement" | "Interfaces" | "KeepOuts" | "ManufacturingMethod" | "PhysicsIntent" | "Budget" | "Notes" | "UpdatedUtc" | "SchemaVersion"> {
+  SchemaVersion: number;
+  Project: string;
+  SignedOffUtc: string;
+  SignedOffBy?: string | null;
+  BriefSha256?: string | null;
+  LockSha256?: string | null;
+  CoreBaselineCommit?: string | null;
+}
+
+export interface LockCheck {
+  present: boolean;
+  integrity: "ok" | "tampered" | "missing" | "unsigned";
+  expectedSha256: string | null;
+  storedSha256: string | null;
+  briefChangedSinceSignOff: boolean | null;
+  presetChecks: { role: string; brief: string; actual: string[]; ok: boolean }[];
+  unapprovedOverrides: { section: string; key: string; presetValue: string; effectiveValue: string; qualityGate: boolean }[];
+  approvedOverrides: { section: string; key: string; effectiveValue: string; reason: string }[];
+}
+
+export interface PresetDiffEntry {
+  Section: string; Key: string; Preset: string; PresetValue: string; EffectiveValue: string;
+  Status: "Preset" | "Overridden" | "RepeatsPreset"; OverriddenBy: string | null; QualityGate: boolean; AllowedByBrief?: boolean;
+}
+
+export interface SpecChange { Category: string; Item: string; Before: string | null; After: string | null; DisplayClass: string; Text: string }
+
+export interface SpecVersionEntry {
+  Version: string; Fingerprint: string; FirstSeenUtc: string; LastSeenUtc: string; RunStarts: string[];
+  PreviousVersion: string | null; ChangesFromPrevious: SpecChange[]; DisplayClass: string;
+  ChangesFromReference: SpecChange[]; ReferenceDisplayClass: string;
+  Champion: { Id: string; Fitness: number; Objectives: Record<string, number>; ConstraintActuals: Record<string, number> } | null;
+  Flags: { MeetsReferenceRequirements: boolean | null; DominatedByPreviousChampion: boolean | null; Verdict: string; Notes: string[] } | null;
+  ApprovalState: string;
+}
+
+export interface SpecHistory {
+  Project: string; SpecChangePolicy: string; CurrentVersion: string | null;
+  Reference: { Source: string; SpecVersion: string | null; Fingerprint: string | null };
+  Versions: SpecVersionEntry[];
+  Log: { TimestampUtc: string; Kind: string; SpecVersion: string | null; Text: string }[];
+  Outcome: RunOutcome | null;
+}
+
+export interface RunOutcome {
+  Classification: "Improved" | "NoSignificantImprovement" | "Infeasible" | "NotClassified";
+  Reason: string; ReferenceSource: string | null; ReferenceSpecVersion: string | null; BaselineId: string | null;
+  BaselineValid: boolean; Candidates: number; FeasibleUnderReference: number; UndecidedUnderReference: number; BestId: string | null;
+  Gains: { Objective: string; Direction: string; Baseline: number; Value: number; RelativeGain: number; Band: number; Significant: boolean; SignificantlyWorse: boolean; BandSource: string }[];
+  BandMethod: string; Notes: string[];
+}
+
+export interface VariantRow {
+  id: string;
+  iteration: number;
+  variant: number;
+  fidelity: string;
+  status: "Valid" | "Infeasible" | "Failed" | "Disqualified" | "Baseline";
+  failedStage: string;
+  fitness: number | null;
+  feasible: boolean;
+  resultGrade: string | null;
+  specVersion: string | null;
+  stlPath: string;
+  thumbnail: string | null;
+  parameters: Record<string, number>;
+  objectives: Record<string, number>;
+  constraints: Record<string, number>;
+  metrics: Record<string, number>;
+}
+
+export interface RunDirInfo { id: string; label: string; relPath: string; hasResults: boolean }
+
+export interface RunData {
+  source: string;
+  dir: RunDirInfo;
+  columns: { parameters: string[]; objectives: string[]; constraints: string[]; metrics: string[] };
+  rows: VariantRow[];
+  diagnose: Record<string, unknown> | null;
+  presetDiff: { Entries: PresetDiffEntry[]; Presets: { Stage: string; Preset: string; IsProduction: boolean }[]; Summary: Record<string, number | null>; HasLock: boolean } | null;
+  effectiveConfig: Record<string, unknown> | null;
+  specHistory: SpecHistory | null;
+  pareto: Record<string, unknown> | null;
+  specPause: { State: string; SpecVersion: string; Fingerprint: string; SinceUtc: string } | null;
+  resultGrade: string | null;
+}
+
+export interface LogbookEntryView {
+  line: number;
+  valid: boolean;
+  problems: string[];
+  raw: string;
+  timestamp: string | null;
+  type: string | null;
+  title: string | null;
+  text: string | null;
+  specVersion: string | null;
+  runId: string | null;
+  variantIds: string[];
+  attachments: string[];
+}
+
+export interface ChangeCard {
+  specVersion: string;
+  previousVersion: string | null;
+  displayClass: string;
+  firstSeenUtc: string;
+  what: SpecChange[];
+  why: { title: string; text: string; timestamp: string } | null;
+  justification: "given" | "missing";
+  flags: SpecVersionEntry["Flags"];
+  championBefore: SpecVersionEntry["Champion"];
+  championAfter: SpecVersionEntry["Champion"];
+  approvalState: string;
+  fingerprint: string;
+  isReference: boolean;
+}
+
+export interface SinceLastVisit {
+  since: string | null;
+  evaluations: number;
+  validPct: number | null;
+  failures: number;
+  specChanges: Record<string, number>;
+  bestImprovement: { classification: string; text: string } | null;
+}
+
+export interface LogbookData {
+  status: { markdown: string | null; problems: string[] };
+  entries: LogbookEntryView[];
+  changeCards: ChangeCard[];
+  sinceLastVisit: SinceLastVisit;
+}
+
+export interface WorkflowGraphNode {
+  Id: string; Type: string; Label?: string; InputStep?: string | null; SeedFromStep?: string | null; Optimizer?: string | null;
+  PauseForApproval?: boolean; Stages?: { Id: string; Solver: string; Preset?: string | null; MeshFactor?: number | null; Gate?: unknown }[];
+  [key: string]: unknown;
+}
+
+export interface SyncStatus { running: boolean; lastResult: { ok: boolean; message: string; finishedAt: string; files: number } | null }
+
+export interface RunControlStatus {
+  running: boolean;
+  pid: number | null;
+  target: "local" | "server" | null;
+  startedAt: string | null;
+  logTail: string[];
+}

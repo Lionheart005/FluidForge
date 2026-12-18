@@ -60,3 +60,12 @@ docs/archive/MantaAuv_TestlaufBericht_v1.pdf
 # Archived historical plans (kept locally only)
 .old/
 .plans/Comments.txt
+
+# Phase 6 Control Room (studio/): dependencies, build output, Playwright artifacts and screenshots
+studio/node_modules/
+studio/dist/
+studio/test-results/
+studio/playwright-report/
+studio/screenshots/
+studio/.studio-state/
+studio/test-fixtures/repo/
