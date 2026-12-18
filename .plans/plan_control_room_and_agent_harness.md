@@ -391,6 +391,7 @@ Order K1 → K3 → K2 → K5 → K4 → K6 → K11 stage 1 / K8 → §3.1 → �
 | K6 / E5 / E6 | `8573750` | FastAndDirty OpenFOAM presets `LayerCoverageGate: Warn` (hard minimum stays), two-sided test; E5 documented; checklist 6A.4/6A.5/6B.4 ticked. |
 | K11 stage 1 / K8 / E7 | `ad908df` | 11 early-return tests now skip honestly; four known failures diagnosed (`docs/known-issues.md`, category `KnownIssue`); CantileverBridge stale metric name fixed; timing test → `Performance`; playbook test → CLI contract test. |
 | §3.1 / E2 | `777f911` | WindTower, BiDirPipe and their results moved to `.old/` (local). |
+| §3.4 clean clone | `0a5827c` | the Linux PicoGK runtime is copied into the build output from `$PICOGK_BUILD_DIR`; voxel tests skip honestly without it. Clean clone WSL 1725/1 skipped/0 failed, studio 78/78; Windows without solvers 1724/2 skipped/0 failed. |
 | §3.2 / K7 / K9 / E3 | `51e8e5c` | README usage A/B, roadmap, WSL operation, CONTRIBUTING rules, third-party notices. |
 
 **Deviation:** K11 criterion 7 (own fixture instead of TwoTierRing for three specification test files) is deferred: it needs a separate test project definition, not only frozen files; reason and proposal in `.plans/test_audit.md`. TwoTierRing stays unchanged (E1), so nothing breaks now.
