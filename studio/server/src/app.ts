@@ -10,6 +10,7 @@ import { exists, nowUtc, readJson, readText, safeJoin } from "./fsx.js";
 import { headCommit } from "./git.js";
 import { adoptIntoRegister } from "./register.js";
 import { acceptResults } from "./resultWatch.js";
+import { acceptOtherProjects } from "./localChanges.js";
 import { trustReport } from "./trust.js";
 import { buildLogbook } from "./logbook.js";
 import { recordDecision, type Decision } from "./approvals.js";
@@ -141,6 +142,7 @@ export function createApp(cfg: StudioConfig) {
     projectDir(cfg, p);
     adoptIntoRegister(cfg, p, readLock(cfg, p), lockHash);
     acceptResults(cfg, p);
+    acceptOtherProjects(cfg, p);
     return c.json(await trustReport(cfg, p));
   });
 

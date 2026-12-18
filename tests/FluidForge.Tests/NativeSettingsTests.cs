@@ -51,6 +51,18 @@ namespace FluidForge.Tests
             Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
         }
 
+        /// <summary>K4: the Control Room flags machine overrides of gates from this generated list.</summary>
+        [Fact]
+        public void Generated_Gate_Key_List_In_Schemas_Is_Up_To_Date()
+        {
+            string path = Path.Combine(ProjectPaths.ResolveRepositoryRoot()!, "schemas", InfoCommands.GateKeysFileName);
+            Assert.True(File.Exists(path), "schemas/gate-keys.json is missing: run --export-schemas.");
+            JsonNode committed = JsonNode.Parse(File.ReadAllText(path))!;
+            Assert.True(JsonNode.DeepEquals(committed, InfoCommands.BuildGateKeys()),
+                "schemas/gate-keys.json is out of date: run `dotnet run --project src/FluidForge -- --export-schemas`.");
+            Assert.Contains("MinLayerCoveragePercent", committed["GateKeys"]!.AsArray().Select(n => n!.GetValue<string>()));
+        }
+
         [Fact]
         public void Generated_Native_Keyword_Map_In_Schemas_Is_Up_To_Date()
         {

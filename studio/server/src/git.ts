@@ -42,7 +42,8 @@ export function parsePorcelainZ(output: string): { code: string; path: string }[
  * Independent Core Integrity check (plan section 2, Layer 1): runs `git` itself and never trusts self-reported
  * flags. Green only when there is no tracked or untracked modification outside `src/projects/<project>/`, and --
  * when the signed-off lock names a baseline commit -- no committed change outside that folder since the baseline.
- * Gitignored files (results/, bin/, *.local.json, ...) are not reported by git and therefore not checked.
+ * Gitignored files (results/, bin/, *.local.json, local projects) are not reported by git; trust.ts adds what of them
+ * matters (machine overrides, other local projects, results, the register).
  */
 export async function coreIntegrity(repoRoot: string, project: string | null, baselineCommit: string | null): Promise<IntegrityReport> {
   const allowedPrefix = project ? `src/projects/${project}/` : null;

@@ -4,16 +4,23 @@ import { lockHash, readLock } from "./brief.js";
 import { coreIntegrity } from "./git.js";
 import { registerFindings } from "./register.js";
 import { resultFindings } from "./resultWatch.js";
+import { otherProjectFindings, overrideFindings } from "./localChanges.js";
 
 /**
  * The Core Integrity badge: the independent git check (6B.1) plus what git cannot see -- lock and approvals the Control
- * Room did not record (K2 register) and results changed after the fact (K5). Red findings count like changed core paths: launching needs an explicit
+ * Room did not record (K2 register), results changed after the fact (K5), machine overrides and changes in other
+ * gitignored projects (K4). Red findings count like changed core paths: launching needs an explicit
  * acknowledgement. Amber findings are shown, but do not block.
  */
 export async function trustReport(cfg: StudioConfig, project: string): Promise<IntegrityReport> {
   const lock = readLock(cfg, project);
   const report = await coreIntegrity(cfg.repoRoot, project, lock?.CoreBaselineCommit ?? null);
-  return withFindings(report, [...registerFindings(cfg, project, lock, lockHash), ...resultFindings(cfg, project)]);
+  return withFindings(report, [
+    ...registerFindings(cfg, project, lock, lockHash),
+    ...resultFindings(cfg, project),
+    ...overrideFindings(cfg, project),
+    ...(report.gitAvailable ? await otherProjectFindings(cfg, project) : [])
+  ]);
 }
 
 export function withFindings(report: IntegrityReport, findings: TrustFinding[]): IntegrityReport {

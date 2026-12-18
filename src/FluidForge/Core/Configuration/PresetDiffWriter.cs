@@ -44,6 +44,14 @@ namespace FluidForge.Core
             "EndTime"
         };
 
+        /// <summary>
+        /// Every gate leaf name (core list plus <see cref="AdditionalGateLeaves"/>), sorted. Exported as
+        /// <c>schemas/gate-keys.json</c> so the Control Room can flag machine overrides of gates without reading C# (K4).
+        /// </summary>
+        public static IReadOnlyList<string> GateLeafNames =>
+            WorkflowValidator.QualityGateKeyNames.Concat(AdditionalGateLeaves).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.Ordinal).ToList();
+
         /// <summary>Quality gate for Control Room display (plan §2 Layer 2): core list plus <see cref="AdditionalGateLeaves"/>.</summary>
         public static bool IsGateKey(string keyPath)
         {
