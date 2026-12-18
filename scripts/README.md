@@ -279,3 +279,12 @@ For a fresh Linux server without `sudo`:
 | :--- | :--- |
 | `render_inspection_sheet.py` | Deterministic headless renderer for the Engineering Inspection Sheet, the parameter strip and variant thumbnails (pyvista/vtk in `opt-py`). Called by `FluidForge <Name> --smoke-test --render`, `--inspect` and `--thumbnails`; usable directly: `python render_inspection_sheet.py --stl part.stl --out sheet.png [--patch inlet=inlet.stl] [--zones zones.json]`. |
 | `test_render_inspection_sheet.py` | Renderer test: builds a tube with known dimensions (60 × 20 × 20 mm, 2 mm wall), renders sheet, strip and thumbnail and checks bounding box, watertightness, volume (±1 %) and the thickness estimate. Run with the `opt-py` interpreter; exit code 0 = passed. |
+
+## Optional core lock during agent sessions (Phase 6)
+
+| Script | Purpose |
+| :--- | :--- |
+| `core-lock.sh lock\|unlock\|status` | Removes (or restores) write permission on every git-tracked file under `src/FluidForge/`, `schemas/` and `studio/` and on their folders. Build output (`bin/`, `obj/`, `node_modules/`) stays writable, so build once before locking. |
+| `core-lock.ps1 lock\|unlock\|status` | Windows equivalent using the read-only file attribute (does not prevent creating new files). |
+
+Hygiene, not a security boundary: the owner can always unlock. The authority on core integrity is the Control Room's independent git check, which works with or without the lock.
