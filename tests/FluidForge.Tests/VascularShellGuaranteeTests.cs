@@ -14,7 +14,7 @@ namespace FluidForge.Tests
     [Collection(ProcessWideStateCollection.Name)]
     public sealed class VascularShellGuaranteeTests
     {
-        [Fact]
+        [RequiresPicoGkFact]
         public void Shell_Contains_The_Fluid_At_A_Capped_Junction_Blend()
         {
             var (spec, opt, degenerate) = VascularRobustnessFuzzTests.BuildRandomProblem(18);

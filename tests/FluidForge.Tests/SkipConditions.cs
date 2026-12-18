@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Xunit;
 
 using FluidForge.Core;
@@ -43,6 +44,30 @@ namespace FluidForge.Tests
         {
             if (!OperatingSystem.IsLinux() || !File.Exists(executable))
                 Skip = $"Live probe: needs Linux with {executable} installed.";
+        }
+    }
+
+    /// <summary>
+    /// Runs only where PicoGK's native runtime can be loaded. The NuGet package ships it for Windows; on Linux it is
+    /// compiled separately (setup_server.sh, $PICOGK_BUILD_DIR) and copied next to the build output when present.
+    /// Without it, voxel tests are skipped with this reason instead of failing on "Failed to load PicoGK library".
+    /// </summary>
+    public sealed class RequiresPicoGkFactAttribute : FactAttribute
+    {
+        private static readonly Lazy<bool> Available = new(() =>
+        {
+            foreach (string name in new[] { "picogk.26.2", "picogk" })
+            {
+                if (NativeLibrary.TryLoad(name, typeof(PicoGK.Library).Assembly, DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories, out _))
+                    return true;
+            }
+            return false;
+        });
+
+        public RequiresPicoGkFactAttribute()
+        {
+            if (!Available.Value)
+                Skip = "PicoGK native runtime not found (Linux: build PicoGK, see src/FluidForge/setup_server.sh; the build copies $PICOGK_BUILD_DIR/lib/picogk.so next to the output).";
         }
     }
 }

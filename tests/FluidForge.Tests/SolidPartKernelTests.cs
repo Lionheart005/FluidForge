@@ -31,7 +31,7 @@ namespace FluidForge.Tests
             _output = output;
         }
 
-        [Fact]
+        [RequiresPicoGkFact]
         public void SolidPartKernel_FloatingStarts_BoundaryZones_TopoOptPrep_And_TwoTierRing_AllPass()
         {
             const float voxelSizeMm = 0.8f;

@@ -26,7 +26,7 @@ namespace FluidForge.Tests
             _output = output;
         }
 
-        [Fact]
+        [RequiresPicoGkFact]
         public void ThickBranchAcuteY_TaperedJunctionCaps_Watertight_SmootherSeam_And_WallContainment()
         {
             const float voxelSizeMm = 0.45f;

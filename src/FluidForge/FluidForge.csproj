@@ -21,6 +21,22 @@
   </ItemGroup>
 
   <!--
+    PicoGK's NuGet package ships its native runtime for Windows only. On Linux the library is compiled separately
+    (src/FluidForge/setup_server.sh; $PICOGK_BUILD_DIR, default ~/software/PicoGK/build, as in scripts/sim-runner.sh).
+    When it exists, every build copies it next to FluidForge.dll under both names PicoGK loads, and projects that
+    reference this one (FluidForge.Tests) receive it as well, so a fresh clone runs without manual copying.
+  -->
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <PicoGkBuildDir Condition="'$(PICOGK_BUILD_DIR)' != ''">$(PICOGK_BUILD_DIR)</PicoGkBuildDir>
+    <PicoGkBuildDir Condition="'$(PicoGkBuildDir)' == ''">$(HOME)/software/PicoGK/build</PicoGkBuildDir>
+    <PicoGkNativeLinux>$(PicoGkBuildDir)/lib/picogk.so</PicoGkNativeLinux>
+  </PropertyGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And Exists('$(PicoGkNativeLinux)')">
+    <None Include="$(PicoGkNativeLinux)" Link="libpicogk.so" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(PicoGkNativeLinux)" Link="libpicogk.26.2.so" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!--
     Projects live intentionally ALONGSIDE the framework under src/projects/ rather than inside it:
     "framework here, component projects there" is immediately clear to any contributor.
 

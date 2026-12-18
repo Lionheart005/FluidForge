@@ -23,7 +23,7 @@ namespace FluidForge.Tests
             _output = output;
         }
 
-        [Fact]
+        [RequiresPicoGkFact]
         public void FluidAndShell_Y_Junction_Are_Watertight_And_Shell_Encloses_Fluid()
         {
             const float voxelSizeMm = 0.4f;
@@ -79,7 +79,7 @@ namespace FluidForge.Tests
             });
         }
 
-        [Fact]
+        [RequiresPicoGkFact]
         public void FluidVoxel_CrossSections_Match_Analytic_Profile()
         {
             const float voxelSizeMm = 0.35f;
