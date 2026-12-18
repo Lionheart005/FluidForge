@@ -73,7 +73,7 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP1 — Problem-Independent FEM Presets (Relative, Thickness-Aware Sizing; `C3D10` Everywhere)
 
 **Problem**
-- All three FEM presets use absolute millimetres ([`SimulationPresets.cs:718`](../src/FluidForge/Core/Configuration/SimulationPresets.cs#L718), [`:761`](../src/FluidForge/Core/Configuration/SimulationPresets.cs#L761), [`:805`](../src/FluidForge/Core/Configuration/SimulationPresets.cs#L805)): target 4.0 / 2.5 / 1.5 mm, minimum 1.5 / 0.8 / 0.5 mm. The CFD presets already scale relatively (cells per $D_h$ / per characteristic length); FEM does not.
+- All three FEM presets use absolute millimetres ([`SimulationPresets.cs:718`](../../src/FluidForge/Core/Configuration/SimulationPresets.cs#L718), [`:761`](../../src/FluidForge/Core/Configuration/SimulationPresets.cs#L761), [`:805`](../../src/FluidForge/Core/Configuration/SimulationPresets.cs#L805)): target 4.0 / 2.5 / 1.5 mm, minimum 1.5 / 0.8 / 0.5 mm. The CFD presets already scale relatively (cells per $D_h$ / per characteristic length); FEM does not.
   - **Aircraft wing** (span in metres, skins 1–3 mm): a solid printed 1 m wing at 2.5 mm gives ~1.8 M quadratic tets (~7 M DOF); a hollow skin with ≥ 2 elements through 1.5 mm gives > 10⁷ elements. Not runnable in an optimization loop.
   - **Hydraulic valve** (tens of mm, bores of a few mm, fillets < 1 mm, high internal pressure): stress concentrations at cross-bore intersections need local sizes far below the `Medium` minimum of 0.8 mm.
 - `FastAndDirty` uses linear `C3D4` tets, which are known to lock in bending (measured −33 % / −69 %). It was never tested.
@@ -105,9 +105,9 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP2 — Mesher Robustness and Physically Justified Mesh-Quality Gate
 
 **Problem**
-- The scaled-Jacobian gate (`MinJacobianThreshold = 0.05`, [`GmshFemMesher.cs:800`](../src/FluidForge/Solvers/Fem/GmshFemMesher.cs#L800)) aborts on a **single** sliver and there is no retry, so simple thin geometry fails while the resulting mesh would be accurate (§1.2). Projects work around it by lowering the threshold (`0.001`, `0.02`).
+- The scaled-Jacobian gate (`MinJacobianThreshold = 0.05`, [`GmshFemMesher.cs:800`](../../src/FluidForge/Solvers/Fem/GmshFemMesher.cs#L800)) aborts on a **single** sliver and there is no retry, so simple thin geometry fails while the resulting mesh would be accurate (§1.2). Projects work around it by lowering the threshold (`0.001`, `0.02`).
 - The corner-based check ignores the curved-element Jacobian of `C3D10` (curved mid-edge nodes from `ClassifySurfaces`/`CreateGeometry` can invert at Gauss points), and Gmsh's high-order optimizer is not enabled.
-- `MaxElementSizeMm` has **no effect**: `Mesh.CharacteristicLengthMax = min(maxSize, targetSize)` always equals the target ([`GmshFemMesher.cs:55`](../src/FluidForge/Solvers/Fem/GmshFemMesher.cs#L55), [`:668`](../src/FluidForge/Solvers/Fem/GmshFemMesher.cs#L668)).
+- `MaxElementSizeMm` has **no effect**: `Mesh.CharacteristicLengthMax = min(maxSize, targetSize)` always equals the target ([`GmshFemMesher.cs:55`](../../src/FluidForge/Solvers/Fem/GmshFemMesher.cs#L55), [`:668`](../../src/FluidForge/Solvers/Fem/GmshFemMesher.cs#L668)).
 - CalculiX's own messages are never read.
 
 **Fix**
@@ -127,13 +127,13 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP3 — Conservative, Mesh-Independent Stress Evaluation and Physics-Based Solver Gates
 
 **Problem**
-- The default stress exclusion radius is `ClampExclusionMultiplier × h` = 2 × element size ([`CalculixResultParser.cs:282`](../src/FluidForge/Solvers/Fem/CalculixResultParser.cs#L282)):
+- The default stress exclusion radius is `ClampExclusionMultiplier × h` = 2 × element size ([`CalculixResultParser.cs:282`](../../src/FluidForge/Solvers/Fem/CalculixResultParser.cs#L282)):
   - The reported `Fem_MaxVonMisesMPa` changes with preset, refinement factor, and mesh calibration even without discretization error.
   - It is **non-conservative** wherever the critical cross-section sits at a support (cantilever, mast base, flange, bracket root): micro cantilever 3.0 vs. 6.0 MPa; in `WindTower` the lowest ~12 mm (2 × 6 mm) plus an explicit 9 mm box are excluded, so the 160 MPa gate checks the mast above its most loaded section.
   - `Fem_MinSafetyFactor` and every StageGate inherit this.
 - `Fem_VonMisesP99MPa` is a **node-count** percentile, not volume-weighted as planned, so it is biased towards refined regions.
 - `Pinned` and `Fixed` are identical for solid elements (only translational DOFs) but are presented as different supports.
-- Gates: the rigid-body gate (`max displacement > 10 × bounding-box diagonal`) is far too lax; ccx `*ERROR`/`*WARNING` output (e.g. "zero pivot", "matrix singular", "nonpositive jacobian") is not scanned; only the exit code is checked ([`CalculixSolver.cs:88`](../src/FluidForge/Solvers/Fem/CalculixSolver.cs#L88)).
+- Gates: the rigid-body gate (`max displacement > 10 × bounding-box diagonal`) is far too lax; ccx `*ERROR`/`*WARNING` output (e.g. "zero pivot", "matrix singular", "nonpositive jacobian") is not scanned; only the exit code is checked ([`CalculixSolver.cs:88`](../../src/FluidForge/Solvers/Fem/CalculixSolver.cs#L88)).
 
 **Fix**
 1. **No automatic h-scaled exclusion.** Default: evaluate all nodes. Exclusions only via explicit `ExcludeFromStressEval` zones or a `ClampExclusionRadiusMm` **in millimetres** with a physical justification (e.g. bolt seat that is modelled as rigid). Every exclusion is reported (`Fem_ExcludedStressVolumeFraction`) and shown in the `.vtu`.
@@ -159,8 +159,8 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP4 — Load and Boundary-Condition Consistency (CalculiX ↔ SIMP)
 
 **Problem**
-- `FemBoundaryConditionSpec.LoadSource = CfdSurfacePressureField` is accepted by the schema but **ignored** by the deck generator ([`FemOptions.cs:127`](../src/FluidForge/Solvers/Fem/FemOptions.cs#L127)); the pressure silently stays at `PressureMPa = 0`.
-- **SIMP pressure is physically wrong** ([`voxel_simp_langelaar.py:1260`](../scripts/topology/voxel_simp_langelaar.py#L1260)): the force acts along the zone **axis** instead of the surface normal, with magnitude p·h² per matched node. A pressurized bore is pushed axially; the net force of a closed internal cavity is not zero. Internal pressure is the defining load case of fluidic parts.
+- `FemBoundaryConditionSpec.LoadSource = CfdSurfacePressureField` is accepted by the schema but **ignored** by the deck generator ([`FemOptions.cs:127`](../../src/FluidForge/Solvers/Fem/FemOptions.cs#L127)); the pressure silently stays at `PressureMPa = 0`.
+- **SIMP pressure is physically wrong** ([`voxel_simp_langelaar.py:1260`](../../scripts/topology/voxel_simp_langelaar.py#L1260)): the force acts along the zone **axis** instead of the surface normal, with magnitude p·h² per matched node. A pressurized bore is pushed axially; the net force of a closed internal cavity is not zero. Internal pressure is the defining load case of fluidic parts.
 - SIMP `TotalForce` is spread uniformly over **all** matched nodes, including interior nodes of Box/Cylinder zones (a body-like load), while CalculiX applies an area-weighted surface traction. The optimizer and the validation FEM see different load cases.
 - SIMP `Sliding` rounds oblique normals to the dominant axis; CalculiX uses a proper `*TRANSFORM`.
 - SIMP self-weight is design-independent (`ρ·h³·volfrac` on every voxel).
@@ -178,8 +178,8 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP5 — Material Library Correctness and Traceability
 
 **Problem**
-- `FemMaterialOptions.Name` defaults to `"AlSi10Mg"` ([`FemOptions.cs:65`](../src/FluidForge/Solvers/Fem/FemOptions.cs#L65)): `"Material": { "Preset": "PLA" }` produces PLA properties labelled `ALSI10MG` in the deck and reports.
-- A custom material with missing properties is silently completed with AlSi10Mg values ([`FemOptions.cs:95`](../src/FluidForge/Solvers/Fem/FemOptions.cs#L95)).
+- `FemMaterialOptions.Name` defaults to `"AlSi10Mg"` ([`FemOptions.cs:65`](../../src/FluidForge/Solvers/Fem/FemOptions.cs#L65)): `"Material": { "Preset": "PLA" }` produces PLA properties labelled `ALSI10MG` in the deck and reports.
+- A custom material with missing properties is silently completed with AlSi10Mg values ([`FemOptions.cs:95`](../../src/FluidForge/Solvers/Fem/FemOptions.cs#L95)).
 - Values carry no source or material condition. Examples: `Steel_316L` yield 290 MPa is above the ASTM A240 minimum for annealed wrought 316L (170 MPa) and far below typical LPBF 316L; AlSi10Mg differs strongly between as-built and heat-treated LPBF; FDM polymers are strongly anisotropic (Z strength well below XY).
 
 **Fix**
@@ -194,12 +194,12 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP6 — Voxel-SIMP / Langelaar: Honest Printability and Mesh-Independent Design
 
 **Problem**
-- The 3 × 3 (Moore) support footprint for 45° allows ~54.7° overhang along the diagonals ([`voxel_simp_langelaar.py:401`](../scripts/topology/voxel_simp_langelaar.py#L401)); every angle between 26.6° and 56.3° maps to the same stencil without warning.
+- The 3 × 3 (Moore) support footprint for 45° allows ~54.7° overhang along the diagonals ([`voxel_simp_langelaar.py:401`](../../scripts/topology/voxel_simp_langelaar.py#L401)); every angle between 26.6° and 56.3° maps to the same stencil without warning.
 - `TopoOpt_OverhangViolationPercent` uses the **same** footprint as the filter, so it cannot detect the filter's own blind spots.
-- Scenario A runs `RepairFloatingStarts: true` ([`TwoTierRing/workflow.json:86`](../src/projects/TwoTierRing/workflow.json#L86)), so the reported `Reconstructed_FloatingStarts = 0` is counted **after** repair, not "thanks to Langelaar".
+- Scenario A runs `RepairFloatingStarts: true` ([`TwoTierRing/workflow.json:86`](../../src/projects/TwoTierRing/workflow.json#L86)), so the reported `Reconstructed_FloatingStarts = 0` is counted **after** repair, not "thanks to Langelaar".
 - `FilterRadiusVoxels` is in voxels, so the minimum member size and the design depend on the voxel size.
-- Voxel size 4 mm vs. 1.8 mm channel walls in `TwoTierRing` ([`workflow.json:67`](../src/projects/TwoTierRing/workflow.json#L67)): the non-design walls cannot be represented.
-- Voxelization fallback silently treats the whole bounding box as inside when a mesh is not watertight ([`voxel_simp_langelaar.py:213`](../scripts/topology/voxel_simp_langelaar.py#L213)).
+- Voxel size 4 mm vs. 1.8 mm channel walls in `TwoTierRing` ([`workflow.json:67`](../../src/projects/TwoTierRing/workflow.json#L67)): the non-design walls cannot be represented.
+- Voxelization fallback silently treats the whole bounding box as inside when a mesh is not watertight ([`voxel_simp_langelaar.py:213`](../../scripts/topology/voxel_simp_langelaar.py#L213)).
 - Compliance definitions differ: SIMP `TopoOpt_FinalCompliance` = fᵀu in N·mm, FEM `Fem_ComplianceJ` = ½ fᵀu (strain energy) in J — a factor of 2000.
 - 60 iterations without penalty continuation or projection typically leave a grey design.
 
@@ -219,8 +219,8 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP7 — Multi-Stage Pipeline: Preset Layering Transparency and Per-Physics Refinement
 
 **Problem**
-- Layer order is defaults → preset → project file → machine → inline ([`ProjectContext.cs`](../src/FluidForge/Core/Models/ProjectContext.cs)). Project `fem.json` files override the numerical keys of the stage preset, so the scenario "validation" did **not** run at preset quality: `TwoTierRing` validated with 4.5 mm elements on 1.8 mm walls and `MinJacobianThreshold 0.001` while declaring `Fem:StaticLinear:Medium`; `WindTower` uses 6 mm on 4 mm walls.
-- `stageRefinement = EffectiveMeshRefinementFactor × multiplier` ([`WorkflowController.cs:737`](../src/FluidForge/Core/Pipeline/WorkflowController.cs#L737)): a CFD-calibrated factor also scales the FEM element size in mixed pipelines.
+- Layer order is defaults → preset → project file → machine → inline ([`ProjectContext.cs`](../../src/FluidForge/Core/Models/ProjectContext.cs)). Project `fem.json` files override the numerical keys of the stage preset, so the scenario "validation" did **not** run at preset quality: `TwoTierRing` validated with 4.5 mm elements on 1.8 mm walls and `MinJacobianThreshold 0.001` while declaring `Fem:StaticLinear:Medium`; `WindTower` uses 6 mm on 4 mm walls.
+- `stageRefinement = EffectiveMeshRefinementFactor × multiplier` ([`WorkflowController.cs:737`](../../src/FluidForge/Core/Pipeline/WorkflowController.cs#L737)): a CFD-calibrated factor also scales the FEM element size in mixed pipelines.
 - Load case (material, BCs, gravity) and numerics (mesh, element, gates) share one file, which invites overriding preset numerics when only the load case should be defined.
 
 **Fix**
@@ -235,8 +235,8 @@ Each work package lists **Problem → Fix → Acceptance**. File links are relat
 ### WP8 — Scenario Projects That Are Physically Meaningful
 
 **Problem**
-- **`WindTower`:** FEM load 250 N in **Y** ([`WindTower/solvers/fem.json:20`](../src/projects/WindTower/solvers/fem.json#L20)) vs. CFD drag ≈ 0.16 N with the flow along **X** (`InletVelocity` 15 m/s): no coupling, ~1500 × apart, different direction. The mast base is excluded from stress evaluation (clamp radius + [`WindTowerGeometryGenerator.cs:91`](../src/projects/WindTower/WindTowerGeometryGenerator.cs#L91)). CFD runs `External3D:Turbulent:FastAndDirty`. The mast base sits in free stream instead of on a ground wall.
-- **`TwoTierRing`:** no internal pressure, the defining load of a fluid distributor. Instead 300 N on the inlet hex plus gravity → σ_max ≈ 1.9 MPa, safety factor ≈ 130, so the topology optimization optimizes an essentially unloaded part. The new reverse-flow objective (inflow into one of 20 outlets, [`TwoTierRingFitnessCalculator.cs:58`](../src/projects/TwoTierRing/TwoTierRingFitnessCalculator.cs#L58)) has no engineering justification and changes the showcase objective in the workflow (third objective + scalar penalty). `RequiredMetricNames` was emptied instead of using `GetRequiredMetrics(activeStageIds)`.
+- **`WindTower`:** FEM load 250 N in **Y** ([`WindTower/solvers/fem.json:20`](../../src/projects/WindTower/solvers/fem.json#L20)) vs. CFD drag ≈ 0.16 N with the flow along **X** (`InletVelocity` 15 m/s): no coupling, ~1500 × apart, different direction. The mast base is excluded from stress evaluation (clamp radius + [`WindTowerGeometryGenerator.cs:91`](../../src/projects/WindTower/WindTowerGeometryGenerator.cs#L91)). CFD runs `External3D:Turbulent:FastAndDirty`. The mast base sits in free stream instead of on a ground wall.
+- **`TwoTierRing`:** no internal pressure, the defining load of a fluid distributor. Instead 300 N on the inlet hex plus gravity → σ_max ≈ 1.9 MPa, safety factor ≈ 130, so the topology optimization optimizes an essentially unloaded part. The new reverse-flow objective (inflow into one of 20 outlets, [`TwoTierRingFitnessCalculator.cs:58`](../../src/projects/TwoTierRing/TwoTierRingFitnessCalculator.cs#L58)) has no engineering justification and changes the showcase objective in the workflow (third objective + scalar penalty). `RequiredMetricNames` was emptied instead of using `GetRequiredMetrics(activeStageIds)`.
 
 **Fix**
 1. `WindTower`: derive the structural load from the flow — at minimum the same direction as the drag and a magnitude from a documented design wind speed and safety factor (q = ½ρv², F = C_D·q·A·γ, using the CFD `C_D`), or implement the WP4 pressure mapping. Remove the base exclusion; evaluate the base cross-section per WP3. Use `StandardFine` for both stages. Model the ground as a wall or use a symmetry/ground plane at the mast base.
@@ -301,7 +301,7 @@ All results are written to a machine-readable `verification-report.json` (benchm
 - `ReproducibilityAndResumeTests` (`ToolVersionProbe`): `Probe_Lists_Every_Program_Even_If_None_Is_Installed` (expects version `unknown`)
 - `BoundaryLayerAndYPlusTests.GenerateMesh_On_Gmsh_Failure_Copies_Geo_To_ErrorLogs` and `ScaleFactorAndTunnelGuaranteeTests.GenerateMesh_Reads_ModelStl_For_Tunnel_And_Writes_Consistent_Geo_Before_Gmsh` (expect Gmsh to fail)
 
-Root cause, which is a **real bug**: `ExecutableResolver` ([`ExecutableResolver.cs:55`](../src/FluidForge/Core/Utilities/ExecutableResolver.cs#L55)) replaces **any** configured executable that is not found (e.g. `"non_existent_gmsh_binary_12345"`, a typo, or a missing custom path) by a fallback binary of the same tool kind. The configuration says X, the program silently runs and records the version of Y. That breaks reproducibility.
+Root cause, which is a **real bug**: `ExecutableResolver` ([`ExecutableResolver.cs:55`](../../src/FluidForge/Core/Utilities/ExecutableResolver.cs#L55)) replaces **any** configured executable that is not found (e.g. `"non_existent_gmsh_binary_12345"`, a typo, or a missing custom path) by a fallback binary of the same tool kind. The configuration says X, the program silently runs and records the version of Y. That breaks reproducibility.
 
 **Fix**
 1. Resolver: search fallback locations **only** when the configured value is the tool's default bare name (`SU2_CFD`, `gmsh`, `mpirun`/`mpiexec`, `ccx`). An explicit name or path that does not exist is returned unchanged and fails at execution with a clear `[CONFIG] Tool not found: <configured value>`; `sim.ps1 doctor` reports it.

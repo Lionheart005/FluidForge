@@ -2,11 +2,11 @@
 
 This document indexes FluidForge's **open post-Wave-1 work packages** across modular multi-physics orchestration, structural FEM & topology optimization, the independent Engineering Control Room & Agent Harness, thermal fin/heat-exchanger engineering, and optional outer-loop code evolution.
 
-> **Completed Wave 1 Backlog (Archived):** Earlier backlog items **1.1–4.1** (Vascular junction seam fix, 1D hydraulic ΔP calibration, reusable PicoGK `SolidPart` Kernel, BoTorch init/budget warnings & failure-aware GP, native C# multi-objective `ParEGO`, `snappyHexMesh` layer controls & deterministic decomposition, `UnsteadyStationary` multi-period guard, `FlowDistributionCv`, and lossless compaction / `ArtifactJanitor`) have been **implemented (`9d3cf2a..db05a43`), locally tested (`1374/1374`), live-verified on `BIC_4`**, and archived in [`.oldOrNotPursued/`](.oldOrNotPursued/). Optional full-core `TwoTierRing` fine-tuning (`addLayersControls` & 1D ΔP cross-check) will ride along naturally during Phase 5c Scenario A.
+> **Completed Wave 1 Backlog (Archived):** Earlier backlog items **1.1–4.1** (Vascular junction seam fix, 1D hydraulic ΔP calibration, reusable PicoGK `SolidPart` Kernel, BoTorch init/budget warnings & failure-aware GP, native C# multi-objective `ParEGO`, `snappyHexMesh` layer controls & deterministic decomposition, `UnsteadyStationary` multi-period guard, `FlowDistributionCv`, and lossless compaction / `ArtifactJanitor`) have been **implemented (`9d3cf2a..db05a43`), locally tested (`1374/1374`), live-verified on `BIC_4`**, and archived in [`.oldOrNotPursued/`](.oldOrNotPursued). Optional full-core `TwoTierRing` fine-tuning (`addLayersControls` & 1D ΔP cross-check) will ride along naturally during Phase 5c Scenario A.
 
 ---
 
-> **Status 2026-12-18:** Phase 6 (item **3.1**, [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)) and the small improvements SI-1..SI-9 ([`plan_small_improvements.md`](plan_small_improvements.md)) are **implemented on branch `phase6-control-room`** (review and real-server test by the engineer pending). Phases 5.1 (**2.3**), 5.2 (**2.4**), and 5.3 (**2.5**) are **complete** (2026-12-17). **Next step to implement:** Phase 7 (item **4**) after the merge. Binding rule for all items: real optimizations run at **`StandardFine`**; `FastAndDirty`/`Medium` presets are for testing and exploration only.
+> **Status 2026-12-18:** Phase 6 (item **3.1**, [`plan_control_room_and_agent_harness.md`](.oldOrNotPursued/plan_control_room_and_agent_harness.md)) and the small improvements SI-1..SI-9 ([`plan_small_improvements.md`](plan_small_improvements.md)) are **implemented on branch `phase6-control-room`** (review and real-server test by the engineer pending). Phases 5.1 (**2.3**), 5.2 (**2.4**), and 5.3 (**2.5**) are **complete** (2026-12-17). **Next step to implement:** Phase 7 (item **4**) after the merge. Binding rule for all items: real optimizations run at **`StandardFine`**; `FastAndDirty`/`Medium` presets are for testing and exploration only.
 
 ---
 
@@ -21,7 +21,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   1. **Level 1 (`StagePipeline`):** Declarative `Stages[]` in `simulation.json`, automatic metric prefixing, typed `NamedGeometries` + `BoundaryZones`, `ReuseMeshFromStageId`, per-stage refinement multipliers, and fail-fast `StageGateConfig`.
   2. **Level 2 (`WorkflowGraph` via `workflow.json`):** 5 composable step primitives (`Optimize`, `Select` incl. HITL `PauseForApproval`, `Transform`, `TopologyOptimize`, `Evaluate`) communicating via `CandidateCollection`.
   3. **Visual & Static Inspection:** `--check` and `--explain-workflow [--format ascii|mermaid|json]` auto-emitting `workflow-graph.json` for direct visual rendering in the Phase 6 Control Room.
-- **Detailed Plan:** [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md)
+- **Detailed Plan:** [`plan_modular_workflow_pipeline.md`](.oldOrNotPursued/plan_modular_workflow_pipeline.md)
 
 ---
 
@@ -41,7 +41,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 - **Effort / Difficulty:** High
 - **Why It Matters:** Generates self-supporting $45^\circ$ organic structural skeletons directly around fluid channels using Langelaar's layer-wise AM filter, bracketed by a PicoGK boolean reconstruction guaranteeing zero alteration of internal fluid ducts and verified by `CalculiX` `C3D10` FEM.
 - **Where to Start:** New `scripts/topology/voxel_simp_langelaar.py` and `SimpReconstructionTransformer.cs` in `Kernels/PicoGk/SolidPart/`.
-- **Detailed Plan:** [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md)
+- **Detailed Plan:** [`plan_fem_and_topology_optimization.md`](.oldOrNotPursued/plan_fem_and_topology_optimization.md)
 
 ### 2.3 Physics & Verification Hardening (Phase 5.1 — Complete 2026-12-17)
 - **Area:** FEM presets & mesher, stress evaluation, gates, SIMP loads, verification suite, preset policy, test hygiene
@@ -55,12 +55,12 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   5. **`StandardFine` as production default** with `ResultGrade` (`Final` / `Exploration`), startup banner, validator warning, and budgets separated from presets.
   6. Physically meaningful `TwoTierRing` (internal pressure) and `WindTower` (flow-consistent load) scenarios.
   7. Removal of environment-dependent nonsense tests and fix of the `ExecutableResolver` silent binary substitution they exposed.
-- **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)
+- **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](.oldOrNotPursued/plan_phase5_1_physics_hardening.md)
 
 ### 2.4 Phase 5.2 — Practical FEM Completion (Complete — 2026-12-17)
 - **Area:** FEM Meshing Pipeline, Budget Policy, Load Cases, AM Material Realism & Verification Suite
 - **Effort / Difficulty:** Medium–High (5 atomic work packages)
-- **Detailed Plan:** [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md)
+- **Detailed Plan:** [`plan_phase5_2_fem_mesh_and_budget.md`](.oldOrNotPursued/plan_phase5_2_fem_mesh_and_budget.md)
 - **Key Deliverables:**
   1. **WP5.2.1 — Controlled Element-Budget Scaling (`ElementBudgetPolicy: Fail | ScaleToFit`):** Compute $h_{\text{fit}} = h \cdot (N / (0.9 \cdot N_{\max}))^{1/3}$ down to a hard `t_min` floor (`≥ 1` element through wall thickness), publish `Fem_BudgetCapped = 1`, grade honestly via `ResultGrading` (`Exploration` unless `Fem_MeshConverged = 1`); plus OpenFOAM `maxGlobalCells` audit.
   2. **WP5.2.2 — Surface remeshing of PicoGK/SIMP parts before Gmsh:** Isotropic surface remeshing/decimation of marching-cubes STLs (`TwoTierRing`: 1.9 M facets, 650 cm³) to target `h` with watertightness and volume/deviation checks, unblocking CalculiX validation of reconstructed AM parts.
@@ -70,7 +70,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ### 2.5 Phase 5.3 — Advanced Structural Multiphysics & Solver Speed (Complete — 2026-12-17)
 - **Area:** 1-Way FSI, Stability/Dynamics & Parallel FEM Solvers
-- **Detailed Plan:** [`plan_phase5_3_fem_multiphysics_and_solver_speed.md`](plan_phase5_3_fem_multiphysics_and_solver_speed.md)
+- **Detailed Plan:** [`plan_phase5_3_fem_multiphysics_and_solver_speed.md`](.oldOrNotPursued/plan_phase5_3_fem_multiphysics_and_solver_speed.md)
 - **Key Deliverables:**
   1. **1-Way CFD → FEM Spatial Surface Pressure Mapping (`LoadSource: CfdSurfacePressureField`):** Map OpenFOAM/SU2 wall pressure fields directly onto FEM surface faces (`*DSLOAD` / consistent nodal tractions) with a hard `< 1 %` force & moment conservation gate.
   2. **Linear Buckling (`*BUCKLE`) & Modal Frequency (`*FREQUENCY`):** Essential for slender/aero structures (`WindTower`, struts, fins) where buckling load factor (`Fem_BucklingLoadFactor`) or vortex-shedding resonance (`Fem_FirstNaturalFreqHz` vs. Strouhal frequency) governs before static yield.
@@ -91,7 +91,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   3. **Pre-Flight Visual Verification:** Deterministic Python headless renderer (`scripts/visualization/render_inspection_sheet.py`) creating 3-view + isometric + cross-section + color-coded `BoundaryZones` + Min/Max parameter-extreme PNG sheets, paired with a read-only visual pipeline diagram (`@xyflow/react` from `workflow-graph.json`) and `design_summary.md`.
   4. **Run Monitoring & Server Sync:** Manual "Sync from Server" button (`sim.ps1 pull-meta`), Plotly.js Fitness/Pareto/Constraint plots, TanStack Table of all evaluated variants & abort rates, full preset dump, and Stop/Restart/HITL-Approval controls.
   5. **Structured `diagnose.json` & Optional MCP Facade:** Machine-readable run diagnostics and optional zero-LLM local MCP tool wrapper.
-- **Detailed Plan:** [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)
+- **Detailed Plan:** [`plan_control_room_and_agent_harness.md`](.oldOrNotPursued/plan_control_room_and_agent_harness.md)
 
 ---
 

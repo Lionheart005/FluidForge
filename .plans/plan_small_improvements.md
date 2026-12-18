@@ -5,7 +5,7 @@ the problem, what the code does today (with file references), the intended chang
 independent; pick any of them as a single work package (one commit per item, binding rules from
 [`README.md`](README.md) apply).
 
-Created 2026-12-18 from the Phase 6 hand-over review ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) §9.4).
+Created 2026-12-18 from the Phase 6 hand-over review ([`plan_control_room_and_agent_harness.md`](.oldOrNotPursued/plan_control_room_and_agent_harness.md) §9.4).
 
 | ID | Topic | Priority | Status |
 | :--- | :--- | :--- | :--- |

@@ -2,7 +2,7 @@
 
 > **Status:** High-level architectural concept — scheduled as **Phase 8 (Optional Evolution Layer)**, building cleanly on top of:
 > - Phase 4.7 (`plan_modular_workflow_pipeline.md`) & Phase 5 (`plan_fem_and_topology_optimization.md`) — full multi-physics CFD + FEM + AM-Topology foundation,
-> - Phase 6 ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)) — the **100% LLM-free Engineering Control Room**, independent Core-Integrity verifier, `AGENT_BRIEF.md` contract, `diagnose.json`, and deterministic Engineering Inspection Sheets,
+> - Phase 6 ([`plan_control_room_and_agent_harness.md`](.oldOrNotPursued/plan_control_room_and_agent_harness.md)) — the **100% LLM-free Engineering Control Room**, independent Core-Integrity verifier, `AGENT_BRIEF.md` contract, `diagnose.json`, and deterministic Engineering Inspection Sheets,
 > - Phase 7 ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)) — organic/technical thermal fin kernel & thermal CFD.
 >
 > *(Filename preserved for stable links.)*  
@@ -95,7 +95,7 @@ By the time Phase 8 begins, the heavy lifting is already in place from earlier p
 
 If you want to prototype diagnostics export, MCP integration, or the outer evolution loop, start here:
 
-- [`src/FluidForge/Cli/`](../src/FluidForge/Cli/) — CLI command handlers (`--run`, `--smoke-test`, `--eval-once`, `--print-config`) where `--diagnose` or machine-readable JSON output can be added.
+- [`src/FluidForge/Cli/`](../src/FluidForge/Cli) — CLI command handlers (`--run`, `--smoke-test`, `--eval-once`, `--print-config`) where `--diagnose` or machine-readable JSON output can be added.
 - [`src/FluidForge/Core/Pipeline/WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs) — Main optimization orchestration loop (inner loop) that produces `ModelRecord` histories, Pareto fronts, and run summaries.
 - [`src/FluidForge/Core/Configuration/ConfigFingerprint.cs`](../src/FluidForge/Core/Configuration/ConfigFingerprint.cs) — SHA-256 configuration fingerprinting mechanism that can be extended to enforce Gate 3 (immutable objectives & constraints).
 - [`src/FluidForge/Core/Logging/OutputConventions.cs`](../src/FluidForge/Core/Logging/OutputConventions.cs) — Standardized output directory layout, CSV/JSON artifact naming, and run-summary locations.

@@ -1,6 +1,6 @@
 # Detailed Implementation Plan: Modular Two-Level Workflow & Multi-Stage Pipeline ("Steckkastensystem")
 
-> **Scope:** Expands [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) Item **5.1** into FluidForge's general-purpose, physics-agnostic **Two-Level Modular Architecture**:
+> **Scope:** Expands [`FUTURE_IMPROVEMENTS.md`](../FUTURE_IMPROVEMENTS.md) Item **5.1** into FluidForge's general-purpose, physics-agnostic **Two-Level Modular Architecture**:
 > 1. **Level 1 — In-Variant `StagePipeline`:** Arbitrary sequences (and fail-fast gated chains) of simulations per variant (e.g., fine forward CFD + coarse reverse CFD, or FEM-first → CFD-second, or CFD → 1-Way FSI → FEM), with clean metric prefixing, per-stage mesh factors, mesh reuse, and typed artifact passing.
 > 2. **Level 2 — Cross-Loop `WorkflowGraph` (`workflow.json`):** Seamless chaining of arbitrary optimization loops, candidate selection/filtering, geometry/part transformations, topology optimization steps, and batch evaluations — supporting **any** physics order (CFD → Solid → SIMP → Validation FEM, **or** FEM-first stability optimization → Wind-CFD + Load-FEM, **or** coupled multi-physics in a single loop).
 >
@@ -11,7 +11,7 @@
 
 ## 1. Architectural Vision: Two Orthogonal Levels of Composability
 
-Today, [`WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs) and [`OptimizeCommand.cs`](../src/FluidForge/Cli/OptimizeCommand.cs) assume a single optimization loop with a homogeneous `SolverStage[]` sharing one `SimulationConfig`, one global `EffectiveMeshRefinementFactor`, and one unprefixed `PassiveParameters` namespace.
+Today, [`WorkflowController.cs`](../../src/FluidForge/Core/Pipeline/WorkflowController.cs) and [`OptimizeCommand.cs`](../../src/FluidForge/Cli/OptimizeCommand.cs) assume a single optimization loop with a homogeneous `SolverStage[]` sharing one `SimulationConfig`, one global `EffectiveMeshRefinementFactor`, and one unprefixed `PassiveParameters` namespace.
 
 To achieve a true problem-independent building-block system ("Steckkastensystem") **without** overcomplicating simple projects, FluidForge separates composition into two clean layers:
 
@@ -57,7 +57,7 @@ To achieve a true problem-independent building-block system ("Steckkastensystem"
 ## 2. Level 1: In-Variant `StagePipeline`
 
 ### 2.1 Upgrading `SolverStage` & Typed Variant Artifacts
-Currently [`SolverStage.cs`](../src/FluidForge/Core/Models/SolverStage.cs) is a 2-field record `(IMeshGenerator Mesher, ISimulationSolver Solver)`.
+Currently [`SolverStage.cs`](../../src/FluidForge/Core/Models/SolverStage.cs) is a 2-field record `(IMeshGenerator Mesher, ISimulationSolver Solver)`.
 
 1. **Rich `SolverStage` Descriptor (`src/FluidForge/Core/Models/SolverStage.cs`):**
    - Preserve backward-compatible constructor `SolverStage(IMeshGenerator Mesher, ISimulationSolver Solver)` (sets `Id = ""`, `MetricPrefix = ""`, `RefinementFactorOverride = null`).
@@ -71,7 +71,7 @@ Currently [`SolverStage.cs`](../src/FluidForge/Core/Models/SolverStage.cs) is a 
      - `StageGateConfig? Gate` (fail-fast gate evaluated immediately after this stage completes!).
 
 2. **Typed Artifacts & Boundary Zones on `GeometryResult` & `ModelRecord`:**
-   - Extend [`GeometryResult.cs`](../src/FluidForge/Core/Models/GeometryResult.cs) with:
+   - Extend [`GeometryResult.cs`](../../src/FluidForge/Core/Models/GeometryResult.cs) with:
      - `Dictionary<string, string> NamedGeometries` (e.g., `"geometry.fluid"`, `"geometry.solid"`, `"geometry.non_design"`, `"geometry.design_envelope"` — with `StlPath` automatically aliased as `"geometry.primary"`),
      - `List<BoundaryZoneSpec> BoundaryZones` (solver-agnostic geometric zone definitions — `Box`, `Cylinder`, `Sphere`, `PlaneHalfSpace`, `SurfacePatch` — carrying `Name`, `Role` such as `Mount`, `Load`, `FluidWall`, `NonDesign`, `ExcludeFromStressEval`, plus arbitrary `Parameters` dictionary).
    - Extend `ModelRecord.Artifacts` conventions (documented in `OutputConventions.cs`):
@@ -323,12 +323,12 @@ Needs **no `workflow.json` at all** — just `Stages: [FemExternalPressure (with
 
 ### Phase 4.7a — Level 1: Multi-Stage Pipeline Core
 - [x] **MP.1 — Upgraded Core Contracts (`Core/Models/` & `Core/Interfaces/`):**
-  - Extended [`SolverStage.cs`](../src/FluidForge/Core/Models/SolverStage.cs) (`Id`, `ExplicitMetricPrefix`/`MetricPrefix`, `ReuseMeshFromStageId`, `RefinementFactorMultiplier`, `RefinementFactorOverride`, `MaxSolverIterationsOverride`, `InputGeometryArtifactKey`, `InputFieldArtifactKey`, `Gate`, `Calibrate`),
-  - Added `BoundaryZones` (reusing `BoundaryZoneSpec`) and `NamedGeometries` + `ResolveGeometryPath` to [`GeometryResult.cs`](../src/FluidForge/Core/Models/GeometryResult.cs),
-  - Added `Stages`, `StageConfigDto`, `StageGateConfig`, `StageGateConstraintDto` to [`SimulationConfig.cs`](../src/FluidForge/Core/Models/SimulationConfig.cs),
+  - Extended [`SolverStage.cs`](../../src/FluidForge/Core/Models/SolverStage.cs) (`Id`, `ExplicitMetricPrefix`/`MetricPrefix`, `ReuseMeshFromStageId`, `RefinementFactorMultiplier`, `RefinementFactorOverride`, `MaxSolverIterationsOverride`, `InputGeometryArtifactKey`, `InputFieldArtifactKey`, `Gate`, `Calibrate`),
+  - Added `BoundaryZones` (reusing `BoundaryZoneSpec`) and `NamedGeometries` + `ResolveGeometryPath` to [`GeometryResult.cs`](../../src/FluidForge/Core/Models/GeometryResult.cs),
+  - Added `Stages`, `StageConfigDto`, `StageGateConfig`, `StageGateConstraintDto` to [`SimulationConfig.cs`](../../src/FluidForge/Core/Models/SimulationConfig.cs),
   - Added `GetRequiredMetrics(IReadOnlyList<string> activeStageIds)` default method on `IFitnessCalculator`, `EvaluationFailureStage.StageGate`, `ConstraintEvaluation` (`StageId`, `IsGate`), plus `IMeshReuseAdapter` and `ISolverStageFactory`.
 - [x] **MP.2 — Scoped Multi-Stage Execution in `WorkflowController`:**
-  - Refactored `RunPipelineCore` in [`WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs) to execute each stage into a scoped metric/artifact buffer, apply `MetricPrefix`, resolve `ReuseMeshFromStageId` (via `IMeshReuseAdapter` for OpenFOAM `polyMesh` cloning), evaluate `StageGate` for fail-fast early exit, remove the hardcoded SU2 cell-count fallback, preserve `Patch_*`/`geometry.*` in seeded `EvaluateVariant`, and hook per-stage compaction + multi-stage `ArtifactJanitor`.
+  - Refactored `RunPipelineCore` in [`WorkflowController.cs`](../../src/FluidForge/Core/Pipeline/WorkflowController.cs) to execute each stage into a scoped metric/artifact buffer, apply `MetricPrefix`, resolve `ReuseMeshFromStageId` (via `IMeshReuseAdapter` for OpenFOAM `polyMesh` cloning), evaluate `StageGate` for fail-fast early exit, remove the hardcoded SU2 cell-count fallback, preserve `Patch_*`/`geometry.*` in seeded `EvaluateVariant`, and hook per-stage compaction + multi-stage `ArtifactJanitor`.
 - [x] **MP.3 — Declarative Stage Factory (`Composition/SolverStageFactory.cs`):**
   - Built extensible registry mapping `"OpenFoam"`, `"Su2"`, `"Su2_2D"` (plus `Register(...)` for Phase 5 `"CalculiX"`) + `SolverConfigFile` + schema-validated inline `SolverOverrides` (`JsonConfigLoader.LoadForProjectWithOverlay`, registered under `stages/<StageId>/<file>` in `ProjectContext.Loaded` for collision-free `effective-config.json` & `ConfigFingerprint`).
   - Updated `OpenFoamProjectDefinition`, `CfdProjectDefinitionBase`, `CalibrationCommand` (`SelectCalibrationStages`), and `OptimizeCommand` (`GetRequiredMetrics`).
@@ -345,7 +345,7 @@ Needs **no `workflow.json` at all** — just `Stages: [FemExternalPressure (with
 - [x] **MP.7 — Two-Case CFD Reference Project & Integration Test:**
   - Created `src/projects/BiDirPipe/` (asymmetric PicoGK diffuser/S-duct with Level-1 `CfdForward` fine + `CfdReverse` coarse via `SolverOverrides`, plus Level-2 `workflow.json`: `bidir_opt -> pick_best`), updated `ProjectRegistryTests.cs`, and added 18 unit/regression tests in `tests/FluidForge.Tests/ModularWorkflowPipelineTests.cs` covering both CFD-first and FEM-first orderings, fail-fast gates, HITL pause/resume, Janitor pinning, and schema validation.
 - [x] **MP.8 — Documentation & Schema Enforcement:**
-  - Wrote [`docs/modular-workflows.md`](../docs/modular-workflows.md), updated [`docs/config-reference.md`](../docs/config-reference.md), regenerated `schemas/*.schema.json`, and verified `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` all pass.
+  - Wrote [`docs/modular-workflows.md`](../../docs/modular-workflows.md), updated [`docs/config-reference.md`](../../docs/config-reference.md), regenerated `schemas/*.schema.json`, and verified `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` all pass.
 
 ---
 
