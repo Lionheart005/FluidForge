@@ -1,0 +1,51 @@
+# Engineering Control Room (`studio/`)
+
+> **See also:** [Agent Playbook](agent-playbook.md) · [Configuration Reference](config-reference.md#21-specification-versioning-phase-6) · [Server Workflow](server-workflow.md) · plan: [`.plans/plan_control_room_and_agent_harness.md`](../.plans/plan_control_room_and_agent_harness.md)
+
+The Control Room is a local web app that sits **outside** the FluidForge engine. It shows the engineer what a workspace AI agent built and what a run produced, and it checks the core independently. It contains no LLM and calls no AI API.
+
+## Start
+
+```bash
+cd studio
+npm install                  # once (project-local packages only)
+npm run dev                  # API on http://127.0.0.1:5180, web app on http://localhost:5173
+```
+
+Production-style: `npm run build && npm start` (the API server then also serves the built app on port 5180). The repository root is found from the `studio/` location; override with `STUDIO_REPO_ROOT`. Other variables: `STUDIO_PORT`, `STUDIO_SYNC_DIR` (default `server-results`), `STUDIO_REMOTE_DIR` (default `Documents/FluidForge`), `STUDIO_DOTNET`.
+
+## Views
+
+| View | What it shows / does |
+| :--- | :--- |
+| **Top bar** | project, source (local results or a synced server), run state, `ResultGrade`, current `SpecVersion`, outcome, **Core Integrity badge**. Every item links to its source. |
+| **Brief** (1) | structured problem statement, tested presets, allowed deviations, objectives, constraints, budget, baseline, `SpecChangePolicy`. *Save* writes `.control-room/project_brief.json` + `AGENT_BRIEF.md`; *Sign off* writes `constraints_lock.json` (reference specification with self-hash and the current commit). *Copy initial build prompt* / *Copy refinement prompt* put a short prompt on the clipboard for your own agent. |
+| **Pre-Flight** (2) | Engineering Inspection Sheet and parameter strip (`--smoke-test --render`), measured geometry, `design_summary.md`, integrity, lock check, preset & overrides. Look here before spending server hours. |
+| **Pipeline** (3) | read-only graph from `workflow-graph.json`, coloured by `workflow-state.json`; click a step for stages, presets, overrides and gates; approve candidates at a `PauseForApproval` checkpoint. |
+| **Run** (4) | *Sync from server*, live refresh, *Launch run* / *Resume* / *Launch on server* / *Stop*, KPIs, convergence / Pareto / failure plots, outcome against the reference specification, table of every evaluation with a detail drawer (thumbnail, values, optional 3D preview). |
+| **Config** (5) | integrity details, lock check, every preset key with preset vs. effective value, the full `effective-config.json`, and safe edits of `MaxIterations`, `VariantsPerIteration` and the preset tier (preview first; comments in `simulation.json` are kept). |
+| **Logbook** (dock, `L`) | *Since your last visit* (from FluidForge data), the agent's `status.md`, the timeline of logbook entries and **change cards** (what changed, why, effect on the champion) with *Acknowledge as reference* / *Approve* / *Reject*. |
+
+Keys `1`–`5` switch views, `L` toggles the logbook.
+
+## Trust boundary
+
+- **Core Integrity** runs `git status` itself (and, after sign-off, `git diff <sign-off commit> HEAD`). Green only when nothing outside `src/projects/<Name>/` changed — including changes an agent committed. Red blocks *Launch run* until you tick the acknowledgement. It never relies on flags reported by the C# engine.
+- **Preset & overrides**: approved deviations (listed in the brief) are amber, everything else red; gate overrides carry a `GATE` tag.
+- **Lock check**: the lock's SHA-256 must match its content; editing the brief after sign-off is shown; the brief's presets are compared with the presets in effect.
+- **Specification changes** are never blocked, never hidden: each new `SpecVersion` gets a change card; a missing `SpecChange` logbook entry reads *No justification given*. With `ApprovalRequired` the run pauses until you approve.
+- Optional: `scripts/core-lock.sh lock` / `scripts/core-lock.ps1 lock` make the core read-only during agent sessions (hygiene, not a security boundary).
+
+## Server sync
+
+*Sync from server* runs the same selection as `scripts/sim.ps1 pull-meta`: the server packs only CSV, JSON manifests, the journal and PNG previews (`scripts/sync/meta-filter.rules`) and the studio swaps the result into `server-results/<Server>/<Project>/`. It needs non-interactive SSH (key-based, host in `~/.ssh/config`). Render previews on the server first with `sim.ps1 pull-meta -Thumbnails` or `FluidForge <Name> --thumbnails`.
+
+## Tests
+
+```bash
+cd studio
+npm test                  # server unit tests (Vitest)
+npm run test:e2e          # builds the app; Playwright flows + screenshots of every view (1920x1080, 1366x768)
+```
+
+Screenshots are written to `studio/screenshots/` (gitignored). The tests run against a temporary git repository generated from the synthetic fixture in `studio/test-fixtures/`.

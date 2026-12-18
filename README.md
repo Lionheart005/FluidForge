@@ -200,6 +200,9 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Verifi
 - **[3D Geometry Kernel: PicoGK (`src/FluidForge/Kernels/PicoGk/README.md`)](src/FluidForge/Kernels/PicoGk/README.md)** — Voxel modeling (`Lattice`, `Voxels`, `Mesh`, `Offset`, `StlSmoother`).
 - **[2D Geometry Kernel: `Planar2D` (`src/FluidForge/Kernels/Planar2D/README.md`)](src/FluidForge/Kernels/Planar2D/README.md)** — Analytical 2D contours (`Shape2D`, `Lattice2D`, corner detection).
 - **[Architecture & Developer Guide (`src/FluidForge/README.md`)](src/FluidForge/README.md)** — Clean architecture, interfaces, pipeline internals, and test suite.
+- **[Engineering Control Room (`docs/control-room.md`)](docs/control-room.md)** — Phase 6 local web app (`studio/`): brief and 1-click agent handover, inspection sheet, pipeline graph, run monitoring and sync, independent Core Integrity check, change cards and agent logbook. Start with `cd studio && npm install && npm run dev`.
+- **[Agent Playbook (`docs/agent-playbook.md`)](docs/agent-playbook.md)** — Rules for any workspace AI agent: edit boundaries, verification commands, presets/gates, specification changes, logbook.
+- **[MCP Facade (`tools/FluidForge.Mcp/README.md`)](tools/FluidForge.Mcp/README.md)** — Optional stdio MCP server exposing `--check`, `--smoke-test --render`, `--explain-workflow`, `--diagnose` and `preset-diff.json` as tools (no LLM inside).
 - **[Local Override Escape Hatch (`config/README.md`)](config/README.md)** — Machine-specific `*.local.json` rules.
 - **[Third-Party Notices (`THIRD_PARTY_NOTICES.md`)](THIRD_PARTY_NOTICES.md)** — PicoGK, LEAP 71 ShapeKernel, Clipper2, SU2, OpenFOAM, Gmsh, MPICH, BoTorch, and pymoo licenses.
 
