@@ -15,7 +15,7 @@ const field = "w-full";
 /** 6B.2: structured Project Setup Form, sign-off and 1-click agent handover. Writes only .control-room/ files. */
 export function BriefView({ ctx }: { ctx: AppCtx }) {
   const p = encodeURIComponent(ctx.project);
-  const res = useApi<BriefResponse>(`/api/projects/${p}/brief`);
+  const res = useApi<BriefResponse>(`/api/projects/${p}/brief${qs({ intent: ctx.draftIntent })}`);
   const catalog = useApi<Catalog>("/api/catalog");
   const [brief, setBrief] = useState<ProjectBrief | null>(null);
   const [problems, setProblems] = useState<string[]>([]);

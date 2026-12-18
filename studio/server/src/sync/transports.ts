@@ -52,10 +52,10 @@ export class LocalDirectoryTransport implements SyncTransport {
 }
 
 /** Runs a command; injectable for tests. */
-export type CommandRunner = (cmd: string, args: string[], opts?: { timeoutMs?: number }) => Promise<{ stdout: string; stderr: string }>;
+export type CommandRunner = (cmd: string, args: string[], opts?: { timeoutMs?: number; cwd?: string }) => Promise<{ stdout: string; stderr: string }>;
 
 export const defaultRunner: CommandRunner = async (cmd, args, opts) => {
-  const { stdout, stderr } = await run(cmd, args, { timeout: opts?.timeoutMs ?? 15 * 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const { stdout, stderr } = await run(cmd, args, { timeout: opts?.timeoutMs ?? 15 * 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, cwd: opts?.cwd });
   return { stdout, stderr };
 };
 

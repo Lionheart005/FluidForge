@@ -174,3 +174,18 @@ test("6C.1: the lazy-loaded 3D preview opens a variant STL", async ({ page }) =>
   await page.getByRole("button", { name: "Close 3D" }).click();
   await expect(page.getByTestId("stl-viewer")).toHaveCount(0);
 });
+
+test("K3: New project creates a project from a template and opens its brief with the chosen intent", async ({ page }) => {
+  await page.goto("/#/DemoManifold/run");
+  await page.getByRole("button", { name: "New project" }).click();
+  const panel = page.getByTestId("new-project");
+  await panel.getByLabel("Project name").fill("E2eNozzle");
+  await panel.getByLabel("Physics intent").selectOption("CoupledCfdFem");
+  await expect(panel.getByLabel("Template")).toHaveValue("Internal3D");
+  await expect(panel).toContainText("FluidForge --new-project E2eNozzle --template Internal3D");
+  await panel.getByRole("button", { name: "Create and open brief" }).click();
+  await expect(page.getByTestId("brief-view")).toContainText("Project brief — E2eNozzle");
+  await expect(page.getByLabel("Project")).toHaveValue("E2eNozzle");
+  await expect(page.getByLabel("Workflow intent")).toHaveValue("CoupledCfdFem");
+  await expect(page.getByRole("option", { name: /_Template/ })).toHaveCount(0);
+});

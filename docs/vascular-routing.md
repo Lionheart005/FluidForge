@@ -11,9 +11,11 @@ built on top of the exact same kernel.
 
 ## Step 1 — Create the project
 
-```powershell
-.\scripts\new-project.ps1 MyManifold -Template Vascular3D
+```bash
+dotnet run --project src/FluidForge -- --new-project MyManifold --template Vascular3D
 ```
+
+(Windows: `.\scripts\new-project.ps1 MyManifold -Template Vascular3D`; Control Room: *New project*.)
 
 This copies the template to `src/projects/MyManifold/` and renames classes, namespaces and JSON headers.
 

@@ -13,6 +13,8 @@ import { recordDecision, type Decision } from "./approvals.js";
 import { applyOperational, approveCandidates, previewOperational, readOperational } from "./operational.js";
 import { controlRoomDir, HttpError, listProjects, projectDir, resultsRoot, syncedServers } from "./projects.js";
 import { initialBuildPrompt, refinementPrompt } from "./prompts.js";
+import { createProject } from "./newProject.js";
+import { PROJECT_TEMPLATES, TEMPLATE_FOR_INTENT } from "../../shared/templates.js";
 import { listRunDirs, loadNativeValues, loadPipeline, loadRunData, runDirPath } from "./runs.js";
 import { runStatus, startRun, stopRun } from "./runControl.js";
 import { SchemaRegistry } from "./schemas.js";
@@ -51,6 +53,18 @@ export function createApp(cfg: StudioConfig) {
   app.get("/api/health", c => c.json({ ok: true, repoRoot: cfg.repoRoot, transport: transport.name, time: nowUtc() }));
 
   app.get("/api/projects", c => c.json(listProjects(cfg)));
+
+  // ---- K3 new project from a template (FluidForge --new-project) --------------------------------------------------
+  app.get("/api/templates", c => c.json({
+    templates: PROJECT_TEMPLATES.filter(t => exists(path.join(cfg.projectsDir, t.folder))),
+    templateForIntent: TEMPLATE_FOR_INTENT,
+    physicsIntents: PHYSICS_INTENTS
+  }));
+
+  app.post("/api/projects", async c => {
+    const body = (await c.req.json().catch(() => ({}))) as { name?: string; template?: string };
+    return c.json(await createProject(cfg, body), 201);
+  });
 
   // Tested presets from schemas/simulation.schema.json (generated from SimulationPresets), material presets from the
   // FEM material library source, optimizer names from OptimizationAlgorithmFactory. Read as data, never executed.
@@ -134,7 +148,7 @@ export function createApp(cfg: StudioConfig) {
     const agentBrief = readText(path.join(controlRoomDir(cfg, p), "AGENT_BRIEF.md"));
     const lock = readLock(cfg, p);
     return c.json({
-      brief: brief ?? emptyBrief(p), saved: !!brief, lock, agentBrief, physicsIntents: PHYSICS_INTENTS,
+      brief: brief ?? emptyBrief(p, c.req.query("intent")), saved: !!brief, lock, agentBrief, physicsIntents: PHYSICS_INTENTS,
       attachmentChanges: lock ? attachmentChanges(cfg, p, lock.Attachments ?? []) : []
     });
   });

@@ -34,7 +34,6 @@ export interface ProjectSummary {
   hasDesignSummary: boolean;
   hasLocalResults: boolean;
   syncedServers: string[];
-  isTemplate: boolean;
 }
 
 export interface BriefObjective { Name: string; Metric?: string | null; Direction: "Minimize" | "Maximize"; Weight: number; Unit?: string | null }

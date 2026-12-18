@@ -8,6 +8,7 @@ import { PipelineView } from "./views/PipelineView";
 import { RunView } from "./views/RunView";
 import { ConfigView } from "./views/ConfigView";
 import { LogbookDock } from "./views/LogbookDock";
+import { NewProjectPanel } from "./components/NewProjectPanel";
 
 export type ViewId = "brief" | "preflight" | "pipeline" | "run" | "config";
 export const VIEWS: { id: ViewId; label: string }[] = [
@@ -45,6 +46,8 @@ export interface AppCtx {
   integrity: IntegrityReport | null;
   refresh: () => void;
   go: (view: ViewId, anchor?: string) => void;
+  /** PhysicsIntent chosen in "New project" for a project whose brief is not saved yet (K3). */
+  draftIntent: string | null;
 }
 
 function readHash(): { project?: string; view?: ViewId; source?: string } {
@@ -87,9 +90,11 @@ export function App() {
   const [source, setSource] = useState<string>(initial.source ?? "local");
   const [dockOpen, setDockOpen] = useState(true);
   const [tick, setTick] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [draftIntent, setDraftIntent] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!project && projects.data?.length) setProject((projects.data.find(p => !p.isTemplate) ?? projects.data[0]).name);
+    if (!project && projects.data?.length) setProject(projects.data[0].name);
   }, [projects.data, project]);
 
   useEffect(() => {
@@ -119,8 +124,8 @@ export function App() {
   }, []);
 
   const ctx: AppCtx | null = useMemo(() => project ? {
-    project, source, overview: overview.data, integrity: integrity.data, refresh, go
-  } : null, [project, source, overview.data, integrity.data, refresh, go]);
+    project, source, overview: overview.data, integrity: integrity.data, refresh, go, draftIntent: draftIntent[project] ?? null
+  } : null, [project, source, overview.data, integrity.data, refresh, go, draftIntent]);
 
   const ov = overview.data;
   const integ = integrity.data;
@@ -135,10 +140,13 @@ export function App() {
         </div>
         <label className="flex items-center gap-1.5 text-xs text-fg-2">
           Project
-          <select aria-label="Project" value={project ?? ""} onChange={e => { setProject(e.target.value); setSource("local"); }} className="mono w-40">
-            {(projects.data ?? []).map(p => <option key={p.name} value={p.name}>{p.name}{p.isTemplate ? " (template)" : ""}</option>)}
+          <select aria-label="Project" value={project ?? ""} onChange={e => { setProject(e.target.value); setSource("local"); setCreating(false); }} className="mono w-40">
+            {(projects.data ?? []).map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
           </select>
         </label>
+        <button className="h-7 border border-border px-2 text-sm text-fg-2 hover:text-fg" onClick={() => setCreating(true)} aria-pressed={creating} title="Create a project from a template (FluidForge --new-project)">
+          New project
+        </button>
         <label className="flex items-center gap-1.5 text-xs text-fg-2">
           Source
           <select aria-label="Source" value={source} onChange={e => setSource(e.target.value)} className="mono">
@@ -182,7 +190,7 @@ export function App() {
           {VIEWS.map((v, i) => (
             <button
               key={v.id}
-              onClick={() => setView(v.id)}
+              onClick={() => { setView(v.id); setCreating(false); }}
               aria-current={view === v.id ? "page" : undefined}
               className={`flex h-8 items-center justify-between border-l-2 px-3 text-left text-sm ${view === v.id ? "border-accent bg-raised text-fg" : "border-transparent text-fg-2 hover:bg-raised hover:text-fg"}`}
             >
@@ -200,12 +208,15 @@ export function App() {
         {/* ---------------------------------------------------------------- main view */}
         <main className="min-h-0 overflow-auto" data-testid={`view-${view}`}>
           {projects.error && <div className="p-4 text-bad">{projects.error}</div>}
-          {ctx && view === "brief" && <BriefView ctx={ctx} />}
-          {ctx && view === "preflight" && <PreFlightView ctx={ctx} />}
-          {ctx && view === "pipeline" && <PipelineView ctx={ctx} />}
-          {ctx && view === "run" && <RunView ctx={ctx} />}
-          {ctx && view === "config" && <ConfigView ctx={ctx} />}
-          {!ctx && !projects.error && <div className="p-4 text-fg-2">No project found under src/projects/.</div>}
+          {creating && <NewProjectPanel onCancel={() => setCreating(false)} onCreated={(name, intent) => {
+            setDraftIntent(d => ({ ...d, [name]: intent })); setCreating(false); setSource("local"); setProject(name); setView("brief"); projects.reload();
+          }} />}
+          {!creating && ctx && view === "brief" && <BriefView key={ctx.project} ctx={ctx} />}
+          {!creating && ctx && view === "preflight" && <PreFlightView ctx={ctx} />}
+          {!creating && ctx && view === "pipeline" && <PipelineView ctx={ctx} />}
+          {!creating && ctx && view === "run" && <RunView ctx={ctx} />}
+          {!creating && ctx && view === "config" && <ConfigView ctx={ctx} />}
+          {!creating && !ctx && !projects.error && <div className="p-4 text-fg-2">No project yet. Use <b>New project</b> to create one from a template.</div>}
         </main>
 
         {dockOpen && ctx && <LogbookDock ctx={ctx} onVisited={async () => { await api(`/api/projects/${encodeURIComponent(ctx.project)}/visit`, { method: "POST" }); refresh(); }} />}

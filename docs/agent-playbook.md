@@ -7,6 +7,16 @@ FluidForge is **agent-authored, deterministically verified**: you write the proj
 
 ---
 
+## 0. Creating the Project
+
+The engineer usually creates the project in the Control Room (*New project*) and writes the brief. If the brief asks you to create it, use the same command (Linux, WSL, macOS or Windows):
+
+```bash
+dotnet run --project src/FluidForge -- --new-project <Name> --template <Internal3D|Vascular3D|3D|2D>
+```
+
+It copies `src/projects/_Template<…>/` to `src/projects/<Name>/` and replaces the placeholder name in file names, classes, namespaces and JSON headers. The name must be a C# identifier (letter first, then letters, digits, `_`). It never overwrites a folder. Pick the template from the brief's `PhysicsIntent`: `InternalCfd` → `Internal3D`, `Vascular3D` → `Vascular3D`, `External3D` → `3D`, `Planar2D` → `2D`. There is no FEM-only template: structural and coupled problems start from the template of their geometry or flow part and add FEM stages in `workflow.json` ([Modular Workflows](modular-workflows.md)). **Never edit a `_Template*` folder**: templates are public and read-only. On Windows, `scripts/new-project.ps1 <Name> -Template <Key>` wraps the same command.
+
 ## 1. Workspace Boundaries
 
 | Path | You may | Notes |
@@ -15,7 +25,7 @@ FluidForge is **agent-authored, deterministically verified**: you write the proj
 | `src/projects/<Name>/.control-room/logbook/` | **write** | your report to the engineer (§5) |
 | `src/projects/<Name>/.control-room/project_brief.json`, `constraints_lock.json`, `approvals.json`, `AGENT_BRIEF.md` | **read only** | written by the engineer / the Control Room |
 | `src/projects/<Name>/.control-room/attachments/` | **read first, never edit** | documents, images and drawings the engineer attached to the brief (listed in `AGENT_BRIEF.md`; *binding* ones state requirements). Changes after sign-off are reported. Not in git, not on the server. |
-| `src/FluidForge/**`, `schemas/**`, `scripts/**`, `studio/**`, `tools/**`, `tests/**`, other projects | **never edit** | any change is shown as a red *Core Modified* badge and blocks run launch in the Control Room |
+| `src/FluidForge/**`, `schemas/**`, `scripts/**`, `studio/**`, `tools/**`, `tests/**`, `src/projects/_Template*/`, other projects | **never edit** | any change is shown as a red *Core Modified* badge and blocks run launch in the Control Room |
 | `results/**` | read | run outputs; never edit by hand |
 
 If you believe the core has a genuine, problem-independent bug: stop, describe it as a `Question` entry in the logbook (§5) and continue within the project. Never patch the core to make one project pass.
@@ -92,7 +102,7 @@ Every project has `src/projects/<Name>/design_summary.md` (template: [`docs/temp
 
 ## 7. Hand-over Checklist
 
-- [ ] All edits are inside `src/projects/<Name>/` (check with `git status`).
+- [ ] All edits are inside `src/projects/<Name>/` (project folders are local and gitignored; the Control Room's *Core Integrity* badge checks everything else).
 - [ ] `--check` passes; `--explain-workflow --format json` shows the intended pipeline.
 - [ ] `--smoke-test --render` produces a plausible inspection sheet.
 - [ ] `design_summary.md` is complete.

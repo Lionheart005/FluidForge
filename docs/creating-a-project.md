@@ -16,12 +16,14 @@ Every component project lives in its own folder under `src/projects/<Name>/`. **
 
 ## 1. Scaffold from a Template
 
-```powershell
-.\scripts\new-project.ps1 Propeller                      # External 3D (PicoGK -> Gmsh 3D -> SU2)
-.\scripts\new-project.ps1 MyAirfoil -Template 2D         # External 2D (Planar2D -> Gmsh 2D -> SU2)
-.\scripts\new-project.ps1 MyPipe -Template Internal3D    # Internal 3D (PicoGK / ShapeKernel -> OpenFOAM)
-.\scripts\new-project.ps1 MyManifold -Template Vascular3D # Organic branched channels (Kernels.Vascular -> OpenFOAM), see docs/vascular-routing.md
+```bash
+dotnet run --project src/FluidForge -- --new-project Propeller --template 3D           # External 3D (PicoGK -> Gmsh 3D -> SU2)
+dotnet run --project src/FluidForge -- --new-project MyAirfoil --template 2D           # External 2D (Planar2D -> Gmsh 2D -> SU2)
+dotnet run --project src/FluidForge -- --new-project MyPipe --template Internal3D      # Internal 3D (PicoGK + ShapeKernel -> OpenFOAM)
+dotnet run --project src/FluidForge -- --new-project MyManifold --template Vascular3D  # Organic branched channels (Kernels.Vascular -> OpenFOAM)
 ```
+
+The same command runs behind the Control Room's *New project* dialog and the Windows wrapper `.\scripts\new-project.ps1 <Name> -Template <Key>` (default `3D`). It never overwrites an existing folder and never changes the template.
 
 This creates `src/projects/<Name>/` containing:
 

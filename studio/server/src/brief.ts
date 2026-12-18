@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AllowedDeviation, ConstraintsLock, LockCheck, PresetDiffEntry, ProjectBrief } from "../../shared/types.js";
+import { templateFor } from "../../shared/templates.js";
 import type { StudioConfig } from "./config.js";
 import { canonicalJson, exists, nowUtc, readJson, readText, sha256Hex, writeJsonAtomic, writeTextAtomic } from "./fsx.js";
 import { headCommit } from "./git.js";
@@ -28,13 +29,15 @@ export function dropEmpty<T>(value: T): T {
   return value;
 }
 
-export function emptyBrief(project: string): ProjectBrief {
+/** An unsaved brief; `intent` (from "New project") preselects PhysicsIntent and the template's production preset. */
+export function emptyBrief(project: string, intent?: string | null): ProjectBrief {
+  const physicsIntent = intent && PHYSICS_INTENTS.includes(intent) ? intent : "InternalCfd";
   return {
     SchemaVersion: 1,
     ProjectName: project,
     ProblemStatement: "",
-    PhysicsIntent: "InternalCfd",
-    Presets: { Simulation: "Internal3D:Turbulent:StandardFine", Optimizer: "Bayes" },
+    PhysicsIntent: physicsIntent,
+    Presets: { Simulation: templateFor(physicsIntent).simulationPreset, Optimizer: "Bayes" },
     AllowedDeviations: [],
     Objectives: [],
     Constraints: [],

@@ -20,7 +20,8 @@ namespace FluidForge
     class Program
     {
         /// <summary>
-        /// Usage: <c>&lt;ProjectName&gt; [ProjectDirectory] [--list-projects] [--print-config]
+        /// Usage: <c>--new-project &lt;Name&gt; [--template 3D|2D|Internal3D|Vascular3D]</c>, or
+        /// <c>&lt;ProjectName&gt; [ProjectDirectory] [--list-projects] [--print-config]
         /// [--smoke-test] [--calibrate] [--recheck[=Variant]] [--resume]</c>
         /// </summary>
         /// <returns>0 on success, 1 on failure.</returns>
@@ -30,6 +31,9 @@ namespace FluidForge
             {
                 if (VerifyFemCommand.IsRequested(args))
                     return VerifyFemCommand.Run(args);
+
+                if (NewProjectCommand.IsRequested(args))
+                    return NewProjectCommand.Run(args);
 
                 CliArguments cli = CliArguments.Parse(args);
                 var registry = ProjectRegistry.Discover();

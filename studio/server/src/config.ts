@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { SyncTransport } from "./sync/transports.js";
+import type { CommandRunner, SyncTransport } from "./sync/transports.js";
 import type { Builder, ProcessLauncher } from "./runControl.js";
 
 /**
@@ -29,6 +29,8 @@ export interface StudioConfig {
   launcher?: ProcessLauncher;
   /** Build step before a local launch (K1); injectable so tests never run dotnet. */
   builder?: Builder;
+  /** Runs short FluidForge CLI commands such as --new-project (K3); injectable for tests. */
+  cliRunner?: CommandRunner;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));

@@ -21,7 +21,7 @@ namespace FluidForge.Tests
     /// </summary>
     internal static class TemplateProjectFiles
     {
-        /// <summary>The token that <c>scripts/new-project.ps1</c> replaces with the project name.</summary>
+        /// <summary>The token that <c>FluidForge --new-project</c> (and <c>scripts/new-project.ps1</c>) replaces with the project name.</summary>
         public const string Placeholder = "MyProject";
 
         public static string Directory
@@ -314,9 +314,9 @@ namespace FluidForge.Tests
             Assert.True(File.Exists(script),
                 "scripts/new-project.ps1 is missing — without the script, using the template is manual work.");
 
-            Assert.Contains(
-                $"$Placeholder = '{TemplateProjectFiles.Placeholder}'",
-                File.ReadAllText(script));
+            // K3: the script is a thin wrapper around FluidForge --new-project, which does the replacement.
+            Assert.Equal(TemplateProjectFiles.Placeholder, FluidForge.Cli.NewProjectCommand.BasePlaceholder);
+            Assert.Contains("--new-project", File.ReadAllText(script));
         }
 
         // ------------------------------------------------------------------

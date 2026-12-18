@@ -11,7 +11,12 @@ export function isValidProjectName(name: string): boolean {
   return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name);
 }
 
+/** Template folders (src/projects/_Template*) are public and read-only in the Control Room (K3). */
+export const TEMPLATE_PREFIX = "_Template";
+
 export function projectDir(cfg: StudioConfig, name: string): string {
+  if (name.startsWith(TEMPLATE_PREFIX))
+    throw new HttpError(409, `${name} is a template and read-only: brief, sign-off and launch would write into the public template. Create a project from it with "New project".`);
   if (!isValidProjectName(name)) throw new HttpError(400, `Invalid project name '${name}'.`);
   const dir = safeJoin(cfg.projectsDir, name);
   if (!dir) throw new HttpError(400, "Invalid project path.");
@@ -32,15 +37,15 @@ export function syncedServers(cfg: StudioConfig, project: string): string[] {
   return listDirs(cfg.syncDir).filter(server => exists(path.join(cfg.syncDir, server, project)));
 }
 
+/** Projects only: templates are offered by "New project", not as something to brief or launch. */
 export function listProjects(cfg: StudioConfig): ProjectSummary[] {
   return listDirs(cfg.projectsDir)
-    .filter(name => isValidProjectName(name) && !["bin", "obj"].includes(name))
+    .filter(name => !name.startsWith(TEMPLATE_PREFIX) && isValidProjectName(name) && !["bin", "obj"].includes(name))
     .map(name => {
       const dir = path.join(cfg.projectsDir, name);
       const cr = path.join(dir, CONTROL_ROOM);
       return {
         name,
-        isTemplate: name.startsWith("_Template"),
         hasBrief: fs.existsSync(path.join(cr, "project_brief.json")),
         hasLock: fs.existsSync(path.join(cr, "constraints_lock.json")),
         hasLogbook: fs.existsSync(path.join(cr, "logbook")),
@@ -49,7 +54,7 @@ export function listProjects(cfg: StudioConfig): ProjectSummary[] {
         syncedServers: syncedServers(cfg, name)
       };
     })
-    .sort((a, b) => Number(a.isTemplate) - Number(b.isTemplate) || a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Result root of a project for a source: "local" or "server:<name>". */
