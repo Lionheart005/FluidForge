@@ -4,7 +4,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { ProjectBrief, RunData, SyncStatus } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
-import { checkLock, emptyBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
+import { ATTACHMENT_TYPES, attachmentChanges, attachmentPath, deleteAttachmentFile, storeAttachment } from "./attachments.js";
+import { checkLock, emptyBrief, persistBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
 import { exists, nowUtc, readJson, readText, safeJoin } from "./fsx.js";
 import { coreIntegrity } from "./git.js";
 import { buildLogbook } from "./logbook.js";
@@ -115,7 +116,11 @@ export function createApp(cfg: StudioConfig) {
     projectDir(cfg, p);
     const brief = readBrief(cfg, p);
     const agentBrief = readText(path.join(controlRoomDir(cfg, p), "AGENT_BRIEF.md"));
-    return c.json({ brief: brief ?? emptyBrief(p), saved: !!brief, lock: readLock(cfg, p), agentBrief, physicsIntents: PHYSICS_INTENTS });
+    const lock = readLock(cfg, p);
+    return c.json({
+      brief: brief ?? emptyBrief(p), saved: !!brief, lock, agentBrief, physicsIntents: PHYSICS_INTENTS,
+      attachmentChanges: lock ? attachmentChanges(cfg, p, lock.Attachments ?? []) : []
+    });
   });
 
   app.put("/api/projects/:p/brief", async c => {
@@ -124,6 +129,58 @@ export function createApp(cfg: StudioConfig) {
     const { brief, problems } = writeBrief(cfg, schemas, p, body);
     if (problems.length > 0) return c.json({ brief, problems }, 422);
     return c.json({ brief, problems });
+  });
+
+  // ---- SI-7 brief attachments (documents, images, drawings; never in git, never on the server) -------------------
+  app.post("/api/projects/:p/attachments", async c => {
+    const p = c.req.param("p");
+    projectDir(cfg, p);
+    const brief = readBrief(cfg, p);
+    if (!brief) throw new HttpError(409, "Save the brief once before adding attachments (they are part of the brief).");
+    const form = await c.req.parseBody({ all: true });
+    const files = ([] as unknown[]).concat(form["file"] ?? []).filter((f): f is File => typeof f === "object" && f !== null && "arrayBuffer" in f);
+    if (files.length === 0) throw new HttpError(400, "No file in the upload (form field 'file').");
+    const one = (v: unknown) => (Array.isArray(v) ? v[0] : v) as string | undefined;
+    const added = [];
+    for (const f of files) {
+      const entry = storeAttachment(cfg, p, f.name, Buffer.from(await f.arrayBuffer()),
+        { kind: one(form["kind"]) ?? null, description: one(form["description"]) ?? null, binding: one(form["binding"]) === "true" });
+      added.push(entry);
+    }
+    const { brief: saved, problems } = persistBrief(cfg, schemas, p, { ...brief, Attachments: [...(brief.Attachments ?? []), ...added] });
+    if (problems.length > 0) {
+      for (const a of added) deleteAttachmentFile(cfg, p, a.File);
+      return c.json({ problems }, 422);
+    }
+    return c.json({ added, attachments: saved.Attachments ?? [] });
+  });
+
+  app.delete("/api/projects/:p/attachments/:file", c => {
+    const p = c.req.param("p");
+    const file = c.req.param("file");
+    const brief = readBrief(cfg, p);
+    attachmentPath(cfg, p, file); // validates the name
+    deleteAttachmentFile(cfg, p, file);
+    if (!brief) return c.json({ attachments: [] });
+    const { brief: saved, problems } = persistBrief(cfg, schemas, p, { ...brief, Attachments: (brief.Attachments ?? []).filter(a => a.File !== file) });
+    if (problems.length > 0) return c.json({ problems }, 422);
+    return c.json({ attachments: saved.Attachments ?? [] });
+  });
+
+  app.get("/api/projects/:p/attachments/:file", c => {
+    const p = c.req.param("p");
+    const file = attachmentPath(cfg, p, c.req.param("file"));
+    const ext = path.extname(file).toLowerCase();
+    const type = ATTACHMENT_TYPES[ext];
+    if (!type) throw new HttpError(400, "File type not served.");
+    if (!exists(file) || !fs.statSync(file).isFile()) throw new HttpError(404, "Not found.");
+    const inline = [".pdf", ".png", ".jpg", ".jpeg", ".svg", ".txt", ".md", ".csv", ".stl"].includes(ext);
+    const headers: Record<string, string> = {
+      "Content-Type": type.contentType, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${path.basename(file)}"`
+    };
+    if (ext === ".svg") headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+    return new Response(new Uint8Array(fs.readFileSync(file)), { headers });
   });
 
   app.post("/api/projects/:p/signoff", async c => {

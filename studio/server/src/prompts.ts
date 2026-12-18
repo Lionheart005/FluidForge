@@ -8,7 +8,7 @@ export function initialBuildPrompt(project: string): string {
   return [
     `You are working on the FluidForge project "${project}".`,
     "",
-    `1. Read docs/agent-playbook.md and src/projects/${project}/.control-room/AGENT_BRIEF.md completely before editing anything.`,
+    `1. Read docs/agent-playbook.md and src/projects/${project}/.control-room/AGENT_BRIEF.md completely before editing anything, including every attachment it lists (src/projects/${project}/.control-room/attachments/).`,
     `2. Work only inside src/projects/${project}/. Never edit src/FluidForge/, schemas/, scripts/, studio/, tools/, tests/ or other projects.`,
     "3. Use the tested presets named in the brief. Every deviation is shown to the engineer; deviations not listed in the brief are marked as unapproved.",
     `4. Verify before you hand over: dotnet run --project src/FluidForge -- ${project} --check, --explain-workflow --format json --out results/${project}/workflow-graph.json, and --smoke-test --render (look at results/${project}/inspection/inspection-sheet.png).`,

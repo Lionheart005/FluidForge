@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import type { BriefConstraint, BriefObjective, ConstraintsLock, ProjectBrief } from "../../shared/types";
+import type { AttachmentChange, BriefAttachment, BriefConstraint, BriefObjective, ConstraintsLock, ProjectBrief } from "../../shared/types";
+import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { Button, CopyButton, ErrorLine, KV, Marker, Panel } from "../ui";
 
-interface BriefResponse { brief: ProjectBrief; saved: boolean; lock: ConstraintsLock | null; agentBrief: string | null }
+interface BriefResponse { brief: ProjectBrief; saved: boolean; lock: ConstraintsLock | null; agentBrief: string | null; attachmentChanges: AttachmentChange[] }
 interface Catalog { simulationPresets: string[]; femPresets: string[]; materials: string[]; optimizers: string[]; physicsIntents: string[] }
 
 const label = "flex flex-col gap-1 text-xs text-fg-2";
@@ -21,8 +22,12 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [agentBrief, setAgentBrief] = useState<string | null>(null);
+  const [attChanges, setAttChanges] = useState<AttachmentChange[]>([]);
 
-  useEffect(() => { if (res.data) { setBrief(res.data.brief); setDirty(false); } }, [res.data]);
+  useEffect(() => {
+    if (res.data) { setBrief(res.data.brief); setDirty(false); setAgentBrief(res.data.agentBrief); setAttChanges(res.data.attachmentChanges ?? []); }
+  }, [res.data]);
 
   if (!brief) return <div className="p-4 text-fg-2">{res.error ?? "Loading brief…"}</div>;
   const set = (patch: Partial<ProjectBrief>) => { setBrief({ ...brief, ...patch }); setDirty(true); };
@@ -48,6 +53,16 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
       const body = (e as { body?: { problems?: string[] } }).body;
       if (body?.problems) setProblems(body.problems); else setError((e as Error).message);
     }
+  };
+
+  // Upload/remove changed the saved brief on the server: take over only the list, keep unsaved form edits.
+  const attachmentsChanged = async (next: BriefAttachment[]) => {
+    setBrief(b => (b ? { ...b, Attachments: next } : b));
+    try {
+      const fresh = await api<BriefResponse>(`/api/projects/${p}/brief`);
+      setAgentBrief(fresh.agentBrief); setAttChanges(fresh.attachmentChanges ?? []);
+    } catch { /* preview refresh only */ }
+    ctx.refresh();
   };
 
   const updObj = (i: number, patch: Partial<BriefObjective>) => set({ Objectives: brief.Objectives.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
@@ -84,6 +99,9 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             </label>
           </div>
         </Panel>
+
+        <AttachmentsPanel project={ctx.project} saved={!!res.data?.saved} attachments={brief.Attachments ?? []} changes={attChanges}
+          onChange={next => set({ Attachments: next })} onListChanged={attachmentsChanged} />
 
         <Panel title="Tested presets">
           <div className="grid grid-cols-4 gap-3">
@@ -219,7 +237,7 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
           ) : <div className="text-sm text-fg-2">Not signed off yet. Until then the first specification version that runs is the reference.</div>}
         </Panel>
         <Panel title="AGENT_BRIEF.md (generated)" bodyClass="p-0">
-          <pre className="mono max-h-[520px] overflow-auto whitespace-pre-wrap p-3 text-xs text-fg-2" data-testid="agent-brief">{res.data?.agentBrief ?? "Saved briefs generate .control-room/AGENT_BRIEF.md from docs/templates/AGENT_BRIEF.template.md."}</pre>
+          <pre className="mono max-h-[520px] overflow-auto whitespace-pre-wrap p-3 text-xs text-fg-2" data-testid="agent-brief">{agentBrief ?? "Saved briefs generate .control-room/AGENT_BRIEF.md from docs/templates/AGENT_BRIEF.template.md."}</pre>
         </Panel>
       </div>
     </div>

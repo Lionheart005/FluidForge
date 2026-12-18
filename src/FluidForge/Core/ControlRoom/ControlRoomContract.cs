@@ -193,6 +193,45 @@ namespace FluidForge.Core.ControlRoom
 
         public string? Notes { get; set; }
         public string? UpdatedUtc { get; set; }
+
+        /// <summary>
+        /// Documents, images and drawings attached to the brief (SI-7). Files live in
+        /// <c>.control-room/attachments/</c>, are never committed to git and are not copied to the server.
+        /// </summary>
+        public List<BriefAttachment> Attachments { get; set; } = new();
+    }
+
+    /// <summary>Kinds of <see cref="BriefAttachment"/>.</summary>
+    public static class AttachmentKinds
+    {
+        public const string Requirements = "Requirements";
+        public const string Drawing = "Drawing";
+        public const string Image = "Image";
+        public const string ReferenceGeometry = "ReferenceGeometry";
+        public const string Other = "Other";
+    }
+
+    /// <summary>A file attached to the brief (<c>.control-room/attachments/&lt;File&gt;</c>).</summary>
+    public sealed class BriefAttachment
+    {
+        /// <summary>File name inside <c>.control-room/attachments/</c> (sanitized by the Control Room).</summary>
+        public string File { get; set; } = "";
+
+        /// <summary>SHA-256 (hex) of the file content when it was attached; used to detect later changes.</summary>
+        public string Sha256 { get; set; } = "";
+
+        public long SizeBytes { get; set; }
+
+        /// <summary><see cref="AttachmentKinds"/>: Requirements, Drawing, Image, ReferenceGeometry or Other.</summary>
+        public string Kind { get; set; } = AttachmentKinds.Other;
+
+        /// <summary>Short description by the engineer (what the agent should take from it).</summary>
+        public string? Description { get; set; }
+
+        /// <summary>True: the document states requirements the design must meet; false: background information.</summary>
+        public bool Binding { get; set; }
+
+        public string? AddedUtc { get; set; }
     }
 
     /// <summary>
@@ -223,6 +262,9 @@ namespace FluidForge.Core.ControlRoom
         /// <c>src/projects/&lt;Name&gt;/</c> since this commit (Core Integrity), in addition to uncommitted changes.
         /// </summary>
         public string? CoreBaselineCommit { get; set; }
+
+        /// <summary>Attachments with their hashes at sign-off (SI-7): added, removed or changed files are reported.</summary>
+        public List<BriefAttachment> Attachments { get; set; } = new();
     }
 
     /// <summary>One human decision on a specification version (<c>.control-room/approvals.json</c>).</summary>

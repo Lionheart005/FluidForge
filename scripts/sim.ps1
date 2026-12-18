@@ -182,8 +182,10 @@ function Get-DeployFiles {
         $files += Get-ChildItem -Path $full -Recurse -File
     }
 
+    # Brief attachments (.control-room/attachments/) stay on the engineer's machine (SI-7).
     $files | Where-Object {
         $_.FullName -notmatch '\\(bin|obj)\\' -and
+        $_.FullName -notmatch '\\\.control-room\\attachments\\' -and
         $_.Name -notlike '*.local.json' -and
         $_.Extension -notin @('.md', '.ps1', '.pdf')
     } | Sort-Object FullName

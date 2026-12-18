@@ -52,6 +52,9 @@ export function LockPanel({ check }: { check: LockCheck | null }) {
         {check.briefChangedSinceSignOff != null && (
           <div><Marker tone={check.briefChangedSinceSignOff ? "warn" : "ok"} label={check.briefChangedSinceSignOff ? "Brief edited after sign-off (sign off again to make it the reference)" : "Brief unchanged since sign-off"} /></div>
         )}
+        {(check.attachmentChanges ?? []).length > 0 && (
+          <div><Marker tone="warn" label={`Attachments changed since sign-off: ${check.attachmentChanges.map(c => `${c.file} (${c.change})`).join(", ")}`} /></div>
+        )}
         {check.presetChecks.map(pc => (
           <div key={pc.role}>
             <Marker tone={pc.ok ? "ok" : "bad"} label={<span>{pc.role} preset: brief <span className="mono">{pc.brief}</span>, in effect <span className="mono">{pc.actual.join(", ") || "not used"}</span></span>} />

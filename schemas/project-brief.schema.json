@@ -32,6 +32,41 @@
         "additionalProperties": false
       }
     },
+    "Attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "AddedUtc": {
+            "type": "string"
+          },
+          "Binding": {
+            "type": "boolean",
+            "default": false
+          },
+          "Description": {
+            "type": "string"
+          },
+          "File": {
+            "type": "string",
+            "default": ""
+          },
+          "Kind": {
+            "type": "string",
+            "default": "Other"
+          },
+          "Sha256": {
+            "type": "string",
+            "default": ""
+          },
+          "SizeBytes": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "Baseline": {
       "type": "object",
       "properties": {

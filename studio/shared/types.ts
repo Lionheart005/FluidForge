@@ -42,6 +42,14 @@ export interface BriefConstraint { Name: string; Metric?: string | null; Kind: "
 export interface AllowedDeviation { Section: string; Key: string; Value?: string | null; Reason: string }
 export interface BaselineSpec { Mode: "None" | "Nominal" | "Parameters"; Parameters: Record<string, number>; Description?: string | null; MinSignificantImprovement?: number | null }
 
+/** SI-7: a file in .control-room/attachments/ (never in git, never on the server). */
+export interface BriefAttachment {
+  File: string; Sha256: string; SizeBytes: number;
+  Kind: "Requirements" | "Drawing" | "Image" | "ReferenceGeometry" | "Other";
+  Description?: string | null; Binding: boolean; AddedUtc?: string | null;
+}
+export interface AttachmentChange { file: string; change: "added" | "removed" | "changed" }
+
 export interface ProjectBrief {
   SchemaVersion: number;
   ProjectName: string;
@@ -59,6 +67,7 @@ export interface ProjectBrief {
   SpecChangePolicy: "Autonomous" | "ApprovalRequired";
   Notes?: string | null;
   UpdatedUtc?: string | null;
+  Attachments?: BriefAttachment[];
 }
 
 export interface ConstraintsLock extends Omit<ProjectBrief, "ProjectName" | "ProblemStatement" | "Interfaces" | "KeepOuts" | "ManufacturingMethod" | "PhysicsIntent" | "Budget" | "Notes" | "UpdatedUtc" | "SchemaVersion"> {
@@ -77,6 +86,8 @@ export interface LockCheck {
   expectedSha256: string | null;
   storedSha256: string | null;
   briefChangedSinceSignOff: boolean | null;
+  /** SI-7: attachments added, removed or changed since sign-off (compared with the hashes in the lock). */
+  attachmentChanges: AttachmentChange[];
   presetChecks: { role: string; brief: string; actual: string[]; ok: boolean }[];
   unapprovedOverrides: { section: string; key: string; presetValue: string; effectiveValue: string; qualityGate: boolean }[];
   approvedOverrides: { section: string; key: string; effectiveValue: string; reason: string }[];

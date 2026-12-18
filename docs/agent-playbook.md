@@ -14,6 +14,7 @@ FluidForge is **agent-authored, deterministically verified**: you write the proj
 | `src/projects/<Name>/` | **edit freely** | geometry generator, `project.json`, `simulation.json`, `solvers/*.json`, `workflow.json`, evaluator, `design_summary.md` |
 | `src/projects/<Name>/.control-room/logbook/` | **write** | your report to the engineer (§5) |
 | `src/projects/<Name>/.control-room/project_brief.json`, `constraints_lock.json`, `approvals.json`, `AGENT_BRIEF.md` | **read only** | written by the engineer / the Control Room |
+| `src/projects/<Name>/.control-room/attachments/` | **read first, never edit** | documents, images and drawings the engineer attached to the brief (listed in `AGENT_BRIEF.md`; *binding* ones state requirements). Changes after sign-off are reported. Not in git, not on the server. |
 | `src/FluidForge/**`, `schemas/**`, `scripts/**`, `studio/**`, `tools/**`, `tests/**`, other projects | **never edit** | any change is shown as a red *Core Modified* badge and blocks run launch in the Control Room |
 | `results/**` | read | run outputs; never edit by hand |
 

@@ -12,6 +12,12 @@
 - **Manufacturing method:** {{ManufacturingMethod}}
 - **Workflow intent:** {{PhysicsIntent}}
 
+## Attachments (read these before you start)
+
+{{Attachments}}
+
+Attachments marked **binding requirements** state requirements the design must meet; treat them like the specification below. Never edit, move or delete attachments.
+
 ## Tested presets (use these)
 
 | Role | Preset |

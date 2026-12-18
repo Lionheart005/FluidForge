@@ -71,6 +71,27 @@ test("brief: validation, save, AGENT_BRIEF.md and sign-off write the .control-ro
   expect(lock.Constraints[0]).toMatchObject({ Name: "MaxVonMisesMPa", Limit: 160 });
 });
 
+test("brief attachments: upload PDF and PNG, listed for the agent, changes after sign-off reported", async ({ page, request }) => {
+  const root = await repoRoot(request);
+  await page.goto("/#/DemoManifold/brief");
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n");
+  const png = fs.readFileSync(path.join(root, "results/DemoManifold/workflow/opt/thumbnails/Gen1_Var1.png"));
+  await page.getByTestId("attachment-input").setInputFiles([
+    { name: "Requirements spec.pdf", mimeType: "application/pdf", buffer: pdf },
+    { name: "interface-sketch.png", mimeType: "image/png", buffer: png }
+  ]);
+  const table = page.getByTestId("attachment-table");
+  await expect(table.locator("tbody tr")).toHaveCount(2);
+  await expect(table).toContainText("Requirements_spec.pdf");
+  await expect(page.getByTestId("agent-brief")).toContainText(".control-room/attachments/interface-sketch.png");
+  // Signed off in the previous test: both files are new since sign-off.
+  await expect(page.getByTestId("attachment-changes")).toContainText("interface-sketch.png (added)");
+  await page.getByRole("button", { name: "Preview" }).first().click();
+  await expect(page.getByTestId("attachment-preview")).toBeVisible();
+  expect(fs.readdirSync(path.join(root, "src/projects/DemoManifold/.control-room/attachments")).sort()).toEqual(["Requirements_spec.pdf", "interface-sketch.png"]);
+  await page.screenshot({ path: "screenshots/attachments.png", fullPage: false });
+});
+
 test("pipeline: nodes coloured by state, HITL approval writes approved_candidates.json", async ({ page, request }) => {
   const root = await repoRoot(request);
   await page.goto("/#/DemoManifold/pipeline");

@@ -4,6 +4,7 @@ import type { AllowedDeviation, ConstraintsLock, LockCheck, PresetDiffEntry, Pro
 import type { StudioConfig } from "./config.js";
 import { canonicalJson, exists, nowUtc, readJson, readText, sha256Hex, writeJsonAtomic, writeTextAtomic } from "./fsx.js";
 import { headCommit } from "./git.js";
+import { attachmentChanges, attachmentProblems, mergeAttachmentMetadata, renderAttachments } from "./attachments.js";
 import { controlRoomDir, HttpError, projectDir } from "./projects.js";
 import type { SchemaRegistry } from "./schemas.js";
 
@@ -39,7 +40,8 @@ export function emptyBrief(project: string): ProjectBrief {
     Constraints: [],
     Budget: { MaxIterations: 10, VariantsPerIteration: 6, ServerTarget: "local" },
     Baseline: { Mode: "Nominal", Parameters: {} },
-    SpecChangePolicy: "Autonomous"
+    SpecChangePolicy: "Autonomous",
+    Attachments: []
   };
 }
 
@@ -54,6 +56,13 @@ export function readLock(cfg: StudioConfig, project: string): ConstraintsLock | 
 /** Writes project_brief.json and AGENT_BRIEF.md. Creates src/projects/<Name>/.control-room/ for a new project. */
 export function writeBrief(cfg: StudioConfig, schemas: SchemaRegistry, project: string, input: ProjectBrief): { brief: ProjectBrief; problems: string[] } {
   projectDir(cfg, project);
+  // The attachment list is owned by the upload/delete endpoints; the form may only edit kind, description and binding.
+  const attachments = mergeAttachmentMetadata(readBrief(cfg, project)?.Attachments ?? [], input.Attachments);
+  return persistBrief(cfg, schemas, project, { ...input, Attachments: attachments });
+}
+
+/** Validates and writes project_brief.json + AGENT_BRIEF.md (attachments taken as given). */
+export function persistBrief(cfg: StudioConfig, schemas: SchemaRegistry, project: string, input: ProjectBrief): { brief: ProjectBrief; problems: string[] } {
   const brief = dropEmpty({ ...input, SchemaVersion: 1, ProjectName: project, UpdatedUtc: nowUtc() }) as ProjectBrief;
   const problems = [...schemas.validate("project-brief.schema.json", brief), ...semanticProblems(brief)];
   if (problems.length > 0) return { brief, problems };
@@ -120,6 +129,7 @@ export function renderAgentBrief(cfg: StudioConfig, b: ProjectBrief): string {
       : `reference design ${Object.entries(b.Baseline.Parameters).map(([k, v]) => `${k} = ${v}`).join(", ")} as run 0`,
     Budget: `${b.Budget.MaxIterations} iterations × ${b.Budget.VariantsPerIteration} variants, target ${md(b.Budget.ServerTarget, "local")}`,
     SpecChangePolicy: b.SpecChangePolicy,
+    Attachments: renderAttachments(b.ProjectName, b.Attachments ?? []),
     Notes: md(b.Notes, "None.")
   };
   return template.replace(/\{\{([A-Za-z.]+)\}\}/g, (m, key: string) => (key in values ? values[key] : m));
@@ -137,7 +147,7 @@ export async function signOff(cfg: StudioConfig, schemas: SchemaRegistry, projec
   const briefPath = path.join(dir, BRIEF_FILE);
   const brief = readBrief(cfg, project);
   if (!brief || !exists(briefPath)) throw new HttpError(409, "Save the brief before signing off.");
-  const semantic = semanticProblems(brief);
+  const semantic = [...semanticProblems(brief), ...attachmentProblems(cfg, project, brief)];
   if (semantic.length > 0) return { lock: null as unknown as ConstraintsLock, problems: semantic };
   const lock: ConstraintsLock = dropEmpty({
     SchemaVersion: 1,
@@ -151,6 +161,7 @@ export async function signOff(cfg: StudioConfig, schemas: SchemaRegistry, projec
     Objectives: brief.Objectives,
     Constraints: brief.Constraints,
     BriefSha256: sha256Hex(fs.readFileSync(briefPath)),
+    Attachments: brief.Attachments ?? [],
     CoreBaselineCommit: (await headCommit(cfg.repoRoot)) ?? undefined
   } as ConstraintsLock);
   lock.LockSha256 = lockHash(lock);
@@ -186,7 +197,7 @@ export function checkLock(cfg: StudioConfig, project: string, effectiveConfig: R
   const lock = readLock(cfg, project);
   const result: LockCheck = {
     present: !!lock, integrity: lock ? "ok" : "missing", expectedSha256: null, storedSha256: lock?.LockSha256 ?? null,
-    briefChangedSinceSignOff: null, presetChecks: [], unapprovedOverrides: [], approvedOverrides: []
+    briefChangedSinceSignOff: null, attachmentChanges: [], presetChecks: [], unapprovedOverrides: [], approvedOverrides: []
   };
   if (!lock) return result;
   result.expectedSha256 = lockHash(lock);
@@ -195,6 +206,8 @@ export function checkLock(cfg: StudioConfig, project: string, effectiveConfig: R
 
   const briefPath = path.join(controlRoomDir(cfg, project), BRIEF_FILE);
   if (exists(briefPath) && lock.BriefSha256) result.briefChangedSinceSignOff = sha256Hex(fs.readFileSync(briefPath)) !== lock.BriefSha256;
+  result.attachmentChanges = attachmentChanges(cfg, project, lock.Attachments ?? []);
+  if (result.attachmentChanges.length > 0 && result.briefChangedSinceSignOff === false) result.briefChangedSinceSignOff = true;
 
   const active = activePresets(effectiveConfig);
   for (const [role, preset] of [["Simulation", lock.Presets?.Simulation], ["FEM", lock.Presets?.Fem]] as const) {
