@@ -216,38 +216,38 @@ Keeping the entire Control Room in **TypeScript** inside a dedicated top-level `
 ## 6. Work Packages & Execution Order
 
 ### Phase 6a — Agent Contract, Inspection Renderer & Diagnostics Backend (CLI / Python)
-- [ ] **6A.1 — `docs/agent-playbook.md` & `.control-room/` Contract:** Document exact workspace boundaries (`src/projects/<Name>/` only), `AGENT_BRIEF.md` template, `design_summary.md` schema, and `constraints_lock.json` format.
-- [ ] **6A.2 — Preset-Override Diff & `diagnose.json` Exporter:** Emit `preset-diff.json` alongside `effective-config.json` and add `--diagnose <Project>` / per-iteration `diagnose.json` generation in `src/FluidForge/Core/Logging/` & `Cli/`.
-- [ ] **6A.3 — Deterministic Headless Inspection Renderer (`scripts/visualization/render_inspection_sheet.py`):** Implement `pyvista`/`vtk` 3-view + isometric + cross-section + `BoundaryZones` color overlay + bounding-box dimensions + Min/Nominal/Max parameter-extreme thumbnail strip; wire into `--inspect <Project>` and `--smoke-test --render` (plus lightweight per-variant thumbnail generation during runs).
+- [x] **6A.1 — `docs/agent-playbook.md` & `.control-room/` Contract:** Document exact workspace boundaries (`src/projects/<Name>/` only), `AGENT_BRIEF.md` template, `design_summary.md` schema, and `constraints_lock.json` format.
+- [x] **6A.2 — Preset-Override Diff & `diagnose.json` Exporter:** Emit `preset-diff.json` alongside `effective-config.json` and add `--diagnose <Project>` / per-iteration `diagnose.json` generation in `src/FluidForge/Core/Logging/` & `Cli/`.
+- [x] **6A.3 — Deterministic Headless Inspection Renderer (`scripts/visualization/render_inspection_sheet.py`):** Implement `pyvista`/`vtk` 3-view + isometric + cross-section + `BoundaryZones` color overlay + bounding-box dimensions + Min/Nominal/Max parameter-extreme thumbnail strip; wire into `--inspect <Project>` and `--smoke-test --render` (plus lightweight per-variant thumbnail generation during runs).
 - [ ] **6A.4 — Lightweight Server Metadata Pull (`scripts/sim.ps1 pull-meta`):** Add a fast sync command pulling only CSV, JSON manifests, `diagnose.json`, `workflow-graph.json`, `workflow-state.json`, and PNG thumbnails from remote Linux servers.
 - [ ] **6A.5 — Specification Versioning & Honest Outcomes (Core):** Spec fingerprint + `SpecVersion` column, `spec-history.json` with plain-language diff and display class, declarative objectives/constraints in `project.json` (code evaluators still allowed and hashed), `SpecChangePolicy` pause in the runner, baseline run 0, significance against the Phase 5.1 uncertainty band, outcome classification, `ChampionVerification` against the reference spec (§2a.1–2a.3, 2a.5).
-- [ ] **6A.6 — Logbook Contract:** `schemas/logbook.schema.json`, `status.md` template, writing-style rules in `docs/agent-playbook.md` and the `AGENT_BRIEF.md` template (§2a.4).
+- [x] **6A.6 — Logbook Contract:** `schemas/logbook.schema.json`, `status.md` template, writing-style rules in `docs/agent-playbook.md` and the `AGENT_BRIEF.md` template (§2a.4).
 
 ### Phase 6b — Engineering Control Room MVP (`studio/`)
-- [ ] **6B.1 — Local Bridge Server & Independent Trust Verifier (`studio/server/`):** Implement Hono/Fastify TypeScript server with independent `git status` / `git diff` Core-Integrity verification, `constraints_lock.json` vs. `effective-config.json` SHA-256 verification, project/run artifact endpoints, `sim.ps1 pull-meta` sync trigger, and run Start/Stop/Resume endpoints.
-- [ ] **6B.2 — Project Brief, Presets & 1-Click Agent Handover UI:** Build the setup form, preset picker, allowed-deviation notes, `.control-room/` file writer, and 1-Click "Copy Initial / Refinement Agent Prompt" actions.
-- [ ] **6B.3 — Pre-Flight Inspection & Read-Only Pipeline View:** Integrate `@xyflow/react` + `dagre` rendering `workflow-graph.json` with clickable stage/preset/gate detail panels, alongside the `render_inspection_sheet.py` viewer, `design_summary.md` reader, Core Integrity Badge, and Preset-Override Diff table.
+- [x] **6B.1 — Local Bridge Server & Independent Trust Verifier (`studio/server/`):** Implement Hono/Fastify TypeScript server with independent `git status` / `git diff` Core-Integrity verification, `constraints_lock.json` vs. `effective-config.json` SHA-256 verification, project/run artifact endpoints, `sim.ps1 pull-meta` sync trigger, and run Start/Stop/Resume endpoints.
+- [x] **6B.2 — Project Brief, Presets & 1-Click Agent Handover UI:** Build the setup form, preset picker, allowed-deviation notes, `.control-room/` file writer, and 1-Click "Copy Initial / Refinement Agent Prompt" actions.
+- [x] **6B.3 — Pre-Flight Inspection & Read-Only Pipeline View:** Integrate `@xyflow/react` + `dagre` rendering `workflow-graph.json` with clickable stage/preset/gate detail panels, alongside the `render_inspection_sheet.py` viewer, `design_summary.md` reader, Core Integrity Badge, and Preset-Override Diff table.
 - [ ] **6B.4 — Run Monitoring Dashboard:** Build the "Sync from Server" button, Plotly.js Fitness/Pareto/Constraint charts, TanStack Table of all variants with abort/failure KPIs, full resolved Preset/Config viewer, and Stop/Restart/HITL-Approval controls.
-- [ ] **6B.5 — Agent Logbook Panel & Change Cards:** Status summary + deterministic "Since your last visit" strip, filterable timeline with inlined change cards, Acknowledge/Approve/Reject actions, `SpecChangePolicy` selector in the brief form (§2a.2–2a.4).
+- [x] **6B.5 — Agent Logbook Panel & Change Cards:** Status summary + deterministic "Since your last visit" strip, filterable timeline with inlined change cards, Acknowledge/Approve/Reject actions, `SpecChangePolicy` selector in the brief form (§2a.2–2a.4).
 
 ### Phase 6c — Optional Extensions (Post-MVP)
-- [ ] **6C.1 — Optional Interactive 3D STL Modal:** Lazy-loaded Three.js STL viewer inside the variant detail drawer.
-- [ ] **6C.2 — Optional Local MCP Tool Facade (`tools/FluidForge.Mcp/`):** Pure deterministic MCP wrapper exposing `--check`, `--smoke-test --render`, `--explain-workflow`, and `--diagnose` to workspace agents (still zero LLM inside FluidForge).
-- [ ] **6C.3 — Optional Read-Only Core Lock Scripts:** `scripts/core-lock.ps1` / `.sh` helper for strict OS-level read-only protection of `src/FluidForge/` during agent editing sessions.
+- [x] **6C.1 — Optional Interactive 3D STL Modal:** Lazy-loaded Three.js STL viewer inside the variant detail drawer.
+- [x] **6C.2 — Optional Local MCP Tool Facade (`tools/FluidForge.Mcp/`):** Pure deterministic MCP wrapper exposing `--check`, `--smoke-test --render`, `--explain-workflow`, and `--diagnose` to workspace agents (still zero LLM inside FluidForge).
+- [x] **6C.3 — Optional Read-Only Core Lock Scripts:** `scripts/core-lock.ps1` / `.sh` helper for strict OS-level read-only protection of `src/FluidForge/` during agent editing sessions.
 
 ---
 
 ## 7. Verification Checklist
-- [ ] **Zero LLM Dependency Check:** `src/FluidForge/` and `studio/` have zero LLM SDK dependencies and zero external AI API calls; all physics, rendering, and verification run 100% deterministically offline.
-- [ ] **Independent Integrity Test:** Modifying a single line in `src/FluidForge/Core/` triggers a Red Core-Integrity warning in `studio/` even if C# code is not rebuilt or if C# checks were bypassed.
-- [ ] **Preset Override Visibility Test:** Overriding any CFD or FEM preset gate (e.g., `MinLayerCoverage` or `ClampExclusionRadiusMm`) surfaces immediately in `preset-diff.json` and the Control Room's amber/red override table.
-- [ ] **Pre-Flight Inspection Test:** `--smoke-test --render` produces a clear multi-view Engineering Inspection Sheet with color-coded `BoundaryZones` and parameter-extreme renders on `TwoTierRing` and a Phase 5 FEM project.
+- [x] **Zero LLM Dependency Check:** `src/FluidForge/` and `studio/` have zero LLM SDK dependencies and zero external AI API calls; all physics, rendering, and verification run 100% deterministically offline.
+- [x] **Independent Integrity Test:** Modifying a single line in `src/FluidForge/Core/` triggers a Red Core-Integrity warning in `studio/` even if C# code is not rebuilt or if C# checks were bypassed.
+- [x] **Preset Override Visibility Test:** Overriding any CFD or FEM preset gate (e.g., `MinLayerCoverage` or `ClampExclusionRadiusMm`) surfaces immediately in `preset-diff.json` and the Control Room's amber/red override table.
+- [x] **Pre-Flight Inspection Test:** `--smoke-test --render` produces a clear multi-view Engineering Inspection Sheet with color-coded `BoundaryZones` and parameter-extreme renders on `TwoTierRing` and a Phase 5 FEM project.
 - [ ] **End-to-End Agent Handover Dry Run:** Engineer defines brief + presets in Control Room → 1-click prompt handover to external workspace agent → agent creates project inside `src/projects/<Test>/` → Control Room verifies clean core, displays visual pipeline graph + inspection sheet → launches run & syncs plots/table from server.
-- [ ] **Silent Spec Change Test:** Raising a constraint limit or changing a load case by hand (no logbook entry) creates a new `SpecVersion` in `results.csv` and a red change card marked "No justification given".
-- [ ] **Policy Test:** The same change lets an `Autonomous` run continue and pauses an `ApprovalRequired` run at the next evaluation.
+- [x] **Silent Spec Change Test:** Raising a constraint limit or changing a load case by hand (no logbook entry) creates a new `SpecVersion` in `results.csv` and a red change card marked "No justification given".
+- [x] **Policy Test:** The same change lets an `Autonomous` run continue and pauses an `ApprovalRequired` run at the next evaluation.
 - [ ] **Reference Verification Test:** A champion found under a relaxed spec is verified against the reference spec; the change card shows the flag result.
-- [ ] **Negative Result Test:** A project where no variant beats the baseline beyond the uncertainty band ends as `NoSignificantImprovement`, not `Improved`.
-- [ ] **Visual Design Test:** Playwright screenshots of every view meet §3.4 (square shapes, token colors, status colors only with meaning, no "AI slop" elements).
+- [x] **Negative Result Test:** A project where no variant beats the baseline beyond the uncertainty band ends as `NoSignificantImprovement`, not `Improved`.
+- [x] **Visual Design Test:** Playwright screenshots of every view meet §3.4 (square shapes, token colors, status colors only with meaning, no "AI slop" elements).
 
 ---
 
@@ -316,8 +316,14 @@ Contracts and schemas first, then the core data the UI consumes (spec versioning
 | 6B.4 | `6995b49` | Done — verified: Playwright run/config flows (KPIs, table filter, drawer, sync from a local stand-in server, launch blocked while integrity is red, operational preview warning). Real-server sync and a real server launch not verified (no server). |
 | 6B.5 | `6819238` | Done — verified: Playwright logbook flow (red card "No justification given", justified orange card, invalid lines collapsed, acknowledgement appended to `approvals.json`); 11 screenshot tests with automatic design checks pass at 1920×1080 and 1366×768. |
 | 6C.1 | `f0b34d6` | Done — verified: Playwright opens/closes the lazy-loaded 3D preview of a fixture STL (bbox and triangle count shown). |
+| 6C.3 | `ac74f30` | Done — verified: `coreLock.test.ts` on a throw-away git repo (lock blocks edits and new core files; project and `bin/` stay writable; unlock restores); `core-lock.ps1 status` on the real repository (308/308 writable). |
+| 6C.2 | `47b3204` | Done — verified: real stdio MCP session against the fresh build (initialize, `tools/list` = 5 tools, `check_project` and `explain_workflow` on WindTower, `get_preset_diff`, invalid name rejected); `McpFacadeTests` 2/2 with a fake CLI. |
+| Docs | `f730a33` | `docs/control-room.md`, README links, `tools/FluidForge.Mcp/README.md`, `scripts/README.md` sections. |
+| Dry-run fixes | `5327274`, `dac780d`, `3b4b604`, `56d3e77` | Bugs found by the end-to-end dry run (§9.5) and fixed: `--explain-workflow` needs `--out` to write the graph file; `diagnose.json` had a UTF-8 BOM; change-card flag 1 said "yes" for a version without a valid evaluation and ignored setup changes against a brief-based reference; KPI named an invalid champion; single-loop run state read from `run-info.json`; e2e test isolation. |
 
-### 9.3 Deviations from the plan (so far)
+**Execution order:** as planned (6A.1 → 6A.2 → 6A.5 → 6A.6 → 6A.3 → 6A.4 → 6B.1 → … → 6B.5), except 6C.1 before 6C.3 and 6C.2 (no dependency between them).
+
+### 9.3 Deviations from the plan
 - **Artifact names:** the journal is `resume/journal.jsonl` (not `run-journal.jsonl`); `SpecVersion` is stamped there via `ModelRecord.SpecVersion` and appended as the **last** `results.csv` column only when known, so older readers keep working.
 - **`spec-history.json` location:** in the run's working directory (`results/<Name>/` or `results/<Name>/workflow/<step>/`), not in the project folder; it survives new runs (only the journal is archived).
 - **Specification changes take effect at run start.** `--resume` already refuses any configuration change (F27), so a changed spec always means a new run; "pauses at the next evaluation" therefore means: the `ApprovalRequired` runner pauses before the first evaluation of a run whose spec version is unapproved, and a rejection written while a run is going stops it at its next evaluation. The first version is approved implicitly when it matches the signed-off brief (`MatchesBrief`) or when there is no `.control-room/` at all.
@@ -325,10 +331,47 @@ Contracts and schemas first, then the core data the UI consumes (spec versioning
 - **Significance band:** `2·√(u_base² + u_cand²) + max(documented preset accuracy, MinSignificantImprovement)`. Phase 5.1 documents an accuracy only for FEM presets (`FemBenchmarkSuite.ToleranceFor`: 2 % / 5 % / 15 %); for CFD presets no single number exists, so the band uses the solver-reported iterative uncertainty (`Uncertainty_*`) plus the brief's optional `MinSignificantImprovement`, and the outcome notes say so.
 - **`ChampionVerification` against the reference spec** is implemented as a *flag*, not yet as an automatic extra evaluation: when setup, preset or gates differ from the reference, change-card flag 1 is `null` ("pending — needs a re-evaluation under the reference setup"). See open issues.
 - **Thumbnails** are rendered by a batch command (`FluidForge <Name> --thumbnails`, `sim.ps1 pull-meta -Thumbnails`) rather than inside the evaluation loop, so a missing Python/pyvista can never affect a run.
+- **`--explain-workflow` writes `workflow-graph.json` only with `--out`** (workflow runs write it themselves). The playbook, `AGENT_BRIEF.md` template, prompts, pipeline hint and MCP tool therefore use `--out results/<Name>/workflow-graph.json`; core behaviour unchanged.
+- **`diagnose.json` objectives/Pareto** come from what the run stores; for single-objective projects the Pareto panel says so instead of plotting.
+- **UI commits are split by work package** with compilable intermediate `App.tsx` / `RunView.tsx` variants (placeholders for views of later packages); every intermediate tree was typechecked and built in isolation.
+- **Operational overrides** edit `src/projects/<Name>/simulation.json` by a surgical, comment-preserving text change of `MaxIterations`, `VariantsPerIteration` and the preset tier only (preview first). The hand-authored JSON is never rewritten as a whole.
 - **Gate keys for display:** `WorkflowValidator.IsQualityGateKey` lists generic names (`MaxMassBalanceError`, `MinBoundaryLayerCoverage`) that do not match the OpenFOAM option names (`MaxMassBalanceErrorPercent`, `MinLayerCoveragePercent`). Phase 6 artifacts (`preset-diff.json`, spec fingerprint) use an extended display list; the core list (and therefore `ResultGrade`) was **not** changed (rule 8.4.2). See open issues.
 
 ### 9.4 Open issues found during the run
 - **(core, not changed)** `QualityGateKeys` does not contain the actual OpenFOAM gate option names (see above), so a project overriding `MaxMassBalanceErrorPercent` is not reported as a quality-gate override by `--check`/`effective-config.json` (Phase 6's `preset-diff.json` does show it). Needs a decision whether these keys should also affect `ResultGrade`.
-- Re-evaluation of a champion under the reference setup (plan §2a.2 flag 1 for setup changes) is not automated yet.
+- **Reference re-evaluation not automated (6A.5 / §7 Reference Verification only partly done).** Flag 1 of a change card is decided from stored constraint values against the reference limits; when setup, preset or gates differ it stays *pending* with the note "needs a re-evaluation under the reference setup". The extra `ChampionVerification` run under the reference configuration (one evaluation per run) is not implemented: it needs a stored copy of the reference spec files to load a second `ProjectContext`. Proposed next step.
+- **(template, not changed)** `_TemplateInternal3D` at `Internal3D:Turbulent:FastConcept` fails the layer-coverage gate for every evaluation (53 % < 85 %, see §9.5). Either the template's FastConcept meshing or the gate's applicability to FastConcept needs a decision (rule 8.4.10: the gate was not lowered).
+- **(pre-existing tests)** the 8 live/integration and timing failures of §9.1 remain; they are unrelated to Phase 6 and were not investigated.
+- `npm install` reports that `esbuild`'s postinstall script is not covered by npm's `allowScripts`; builds and tests work without it.
 
-_Work in progress — continued below as the run proceeds._
+### 9.5 End-to-end dry run (plan §7)
+Done in an independent local clone (`git clone` of this branch into `/tmp/ffdry`; the repository itself was not touched), with the Control Room API on port 5190 against that clone:
+1. **Engineer:** brief for a new project `DryRunPart` saved and signed off through the API (`project_brief.json`, `AGENT_BRIEF.md`, `constraints_lock.json` with SHA-256 and baseline commit); initial build prompt generated.
+2. **Agent (played by this run, following only the prompt/brief):** project created from `_TemplateInternal3D` inside `src/projects/DryRunPart/` with the brief's FastConcept preset and 1×2 budget, `design_summary.md`, logbook `status.md` + `Idea` entry; `--check` VALID (2 warnings), `--explain-workflow --format json --out …` written, `--smoke-test --render` PASS (6/6 probes) with inspection sheet.
+3. **Control Room:** Core Integrity *verified* (new project folder is the allowed area), lock intact, brief preset = preset in effect, pre-flight sheet and pipeline graph served.
+4. **Run 1 launched from the Control Room** (real launcher, local): baseline Gen0_Var0 + 2 variants; **all three stopped at the layer-coverage gate** (open issue above). Results: `SpecVersion v1` (*MatchesBrief*), outcome **Infeasible** ("No variant of 2 met the reference requirements"), `diagnose.json`, `preset-diff.json`, `spec-history.json` written. The agent logged a `Result` and a `Question` instead of lowering the gate.
+5. **Silent spec change:** `InletVelocity` 1.0 → 0.5 m/s by hand in `solvers/openfoam.json`, no logbook entry → run 2 → **`SpecVersion v2`, class RequirementRelaxed, change card "No justification given"** (verified on real data).
+6. **Sync:** "Sync from server" with the local stand-in transport → 12 files / 284 KB into `server-results/drybox/DryRunPart/`; run data, table and plots served from source `server:drybox`.
+7. After pulling later commits into the clone, Core Integrity turned **red** (12 committed changes since the sign-off commit) and the launch API refused to start until acknowledged (409 → 200 with acknowledgement); run 3 confirmed the corrected change-card flags (*pending*, no valid evaluation).
+8. Screenshots of the dry run: `studio/screenshots/dry-run/` (gitignored).
+
+Not covered: a real remote server (sync and launch over SSH) and a successful (non-failing) optimization of the dry-run project.
+
+### 9.6 Final test results (2026-12-18, branch head `56d3e77` + this log)
+| Suite | Command | Result |
+| :--- | :--- | :--- |
+| .NET (all, incl. live solver integration) | `dotnet build FluidForge.sln && dotnet test FluidForge.sln --no-build` (WSL, repo) | **1743 passed, 7 failed, 1750 total** (23 min). The 7 failures are all in the pre-existing set of §9.1 (WindTower Live_B1/B2, DoubleWedge3D symmetry, FEM PlateWithHole benchmark, TwoTierRing 6-step live pipeline, CantileverBridge, the 150 ms timing test); no new failure. Baseline was 1694 passed / 7 failed / 1701 → 49 new tests, all passing. |
+| Control Room unit | `cd studio && npm test` | **28 passed** (7 files) |
+| Control Room e2e | `cd studio && npm run test:e2e` | **21 passed** (11 screenshot/design tests at 1920×1080 and 1366×768, 10 functional flows) |
+| Typecheck / build | `npm run build` | clean (`tsc --noEmit`, `vite build`) |
+| Renderer | `~/miniconda/envs/opt-py/bin/python scripts/visualization/test_render_inspection_sheet.py` | **PASSED** |
+| MCP facade | `McpFacadeTests` (in the .NET suite) + manual stdio session | passed |
+
+Screenshots: `studio/screenshots/1920x1080/`, `studio/screenshots/1366x768/` (every view + confirmation dialog) and `studio/screenshots/dry-run/` — gitignored, regenerated by `npm run test:e2e`. Start the Control Room with `cd studio && npm install && npm run dev`.
+
+### 9.7 What the user has to do
+1. **Visual sign-off** of the Control Room: `cd studio && npm install && npm run dev`, open http://localhost:5173 (or look at `studio/screenshots/1920x1080/`, `1366x768/`, `dry-run/` after `npm run test:e2e`).
+2. **Real-server test** of `.\scripts\sim.ps1 pull-meta -Project <Name> [-Thumbnails]` and of *Sync from server* / *Launch on server* in the Control Room (SSH key-based access required).
+3. **Decisions** on the open issues of §9.4 (gate key list and `ResultGrade`, reference re-evaluation, FastConcept layer gate of the Internal3D template).
+4. Review and merge the branch `phase6-control-room` (not pushed, not merged).
+5. Optional: register the MCP facade with your agent (`tools/FluidForge.Mcp/README.md`) and try `scripts/core-lock.sh lock` during agent sessions.
