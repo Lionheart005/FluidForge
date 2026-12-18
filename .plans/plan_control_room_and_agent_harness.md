@@ -294,4 +294,34 @@ Contracts and schemas first, then the core data the UI consumes (spec versioning
 
 ## 9. Implementation Log & Handover
 
-_To be filled by the implementing agent._
+> Unattended run started 2026-12-18 01:47 on branch `phase6-control-room` (from `main` @ `f88fc6c`). One commit per work package, no pushes, no AI attribution. This section is updated after every work package so an interrupted run can resume from here.
+
+### 9.1 Baseline before any change
+- `dotnet test FluidForge.sln` on `main` @ `f88fc6c` in the repo (WSL, all solvers installed, no other load): **1694 passed, 7 failed, 1701 total, 25 min.** One of the 7 is the timing test `VascularRuntimeTests.VariationalSplineOptimizer_StatorReference_EndToEnd_Runtime_Under_100ms` (153 ms > 150 ms under load). The remaining names are determined by a re-run (§9.4).
+
+### 9.2 Work package status
+
+| WP | Commit | Status |
+| :--- | :--- | :--- |
+| 6A.1 | `926006d` | Done — verified: `dotnet test --filter ControlRoomContractTests\|HandbookCoverageTests\|PresetAndSchemaTests` → 79/79 passed on the isolated commit tree. |
+| 6A.2 | `d36da99` | Done — verified: `PresetDiffAndDiagnoseTests` 6/6 (+ controller/resume suites) on the isolated commit tree. |
+| 6A.5 | `7da3411` | Done — verified: `SpecificationVersioningTests` 22/22 incl. silent relaxation, policy, rejection, acknowledgement, negative result, controller baseline integration; 130 related tests green on the isolated commit tree. |
+| 6A.6 | `dc9211d` | Done — verified: `LogbookContractTests` 4/4; `--check` reports logbook problems as `CR_LOGBOOK` warnings. |
+| 6A.3 | `8bc0765` | Done — verified: `scripts/visualization/test_render_inspection_sheet.py` PASSED (tube 60×20×20 mm: bbox exact, volume −0.08 %, thickness 1.999 mm vs. 2.0 mm); `FluidForge WindTower --smoke-test --render` and `TwoTierRing --smoke-test --render` produced sheets + strips (inspected visually); `InspectionCommandTests` 5/5. |
+| 6A.4 | `dcd4953` | Done — verified locally: fixture directory → exactly the expected 8 files (processor*/, case folders, VTK, VTU, STL, smoke-test excluded; 60 MB JSON skipped); `sim-runner.sh pack WindTower meta` → 14 files / 314 KB archive; real results TwoTierRing 6.2 GB → 276 KB. **Not verified against a real server** (none reachable, rule 8.4.8). |
+
+### 9.3 Deviations from the plan (so far)
+- **Artifact names:** the journal is `resume/journal.jsonl` (not `run-journal.jsonl`); `SpecVersion` is stamped there via `ModelRecord.SpecVersion` and appended as the **last** `results.csv` column only when known, so older readers keep working.
+- **`spec-history.json` location:** in the run's working directory (`results/<Name>/` or `results/<Name>/workflow/<step>/`), not in the project folder; it survives new runs (only the journal is archived).
+- **Specification changes take effect at run start.** `--resume` already refuses any configuration change (F27), so a changed spec always means a new run; "pauses at the next evaluation" therefore means: the `ApprovalRequired` runner pauses before the first evaluation of a run whose spec version is unapproved, and a rejection written while a run is going stops it at its next evaluation. The first version is approved implicitly when it matches the signed-off brief (`MatchesBrief`) or when there is no `.control-room/` at all.
+- **Code evaluators stay code.** No existing project was migrated to declarative objectives (rule 8.4.5): `WindTowerEvaluator` makes the drag objective optional depending on the step and `TwoTierRingFitnessCalculator` uses a non-weighted scalar fitness formula, so a data declaration would not reproduce identical values. Their objectives/constraints are versioned through the evaluator code hash and the observed objective/constraint definitions (names, directions, weights, limits) read from evaluated records, which still yields plain-language diffs such as "Constraint MaxVonMisesMPa: limit 160 → 220 (relaxed)".
+- **Significance band:** `2·√(u_base² + u_cand²) + max(documented preset accuracy, MinSignificantImprovement)`. Phase 5.1 documents an accuracy only for FEM presets (`FemBenchmarkSuite.ToleranceFor`: 2 % / 5 % / 15 %); for CFD presets no single number exists, so the band uses the solver-reported iterative uncertainty (`Uncertainty_*`) plus the brief's optional `MinSignificantImprovement`, and the outcome notes say so.
+- **`ChampionVerification` against the reference spec** is implemented as a *flag*, not yet as an automatic extra evaluation: when setup, preset or gates differ from the reference, change-card flag 1 is `null` ("pending — needs a re-evaluation under the reference setup"). See open issues.
+- **Thumbnails** are rendered by a batch command (`FluidForge <Name> --thumbnails`, `sim.ps1 pull-meta -Thumbnails`) rather than inside the evaluation loop, so a missing Python/pyvista can never affect a run.
+- **Gate keys for display:** `WorkflowValidator.IsQualityGateKey` lists generic names (`MaxMassBalanceError`, `MinBoundaryLayerCoverage`) that do not match the OpenFOAM option names (`MaxMassBalanceErrorPercent`, `MinLayerCoveragePercent`). Phase 6 artifacts (`preset-diff.json`, spec fingerprint) use an extended display list; the core list (and therefore `ResultGrade`) was **not** changed (rule 8.4.2). See open issues.
+
+### 9.4 Open issues found during the run
+- **(core, not changed)** `QualityGateKeys` does not contain the actual OpenFOAM gate option names (see above), so a project overriding `MaxMassBalanceErrorPercent` is not reported as a quality-gate override by `--check`/`effective-config.json` (Phase 6's `preset-diff.json` does show it). Needs a decision whether these keys should also affect `ResultGrade`.
+- Re-evaluation of a champion under the reference setup (plan §2a.2 flag 1 for setup changes) is not automated yet.
+
+_Work in progress — continued below as the run proceeds._
