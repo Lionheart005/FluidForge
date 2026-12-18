@@ -24,6 +24,9 @@
     log        Tail the log file live (Ctrl+C only stops tailing, not the run)
     stop       Stop the run, tmux session, and lingering child processes
     fetch      Download results from the server to Windows (standard, -Champion, or -All)
+    pull-meta  Fast sync for the Control Room: only CSV, JSON manifests, journal and PNG previews
+               (scripts/sync/meta-filter.rules) into <Out>/<Server>/<Project>/, replacing the
+               previous sync. -Thumbnails renders variant previews on the server first.
     doctor     Check tools and paths on the server without starting anything
     build      Build only, do not start
     projects   List projects known to the server and existing results
@@ -66,7 +69,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('deploy', 'run', 'resume', 'status', 'log', 'stop', 'fetch', 'doctor', 'build', 'projects', 'delete', 'calibrate', 'recheck')]
+    [ValidateSet('deploy', 'run', 'resume', 'status', 'log', 'stop', 'fetch', 'pull-meta', 'doctor', 'build', 'projects', 'delete', 'calibrate', 'recheck')]
     [string]$Command = 'status',
 
     # Host alias from ~/.ssh/config (or set FLUIDFORGE_SERVER environment variable)
@@ -95,6 +98,9 @@ param(
 
     # fetch: include champion and top-N VTU files
     [switch]$Champion,
+
+    # pull-meta: render variant thumbnails on the server before syncing
+    [switch]$Thumbnails,
 
     # log/status: number of lines to display
     [int]$Lines = 40,
@@ -625,6 +631,53 @@ function Invoke-Fetch {
     Write-Host "    Done: $target" -ForegroundColor Green
 }
 
+# Phase 6 (6A.4): lightweight metadata sync for the Control Room. The server selects the files
+# (scripts/sync/meta-filter.rules via sim-runner.sh pack <Project> meta); the target folder is replaced as a
+# whole, so files deleted on the server also disappear locally. Never pulls processor*/ or VTK dumps.
+function Invoke-PullMeta {
+    if ($Thumbnails) {
+        Write-Step "Rendering variant thumbnails on $Server"
+        Invoke-Runner -Arguments 'thumbnails'
+    }
+
+    Write-Step "Packing metadata for '$Project' on $Server"
+    $packResult = Invoke-Remote -CommandLine "$RunnerCall pack '$Project' meta" -Quiet -AllowFailure
+    if ($packResult.ExitCode -ne 0 -or -not $packResult.Output) {
+        throw "Packing metadata on $Server failed (exit code $($packResult.ExitCode))."
+    }
+    $remoteArchive = ($packResult.Output | Select-Object -Last 1).ToString().Trim()
+
+    $target = Join-Path $RepoRoot (Join-Path $Out (Join-Path $Server $Project))
+    $staging = "$target.partial"
+    $localArchive = Join-Path $env:TEMP ("sim-meta-{0}-{1}.tar.gz" -f $Project, (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    try {
+        & scp @SshOptions -q "${Server}:$remoteArchive" $localArchive
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download metadata from '$Server' (exit code $LASTEXITCODE)."
+        }
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+        New-Item -ItemType Directory -Path $staging -Force | Out-Null
+        & tar.exe -xzf $localArchive -C $staging
+        if ($LASTEXITCODE -ne 0) {
+            throw "Extraction with tar.exe failed (exit code $LASTEXITCODE)."
+        }
+        # Swap only after a complete download, so the Control Room never reads a half-written sync.
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+        Move-Item -LiteralPath $staging -Destination $target
+        Set-Content -LiteralPath (Join-Path $target '.sync-info.json') -Encoding utf8 -Value (
+            @{ Server = $Server; Project = $Project; SyncedUtc = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json)
+    }
+    finally {
+        Remove-Item -LiteralPath $localArchive -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+        & ssh @SshOptions $Server "rm -f '$remoteArchive'" 2>$null
+    }
+
+    $files = @(Get-ChildItem -Path $target -Recurse -File)
+    $sizeKb = ($files | Measure-Object -Property Length -Sum).Sum / 1KB
+    Write-Host ("    {0} file(s), {1:N1} KB -> {2}" -f $files.Count, $sizeKb, $target) -ForegroundColor Green
+}
+
 function Invoke-Delete {
     Write-Step "Run artifacts on $Server"
 
@@ -664,7 +717,7 @@ try {
     # For fetch and status, query the last project run on the server;
     # for deploy, run, resume, doctor, calibrate, and recheck, fall back to $Project.
     if (-not $PSBoundParameters.ContainsKey('Project')) {
-        if (@('status', 'fetch') -contains $Command) {
+        if (@('status', 'fetch', 'pull-meta') -contains $Command) {
             Assert-RemoteDeployed
             $remoteLast = Get-RemoteLastProject
             if ($remoteLast) {
@@ -746,6 +799,11 @@ try {
         'fetch' {
             Assert-RemoteDeployed
             Invoke-Fetch
+        }
+
+        'pull-meta' {
+            Assert-RemoteDeployed
+            Invoke-PullMeta
         }
 
         'delete' {
