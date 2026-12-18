@@ -487,14 +487,9 @@ namespace FluidForge.Tests
             float MaxTiltDeg, bool Degenerate, string DegReason, bool Feasible, string WorstGate, float WorstMargin, string FailLocation,
             string FailedGates, float PressureDropPa, float Cv, float MeanGenerations, double Ms, string Error);
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_3D", "the 3D generality measurement")]
         public void Run3DGeneralityMeasurement()
         {
-            if (Environment.GetEnvironmentVariable("RUN_VASCULAR_3D") != "1")
-            {
-                _output.WriteLine("Skipped: set RUN_VASCULAR_3D=1 to run the 3D generality measurement.");
-                return;
-            }
             int nScen = EnvInt("VASCULAR_3D_N", 60), nFuzz = EnvInt("VASCULAR_FUZZ3D_N", 200), nLegacy = EnvInt("VASCULAR_FUZZ_LEGACY_N", 0);
             string tag = Environment.GetEnvironmentVariable("VASCULAR_3D_TAG") is { Length: > 0 } t ? t : "dev";
             string outDir = Path.Combine(VascularGalleryAtlas.ResolveResultsDirectory(), $"generality3d_{tag}");

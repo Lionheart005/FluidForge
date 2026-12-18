@@ -50,14 +50,9 @@ namespace FluidForge.Tests
             public Dictionary<string, float> Params = new(StringComparer.Ordinal);
         }
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_MESH_FUNNEL", "the mesh funnel (needs PicoGK + OpenFOAM)")]
         public void RunMeshFunnel()
         {
-            if (!string.Equals(Environment.GetEnvironmentVariable("RUN_VASCULAR_MESH_FUNNEL"), "1", StringComparison.Ordinal))
-            {
-                _output.WriteLine("Skipped: set RUN_VASCULAR_MESH_FUNNEL=1 to run the K8 mesh funnel (needs PicoGK + OpenFOAM).");
-                return;
-            }
 
             string tag = Environment.GetEnvironmentVariable("VASCULAR_FUNNEL_TAG") is { Length: > 0 } t ? t : "dev";
             int start = int.TryParse(Environment.GetEnvironmentVariable("VASCULAR_FUNNEL_START"), out int sv) ? sv : 2000;

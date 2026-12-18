@@ -18,10 +18,9 @@ namespace FluidForge.Tests
         private readonly ITestOutputHelper _out;
         public VascularGapDiagnostics(ITestOutputHelper output) => _out = output;
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_DIAG", "the vascular gap diagnostics")]
         public void ClassifyWorstGapPairs()
         {
-            if (Environment.GetEnvironmentVariable("RUN_VASCULAR_DIAG") != "1") return;
             string domain = Environment.GetEnvironmentVariable("VASCULAR_DIAG_DOMAIN") ?? "Ring";
             var hist = new Dictionary<string, int>();
             int shown = 0;
@@ -73,10 +72,9 @@ namespace FluidForge.Tests
             foreach (var kv in hist.OrderByDescending(x => x.Value)) _out.WriteLine($"{kv.Key}: {kv.Value}");
         }
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_DIAG", "the vascular gap diagnostics")]
         public void JunctionForwardnessBeforeAfterSplines()
         {
-            if (Environment.GetEnvironmentVariable("RUN_VASCULAR_DIAG") != "1") return;
             string domain = Environment.GetEnvironmentVariable("VASCULAR_DIAG_DOMAIN") ?? "Ring";
             int backSynth = 0, backFinal = 0, total = 0;
             for (int k = 0; k < 60; k++)
@@ -104,10 +102,9 @@ namespace FluidForge.Tests
             _out.WriteLine($"{domain}: child chords pointing backward (horizontal cos<-0.2): synth={backSynth}/{total}, final={backFinal}/{total}");
         }
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_DIAG", "the vascular gap diagnostics")]
         public void SdfFailureLocations()
         {
-            if (Environment.GetEnvironmentVariable("RUN_VASCULAR_DIAG") != "1") return;
             string domain = Environment.GetEnvironmentVariable("VASCULAR_DIAG_DOMAIN") ?? "Plate";
             for (int k = 0; k < 60; k++)
             {
@@ -121,10 +118,9 @@ namespace FluidForge.Tests
             }
         }
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_DIAG", "the vascular gap diagnostics")]
         public void SdfBeforeAfterSplines()
         {
-            if (Environment.GetEnvironmentVariable("RUN_VASCULAR_DIAG") != "1") return;
             string domain = Environment.GetEnvironmentVariable("VASCULAR_DIAG_DOMAIN") ?? "Plate";
             int bk = 0, ak = 0, bo = 0, ao = 0, n = 0;
             for (int k = 0; k < 100; k++)
@@ -141,10 +137,9 @@ namespace FluidForge.Tests
             _out.WriteLine($"{domain} n={n}: KeepIn fail before={bk} after={ak}; Obstacle fail before={bo} after={ao}");
         }
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_DIAG", "the vascular gap diagnostics")]
         public void ExportTopologyGraphs()
         {
-            if (Environment.GetEnvironmentVariable("RUN_VASCULAR_DIAG") != "1") return;
             string domain = Environment.GetEnvironmentVariable("VASCULAR_DIAG_DOMAIN") ?? "Ring";
             string dir = Environment.GetEnvironmentVariable("VASCULAR_DIAG_OUT") ?? System.IO.Path.GetTempPath();
             foreach (int k in new[] { 1, 2, 5, 9 })

@@ -94,7 +94,14 @@ namespace FluidForge.Tests
             _output = output;
         }
 
+        /// <remarks>
+        /// Known issue (K8, 2026-12-18): steps 1-5 pass; step 6 (fem_validate) fails because Gmsh/HXT produces no volume
+        /// mesh for the reconstructed solid ("No elements in volume 1", surface not watertight). The test shortens the
+        /// run with VoxelSizeMm = 5 mm, which FluidForge itself flags as unable to resolve the 1.8 mm walls; the real
+        /// Scenario A run (workflow.json, 2 mm) completes all six steps. Documented in docs/known-issues.md.
+        /// </remarks>
         [Fact]
+        [Trait("Category", "KnownIssue")]
         public void TwoTierRing_ScenarioA_Full_6Step_MultiPhysics_Pipeline_Live_EndToEnd()
         {
             string? projectsRoot = ProjectPaths.ResolveProjectsRoot();

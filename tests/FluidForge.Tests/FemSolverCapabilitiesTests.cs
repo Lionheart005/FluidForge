@@ -195,12 +195,9 @@ namespace FluidForge.Tests
             Assert.False(c.HasPardiso);
         }
 
-        [Fact]
+        [RequiresLinuxExecutableFact("/usr/bin/ccx")]
         public void Live_Probe_Of_Ubuntu_Ccx_Reports_Spooles_Arpack_No_Pastix()
         {
-            if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/ccx"))
-                return; // live WSL/Linux probe only
-
             CalculixCapabilities c = CalculixSolverCapabilities.Probe("/usr/bin/ccx");
             Assert.True(c.HasSpooles);
             Assert.True(c.HasArpack);

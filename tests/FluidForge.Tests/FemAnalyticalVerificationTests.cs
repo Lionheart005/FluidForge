@@ -36,14 +36,36 @@ namespace FluidForge.Tests
             }
         }
 
+        /// <summary>
+        /// E7 (2026-12-18), known issue: at <c>StandardFine</c> the nodal von Mises peak of the 2D hole plates lies about
+        /// 2.4 % above the Peterson/Howland reference (tolerance 2 %). Documented under Limitations; the tolerance is NOT
+        /// raised. These cases run in <see cref="Known_Issue_Hole_Plate_Nodal_Peak_At_StandardFine"/> (category
+        /// <c>KnownIssue</c>, red until fixed) instead of the regular benchmark run.
+        /// </summary>
+        public static readonly (string Case, string Preset)[] KnownIssues =
+        {
+            ("PlateWithHole", "Fem:StaticLinear:StandardFine"),
+            ("KirschSmallHole", "Fem:StaticLinear:StandardFine")
+        };
+
         public static IEnumerable<object[]> Cases() =>
             from preset in FemBenchmarkSuite.Presets
             from name in FemBenchmarkSuite.CaseNames
+            where !KnownIssues.Contains((name, preset))
             select new object[] { name, preset };
+
+        public static IEnumerable<object[]> KnownIssueCases() => KnownIssues.Select(k => new object[] { k.Case, k.Preset });
 
         [Theory]
         [MemberData(nameof(Cases))]
-        public void Benchmark_Passes_At_Preset_Without_Overrides(string caseName, string preset)
+        public void Benchmark_Passes_At_Preset_Without_Overrides(string caseName, string preset) => RunAndAssert(caseName, preset);
+
+        [Theory]
+        [Trait("Category", "KnownIssue")]
+        [MemberData(nameof(KnownIssueCases))]
+        public void Known_Issue_Hole_Plate_Nodal_Peak_At_StandardFine(string caseName, string preset) => RunAndAssert(caseName, preset);
+
+        private void RunAndAssert(string caseName, string preset)
         {
             string dir = Path.Combine(_tempRoot, preset.Replace(':', '_'), caseName);
             FemBenchmarkOutcome outcome = FemBenchmarkSuite.RunCase(caseName, preset, dir, threads: 4);

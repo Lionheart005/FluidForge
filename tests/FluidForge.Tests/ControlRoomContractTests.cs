@@ -116,22 +116,39 @@ namespace FluidForge.Tests
             }
         }
 
+        /// <summary>
+        /// K11 (criterion 5): the playbook is the agent's only manual. Instead of checking its wording, this checks the
+        /// contract a wording test cannot: every FluidForge CLI switch it tells the agent to run exists (a renamed switch
+        /// turns this red), and the file names the Control Room reads are the ones it names.
+        /// </summary>
         [Fact]
-        public void Agent_Playbook_States_Boundaries_Commands_And_Logbook_Contract()
+        public void Agent_Playbook_Only_Names_Existing_Cli_Switches_And_Control_Room_Files()
         {
             string playbook = File.ReadAllText(Path.Combine(RepoRoot, "docs", "agent-playbook.md"));
-            foreach (string required in new[]
-                     {
-                         "src/projects/<Name>/", "src/FluidForge/**", "--check", "--explain-workflow --format json",
-                         "--smoke-test --render", "status.md", "entries.jsonl", "SpecChange", "design_summary.md",
-                         "NoSignificantImprovement"
-                     })
-                Assert.Contains(required, playbook);
 
+            var known = typeof(FluidForge.Cli.CliArguments)
+                .GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string))
+                .Select(f => (string)f.GetRawConstantValue()!)
+                .Where(v => v.StartsWith("--", StringComparison.Ordinal))
+                .Concat(new[] { FluidForge.Cli.NewProjectCommand.Flag, FluidForge.Cli.NewProjectCommand.TemplateFlag, FluidForge.Cli.VerifyFemCommand.Flag })
+                .ToHashSet(StringComparer.Ordinal);
+            string[] dotnetOwn = { "--project", "--no-build" };
+            var used = Regex.Matches(playbook, @"(?<![\w-])--[a-z][a-z-]*").Select(m => m.Value).Distinct().ToList();
+            Assert.NotEmpty(used);
+            foreach (string flag in used.Where(f => !dotnetOwn.Contains(f)))
+                Assert.True(known.Contains(flag), $"docs/agent-playbook.md names {flag}, which the FluidForge CLI does not know.");
+
+            foreach (string file in new[] { ControlRoomPaths.DesignSummaryFileName, "status.md", "entries.jsonl", "AGENT_BRIEF.md" })
+                Assert.Contains(file, playbook);
+
+            // The Control Room shows design_summary.md as written; its five sections are what the playbook asks for.
             string summary = File.ReadAllText(Path.Combine(RepoRoot, "docs", "templates", "design_summary.template.md"));
             foreach (string heading in new[] { "## Geometry logic", "## Parameters", "## Boundary zones", "## Modeling assumptions", "## Known limitations" })
+            {
                 Assert.Contains(heading, summary);
-            Assert.Contains("| Name | Unit | Min | Max | Physical effect |", summary);
+                Assert.Contains("`" + heading + "`", playbook);
+            }
         }
     }
 }

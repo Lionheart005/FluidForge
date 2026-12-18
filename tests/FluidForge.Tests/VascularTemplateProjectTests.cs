@@ -131,15 +131,10 @@ namespace FluidForge.Tests
 
         /// <summary>Opt-in (<c>RUN_VASCULAR_PROJECT_ATLAS=1</c>, <c>VASCULAR_PROJECT_ATLAS_N</c>): Halton feasibility atlas through
         /// the real project adapters and their own <c>project.json</c> bounds.</summary>
-        [Fact]
+        [OptInFact("RUN_VASCULAR_PROJECT_ATLAS", "the project feasibility atlas")]
         [Trait("Category", "AtlasV5")]
         public void RunProjectAtlas()
         {
-            if (Environment.GetEnvironmentVariable("RUN_VASCULAR_PROJECT_ATLAS") != "1")
-            {
-                _output.WriteLine("Skipped: set RUN_VASCULAR_PROJECT_ATLAS=1.");
-                return;
-            }
             int n = int.TryParse(Environment.GetEnvironmentVariable("VASCULAR_PROJECT_ATLAS_N"), out int nv) ? nv : 200;
             ProjectConfig tpl = LoadProject(TemplateFolder, new MyVascularProjectProject());
             ProjectConfig ring = LoadProject("TwoTierRing", new TwoTierRingProject());

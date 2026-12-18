@@ -410,7 +410,14 @@ namespace FluidForge.Tests
             _output = output;
         }
 
+        /// <remarks>
+        /// Known issue (K8, 2026-12-18): the metric was renamed to TopoOpt_ComplianceNmm in Phase 5.1 (fixed here). SIMP and
+        /// reconstruction now pass; the CalculiX step stops at the FEM mesh validity gate (14 elements with scaled
+        /// Jacobian &lt; 0.01 at the test's fixed TargetElementSizeMm = 3 mm on thin reconstructed struts). The gate is
+        /// correct and stays. Documented in docs/known-issues.md.
+        /// </remarks>
         [Fact]
+        [Trait("Category", "KnownIssue")]
         public void CantileverBridge_5B3_EndToEnd_SimpOffVsOn_PicoGkReconstruct_And_CalculixC3D10()
         {
             // 1. Setup 3D Cantilever Bridge geometry:
@@ -532,8 +539,8 @@ namespace FluidForge.Tests
             float vfOn = resOn.Metrics["TopoOpt_VolumeFraction"];
             float ovOff = resOff.Metrics["TopoOpt_OverhangViolationPercent"];
             float ovOn = resOn.Metrics["TopoOpt_OverhangViolationPercent"];
-            float compOff = resOff.Metrics["TopoOpt_FinalCompliance"];
-            float compOn = resOn.Metrics["TopoOpt_FinalCompliance"];
+            float compOff = resOff.Metrics["TopoOpt_ComplianceNmm"];
+            float compOn = resOn.Metrics["TopoOpt_ComplianceNmm"];
 
             _output.WriteLine($"[5B.3 SIMP OFF] iter={resOff.Metrics["TopoOpt_Iterations"]}, volFrac={vfOff:F4}, compliance={compOff:F4}, overhangViol={ovOff:F2}%, grayness={resOff.Metrics["TopoOpt_GraynessPercent"]:F2}%");
             _output.WriteLine($"[5B.3 SIMP ON ] iter={resOn.Metrics["TopoOpt_Iterations"]}, volFrac={vfOn:F4}, compliance={compOn:F4}, overhangViol={ovOn:F2}%, grayness={resOn.Metrics["TopoOpt_GraynessPercent"]:F2}%");

@@ -152,23 +152,19 @@ namespace FluidForge.Tests
             Assert.True(meta.UsedSurfaceRemesh);
         }
 
-        [Fact]
+        [RequiresRepositoryFilesFact(
+            "results/TwoTierRing/workflow/reconstruct/Gen1_Var2/reconstructed_solid.stl",
+            "results/TwoTierRing/workflow/prep_solid/Gen1_Var2/zones_manifest.json",
+            "src/projects/TwoTierRing/solvers/fem.json")]
         [Trait("Category", "FemIntegration")]
         public void TwoTierRing_ReconstructedSolid_LiveRemesh_Gmsh_And_Calculix_PassPhysicsGates()
         {
-            string? repoRoot = ResolveRepoRoot();
-            if (repoRoot == null)
-                return;
+            string repoRoot = ResolveRepoRoot()!;
 
             string stlPath = Path.Combine(repoRoot, "results", "TwoTierRing", "workflow", "reconstruct", "Gen1_Var2", "reconstructed_solid.stl");
             string zonesPath = Path.Combine(repoRoot, "results", "TwoTierRing", "workflow", "prep_solid", "Gen1_Var2", "zones_manifest.json");
             string femJsonPath = Path.Combine(repoRoot, "src", "projects", "TwoTierRing", "solvers", "fem.json");
 
-            if (!File.Exists(stlPath) || !File.Exists(zonesPath) || !File.Exists(femJsonPath))
-            {
-                _output.WriteLine($"Skipping TwoTierRing live test: input files not found under '{repoRoot}'.");
-                return;
-            }
 
             var jsonOpts = new JsonSerializerOptions
             {
