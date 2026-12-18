@@ -34,9 +34,12 @@
     from the application build because they contain placeholder IProjectDefinition classes with
     no matching active project folder. They are compiled by FluidForge.Tests instead so any
     framework interface change is caught immediately by dotnet test.
+
+    Project tests (src/projects/<Name>/Tests/) are excluded here and compiled by FluidForge.Tests: a project that is
+    kept local (not in the public repository) brings its own tests, and a clone without it still builds.
   -->
   <ItemGroup>
-    <Compile Include="..\projects\**\*.cs" Exclude="..\projects\**\bin\**;..\projects\**\obj\**;..\projects\_Template3D\**;..\projects\_Template2D\**;..\projects\_TemplateInternal3D\**;..\projects\_TemplateVascular3D\**" />
+    <Compile Include="..\projects\**\*.cs" Exclude="..\projects\**\bin\**;..\projects\**\obj\**;..\projects\_Template3D\**;..\projects\_Template2D\**;..\projects\_TemplateInternal3D\**;..\projects\_TemplateVascular3D\**;..\projects\*\Tests\**" />
   </ItemGroup>
 
 </Project>

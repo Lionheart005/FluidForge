@@ -30,7 +30,7 @@ public sealed class FluidForgeTools
         "Validates a FluidForge project without running solvers (FluidForge <project> --check): config files, presets, " +
         "preset overrides, workflow DAG, schemas and the agent logbook. Returns the exit code and the full report.")]
     public async Task<string> CheckProject(
-        [Description("Project folder name under src/projects/, e.g. WindTower")] string project,
+        [Description("Project folder name under src/projects/, e.g. TwoTierRing")] string project,
         CancellationToken ct = default)
         => Format(await _cli.RunAsync(Valid(project), new[] { "--check" }, ct));
 

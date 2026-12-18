@@ -29,11 +29,11 @@ namespace FluidForge.Tests
         [Fact]
         public void Cli_Parses_Render_Inspect_And_Thumbnail_Flags()
         {
-            CliArguments a = CliArguments.Parse(new[] { "WindTower", "--smoke-test", "--render" });
+            CliArguments a = CliArguments.Parse(new[] { "TwoTierRing", "--smoke-test", "--render" });
             Assert.True(a.SmokeTest && a.Render && !a.Inspect);
-            Assert.True(CliArguments.Parse(new[] { "--inspect", "WindTower" }).Inspect);
-            Assert.True(CliArguments.Parse(new[] { "WindTower", "--thumbnails" }).Thumbnails);
-            Assert.True(CliArguments.Parse(new[] { "WindTower", "--diagnose" }).Diagnose);
+            Assert.True(CliArguments.Parse(new[] { "--inspect", "TwoTierRing" }).Inspect);
+            Assert.True(CliArguments.Parse(new[] { "TwoTierRing", "--thumbnails" }).Thumbnails);
+            Assert.True(CliArguments.Parse(new[] { "TwoTierRing", "--diagnose" }).Diagnose);
         }
 
         [Fact]

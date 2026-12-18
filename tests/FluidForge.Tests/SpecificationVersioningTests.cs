@@ -36,8 +36,22 @@ namespace FluidForge.Tests
 
         private static string RepoRoot => ProjectPaths.ResolveRepositoryRoot() ?? throw new InvalidOperationException();
 
-        /// <summary>Copies a real project folder into a temp projects root (so it can be edited) and loads it.</summary>
+        /// <summary>Public project used as the specification fixture.</summary>
+        private const string Fixture = "TwoTierRing";
+
+        /// <summary>
+        /// Copies the public fixture project into a temp projects root (so it can be edited) and adds a stress and a
+        /// displacement limit to its <c>OptimizationTargets</c> (the requirements the versioning tests change).
+        /// </summary>
         private string CopyProject(string name)
+        {
+            string dir = CopyProjectFolder(name);
+            Replace(Path.Combine(dir, "project.json"), "\"OptimizationTargets\": {",
+                "\"OptimizationTargets\": {\n    \"MaxVonMisesMPa\": 160.0,\n    \"MaxDisplacementMm\": 5.0,");
+            return dir;
+        }
+
+        private string CopyProjectFolder(string name)
         {
             string source = Path.Combine(RepoRoot, "src", "projects", name);
             string target = Path.Combine(_root, "projects", name);
@@ -86,20 +100,20 @@ namespace FluidForge.Tests
         [Fact]
         public void Fingerprint_Is_Stable_And_Ignores_Comments_And_Design_Space()
         {
-            string dir = CopyProject("WindTower");
-            SpecificationSnapshot a = SpecificationFingerprinter.Build(Load("WindTower"));
-            SpecificationSnapshot b = SpecificationFingerprinter.Build(Load("WindTower"));
+            string dir = CopyProject(Fixture);
+            SpecificationSnapshot a = SpecificationFingerprinter.Build(Load(Fixture));
+            SpecificationSnapshot b = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.Equal(a.Fingerprint, b.Fingerprint);
             Assert.StartsWith("sha256:", a.Fingerprint);
-            Assert.Contains("WindTowerEvaluator.cs", a.EvaluatorFiles);
+            Assert.Contains("TwoTierRingFitnessCalculator.cs", a.EvaluatorFiles);
             Assert.NotNull(a.WorkflowHash);
             Assert.NotEmpty(a.SetupHashes);
 
             // A comment in workflow.json is not a specification change.
             File.WriteAllText(Path.Combine(dir, "workflow.json"), "// reviewed\n" + File.ReadAllText(Path.Combine(dir, "workflow.json")));
             // Bounds are design space: logged, not versioned.
-            Replace(Path.Combine(dir, "project.json"), "\"RootChordMm\": { \"Min\": 40.0, \"Max\": 80.0 }", "\"RootChordMm\": { \"Min\": 35.0, \"Max\": 80.0 }");
-            SpecificationSnapshot c = SpecificationFingerprinter.Build(Load("WindTower"));
+            Replace(Path.Combine(dir, "project.json"), "\"BranchingAlpha\":       { \"Min\": 0.22,", "\"BranchingAlpha\":       { \"Min\": 0.20,");
+            SpecificationSnapshot c = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.Equal(a.Fingerprint, c.Fingerprint);
             Assert.NotEqual(a.DesignSpaceHash, c.DesignSpaceHash);
         }
@@ -107,18 +121,18 @@ namespace FluidForge.Tests
         [Fact]
         public void Machine_Settings_Do_Not_Change_The_Setup_Hash_But_Load_Cases_Do()
         {
-            string dir = CopyProject("WindTower");
-            SpecificationSnapshot a = SpecificationFingerprinter.Build(Load("WindTower"));
+            string dir = CopyProject(Fixture);
+            SpecificationSnapshot a = SpecificationFingerprinter.Build(Load(Fixture));
 
-            // Cores and threads describe the machine, not the problem.
-            Replace(Path.Combine(dir, "simulation.json"), "\"MpiCores\": 4", "\"MpiCores\": 3");
-            Replace(Path.Combine(dir, "solvers", "fem.json"), "\"Threads\": 4", "\"Threads\": 8");
-            SpecificationSnapshot b = SpecificationFingerprinter.Build(Load("WindTower"));
+            // Cores and tool paths describe the machine, not the problem.
+            Replace(Path.Combine(dir, "simulation.json"), "\"MpiCores\": 8", "\"MpiCores\": 3");
+            Replace(Path.Combine(dir, "solvers", "openfoam.json"), "\"Density\"", "\"MpiRunPath\": \"/opt/mpi/bin/mpirun\",\n  \"Density\"");
+            SpecificationSnapshot b = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.Equal(a.Fingerprint, b.Fingerprint);
 
-            // The wind load scale is part of the load case.
-            Replace(Path.Combine(dir, "solvers", "fem.json"), "\"LoadMetricScale\": 1.47e-3", "\"LoadMetricScale\": 1.0e-3");
-            SpecificationSnapshot c = SpecificationFingerprinter.Build(Load("WindTower"));
+            // The flow rate is part of the load case.
+            Replace(Path.Combine(dir, "solvers", "openfoam.json"), "\"InletVolumetricFlowRate\": 0.00083333", "\"InletVolumetricFlowRate\": 0.0007");
+            SpecificationSnapshot c = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.NotEqual(a.Fingerprint, c.Fingerprint);
             List<SpecChange> diff = SpecificationDiff.Compare(a, c);
             SpecChange setup = Assert.Single(diff.Where(d => d.Category == "Setup"));
@@ -130,23 +144,23 @@ namespace FluidForge.Tests
         [Fact]
         public void Silent_Constraint_Relaxation_Creates_A_New_Red_Version()
         {
-            string dir = CopyProject("WindTower");
+            string dir = CopyProject(Fixture);
 
-            SpecTracker v1 = SpecTracker.Start(Load("WindTower"), _work);
+            SpecTracker v1 = SpecTracker.Start(Load(Fixture), _work);
             Assert.Equal("v1", v1.Version);
             Assert.Equal("Reference", v1.Entry.ApprovalState); // no .control-room/: the first version is the reference
-            var sim = new SimulationContext(new SimulationConfig(), new ProjectConfig { ProjectName = "WindTower" }, _work);
+            var sim = new SimulationContext(new SimulationConfig(), new ProjectConfig { ProjectName = Fixture }, _work);
             ModelRecord r1 = Record(1, 1, drag: 10f, mass: 1f, stress: 150f);
             r1.SpecVersion = v1.Version;
             sim.History.Add(r1);
             v1.Update(sim);
 
             // Same configuration again: same version.
-            Assert.Equal("v1", SpecTracker.Start(Load("WindTower"), _work).Version);
+            Assert.Equal("v1", SpecTracker.Start(Load(Fixture), _work).Version);
 
             // Hand edit, no logbook entry: the stress limit used by the evaluator goes 160 -> 220.
             Replace(Path.Combine(dir, "project.json"), "\"MaxVonMisesMPa\": 160.0", "\"MaxVonMisesMPa\": 220.0");
-            SpecTracker v2 = SpecTracker.Start(Load("WindTower"), _work);
+            SpecTracker v2 = SpecTracker.Start(Load(Fixture), _work);
             Assert.Equal("v2", v2.Version);
             Assert.Equal("v1", v2.Entry.PreviousVersion);
             Assert.Contains(v2.Entry.ChangesFromPrevious, c => c.Category == "OptimizationTarget" && c.Text.Contains("160 → 220"));
@@ -233,9 +247,9 @@ namespace FluidForge.Tests
         [Fact]
         public void Update_Ignores_Failed_Records_When_Choosing_The_Version_Champion()
         {
-            CopyProject("WindTower");
-            SpecTracker t = SpecTracker.Start(Load("WindTower"), _work);
-            var sim = new SimulationContext(new SimulationConfig(), new ProjectConfig { ProjectName = "WindTower" }, _work);
+            CopyProject(Fixture);
+            SpecTracker t = SpecTracker.Start(Load(Fixture), _work);
+            var sim = new SimulationContext(new SimulationConfig(), new ProjectConfig { ProjectName = Fixture }, _work);
             ModelRecord failed = Record(1, 1, drag: 1f, mass: 1f, stress: 0f, failed: true);
             failed.SpecVersion = t.Version;
             sim.History.Add(failed);
@@ -255,7 +269,7 @@ namespace FluidForge.Tests
             Directory.CreateDirectory(ControlRoomPaths.DirectoryFor(projectDir));
             File.WriteAllText(ControlRoomPaths.LockPath(projectDir), ControlRoomFiles.Serialize(new ConstraintsLock
             {
-                Project = "WindTower",
+                Project = Fixture,
                 SignedOffUtc = "2026-12-18T00:00:00Z",
                 SpecChangePolicy = policy,
                 Baseline = baseline ?? new BaselineSpec { Mode = BaselineModes.Nominal },
@@ -278,16 +292,16 @@ namespace FluidForge.Tests
         {
             foreach (string policy in new[] { SpecChangePolicies.Autonomous, SpecChangePolicies.ApprovalRequired })
             {
-                string dir = CopyProject("WindTower");
+                string dir = CopyProject(Fixture);
                 WriteLock(dir, policy);
                 string work = Path.Combine(_root, "work_" + policy);
-                SpecTracker.Start(Load("WindTower"), work); // v1 (matches the brief or not; approve it explicitly)
+                SpecTracker.Start(Load(Fixture), work); // v1 (matches the brief or not; approve it explicitly)
                 Approve(dir, SpecHistory.Load(work).Versions[0].Fingerprint, ApprovalDecisions.Approve);
 
                 Replace(Path.Combine(dir, "project.json"), "\"MaxVonMisesMPa\": 160.0", "\"MaxVonMisesMPa\": 220.0");
                 int sleeps = 0;
                 SpecTracker v2 = null!;
-                v2 = SpecTracker.Start(Load("WindTower"), work, sleep: _ =>
+                v2 = SpecTracker.Start(Load(Fixture), work, sleep: _ =>
                 {
                     sleeps++;
                     if (sleeps == 3) Approve(dir, v2.Fingerprint, ApprovalDecisions.Approve);
@@ -313,9 +327,9 @@ namespace FluidForge.Tests
         [Fact]
         public void Rejected_Specification_Stops_An_ApprovalRequired_Run()
         {
-            string dir = CopyProject("WindTower");
+            string dir = CopyProject(Fixture);
             WriteLock(dir, SpecChangePolicies.ApprovalRequired);
-            SpecTracker t = SpecTracker.Start(Load("WindTower"), _work, sleep: _ => { }, pollInterval: TimeSpan.Zero);
+            SpecTracker t = SpecTracker.Start(Load(Fixture), _work, sleep: _ => { }, pollInterval: TimeSpan.Zero);
             Approve(dir, t.Fingerprint, ApprovalDecisions.Reject);
             var ex = Assert.Throws<InvalidOperationException>(() => t.BeforeEvaluation());
             Assert.StartsWith("[SPEC]", ex.Message);
@@ -325,12 +339,12 @@ namespace FluidForge.Tests
         [Fact]
         public void Acknowledged_Version_Becomes_The_Reference()
         {
-            string dir = CopyProject("WindTower");
-            SpecTracker.Start(Load("WindTower"), _work);
+            string dir = CopyProject(Fixture);
+            SpecTracker.Start(Load(Fixture), _work);
             Replace(Path.Combine(dir, "project.json"), "\"MaxVonMisesMPa\": 160.0", "\"MaxVonMisesMPa\": 220.0");
-            SpecTracker v2 = SpecTracker.Start(Load("WindTower"), _work);
+            SpecTracker v2 = SpecTracker.Start(Load(Fixture), _work);
             Approve(dir, v2.Fingerprint, ApprovalDecisions.Acknowledge);
-            SpecTracker again = SpecTracker.Start(Load("WindTower"), _work);
+            SpecTracker again = SpecTracker.Start(Load(Fixture), _work);
             Assert.Equal("acknowledged", again.History.Reference.Source);
             Assert.Equal("v2", again.History.Reference.SpecVersion);
             Assert.Equal("Reference", again.Entry.ApprovalState);
@@ -504,11 +518,11 @@ namespace FluidForge.Tests
         [Fact]
         public void Declared_Objectives_In_Project_Json_Enter_The_Fingerprint()
         {
-            string dir = CopyProject("WindTower");
-            string a = SpecificationFingerprinter.Build(Load("WindTower")).Fingerprint;
+            string dir = CopyProject(Fixture);
+            string a = SpecificationFingerprinter.Build(Load(Fixture)).Fingerprint;
             Replace(Path.Combine(dir, "project.json"), "\"DimensionalParameters\": []",
                 "\"DimensionalParameters\": [], \"Objectives\": [ { \"Name\": \"Drag\", \"Metric\": \"CfdWind_Drag\", \"Transform\": \"Abs\" } ], \"Constraints\": [ { \"Name\": \"MaxVonMisesMPa\", \"AtMost\": 160 } ]");
-            SpecificationSnapshot b = SpecificationFingerprinter.Build(Load("WindTower"));
+            SpecificationSnapshot b = SpecificationFingerprinter.Build(Load(Fixture));
             Assert.Equal("Declared", b.ObjectivesSource);
             Assert.Equal("Declared", b.ConstraintsSource);
             Assert.NotEqual(a, b.Fingerprint);

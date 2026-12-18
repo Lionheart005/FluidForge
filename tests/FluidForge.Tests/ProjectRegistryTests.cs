@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using Xunit;
 using FluidForge.Core;
-using FluidForge.Projects.BiDirPipe;
 using FluidForge.Projects.MantaAuv;
 using FluidForge.Projects.TwoTierRing;
 using FluidForge.Solvers.Su2;
@@ -43,18 +42,15 @@ namespace FluidForge.Tests
         {
             var registry = ProjectRegistry.Discover(typeof(Program).Assembly);
 
-            Assert.Equal(new[] { "BiDirPipe", "TwoTierRing", "WindTower" }, registry.Names);
-
-            IProjectDefinition biDir = registry.Resolve("BiDirPipe");
-            Assert.IsType<BiDirPipeDefinition>(biDir);
-            Assert.Equal("BiDirPipe", biDir.Name);
+            // Only TwoTierRing is public; local projects (e.g. WindTower, BiDirPipe) are discovered too when their
+            // folder exists and are tested in src/projects/<Name>/Tests/.
+            Assert.Contains("TwoTierRing", registry.Names);
+            foreach (string name in registry.Names)
+                Assert.NotNull(ProjectPaths.ResolveProjectDirectory(name));
 
             IProjectDefinition definition = registry.Resolve("TwoTierRing");
             Assert.IsType<TwoTierRingProject>(definition);
             Assert.Equal("TwoTierRing", definition.Name);
-
-            IProjectDefinition windTower = registry.Resolve("WindTower");
-            Assert.Equal("WindTower", windTower.Name);
         }
 
         [Fact]

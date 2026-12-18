@@ -69,3 +69,17 @@ studio/playwright-report/
 studio/screenshots/
 studio/.studio-state/
 studio/test-fixtures/repo/
+
+# Projects are local by default and NOT part of the public repository. Public: the project templates and the
+# projects that were public at the technical-report launch (2026-12-10, commit 5392233). To publish another project,
+# add a "!src/projects/<Name>/" line here deliberately.
+src/projects/*
+!src/projects/README.md
+!src/projects/_Template2D/
+!src/projects/_Template3D/
+!src/projects/_TemplateInternal3D/
+!src/projects/_TemplateVascular3D/
+!src/projects/TwoTierRing/
+
+# Control Room brief attachments (documents, images, drawings) never go into git
+**/.control-room/attachments/
