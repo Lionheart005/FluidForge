@@ -1,0 +1,111 @@
+import { useState } from "react";
+import type { IntegrityReport, LockCheck, PresetDiffEntry, RunData } from "../../shared/types";
+import { KV, Marker, Panel } from "../ui";
+
+/** 6B.1: Core Integrity details -- every path outside the project folder, never hidden. */
+export function IntegrityPanel({ integrity, compact = false }: { integrity: IntegrityReport | null; compact?: boolean }) {
+  if (!integrity) return <Panel title="Core integrity" id="integrity"><span className="text-fg-2">Checking…</span></Panel>;
+  const all = [...integrity.modified, ...integrity.committedSinceBaseline];
+  return (
+    <Panel title="Core integrity (independent git check)" id="integrity" actions={<span className="mono text-xs text-fg-2">{integrity.checkedAt.replace("T", " ").replace("Z", " UTC")}</span>}>
+      <div className="mb-2 text-sm">
+        <Marker strong tone={integrity.status === "verified" ? "ok" : integrity.status === "modified" ? "bad" : "neutral"} label={integrity.message} />
+      </div>
+      {!compact && (
+        <div className="mb-2 text-sm">
+          <KV k="HEAD" v={`${integrity.shortSha ?? "—"} (${integrity.branch ?? "—"})`} />
+          <KV k="Allowed edit area" v={integrity.allowedPrefix ?? "—"} />
+          <KV k="Baseline" v={integrity.baselineCommit ? integrity.baselineCommit.slice(0, 10) : "none"} />
+        </div>
+      )}
+      <p className="mb-2 text-xs text-fg-2">{integrity.baselineNote}</p>
+      {all.length > 0 && (
+        <table className="w-full text-sm" data-testid="integrity-paths">
+          <thead className="text-left text-xs text-fg-2"><tr><th className="w-24 font-normal">Change</th><th className="w-28 font-normal">Area</th><th className="font-normal">Path</th></tr></thead>
+          <tbody>
+            {all.slice(0, compact ? 8 : 400).map(m => (
+              <tr key={m.code + m.path} className="border-t border-border/60">
+                <td className="mono text-bad">{m.code}</td>
+                <td className="mono">{m.area}</td>
+                <td className="mono break-all">{m.path}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {compact && all.length > 8 && <div className="mt-1 text-xs text-fg-2">… {all.length - 8} more (Config view)</div>}
+    </Panel>
+  );
+}
+
+/** 6B.1: lock self-hash, brief edits after sign-off, presets in effect vs. brief. */
+export function LockPanel({ check }: { check: LockCheck | null }) {
+  if (!check) return <Panel title="Reference specification lock"><span className="text-fg-2">Loading…</span></Panel>;
+  const integrityTone = check.integrity === "ok" ? "ok" : check.integrity === "missing" ? "neutral" : "bad";
+  return (
+    <Panel title="Reference specification lock">
+      <div className="space-y-1 text-sm">
+        <Marker strong tone={integrityTone} label={
+          check.integrity === "ok" ? "constraints_lock.json intact (SHA-256 matches)" :
+          check.integrity === "missing" ? "No sign-off yet (no constraints_lock.json)" :
+          check.integrity === "unsigned" ? "Lock has no self-hash" : "Lock content changed after sign-off (hash mismatch)"} />
+        {check.briefChangedSinceSignOff != null && (
+          <div><Marker tone={check.briefChangedSinceSignOff ? "warn" : "ok"} label={check.briefChangedSinceSignOff ? "Brief edited after sign-off (sign off again to make it the reference)" : "Brief unchanged since sign-off"} /></div>
+        )}
+        {check.presetChecks.map(pc => (
+          <div key={pc.role}>
+            <Marker tone={pc.ok ? "ok" : "bad"} label={<span>{pc.role} preset: brief <span className="mono">{pc.brief}</span>, in effect <span className="mono">{pc.actual.join(", ") || "not used"}</span></span>} />
+          </div>
+        ))}
+        {check.present && (
+          <div><Marker tone={check.unapprovedOverrides.length ? "bad" : "ok"} label={`${check.unapprovedOverrides.length} unapproved / ${check.approvedOverrides.length} approved preset override(s)`} /></div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+/** Plan §2 Layer 2: every preset parameter with preset vs. effective value; overrides amber (approved) / red (unapproved or gate). */
+export function PresetTable({ run, lock, id }: { run: RunData | null; lock: LockCheck | null; id?: string }) {
+  const [showAll, setShowAll] = useState(false);
+  const entries = run?.presetDiff?.Entries ?? [];
+  const rows = showAll ? entries : entries.filter(e => e.Status !== "Preset");
+  const approved = new Set((lock?.approvedOverrides ?? []).map(o => `${o.section}|${o.key}`));
+  const tone = (e: PresetDiffEntry) => e.Status === "Preset" ? "neutral" : e.Status === "RepeatsPreset" ? "neutral"
+    : approved.has(`${e.Section}|${e.Key}`) || e.AllowedByBrief ? "warn" : "bad";
+  const status = (e: PresetDiffEntry) => e.Status === "Preset" ? "preset" : e.Status === "RepeatsPreset" ? "repeats preset value"
+    : approved.has(`${e.Section}|${e.Key}`) || e.AllowedByBrief ? "approved override" : e.QualityGate ? "unapproved gate override" : "unapproved override";
+  return (
+    <Panel id={id} title="Preset & overrides (preset-diff.json)" bodyClass="p-0" actions={
+      <label className="flex items-center gap-1.5 text-xs text-fg-2"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} />show all {entries.length} preset keys</label>
+    }>
+      {(run?.presetDiff?.Presets ?? []).length > 0 && (
+        <div className="flex flex-wrap gap-4 border-b border-border px-3 py-2 text-sm">
+          {run!.presetDiff!.Presets.map(pr => (
+            <Marker key={pr.Stage} tone={pr.IsProduction ? "ok" : "warn"} label={<span><span className="text-fg-2">{pr.Stage}</span> <span className="mono">{pr.Preset}</span>{pr.IsProduction ? "" : " (exploration)"}</span>} />
+          ))}
+        </div>
+      )}
+      {entries.length === 0 ? <div className="p-3 text-sm text-fg-2">No preset-diff.json for this result directory yet (written with effective-config.json at run start).</div> : (
+        <table className="w-full text-sm" data-testid="preset-table">
+          <thead className="sticky top-0 bg-panel text-left text-xs text-fg-2">
+            <tr className="border-b border-border"><th className="px-3 py-1 font-normal">Status</th><th className="font-normal">Section</th><th className="font-normal">Key</th><th className="num pr-2 font-normal">Preset</th><th className="num pr-2 font-normal">Effective</th><th className="px-2 font-normal">Set by</th></tr>
+          </thead>
+          <tbody>
+            {rows.map(e => (
+              <tr key={e.Section + e.Key} className={`border-b border-border/60 ${tone(e) === "bad" ? "bg-bad/10" : tone(e) === "warn" ? "bg-warn/10" : ""}`}>
+                <td className="px-3 py-0.5"><Marker tone={tone(e)} label={status(e)} /></td>
+                <td className="mono text-fg-2">{e.Section}</td>
+                <td className="mono">{e.Key}{e.QualityGate ? <span className="ml-1.5 border border-border px-1 text-[10px] text-fg-2">GATE</span> : null}</td>
+                <td className="num pr-2">{e.PresetValue}</td>
+                <td className={`num pr-2 ${e.Status === "Overridden" ? "text-fg" : "text-fg-2"}`}>{e.EffectiveValue}</td>
+                <td className="mono px-2 text-xs text-fg-2">{e.OverriddenBy ?? ""}</td>
+              </tr>
+            ))}
+            {rows.length === 0 && <tr><td colSpan={6} className="px-3 py-2 text-fg-2">No overrides: every preset key is at its preset value.</td></tr>}
+          </tbody>
+        </table>
+      )}
+    </Panel>
+  );
+}

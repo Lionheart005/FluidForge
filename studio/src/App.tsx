@@ -3,6 +3,8 @@ import type { IntegrityReport, ProjectSummary, RunDirInfo, RunControlStatus } fr
 import { qs, useApi } from "./api";
 import { Marker, outcomeLabel, outcomeTone, type Tone } from "./ui";
 import { BriefView } from "./views/BriefView";
+import { PreFlightView } from "./views/PreFlightView";
+import { PipelineView } from "./views/PipelineView";
 
 export type ViewId = "brief" | "preflight" | "pipeline" | "run" | "config";
 export const VIEWS: { id: ViewId; label: string }[] = [
@@ -167,8 +169,8 @@ export function App() {
         <main className="min-h-0 overflow-auto" data-testid={`view-${view}`}>
           {projects.error && <div className="p-4 text-bad">{projects.error}</div>}
           {ctx && view === "brief" && <BriefView ctx={ctx} />}
-          {ctx && view === "preflight" && <div className="p-4 text-fg-2">This view is added in a later work package.</div>}
-          {ctx && view === "pipeline" && <div className="p-4 text-fg-2">This view is added in a later work package.</div>}
+          {ctx && view === "preflight" && <PreFlightView ctx={ctx} />}
+          {ctx && view === "pipeline" && <PipelineView ctx={ctx} />}
           {ctx && view === "run" && <div className="p-4 text-fg-2">This view is added in a later work package.</div>}
           {ctx && view === "config" && <div className="p-4 text-fg-2">This view is added in a later work package.</div>}
           {!ctx && !projects.error && <div className="p-4 text-fg-2">No project found under src/projects/.</div>}
