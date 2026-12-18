@@ -22,7 +22,7 @@ src/projects/
 └── TwoTierRing/          1-to-20 distributor ring in two tiers (vascular showcase, OpenFOAM)
 ```
 
-> **Projects stay local (not in the public repository):** `.gitignore` excludes every folder under `src/projects/` except the templates and `TwoTierRing`. A new project is therefore never committed by accident; it still deploys to the server (`sim.ps1` packs files from disk, not from git). Project tests go into `src/projects/<Name>/Tests/` (compiled by `FluidForge.Tests`, excluded from the app), so a clone without the project still builds. To publish a project deliberately, add a `!src/projects/<Name>/` line to `.gitignore`.
+> **Projects stay local (not in the public repository):** `.gitignore` excludes every folder under `src/projects/` except the templates, `TwoTierRing` and, for now, `WindTower` and `BiDirPipe`. A new project is therefore never committed by accident; it still deploys to the server (`sim.ps1` packs files from disk, not from git). Project tests go into `src/projects/<Name>/Tests/` (compiled by `FluidForge.Tests`, excluded from the app), so a clone without the project still builds. To publish a project deliberately, add a `!src/projects/<Name>/` line to `.gitignore`.
 
 For archived benchmarks and legacy example projects, see [`docs/archive/README.md`](../../docs/archive/README.md).
 

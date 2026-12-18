@@ -80,6 +80,9 @@ src/projects/*
 !src/projects/_TemplateInternal3D/
 !src/projects/_TemplateVascular3D/
 !src/projects/TwoTierRing/
+# Development projects kept on GitHub for now (decision 2026-12-18) until a private project repository exists
+!src/projects/WindTower/
+!src/projects/BiDirPipe/
 
 # Control Room brief attachments (documents, images, drawings) never go into git
 **/.control-room/attachments/

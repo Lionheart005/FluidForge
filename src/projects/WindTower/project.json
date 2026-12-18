@@ -1,0 +1,30 @@
+{
+  // WindTower -- Scenario B multi-physics aerodynamic mast (FEM + External3D CFD)
+  "$schema": "../../../schemas/project.schema.json",
+  "BaseParameters": {
+    "RootChordMm": 60.0,
+    "ThicknessRatio": 0.36,
+    "TipTaperRatio": 0.65,
+    "WallThicknessMm": 4.0,
+    "MastHeightMm": 160.0
+  },
+  "MaxDeviations": {
+    "RootChordMm": 10.0,
+    "ThicknessRatio": 0.06,
+    "TipTaperRatio": 0.10,
+    "WallThicknessMm": 1.0,
+    "MastHeightMm": 20.0
+  },
+  "ParameterBounds": {
+    "RootChordMm": { "Min": 40.0, "Max": 80.0 },
+    "ThicknessRatio": { "Min": 0.25, "Max": 0.50 },
+    "TipTaperRatio": { "Min": 0.45, "Max": 0.85 },
+    "WallThicknessMm": { "Min": 2.0, "Max": 6.0 },
+    "MastHeightMm": { "Min": 120.0, "Max": 200.0 }
+  },
+  "OptimizationTargets": {
+    "MaxVonMisesMPa": 160.0,
+    "MaxDisplacementMm": 5.0
+  },
+  "DimensionalParameters": []
+}

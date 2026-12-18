@@ -357,6 +357,10 @@ that were public at the technical-report launch (commit `5392233`, 2026-12-10: `
 - Verified: the staged tree (what a public clone gets, without WindTower/BiDirPipe) builds with 0 errors and the 162
   affected tests pass.
 
+**Update (user decision, 2026-12-18, later the same day):** until a private project repository exists (SI-10),
+`WindTower` and `BiDirPipe` are tracked again (two `!src/projects/<Name>/` lines in `.gitignore`), so they are backed
+up on GitHub. The rule "new projects are local by default" stays; their tests stay in the project folders.
+
 **Open (user decision, not done autonomously):**
 - The **existing GitHub history** (`origin/main`, pushed 2026-12-16..18) still contains `WindTower` and `BiDirPipe`.
   Removing them from history needs a history rewrite (`git filter-repo`) and a force push — a destructive action that

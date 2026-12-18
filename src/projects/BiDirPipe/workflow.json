@@ -1,0 +1,20 @@
+{
+  // BiDirPipe -- Level-2 workflow: Optimize -> Select best feasible candidate
+  "$schema": "../../../schemas/workflow.schema.json",
+  "WorkflowName": "BiDirPipe_OptimizeAndSelect",
+  "Steps": [
+    {
+      "Id": "bidir_opt",
+      "Type": "Optimize",
+      "SimulationConfig": "simulation.json"
+    },
+    {
+      "Id": "pick_best",
+      "Type": "Select",
+      "InputStep": "bidir_opt",
+      "Strategy": "TopK",
+      "Count": 1,
+      "FeasibleOnly": true
+    }
+  ]
+}
