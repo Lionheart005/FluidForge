@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { IntegrityReport, ProjectSummary, RunDirInfo, RunControlStatus } from "../shared/types";
-import { qs, useApi } from "./api";
+import { api, qs, useApi } from "./api";
 import { Marker, outcomeLabel, outcomeTone, type Tone } from "./ui";
 import { BriefView } from "./views/BriefView";
 import { PreFlightView } from "./views/PreFlightView";
 import { PipelineView } from "./views/PipelineView";
 import { RunView } from "./views/RunView";
 import { ConfigView } from "./views/ConfigView";
+import { LogbookDock } from "./views/LogbookDock";
 
 export type ViewId = "brief" | "preflight" | "pipeline" | "run" | "config";
 export const VIEWS: { id: ViewId; label: string }[] = [
@@ -178,7 +179,7 @@ export function App() {
           {!ctx && !projects.error && <div className="p-4 text-fg-2">No project found under src/projects/.</div>}
         </main>
 
-        
+        {dockOpen && ctx && <LogbookDock ctx={ctx} onVisited={async () => { await api(`/api/projects/${encodeURIComponent(ctx.project)}/visit`, { method: "POST" }); refresh(); }} />}
       </div>
     </div>
   );
