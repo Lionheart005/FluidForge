@@ -103,7 +103,7 @@ namespace FluidForge.Tests
         [Fact]
         public void OpenFoam_Refinement_Boxes_Of_A_Mast_On_A_Ground_Plane_Cover_The_Whole_Mast_And_Stay_Slender()
         {
-            // WindTower-like mast: chord 60 mm (X), thickness 21.6 mm (Y), height 160 mm on the Z0 ground plane.
+            // Slender mast: chord 60 mm (X), thickness 21.6 mm (Y), height 160 mm on the Z0 ground plane.
             var bodyMin = new Vector3(-0.030f, -0.0108f, 0f);
             var bodyMax = new Vector3(0.030f, 0.0108f, 0.160f);
             var domainMin = new Vector3(-0.33f, -0.5f, 0f);

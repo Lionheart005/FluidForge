@@ -18,7 +18,7 @@ namespace FluidForge.Tests
     /// <summary>
     /// End-to-end and unit test suite covering the Level-1 multi-stage solver pipeline,
     /// Level-2 DAG workflow orchestration, HITL pause/resume, janitor pinning &amp; compaction,
-    /// static validation and graph export (the <c>BiDirPipe</c> project test lives in its project folder).
+    /// static validation and graph export (project-specific pipeline tests live in their project folders).
     /// </summary>
     public sealed class ModularWorkflowPipelineTests : IDisposable
     {

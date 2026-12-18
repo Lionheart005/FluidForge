@@ -91,7 +91,7 @@ Candidates selected by `Select` steps or referenced as inputs to downstream step
 
 ## 4. Examples
 
-### Example 1: BiDirPipe 2-Stage CFD (`simulation.json`)
+### Example 1: Two-Stage CFD, Forward and Reverse Flow (`simulation.json`)
 
 Evaluates forward and reverse flow on the same OpenFOAM mesh via `ReuseMeshFromStageId`, using `MetricPrefix` and `SolverOverrides`:
 

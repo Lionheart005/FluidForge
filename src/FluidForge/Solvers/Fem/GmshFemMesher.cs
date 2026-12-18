@@ -1213,8 +1213,8 @@ rm.export(out_stl)
             if (hasSizeField)
             {
                 // With an active PostView background field, MeshSizeExtendFromBoundary = 1 propagates the smallest
-                // boundary size (h_min) into the entire surface/volume (4x-5x inflation on curved parts like the
-                // WindTower hollow profile).
+                // boundary size (h_min) into the entire surface/volume (4x-5x inflation on curved parts such as
+                // hollow mast profiles).
                 sb.AppendLine("Mesh.MeshSizeExtendFromBoundary = 0;");
                 sb.AppendLine("Mesh.MeshSizeFromPoints = 0;");
             }
