@@ -153,25 +153,44 @@ namespace FluidForge.Core.Specification
         /// </summary>
         public static (List<string> EvaluatorFiles, string EvaluatorHash, string GeometryHash) HashSources(string projectDirectory)
         {
-            string root = Path.GetFullPath(projectDirectory);
             var evaluator = new StringBuilder();
             var geometry = new StringBuilder();
             var evaluatorFiles = new List<string>();
 
-            foreach (string file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
-                         .Select(f => (Full: f, Rel: Path.GetRelativePath(root, f).Replace('\\', '/')))
-                         .Where(f => !f.Rel.Split('/').Any(p => p is "bin" or "obj" || p.StartsWith('.')))
-                         .OrderBy(f => f.Rel, StringComparer.Ordinal)
-                         .Select(f => f.Rel))
+            foreach (var (file, text, isEvaluator) in ProjectSources(projectDirectory))
             {
-                string text = NormalizeText(File.ReadAllText(Path.Combine(root, file)));
-                bool isEvaluator = EvaluatorMarkers.Any(m => text.Contains(m, StringComparison.Ordinal));
                 StringBuilder target = isEvaluator ? evaluator : geometry;
                 target.Append(file).Append('\n').Append(text).Append('\n');
                 if (isEvaluator) evaluatorFiles.Add(file);
             }
 
             return (evaluatorFiles, SpecificationSnapshot.Sha256(evaluator.ToString()), SpecificationSnapshot.Sha256(geometry.ToString()));
+        }
+
+        /// <summary>
+        /// K2 / E4: the normalized text of the evaluator files (relative path → text), exactly what
+        /// <see cref="HashSources"/> hashes as evaluator code. Used to store a code diff per specification version.
+        /// </summary>
+        public static SortedDictionary<string, string> ReadEvaluatorSources(string projectDirectory)
+        {
+            var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (file, text, isEvaluator) in ProjectSources(projectDirectory))
+                if (isEvaluator) result[file] = text;
+            return result;
+        }
+
+        /// <summary>Project <c>*.cs</c> files in ordinal order (without bin/, obj/ and dot folders), normalized.</summary>
+        private static IEnumerable<(string File, string Text, bool IsEvaluator)> ProjectSources(string projectDirectory)
+        {
+            string root = Path.GetFullPath(projectDirectory);
+            foreach (string file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+                         .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
+                         .Where(rel => !rel.Split('/').Any(p => p is "bin" or "obj" || p.StartsWith('.')))
+                         .OrderBy(rel => rel, StringComparer.Ordinal))
+            {
+                string text = NormalizeText(File.ReadAllText(Path.Combine(root, file)));
+                yield return (file, text, EvaluatorMarkers.Any(m => text.Contains(m, StringComparison.Ordinal)));
+            }
         }
 
         private static string HashDesignSpace(ProjectConfig project, string? geometryHash)

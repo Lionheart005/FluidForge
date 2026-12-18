@@ -68,7 +68,8 @@ function SyncAndControls({ ctx, live, setLive, onSynced }: { ctx: AppCtx; live: 
   const [confirmStop, setConfirmStop] = useState(false);
   const [ack, setAck] = useState(false);
   const control = ctx.overview?.control;
-  const red = ctx.integrity?.status !== "verified";
+  // Amber findings ("attention") are shown but do not block; changed paths and red findings need the acknowledgement.
+  const red = ctx.integrity?.status !== "verified" && ctx.integrity?.status !== "attention";
 
   const sync = async () => {
     setBusy("sync"); setMsg(null);

@@ -1,17 +1,53 @@
 import { useState } from "react";
 import type { IntegrityReport, LockCheck, NativeMap, PresetDiffEntry, RunData } from "../../shared/types";
-import { KV, Marker, Panel } from "../ui";
+import { api } from "../api";
+import { Button, ConfirmDialog, KV, Marker, Panel, type Tone } from "../ui";
 import { findNative, findWritten, NativeCell } from "./NativeKeys";
 
-/** 6B.1: Core Integrity details -- every path outside the project folder, never hidden. */
-export function IntegrityPanel({ integrity, compact = false }: { integrity: IntegrityReport | null; compact?: boolean }) {
+export const integrityTone = (status: IntegrityReport["status"] | undefined): Tone =>
+  status === "verified" ? "ok" : status === "attention" ? "warn" : status === "modified" ? "bad" : "neutral";
+
+/**
+ * 6B.1: Core Integrity details -- every path outside the project folder, never hidden -- and the findings git cannot
+ * see (K2 register of sign-offs and approvals, K4 machine overrides).
+ */
+export function IntegrityPanel({ integrity, compact = false, project, onChanged }: { integrity: IntegrityReport | null; compact?: boolean; project?: string; onChanged?: () => void }) {
+  const [confirmAdopt, setConfirmAdopt] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (!integrity) return <Panel title="Core integrity" id="integrity"><span className="text-fg-2">Checking…</span></Panel>;
   const all = [...integrity.modified, ...integrity.committedSinceBaseline];
+  const findings = integrity.findings ?? [];
+  const registerFindings = findings.filter(f => f.kind === "register");
+  const adopt = async () => {
+    setConfirmAdopt(false); setError(null);
+    try { await api(`/api/projects/${encodeURIComponent(project ?? "")}/register/adopt`, { method: "POST" }); onChanged?.(); }
+    catch (e) { setError((e as Error).message); }
+  };
   return (
     <Panel title="Core integrity (independent git check)" id="integrity" actions={<span className="mono text-xs text-fg-2">{integrity.checkedAt.replace("T", " ").replace("Z", " UTC")}</span>}>
       <div className="mb-2 text-sm">
-        <Marker strong tone={integrity.status === "verified" ? "ok" : integrity.status === "modified" ? "bad" : "neutral"} label={integrity.message} />
+        <Marker strong tone={integrityTone(integrity.status)} label={integrity.message} />
       </div>
+      {findings.length > 0 && (
+        <ul className="mb-2 space-y-1 text-sm" data-testid="trust-findings">
+          {findings.slice(0, compact ? 4 : 200).map((f, i) => (
+            <li key={i}>
+              <Marker tone={f.severity === "bad" ? "bad" : "warn"} label={<span><span className="text-fg">{f.title}</span>{f.path ? <span className="mono text-fg-2"> · {f.path}</span> : null}</span>} />
+              {!compact && <p className="ml-3.5 text-xs text-fg-2">{f.detail}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {registerFindings.length > 0 && project && !compact && (
+        <div className="mb-2 flex items-center gap-2">
+          <Button onClick={() => setConfirmAdopt(true)}>Adopt into register…</Button>
+          <span className="text-xs text-fg-2">only after you reviewed the lock and every listed decision</span>
+        </div>
+      )}
+      {error && <p className="mb-2 text-xs text-bad">{error}</p>}
+      <ConfirmDialog open={confirmAdopt} title="Adopt lock and approvals into the register?" confirmLabel="Adopt"
+        onCancel={() => setConfirmAdopt(false)} onConfirm={adopt}
+        body={<>The current <span className="mono">constraints_lock.json</span> and every decision in <span className="mono">approvals.json</span> are recorded as accepted by you. FluidForge's runner acts on approvals; adopt only what you reviewed.</>} />
       {!compact && (
         <div className="mb-2 text-sm">
           <KV k="HEAD" v={`${integrity.shortSha ?? "—"} (${integrity.branch ?? "—"})`} />

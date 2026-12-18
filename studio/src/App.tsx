@@ -172,10 +172,10 @@ export function App() {
           <button
             data-testid="integrity-badge"
             onClick={() => go("config", "integrity")}
-            className={`flex h-7 max-w-[420px] items-center gap-2 border px-2.5 text-sm ${integ?.status === "verified" ? "border-ok/60 text-ok" : integ?.status === "modified" ? "border-bad bg-bad/10 text-bad" : "border-border text-fg-2"}`}
+            className={`flex h-7 max-w-[420px] items-center gap-2 border px-2.5 text-sm ${integ?.status === "verified" ? "border-ok/60 text-ok" : integ?.status === "attention" ? "border-warn/70 text-warn" : integ?.status === "modified" ? "border-bad bg-bad/10 text-bad" : "border-border text-fg-2"}`}
             title={integ?.baselineNote}
           >
-            <span aria-hidden className={`inline-block h-2 w-2 ${integ?.status === "verified" ? "bg-ok" : integ?.status === "modified" ? "bg-bad" : "bg-fg-3"}`} />
+            <span aria-hidden className={`inline-block h-2 w-2 ${integ?.status === "verified" ? "bg-ok" : integ?.status === "attention" ? "bg-warn" : integ?.status === "modified" ? "bg-bad" : "bg-fg-3"}`} />
             <span className="mono truncate">{integ?.message ?? "Core integrity: checking…"}</span>
           </button>
           <button onClick={() => setDockOpen(o => !o)} className="h-7 border border-border px-2 text-sm text-fg-2 hover:text-fg" aria-pressed={dockOpen} title="Toggle the Agent Logbook (L)">

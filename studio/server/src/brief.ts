@@ -7,6 +7,7 @@ import { canonicalJson, exists, nowUtc, readJson, readText, sha256Hex, writeJson
 import { headCommit } from "./git.js";
 import { attachmentChanges, attachmentProblems, mergeAttachmentMetadata, renderAttachments } from "./attachments.js";
 import { controlRoomDir, HttpError, projectDir } from "./projects.js";
+import { recordSignoff } from "./register.js";
 import type { SchemaRegistry } from "./schemas.js";
 
 export const BRIEF_FILE = "project_brief.json";
@@ -171,6 +172,7 @@ export async function signOff(cfg: StudioConfig, schemas: SchemaRegistry, projec
   const problems = schemas.validate("constraints-lock.schema.json", lock);
   if (problems.length > 0) return { lock, problems };
   writeJsonAtomic(path.join(dir, LOCK_FILE), lock);
+  recordSignoff(cfg, project, lock.LockSha256!, lock.SignedOffUtc); // K2: register outside the repository
   return { lock, problems };
 }
 

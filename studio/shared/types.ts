@@ -1,6 +1,22 @@
 // Shared API types of the FluidForge Control Room (server <-> web). Plain data only.
 
-export type IntegrityStatus = "verified" | "modified" | "unknown";
+/**
+ * verified: nothing outside the project changed and no finding · attention: only amber findings (launch allowed) ·
+ * modified: changed paths or a red finding (launch needs an explicit acknowledgement) · unknown: git unavailable.
+ */
+export type IntegrityStatus = "verified" | "attention" | "modified" | "unknown";
+
+/**
+ * Something the git check cannot see but the engineer must: entries in lock/approvals the Control Room did not record
+ * (K2 register) and active machine overrides (K4). `warn` = amber, `bad` = red (blocks launch until acknowledged).
+ */
+export interface TrustFinding {
+  severity: "warn" | "bad";
+  kind: "register" | "override";
+  title: string;
+  detail: string;
+  path?: string;
+}
 
 export interface ModifiedPath {
   path: string;
@@ -24,6 +40,8 @@ export interface IntegrityReport {
   baselineNote: string;
   checkedAt: string;
   message: string;
+  /** K2/K4: findings beyond git (register, machine overrides); empty when none. */
+  findings: TrustFinding[];
 }
 
 export interface ProjectSummary {
@@ -120,6 +138,9 @@ export interface SpecVersionEntry {
   Champion: { Id: string; Fitness: number; Objectives: Record<string, number>; ConstraintActuals: Record<string, number> } | null;
   Flags: { MeetsReferenceRequirements: boolean | null; DominatedByPreviousChampion: boolean | null; Verdict: string; Notes: string[] } | null;
   ApprovalState: string;
+  /** K2 / E4: unified diff of the evaluator code from the previous version (projects have no git history). */
+  EvaluatorDiff?: string | null;
+  EvaluatorDiffNote?: string | null;
 }
 
 export interface SpecHistory {
@@ -202,6 +223,8 @@ export interface ChangeCard {
   approvalState: string;
   fingerprint: string;
   isReference: boolean;
+  evaluatorDiff: string | null;
+  evaluatorDiffNote: string | null;
 }
 
 export interface SinceLastVisit {

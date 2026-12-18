@@ -2,6 +2,7 @@ import path from "node:path";
 import type { StudioConfig } from "./config.js";
 import { nowUtc, readJson, writeJsonAtomic } from "./fsx.js";
 import { controlRoomDir, HttpError } from "./projects.js";
+import { recordRegisterDecision } from "./register.js";
 import type { SchemaRegistry } from "./schemas.js";
 
 export type Decision = "Approve" | "Reject" | "Acknowledge";
@@ -13,7 +14,8 @@ export interface ApprovalsFile {
 
 /**
  * Appends a human decision to .control-room/approvals.json (append-only; FluidForge's SpecApprovalGate reads the
- * newest decision per fingerprint). Tamper-evident through git history, not tamper-proof (plan section 2a.3).
+ * newest decision per fingerprint) and to the Control Room's register outside the repository (K2): a decision written
+ * by anyone else is shown red. Tamper-evident, not tamper-proof (plan section 2a.3, docs/control-room.md).
  */
 export function recordDecision(cfg: StudioConfig, schemas: SchemaRegistry, project: string,
   input: { fingerprint: string; specVersion?: string; decision: Decision; by?: string; note?: string }): ApprovalsFile {
@@ -29,5 +31,6 @@ export function recordDecision(cfg: StudioConfig, schemas: SchemaRegistry, proje
   const problems = schemas.validate("approvals.schema.json", next);
   if (problems.length > 0) throw new HttpError(400, `approvals.json would be invalid: ${problems.join("; ")}`);
   writeJsonAtomic(file, next);
+  recordRegisterDecision(cfg, project, entry); // K2: register outside the repository
   return next;
 }

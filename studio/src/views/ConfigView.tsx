@@ -35,7 +35,7 @@ export function ConfigView({ ctx }: { ctx: AppCtx }) {
         <EffectiveConfig config={run.data?.effectiveConfig ?? null} nativeMap={nativeMap.data} written={writtenIdx} />
       </div>
       <div className="space-y-px bg-border">
-        <IntegrityPanel integrity={ctx.integrity} />
+        <IntegrityPanel integrity={ctx.integrity} project={ctx.project} onChanged={ctx.refresh} />
         <LockPanel check={lock.data} />
         <OperationalEditor ctx={ctx} />
         <FixedValuesPanel map={nativeMap.data} />

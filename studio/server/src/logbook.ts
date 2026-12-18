@@ -95,7 +95,9 @@ export function changeCards(history: SpecHistory | null, entries: LogbookEntryVi
       championAfter: v.Champion,
       approvalState: v.ApprovalState,
       fingerprint: v.Fingerprint,
-      isReference: history.Reference?.Fingerprint === v.Fingerprint
+      isReference: history.Reference?.Fingerprint === v.Fingerprint,
+      evaluatorDiff: v.EvaluatorDiff || null,
+      evaluatorDiffNote: v.EvaluatorDiffNote ?? null
     });
   }
   return cards.reverse();

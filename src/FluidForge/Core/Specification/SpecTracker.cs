@@ -67,6 +67,9 @@ namespace FluidForge.Core.Specification
 
             SpecificationSnapshot snapshot = SpecificationFingerprinter.Build(context, workflowFile);
             SpecHistory history = SpecHistory.Load(workingDirectory);
+            var evaluatorSources = context.ProjectDirectory != null && System.IO.Directory.Exists(context.ProjectDirectory)
+                ? SpecificationFingerprinter.ReadEvaluatorSources(context.ProjectDirectory)
+                : new SortedDictionary<string, string>(StringComparer.Ordinal);
             history.Project = context.Name;
             history.SpecChangePolicy = policy;
 
@@ -86,6 +89,13 @@ namespace FluidForge.Core.Specification
                 {
                     entry.ChangesFromPrevious = SpecificationDiff.Compare(WithObserved(previous.Snapshot), snapshot);
                     entry.DisplayClass = SpecDisplayClasses.Max(entry.ChangesFromPrevious.Select(c => c.DisplayClass));
+                    if (previous.Snapshot.EvaluatorCodeHash != snapshot.EvaluatorCodeHash)
+                    {
+                        if (history.EvaluatorSources != null && history.EvaluatorSources.Version == previous.Version)
+                            entry.EvaluatorDiff = EvaluatorDiff.Compute(history.EvaluatorSources.Files, evaluatorSources);
+                        else
+                            entry.EvaluatorDiffNote = $"The evaluator sources of {previous.Version} were not recorded (history from an older FluidForge version); no diff available.";
+                    }
                 }
                 history.Versions.Add(entry);
             }
@@ -111,6 +121,8 @@ namespace FluidForge.Core.Specification
             entry.LastSeenUtc = now;
             entry.RunStarts.Add(now);
             history.CurrentVersion = entry.Version;
+            // Only the sources of the version that runs now are kept: the basis of the next version's diff (E4).
+            history.EvaluatorSources = new EvaluatorSourceState { Version = entry.Version, Files = evaluatorSources };
 
             ResolveReference(history, lockFile, context.ProjectDirectory);
             RefreshReferenceDiff(history, entry);

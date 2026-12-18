@@ -48,7 +48,7 @@ export async function coreIntegrity(repoRoot: string, project: string | null, ba
   const allowedPrefix = project ? `src/projects/${project}/` : null;
   const base: IntegrityReport = {
     status: "unknown", gitAvailable: false, headSha: null, shortSha: null, branch: null, project, allowedPrefix,
-    modified: [], committedSinceBaseline: [], baselineCommit, baselineNote: "", checkedAt: nowUtc(), message: ""
+    modified: [], committedSinceBaseline: [], baselineCommit, baselineNote: "", checkedAt: nowUtc(), message: "", findings: []
   };
   try {
     const head = (await git(repoRoot, ["rev-parse", "HEAD"])).trim();

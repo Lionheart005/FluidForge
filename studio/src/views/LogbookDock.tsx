@@ -143,6 +143,8 @@ function ChangeCardView({ ctx, card, onDecided }: { ctx: AppCtx; card: ChangeCar
         <div>
           <div className="text-xs uppercase tracking-wider text-fg-2">What (FluidForge diff)</div>
           <ul>{card.what.map(w => <li key={w.Category + w.Item + w.Text}><Marker tone={displayClassTone(w.DisplayClass)} label={w.Text} /></li>)}</ul>
+          {card.evaluatorDiff && <CodeDiff diff={card.evaluatorDiff} />}
+          {!card.evaluatorDiff && card.evaluatorDiffNote && <p className="mt-0.5 text-xs text-fg-3">{card.evaluatorDiffNote}</p>}
         </div>
         <div>
           <div className="text-xs uppercase tracking-wider text-fg-2">Why (agent logbook)</div>
@@ -172,5 +174,22 @@ function ChangeCardView({ ctx, card, onDecided }: { ctx: AppCtx; card: ChangeCar
         </div>
       </div>
     </article>
+  );
+}
+
+/** K2 / E4: evaluator code diff stored by FluidForge in spec-history.json (unified format, read-only). */
+function CodeDiff({ diff }: { diff: string }) {
+  const lines = diff.replace(/\n$/, "").split("\n");
+  const added = lines.filter(l => l.startsWith("+") && !l.startsWith("+++")).length;
+  const removed = lines.filter(l => l.startsWith("-") && !l.startsWith("---")).length;
+  return (
+    <details className="mt-1" data-testid="evaluator-diff">
+      <summary className="cursor-pointer text-xs text-fg-2">Evaluator code diff <span className="mono text-ok">+{added}</span> <span className="mono text-bad">−{removed}</span></summary>
+      <pre className="mono mt-1 max-h-80 overflow-auto border border-border bg-panel p-1.5 text-[11px] leading-snug">
+        {lines.map((l, i) => (
+          <div key={i} className={l.startsWith("@@") ? "text-fg-3" : l.startsWith("+++") || l.startsWith("---") ? "text-fg-2" : l.startsWith("+") ? "text-ok" : l.startsWith("-") ? "text-bad" : "text-fg-2"}>{l || " "}</div>
+        ))}
+      </pre>
+    </details>
   );
 }

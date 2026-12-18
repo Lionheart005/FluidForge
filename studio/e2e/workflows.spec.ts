@@ -189,3 +189,25 @@ test("K3: New project creates a project from a template and opens its brief with
   await expect(page.getByLabel("Workflow intent")).toHaveValue("CoupledCfdFem");
   await expect(page.getByRole("option", { name: /_Template/ })).toHaveCount(0);
 });
+
+test("K2: the change card shows the evaluator code diff stored in spec-history.json", async ({ page }) => {
+  await page.goto("/#/DemoManifold/run");
+  const v2 = page.getByTestId("change-card-v2");
+  await expect(v2).toContainText("Evaluator code changed (code diff in the change card)");
+  const diff = v2.getByTestId("evaluator-diff");
+  await expect(diff).toContainText("Evaluator code diff +1 −1");
+  await diff.locator("summary").click();
+  await expect(diff).toContainText("+        return 1.0 / (1.0 + pressure + 0.3 * m.MassKg);");
+});
+
+test("K2: lock and approvals the register does not know are listed; adopting them after review turns the badge green", async ({ page }) => {
+  await page.goto("/#/DemoManifold/config");
+  const findings = page.getByTestId("trust-findings");
+  await expect(findings).toBeVisible();
+  await expect(page.getByTestId("integrity-badge")).not.toHaveText(/^Core Verified @ [0-9a-f]{7}$/);
+  await page.getByRole("button", { name: "Adopt into register…" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Adopt lock and approvals into the register?");
+  await page.getByRole("button", { name: "Adopt", exact: true }).click();
+  await expect(page.getByTestId("integrity-badge")).toHaveText(/^Core Verified @ [0-9a-f]{7}$/);
+  await expect(findings).toHaveCount(0);
+});

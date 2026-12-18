@@ -49,7 +49,7 @@ namespace FluidForge.Core.Specification
                 CompareFloatMaps(before.OptimizationTargets, after.OptimizationTargets, changes);
                 CompareHash("Workflow", "workflow.json", before.WorkflowHash, after.WorkflowHash, SpecDisplayClasses.ObjectiveChanged, "Workflow structure changed", changes);
                 CompareHash("EvaluatorCode", string.Join(", ", after.EvaluatorFiles.Count > 0 ? after.EvaluatorFiles : before.EvaluatorFiles),
-                    before.EvaluatorCodeHash, after.EvaluatorCodeHash, SpecDisplayClasses.ObjectiveChanged, "Evaluator code changed (see git diff)", changes);
+                    before.EvaluatorCodeHash, after.EvaluatorCodeHash, SpecDisplayClasses.ObjectiveChanged, "Evaluator code changed (code diff in the change card)", changes);
                 if (includeDesignSpace)
                     CompareHash("DesignSpace", "parameters, bounds, geometry code", before.DesignSpaceHash, after.DesignSpaceHash,
                         SpecDisplayClasses.LoggedOnly, "Design space changed (parameters, bounds or geometry code)", changes);

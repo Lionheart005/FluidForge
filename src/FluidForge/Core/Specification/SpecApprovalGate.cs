@@ -23,7 +23,8 @@ namespace FluidForge.Core.Specification
     /// <para>
     /// While paused the runner writes <c>spec-pause.json</c> into the working directory so the Control Room shows the
     /// state <c>PausedForApproval</c>. Approvals are read from <c>.control-room/approvals.json</c> (written by
-    /// <c>studio/</c>, tamper-evident through git history).
+    /// <c>studio/</c>). The runner cannot tell who wrote an entry; the Control Room can: it records its own decisions
+    /// in a register outside the repository and shows every other entry red (tamper-evident, not tamper-proof).
     /// </para>
     /// </summary>
     public sealed class SpecApprovalGate

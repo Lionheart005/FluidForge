@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CommandRunner, SyncTransport } from "./sync/transports.js";
@@ -13,7 +15,10 @@ export interface StudioConfig {
   resultsDir: string;
   /** Root of server syncs: <syncDir>/<Server>/<Project>/ (written by sim.ps1 pull-meta / the sync transport). */
   syncDir: string;
-  /** Studio-private state (last visits, run PIDs); gitignored. */
+  /**
+   * Studio-private state OUTSIDE the repository (K2 / E4 b): register of sign-offs and decisions, run PIDs and logs,
+   * build copies, last visits. Default `~/.fluidforge-studio/<repo-id>/`; override with STUDIO_STATE_DIR.
+   */
   stateDir: string;
   schemasDir: string;
   templatesDir: string;
@@ -40,6 +45,15 @@ export function defaultRepoRoot(): string {
   return path.resolve(here, "..", "..", "..");
 }
 
+/** `~/.fluidforge-studio/<folder name>-<hash of the repository path>/`: one register per checkout, never in the repo. */
+export function defaultStateDir(repoRoot: string): string {
+  const id = `${path.basename(repoRoot)}-${crypto.createHash("sha256").update(path.resolve(repoRoot)).digest("hex").slice(0, 12)}`;
+  return path.join(os.homedir(), ".fluidforge-studio", id);
+}
+
+/** Former state location inside the repository (gitignored, but in the agent's write area); read once as a fallback. */
+export const legacyStateDir = (repoRoot: string) => path.join(repoRoot, "studio", ".studio-state");
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Partial<StudioConfig> = {}): StudioConfig {
   const repoRoot = path.resolve(overrides.repoRoot ?? env.STUDIO_REPO_ROOT ?? defaultRepoRoot());
   return {
@@ -47,7 +61,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     projectsDir: path.join(repoRoot, "src", "projects"),
     resultsDir: path.join(repoRoot, "results"),
     syncDir: path.join(repoRoot, env.STUDIO_SYNC_DIR ?? "server-results"),
-    stateDir: path.resolve(env.STUDIO_STATE_DIR ?? path.join(repoRoot, "studio", ".studio-state")),
+    stateDir: path.resolve(env.STUDIO_STATE_DIR ?? defaultStateDir(repoRoot)),
     schemasDir: path.join(repoRoot, "schemas"),
     templatesDir: path.join(repoRoot, "docs", "templates"),
     appDll: path.join(repoRoot, "src", "FluidForge", "bin", "Debug", "net9.0", "FluidForge.dll"),

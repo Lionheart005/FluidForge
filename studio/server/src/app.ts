@@ -5,9 +5,11 @@ import type { Context } from "hono";
 import type { ProjectBrief, RunData, SyncStatus } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
 import { ATTACHMENT_TYPES, attachmentChanges, attachmentPath, deleteAttachmentFile, storeAttachment } from "./attachments.js";
-import { checkLock, emptyBrief, persistBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
+import { checkLock, emptyBrief, lockHash, persistBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
 import { exists, nowUtc, readJson, readText, safeJoin } from "./fsx.js";
-import { coreIntegrity, headCommit } from "./git.js";
+import { headCommit } from "./git.js";
+import { adoptIntoRegister } from "./register.js";
+import { trustReport } from "./trust.js";
 import { buildLogbook } from "./logbook.js";
 import { recordDecision, type Decision } from "./approvals.js";
 import { applyOperational, approveCandidates, previewOperational, readOperational } from "./operational.js";
@@ -129,8 +131,15 @@ export function createApp(cfg: StudioConfig) {
   app.get("/api/projects/:p/integrity", async c => {
     const p = c.req.param("p");
     projectDir(cfg, p);
-    const lock = readLock(cfg, p);
-    return c.json(await coreIntegrity(cfg.repoRoot, p, lock?.CoreBaselineCommit ?? null));
+    return c.json(await trustReport(cfg, p));
+  });
+
+  // K2: the engineer reviewed lock and approvals that the register does not know and accepts them (explicit action).
+  app.post("/api/projects/:p/register/adopt", async c => {
+    const p = c.req.param("p");
+    projectDir(cfg, p);
+    adoptIntoRegister(cfg, p, readLock(cfg, p), lockHash);
+    return c.json(await trustReport(cfg, p));
   });
 
   app.get("/api/projects/:p/lock-check", c => {
@@ -267,8 +276,8 @@ export function createApp(cfg: StudioConfig) {
   app.post("/api/projects/:p/control/start", async c => {
     const p = c.req.param("p");
     const body = (await c.req.json()) as { target: "local" | "server"; server?: string; resume?: boolean; acknowledgeCoreModified?: boolean };
-    const integrity = await coreIntegrity(cfg.repoRoot, p, readLock(cfg, p)?.CoreBaselineCommit ?? null);
-    if (integrity.status !== "verified" && !body.acknowledgeCoreModified)
+    const integrity = await trustReport(cfg, p);
+    if (integrity.status !== "verified" && integrity.status !== "attention" && !body.acknowledgeCoreModified)
       throw new HttpError(409, `${integrity.message}. Review the listed paths and acknowledge explicitly to launch anyway.`);
     return c.json(await startRun(cfg, p, { target: body.target === "server" ? "server" : "local", server: body.server, resume: !!body.resume }));
   });

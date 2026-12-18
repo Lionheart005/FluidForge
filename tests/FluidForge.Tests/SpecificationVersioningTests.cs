@@ -191,6 +191,55 @@ namespace FluidForge.Tests
             Assert.Equal("v2", stored.CurrentVersion);
         }
 
+        /// <summary>
+        /// K2 / E4: projects have no git history (SI-8). An evaluator change stores its code diff in the new version's
+        /// entry of spec-history.json, and only the sources of the version that ran last are kept as the next basis.
+        /// </summary>
+        [Fact]
+        public void Evaluator_Code_Change_Stores_Its_Diff_In_The_Spec_History()
+        {
+            string dir = CopyProject(Fixture);
+            string evaluator = Path.Combine(dir, "TwoTierRingFitnessCalculator.cs");
+            SpecTracker v1 = SpecTracker.Start(Load(Fixture), _work);
+            Assert.Null(v1.Entry.EvaluatorDiff);
+            Assert.Equal("v1", v1.History.EvaluatorSources!.Version);
+            Assert.Contains("TwoTierRingFitnessCalculator.cs", v1.History.EvaluatorSources.Files.Keys);
+
+            Replace(evaluator, "public const float MaxDisplacementLimitMm = 2.0f;", "public const float MaxDisplacementLimitMm = 3.0f;");
+            SpecTracker v2 = SpecTracker.Start(Load(Fixture), _work);
+
+            Assert.Equal("v2", v2.Version);
+            Assert.Contains(v2.Entry.ChangesFromPrevious, c => c.Category == "EvaluatorCode" && c.Text == "Evaluator code changed (code diff in the change card)");
+            string diff = v2.Entry.EvaluatorDiff!;
+            Assert.StartsWith("--- a/TwoTierRingFitnessCalculator.cs\n+++ b/TwoTierRingFitnessCalculator.cs\n@@ ", diff);
+            Assert.Contains("\n-        public const float MaxDisplacementLimitMm = 2.0f;\n+        public const float MaxDisplacementLimitMm = 3.0f;\n", diff);
+
+            SpecHistory stored = SpecHistory.Load(_work);
+            Assert.Equal(diff, stored.Find("v2")!.EvaluatorDiff);
+            Assert.Equal("v2", stored.EvaluatorSources!.Version);
+            Assert.Contains("MaxDisplacementLimitMm = 3.0f", stored.EvaluatorSources.Files["TwoTierRingFitnessCalculator.cs"]);
+
+            // The same sources again: the same version, nothing new to diff.
+            SpecTracker again = SpecTracker.Start(Load(Fixture), _work);
+            Assert.Equal("v2", again.Version);
+            Assert.Equal(diff, again.Entry.EvaluatorDiff);
+        }
+
+        [Fact]
+        public void History_Without_Recorded_Sources_Says_Why_There_Is_No_Evaluator_Diff()
+        {
+            string dir = CopyProject(Fixture);
+            SpecTracker.Start(Load(Fixture), _work);
+            SpecHistory old = SpecHistory.Load(_work);
+            old.EvaluatorSources = null; // as written before K2
+            old.Save(_work);
+
+            Replace(Path.Combine(dir, "TwoTierRingFitnessCalculator.cs"), "MaxDisplacementLimitMm = 2.0f;", "MaxDisplacementLimitMm = 3.0f;");
+            SpecTracker v2 = SpecTracker.Start(Load(Fixture), _work);
+            Assert.Null(v2.Entry.EvaluatorDiff);
+            Assert.Contains("were not recorded", v2.Entry.EvaluatorDiffNote);
+        }
+
         [Fact]
         public void Declared_Constraint_Relaxation_Is_Red_Immediately_And_Tightening_Is_Not()
         {

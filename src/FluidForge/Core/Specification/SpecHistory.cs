@@ -57,6 +57,25 @@ namespace FluidForge.Core.Specification
 
         /// <summary>Approval state at the last run start: <c>Approved</c>, <c>Rejected</c>, <c>Unapproved</c>, <c>Reference</c>.</summary>
         public string ApprovalState { get; set; } = "Unapproved";
+
+        /// <summary>
+        /// K2 / E4: unified diff of the evaluator code from <see cref="PreviousVersion"/> to this version, when the
+        /// evaluator changed. Projects have no git history (SI-8), so the change card shows this diff.
+        /// </summary>
+        public string? EvaluatorDiff { get; set; }
+
+        /// <summary>Why <see cref="EvaluatorDiff"/> is missing although the evaluator changed (e.g. older history).</summary>
+        public string? EvaluatorDiffNote { get; set; }
+    }
+
+    /// <summary>
+    /// K2 / E4: evaluator sources of the version that ran last -- kept only to compute the next version's
+    /// <see cref="SpecVersionEntry.EvaluatorDiff"/>. Replaced at every run start.
+    /// </summary>
+    public sealed class EvaluatorSourceState
+    {
+        public string Version { get; set; } = "";
+        public SortedDictionary<string, string> Files { get; set; } = new(StringComparer.Ordinal);
     }
 
     /// <summary>Non-versioned log line (design-space changes, policy pauses).</summary>
@@ -94,6 +113,9 @@ namespace FluidForge.Core.Specification
         public List<SpecVersionEntry> Versions { get; set; } = new();
         public List<SpecLogEntry> Log { get; set; } = new();
         public RunOutcome? Outcome { get; set; }
+
+        /// <summary>Evaluator sources of <see cref="CurrentVersion"/> (basis of the next evaluator diff).</summary>
+        public EvaluatorSourceState? EvaluatorSources { get; set; }
 
         private static readonly JsonSerializerOptions Options = new()
         {
