@@ -5,6 +5,8 @@ import { Marker, outcomeLabel, outcomeTone, type Tone } from "./ui";
 import { BriefView } from "./views/BriefView";
 import { PreFlightView } from "./views/PreFlightView";
 import { PipelineView } from "./views/PipelineView";
+import { RunView } from "./views/RunView";
+import { ConfigView } from "./views/ConfigView";
 
 export type ViewId = "brief" | "preflight" | "pipeline" | "run" | "config";
 export const VIEWS: { id: ViewId; label: string }[] = [
@@ -171,8 +173,8 @@ export function App() {
           {ctx && view === "brief" && <BriefView ctx={ctx} />}
           {ctx && view === "preflight" && <PreFlightView ctx={ctx} />}
           {ctx && view === "pipeline" && <PipelineView ctx={ctx} />}
-          {ctx && view === "run" && <div className="p-4 text-fg-2">This view is added in a later work package.</div>}
-          {ctx && view === "config" && <div className="p-4 text-fg-2">This view is added in a later work package.</div>}
+          {ctx && view === "run" && <RunView ctx={ctx} />}
+          {ctx && view === "config" && <ConfigView ctx={ctx} />}
           {!ctx && !projects.error && <div className="p-4 text-fg-2">No project found under src/projects/.</div>}
         </main>
 
