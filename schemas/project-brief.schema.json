@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FluidForge ProjectBrief",
+  "description": "Engineer\u0027s structured problem statement (.control-room/project_brief.json, Phase 6).",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation and autocomplete."
+    },
+    "AllowedDeviations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Key": {
+            "type": "string",
+            "default": ""
+          },
+          "Reason": {
+            "type": "string",
+            "default": ""
+          },
+          "Section": {
+            "type": "string",
+            "default": ""
+          },
+          "Value": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Baseline": {
+      "type": "object",
+      "properties": {
+        "Description": {
+          "type": "string"
+        },
+        "MinSignificantImprovement": {
+          "type": "number"
+        },
+        "Mode": {
+          "type": "string",
+          "default": "Nominal"
+        },
+        "Parameters": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Budget": {
+      "type": "object",
+      "properties": {
+        "MaxIterations": {
+          "type": "integer",
+          "default": 0
+        },
+        "ServerTarget": {
+          "type": "string"
+        },
+        "VariantsPerIteration": {
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Constraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Kind": {
+            "type": "string",
+            "default": "AtMost"
+          },
+          "Limit": {
+            "type": "number",
+            "default": 0
+          },
+          "Metric": {
+            "type": "string"
+          },
+          "Name": {
+            "type": "string",
+            "default": ""
+          },
+          "Unit": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Interfaces": {
+      "type": "string"
+    },
+    "KeepOuts": {
+      "type": "string"
+    },
+    "ManufacturingMethod": {
+      "type": "string"
+    },
+    "Notes": {
+      "type": "string"
+    },
+    "Objectives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Direction": {
+            "type": "string",
+            "default": "Minimize"
+          },
+          "Metric": {
+            "type": "string"
+          },
+          "Name": {
+            "type": "string",
+            "default": ""
+          },
+          "Unit": {
+            "type": "string"
+          },
+          "Weight": {
+            "type": "number",
+            "default": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "PhysicsIntent": {
+      "type": "string",
+      "default": ""
+    },
+    "Presets": {
+      "type": "object",
+      "properties": {
+        "Fem": {
+          "type": "string"
+        },
+        "Material": {
+          "type": "string"
+        },
+        "Optimizer": {
+          "type": "string"
+        },
+        "Simulation": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProblemStatement": {
+      "type": "string",
+      "default": ""
+    },
+    "ProjectName": {
+      "type": "string",
+      "default": ""
+    },
+    "SchemaVersion": {
+      "type": "integer",
+      "default": 1
+    },
+    "SpecChangePolicy": {
+      "type": "string",
+      "default": "Autonomous"
+    },
+    "UpdatedUtc": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

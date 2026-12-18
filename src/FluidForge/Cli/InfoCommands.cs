@@ -224,7 +224,10 @@ namespace FluidForge.Cli
                 ("gmsh2d.schema.json", typeof(Gmsh2DMesherOptions), "FluidForge Gmsh2DMesherOptions", "Gmsh 2D mesher settings (solvers/gmsh.json for 2D projects)."),
                 ("openfoam.schema.json", typeof(OpenFoamOptions), "FluidForge OpenFoamOptions", "OpenFOAM mesher & CFD solver settings (solvers/openfoam.json)."),
                 ("fem.schema.json", typeof(FemOptions), "FluidForge FemOptions", "CalculiX + Gmsh structural FEM solver settings (solvers/fem.json)."),
-                ("workflow.schema.json", typeof(WorkflowConfig), "FluidForge WorkflowConfig", "Level-2 multi-step workflow DAG configuration (workflow.json).")
+                ("workflow.schema.json", typeof(WorkflowConfig), "FluidForge WorkflowConfig", "Level-2 multi-step workflow DAG configuration (workflow.json)."),
+                ("project-brief.schema.json", typeof(Core.ControlRoom.ProjectBrief), "FluidForge ProjectBrief", "Engineer's structured problem statement (.control-room/project_brief.json, Phase 6)."),
+                ("constraints-lock.schema.json", typeof(Core.ControlRoom.ConstraintsLock), "FluidForge ConstraintsLock", "Reference specification at sign-off (.control-room/constraints_lock.json, Phase 6). Baseline for change detection, not a write lock."),
+                ("approvals.schema.json", typeof(Core.ControlRoom.ApprovalsFile), "FluidForge ApprovalsFile", "Human decisions on specification versions (.control-room/approvals.json, Phase 6).")
             };
 
             foreach (var (fileName, type, title, description) in targets)

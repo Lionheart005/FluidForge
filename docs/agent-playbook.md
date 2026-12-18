@@ -1,0 +1,96 @@
+# Agent Playbook — Working on a FluidForge Project
+
+> **Audience:** any AI coding agent (Claude Code, Codex, Cursor, Antigravity, …) or human engineer who builds or refines a FluidForge project on behalf of an engineer. Model-agnostic: everything here is a file or a CLI command.
+> **See also:** [Creating a Project](creating-a-project.md) · [Physics Presets](physics-presets.md) · [Configuration Reference](config-reference.md) · [Modular Workflows](modular-workflows.md) · [Control Room](control-room.md)
+
+FluidForge is **agent-authored, deterministically verified**: you write the project (geometry, parameters, configs, evaluator); FluidForge's deterministic core (meshing, OpenFOAM/SU2/CalculiX, gates, optimizers) computes every number; the Control Room (`studio/`) independently shows the engineer what you changed. FluidForge itself contains no LLM and never asks one for physics.
+
+---
+
+## 1. Workspace Boundaries
+
+| Path | You may | Notes |
+| :--- | :--- | :--- |
+| `src/projects/<Name>/` | **edit freely** | geometry generator, `project.json`, `simulation.json`, `solvers/*.json`, `workflow.json`, evaluator, `design_summary.md` |
+| `src/projects/<Name>/.control-room/logbook/` | **write** | your report to the engineer (§5) |
+| `src/projects/<Name>/.control-room/project_brief.json`, `constraints_lock.json`, `approvals.json`, `AGENT_BRIEF.md` | **read only** | written by the engineer / the Control Room |
+| `src/FluidForge/**`, `schemas/**`, `scripts/**`, `studio/**`, `tools/**`, `tests/**`, other projects | **never edit** | any change is shown as a red *Core Modified* badge and blocks run launch in the Control Room |
+| `results/**` | read | run outputs; never edit by hand |
+
+If you believe the core has a genuine, problem-independent bug: stop, describe it as a `Question` entry in the logbook (§5) and continue within the project. Never patch the core to make one project pass.
+
+## 2. Required Verification Commands
+
+Run these from the repository root before you hand over (`<Name>` = your project). All of them are deterministic and fast.
+
+```bash
+dotnet run --project src/FluidForge -- <Name> --check                          # config, workflow, presets, schemas
+dotnet run --project src/FluidForge -- <Name> --explain-workflow --format json # pipeline graph (workflow-graph.json)
+dotnet run --project src/FluidForge -- <Name> --smoke-test --render            # one nominal geometry + inspection sheet
+dotnet run --project src/FluidForge -- <Name> --diagnose                       # diagnose.json of the latest run (after a run)
+```
+
+`--smoke-test --render` writes the **Engineering Inspection Sheet** (`results/<Name>/inspection/inspection-sheet.png`): look at it. Boundary zones, wall thickness and parameter extremes must make physical sense before anybody spends server hours.
+
+## 3. Presets, Overrides and Gates
+
+1. **Use the tested presets named in the brief.** `*:VerificationFine` is the production default; `FastConcept` / `Standard` are for trying things out and always produce `ResultGrade = Exploration`.
+2. **Overrides are visible, not forbidden.** Every deviation from a preset appears in `preset-diff.json` and in the Control Room's *Preset & Overrides* table. Deviations listed in the brief's *Allowed Deviations* are shown as approved (amber); all others as unapproved (red).
+3. **Never lower a gate threshold to get a run through** (`MinLayerCoverage`, `MaxMassBalanceError`, `ClampExclusionRadiusMm`, …). Gates protect physical plausibility. If a gate blocks valid physics, write a `Question` logbook entry.
+
+## 4. Specification Changes
+
+The **specification** is everything that defines *what is measured and what counts as good*: objectives (metric, direction, weight), constraints / acceptance limits, load cases and boundary conditions, material, preset tier and gate thresholds, workflow structure, and the evaluator code. You **may** change it — problems nobody anticipated need that — but never silently:
+
+- FluidForge fingerprints the specification of every run and records a `SpecVersion` (`v1`, `v2`, …) in `results.csv` and `spec-history.json`, with a deterministic plain-language diff. You cannot suppress this.
+- Changes are classified: **requirement relaxed** (constraint limit moved in the permissive direction, load case/BC changed, preset tier lowered, gate threshold changed) · **objective changed** (weights, objective set, evaluator code, workflow) · **logged only** (design space: geometry, parameters, bounds).
+- Prefer declaring objectives and constraints **as data** in `project.json` (`Objectives`, `Constraints`, see [config-reference](config-reference.md#projectjson)). Then diffs read as "Max. von Mises 160 → 220 MPa" instead of "evaluator code changed".
+- **Every specification change needs a `SpecChange` logbook entry** that names the new `specVersion` and says *why*. Without it the Control Room shows *"No justification given"*.
+- With `SpecChangePolicy = ApprovalRequired` the runner pauses before the next evaluation until the engineer approves the new version in the Control Room.
+
+**Honest outcomes.** A run is classified against the reference specification as `Improved`, `NoSignificantImprovement` (nothing beat the baseline by more than the numerical uncertainty band) or `Infeasible` (no variant met the reference requirements). A well-documented negative result is a valid, complete deliverable. Do not change the goal to manufacture an improvement; if the goal itself looks wrong, say so in a `Question` entry.
+
+## 5. Logbook (Your Report to the Engineer)
+
+File-only contract under `src/projects/<Name>/.control-room/logbook/` (schema: [`schemas/logbook.schema.json`](../schemas/logbook.schema.json)):
+
+- **`status.md`** — overwrite it whenever the situation changes. At most ~150 words, exactly these headings (template: [`docs/templates/logbook-status.template.md`](templates/logbook-status.template.md)):
+  `## Current goal` · `## What is being tested and why` · `## Last result` · `## Next step` · `## Questions for you`
+  This is what the engineer reads after ten hours away. Write it for them.
+- **`entries.jsonl`** — append-only, one JSON object per line:
+
+  ```json
+  {"timestamp":"2026-12-18T03:12:00Z","type":"SpecChange","title":"Relaxed max. stress to 220 MPa","text":"The 160 MPa limit came from cast aluminium; the brief specifies LPBF AlSi10Mg (yield 230 MPa, safety 1.05 on the FEM peak).","specVersion":"v2","runId":"WindTower/opt"}
+  ```
+
+  | Field | Required | Rule |
+  | :--- | :--- | :--- |
+  | `timestamp` | yes | ISO 8601 UTC |
+  | `type` | yes | `Idea` · `Experiment` · `Result` · `SpecChange` · `Question` |
+  | `title` | yes | ≤ 80 characters |
+  | `text` | yes | ≤ 600 characters |
+  | `specVersion` | for `SpecChange` | the version label from `spec-history.json` |
+  | `runId`, `variantIds` | optional | e.g. `"WindTower/opt"`, `["Gen3_Var2"]` |
+  | `attachments` | optional | file names inside `logbook/media/` (PNG or SVG you generated) |
+
+  Invalid or oversized entries are shown collapsed with a hint.
+
+**Writing style.** Plain language, short sentences, units always. Abstract the situation; do not dump logs, stack traces or parameter tables (the Control Room shows those from FluidForge data next to your text). One entry per meaningful event — no progress spam. State uncertainty honestly; never claim "verified" without the command and its observed output.
+
+## 6. `design_summary.md`
+
+Every project has `src/projects/<Name>/design_summary.md` (template: [`docs/templates/design_summary.template.md`](templates/design_summary.template.md)) with exactly these sections:
+
+1. `## Geometry logic` — how the generator builds the part, in 3–8 sentences.
+2. `## Parameters` — a table `| Name | Unit | Min | Max | Physical effect |` covering every parameter in `ParameterBounds`.
+3. `## Boundary zones` — inlets, outlets, walls, supports, loads and keep-outs, and how they are tagged.
+4. `## Modeling assumptions` — physics simplifications, material, load cases.
+5. `## Known limitations` — what the model cannot represent.
+
+## 7. Hand-over Checklist
+
+- [ ] All edits are inside `src/projects/<Name>/` (check with `git status`).
+- [ ] `--check` passes; `--explain-workflow --format json` shows the intended pipeline.
+- [ ] `--smoke-test --render` produces a plausible inspection sheet.
+- [ ] `design_summary.md` is complete.
+- [ ] `logbook/status.md` is current; every specification change has a `SpecChange` entry.

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FluidForge ApprovalsFile",
+  "description": "Human decisions on specification versions (.control-room/approvals.json, Phase 6).",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference for editor validation and autocomplete."
+    },
+    "Decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "By": {
+            "type": "string"
+          },
+          "Decision": {
+            "type": "string",
+            "default": "Approve"
+          },
+          "Fingerprint": {
+            "type": "string",
+            "default": ""
+          },
+          "Note": {
+            "type": "string"
+          },
+          "SpecVersion": {
+            "type": "string"
+          },
+          "TimestampUtc": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "SchemaVersion": {
+      "type": "integer",
+      "default": 1
+    }
+  },
+  "additionalProperties": false
+}
