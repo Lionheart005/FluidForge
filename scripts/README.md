@@ -187,7 +187,9 @@ The best variant is listed in `results.csv` (highest `Fitness`) and at the end o
 | `Model_GenX_VarY.stl` | Generated geometry (plus optional `*_printable.stl` for vascular projects) |
 | `Model_GenX_VarY.su2` | Computational mesh (SU2 projects) |
 | `Meshing_GenX_VarY.geo` | Gmsh script (SU2 projects) |
-| `openfoam_case/` | OpenFOAM case directory (`constant/`, `system/`, time folders, `postProcessing/`) |
+| `OpenFoamCase_GenX_VarY_<Stage>/` | OpenFOAM case directory (`constant/`, `system/`, time folders, `postProcessing/`) |
+| `native-values/<tool>_<case>.json` | Values as written into the generated solver input (OpenFOAM dictionaries, `job.inp`, `.geo`, `.cfg`), per case; small, included in `pull-meta` |
+| `preset-diff.json`, `diagnose.json`, `spec-history.json` | Phase 6: preset vs. effective values, deterministic run diagnostics, specification versions |
 | `pareto_front.json` | Non-dominated Pareto front summary (multi-objective runs) |
 | `pareto/` | Exported STLs of all Pareto-optimal variants (multi-objective runs) |
 | `error-logs/` | Console output of failed SU2 / OpenFOAM runs |
@@ -230,8 +232,9 @@ ssh my-server 'echo "Cores: $(nproc)"; uptime'
 
 ## How Deployment Works
 
-1. `src/`, `config/`, and `scripts/` are packed, excluding `bin/`, `obj/`, `*.local.json`,
-   `*.md`, `*.ps1`, and `*.pdf`.
+1. `src/`, `config/`, and `scripts/` are packed from disk (not from git, so local projects that are not
+   committed deploy too), excluding `bin/`, `obj/`, `*.local.json`, `*.md`, `*.ps1`, `*.pdf` and brief
+   attachments (`.control-room/attachments/`).
 2. A SHA-256 fingerprint over paths and contents is compared against `.deploy_hash` on the server.
 3. **Unchanged** -> no upload; an active run is left untouched.
 4. **Changed while running** -> stops the active run, uploads, builds, and restarts

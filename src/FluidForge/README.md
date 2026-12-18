@@ -26,7 +26,11 @@ FluidForge/
 │   │   ├── Core/                      FluidForge.Core             Pure domain core
 │   │   │   ├── Interfaces/            Central interface contracts (geometry, mesher, solver, objectives, constraints)
 │   │   │   ├── Models/                ModelRecord, GeometryResult, SimulationContext, SolverStage, OptimizationOutcome, BoundaryZoneSpec
-│   │   │   ├── Configuration/         JsonConfigLoader, SimulationPresets, ConfigSchema, ProjectRegistry, ProjectPaths
+│   │   │   ├── Configuration/         JsonConfigLoader, SimulationPresets, ConfigSchema, ProjectRegistry, ProjectPaths,
+│   │   │   │                          NativeSettings ([Setting]/[NativeKey]/[FormerName]), PresetDiffWriter, ResultGrading
+│   │   │   ├── ControlRoom/           Phase 6 file contracts: project brief (+ attachments), constraints lock, approvals, logbook
+│   │   │   ├── Specification/         Spec fingerprint & versions, change classification, approval gate, outcome classifier
+│   │   │   ├── Logging/               DiagnoseWriter (diagnose.json, champion only under the current spec version)
 │   │   │   ├── Pipeline/              WorkflowController, ChampionValidator, MeshCalibrationService, ArtifactJanitor,
 │   │   │   │                          ChampionVerification, MultiFidelitySelector, RunJournal, RunInfoWriter
 │   │   │   ├── Algorithms/            BayesOptimizationAlgorithm (incl. ParEGO), IdwBaselineAlgorithm, ExternalProcessOptimizer, Factory
@@ -36,7 +40,10 @@ FluidForge/
 │   │   ├── Kernels/PicoGk/            FluidForge.Kernels.PicoGk   PicoGkKernel, PicoGkMeshMetrics, InternalFlow/, SolidPart/
 │   │   ├── Kernels/Planar2D/          FluidForge.Kernels.Planar2D Shape2D, Lattice2D
 │   │   ├── Kernels/Vascular/          FluidForge.Kernels.Vascular VascularEngine, VascularHydraulics1D, VascularTopologyGraph
-│   │   ├── Solvers/Common/            FluidForge.Solvers.Common   BoundaryLayerCalculator (shared y+ / BL sizing)
+│   │   ├── Solvers/Common/            FluidForge.Solvers.Common   BoundaryLayerCalculator (shared y+ / BL sizing),
+│   │   │                                                          NativeValuesWriter (values as written -> native-values/*.json)
+│   │   ├── Solvers/Fem/               FluidForge.Solvers.Fem      GmshFemMesher, CalculixSolver, CalculixDeckGenerator,
+│   │   │                                                          VoxelSimpTopologyOptimizer, Verification/ (--verify-fem)
 │   │   ├── Solvers/Su2/               FluidForge.Solvers.Su2      GmshCfdMesher, Gmsh2DMesher,
 │   │   │                                                          Su2Solver, Su2HistoryAnalyzer, Su2SurfaceAnalyzer
 │   │   └── Solvers/OpenFoam/          FluidForge.Solvers.OpenFoam OpenFoamSnappyMesher, OpenFoamSimpleSolver,
@@ -46,12 +53,15 @@ FluidForge/
 │       ├── _Template2D/               FluidForge.Projects.MyProject2D       (2D external template, SU2)
 │       ├── _TemplateInternal3D/       FluidForge.Projects.MyInternalProject (3D internal template, OpenFOAM)
 │       ├── _TemplateVascular3D/       FluidForge.Projects.MyVascularProject (3D vascular template, OpenFOAM)
-│       └── TwoTierRing/               FluidForge.Projects.TwoTierRing       (1-to-20 distributor ring showcase, OpenFOAM)
+│       ├── TwoTierRing/               FluidForge.Projects.TwoTierRing       (1-to-20 distributor ring showcase, OpenFOAM)
+│       └── <YourProject>/             local by default (.gitignore); project tests in <YourProject>/Tests/
 ├── third_party/ShapeKernel/           Pinned Leap71.ShapeKernel (Apache-2.0)
-├── schemas/                           Draft 2020-12 JSON Schemas for VS Code autocomplete
+├── schemas/                           Draft 2020-12 JSON Schemas for VS Code autocomplete + native-keywords.json
+├── studio/                            Phase 6 Engineering Control Room (TypeScript; React + Hono), independent of the C# build
+├── tools/FluidForge.Mcp/              Optional stdio MCP facade over the CLI (no LLM inside)
 ├── docs/                              Modular English user documentation
 ├── scripts/                           PowerShell, Bash & Python scripts (deploy, server, plots, BoTorch/pymoo workers)
-├── tests/FluidForge.Tests/            1370+ unit, architecture, PicoGK & real integration tests
+├── tests/FluidForge.Tests/            1770+ unit, architecture, PicoGK & real integration tests
 ├── config/                            Escape hatch for machine-specific *.local.json
 └── results/                           Per-project simulation results (results/<Project>/)
 ```
@@ -220,6 +230,8 @@ Every run records its `RandomSeed`, Git/deploy hash, tool versions, and a source
   4. `src/projects/<Project>/….local.json` (gitignored per-project machine escape hatch)
   Nested objects and dictionaries (such as `AbsoluteTolerances`) merge **additively**; scalar values and arrays are overwritten. The one exception is the top-level `ResultMetrics` dictionary: a layer that sets it **replaces** the default entirely, so dropped defaults (e.g. OpenFOAM `PressureDrop`) cannot leak into the monitored metrics.
 - **Typo protection (`ConfigSchema`):** Validates every JSON key against the target C# type's properties before deserialization (excluding free-form dictionaries such as parameter names under `BaseParameters`). Any unknown key aborts immediately and suggests the closest valid name by Levenshtein distance.
+- **Presets (`SimulationPresets`):** Names are `Domain:FlowRegime:Tier` with the tiers `FastAndDirty`, `Medium` and `StandardFine` (production). Former tier names (`FastConcept`, `StandardRans`/`Standard`, `VerificationFine`) resolve through `FormerAccuracyNames` and print a notice once; `AccuracyRank` and `IsProduction` treat both alike.
+- **Native keyword map (`NativeSettings`):** Every solver option carries `[Setting(kind, note)]` and `[NativeKey(file, key)]` (kind `Native`, `Derived`, `FluidForgeOnly`, `Machine`); `--export-schemas` writes `schemas/native-keywords.json` and the schema hover texts, a completeness test enforces the attributes. `[FormerName]` keeps renamed keys loadable (the loader renames them before validation). Generators list what they always write in `FixedEntries`; `Solvers/Common/NativeValuesWriter` records the values as written per case.
 - **`ProjectConfigDto`:** Because `System.Text.Json` does not deserialize `ValueTuple<float, float>` in `ProjectConfig.ParameterBounds` directly from `{ "Min": ..., "Max": ... }`, `ProjectConfigDto` serves as the transfer object.
 - **Provenance tracking (`EffectiveConfigWriter`):** Records which layer/file supplied every effective key, prints the startup warning block for active `*.local.json` files, and writes `results/<Project>/effective-config.json`.
 - **Project discovery (`ProjectPaths` & `ProjectRegistry`):**
@@ -260,12 +272,14 @@ Every run records its `RandomSeed`, Git/deploy hash, tool versions, and a source
 dotnet test FluidForge.sln
 ```
 
-All 980+ unit tests run in seconds on Windows and Linux without external solvers installed (PicoGK, Gmsh, SU2, and OpenFOAM are replaced by lightweight mocks/stubs for unit tests; real solver tests carry `[Trait("Category", "Integration")]` or `[Trait("Category", "PythonOpt")]`). Alongside unit tests for algorithms, scaling, GCI calibration, convergence analysis, and journaling, dedicated test classes enforce repository-wide consistency:
+The unit tests (about 1,700 of the 1,770+ tests) run in minutes on Windows and Linux without external solvers installed (PicoGK, Gmsh, SU2, and OpenFOAM are replaced by lightweight mocks/stubs for unit tests; real solver tests carry `[Trait("Category", "Integration")]` or `[Trait("Category", "PythonOpt")]`). Alongside unit tests for algorithms, scaling, GCI calibration, convergence analysis, and journaling, dedicated test classes enforce repository-wide consistency:
 
 - **`ProjectLayoutTests`**: Verifies that all config files live in their project folders, `config/` contains no checked-in JSONs, and default executable paths remain `PATH`-relative.
 - **`TemplateProjectTests`**: Verifies that `_Template3D` (3D) and `_Template2D` (2D) are complete, have commented JSONs, and their code defaults match their template JSONs.
 - **`HandbookCoverageTests`**: Uses reflection across all option classes and `scripts/sim.ps1` to verify that every JSON setting and script command is documented in [`docs/config-reference.md`](../../docs/config-reference.md) and [`docs/server-workflow.md`](../../docs/server-workflow.md).
 - **`ScriptContractTests`**: Statically checks `scripts/sim.ps1` and `scripts/sim-runner.sh` for SSH timeouts, parameter forwarding (`-Project` → `SIM_PROJECT`), and protection against silent fallbacks.
+- **`NativeSettingsTests` / `GateKeyNamesTests`**: Every OpenFOAM, CalculiX/Gmsh and SU2 option declares where it ends up in the native input; the quality-gate and preset-owned key lists name only options that exist; renamed keys still load under their former names.
+- **Project tests** live in `src/projects/<Name>/Tests/` (excluded from the app, compiled by `FluidForge.Tests`), so a clone without a local project still builds.
 - **`RepositoryHygieneTests`**: Scans all text files in `src/`, `scripts/`, and `config/` for accidentally committed secrets (private keys, API tokens, passwords).
 
 ---

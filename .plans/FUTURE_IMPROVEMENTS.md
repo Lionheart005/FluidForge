@@ -6,7 +6,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ---
 
-> **Next step to implement:** Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness (item **3.1**, [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)). Phases 5.1 (**2.3**), 5.2 (**2.4**), and 5.3 (**2.5**) are all **complete** (2026-12-17). Binding rule for all items: real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
+> **Status 2026-12-18:** Phase 6 (item **3.1**, [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)) and the small improvements SI-1..SI-9 ([`plan_small_improvements.md`](plan_small_improvements.md)) are **implemented on branch `phase6-control-room`** (review and real-server test by the engineer pending). Phases 5.1 (**2.3**), 5.2 (**2.4**), and 5.3 (**2.5**) are **complete** (2026-12-17). **Next step to implement:** Phase 7 (item **4**) after the merge. Binding rule for all items: real optimizations run at **`StandardFine`**; `FastAndDirty`/`Medium` presets are for testing and exploration only.
 
 ---
 
@@ -27,12 +27,12 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 
 ## 2. Structural FEM, Presets & Overhang-Free 3D Topology Opt (Phase 5, 5.1, 5.2 & 5.3 — Complete)
 
-> **Review 2026-12-16:** Phase 5 works end-to-end, but its verification covers only stocky geometry. `FastConcept` (`C3D4`) is off by −33 % to −69 %, a plain 100 × 4 × 2 mm strut fails to mesh with `Standard`/`VerificationFine`, the stress metric is non-conservative at supports, SIMP pressure loads are physically wrong, and both scenarios lack consistent load cases. Item **2.3** below is the next step to implement.
+> **Review 2026-12-16:** Phase 5 works end-to-end, but its verification covers only stocky geometry. `FastAndDirty` (`C3D4`) is off by −33 % to −69 %, a plain 100 × 4 × 2 mm strut fails to mesh with `Medium`/`StandardFine`, the stress metric is non-conservative at supports, SIMP pressure loads are physically wrong, and both scenarios lack consistent load cases. Item **2.3** below is the next step to implement.
 
 ### 2.1 Structural FEM (`CalculiX` + `Gmsh C3D10`) & Tested FEM Presets
 - **Area:** Structural Physics Solver & Presets
 - **Effort / Difficulty:** High
-- **Why It Matters:** Adds verified structural mechanics alongside FluidForge's CFD capabilities, with curated, benchmark-tested solver presets (`Fem:StaticLinear:FastConcept`, `Standard`, `VerificationFine`) and material presets (`PLA`, `AlSi10Mg`, `Ti6Al4V`, etc.) so engineers and external agents have trustworthy defaults.
+- **Why It Matters:** Adds verified structural mechanics alongside FluidForge's CFD capabilities, with curated, benchmark-tested solver presets (`Fem:StaticLinear:FastAndDirty`, `Medium`, `StandardFine`) and material presets (`PLA`, `AlSi10Mg`, `Ti6Al4V`, etc.) so engineers and external agents have trustworthy defaults.
 - **Where to Start:** New `src/FluidForge/Solvers/Fem/` (`FemOptions.cs`, `FemPresetLibrary.cs`, `GmshFemMesher.cs`, `CalculixSolver.cs`).
 - **Key Gates:** Singularity-safe Von-Mises evaluation (`ExcludeFromStressEval` / $P_{99}$), rigid-body detection, and `< 2%` analytical verification against Cantilever Beam & Lamé Pressurized Cylinder theory.
 
@@ -52,7 +52,7 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
   2. Conservative, mesh-independent stress metrics; equilibrium and energy-consistency gates; CalculiX log scanning.
   3. SIMP loads/BCs consistent with CalculiX (pressure along surface normals); independent printability check; physical filter radius.
   4. Literature benchmark suite (NAFEMS LE1/LE10, plate with hole, thin strut, thin tube, scale test, singularity detection) with `verification-report.json`.
-  5. **`VerificationFine` as production default** with `ResultGrade` (`Final` / `Exploration`), startup banner, validator warning, and budgets separated from presets.
+  5. **`StandardFine` as production default** with `ResultGrade` (`Final` / `Exploration`), startup banner, validator warning, and budgets separated from presets.
   6. Physically meaningful `TwoTierRing` (internal pressure) and `WindTower` (flow-consistent load) scenarios.
   7. Removal of environment-dependent nonsense tests and fix of the `ExecutableResolver` silent binary substitution they exposed.
 - **Detailed Plan:** [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md)
@@ -74,12 +74,12 @@ This document indexes FluidForge's **open post-Wave-1 work packages** across mod
 - **Key Deliverables:**
   1. **1-Way CFD → FEM Spatial Surface Pressure Mapping (`LoadSource: CfdSurfacePressureField`):** Map OpenFOAM/SU2 wall pressure fields directly onto FEM surface faces (`*DSLOAD` / consistent nodal tractions) with a hard `< 1 %` force & moment conservation gate.
   2. **Linear Buckling (`*BUCKLE`) & Modal Frequency (`*FREQUENCY`):** Essential for slender/aero structures (`WindTower`, struts, fins) where buckling load factor (`Fem_BucklingLoadFactor`) or vortex-shedding resonance (`Fem_FirstNaturalFreqHz` vs. Strouhal frequency) governs before static yield.
-  3. **Fast Parallel Direct Solver Support (`PaStiX` / `PARDISO`):** Detect/use `ccx` with PaStiX (`SOLVER=PASTIX`) in `CalculixSolver` & `sim.ps1 doctor` to cut 4M-DOF `VerificationFine` solves from ~40 min (single-threaded PCG) down to ~2 min.
+  3. **Fast Parallel Direct Solver Support (`PaStiX` / `PARDISO`):** Detect/use `ccx` with PaStiX (`SOLVER=PASTIX`) in `CalculixSolver` & `sim.ps1 doctor` to cut 4M-DOF `StandardFine` solves from ~40 min (single-threaded PCG) down to ~2 min.
   4. *(Later / Separate Scope: Shell elements `S6`/`S8R` for wings/large thin panels, ASME VIII-2 stress linearization, nonlinear contact/plasticity; thermal/thermo-mechanical coupling sits in Phase 7.)*
 
 ---
 
-## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6 — Next Up)
+## 3. Engineering Control Room UI & Agent-Ready Verification Harness (Phase 6 — Implemented 2026-12-18, review pending)
 
 ### 3.1 Independent TypeScript Browser Control Room (`studio/`) — Zero Built-In LLM
 - **Area:** Visual Verification, Usability & Trust Boundary

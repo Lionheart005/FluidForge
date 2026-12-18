@@ -1,6 +1,6 @@
 # Control Room test fixtures
 
-`make-fixture.mjs` writes a **synthetic, deterministic** project `DemoManifold` in the exact file formats FluidForge produces (`results.csv`, `diagnose.json`, `preset-diff.json`, `effective-config.json`, `spec-history.json`, `pareto_front.json`, `workflow-graph.json`, `workflow-state.json`, `.control-room/` brief, approvals and logbook):
+`make-fixture.mjs` writes a **synthetic, deterministic** project `DemoManifold` in the exact file formats FluidForge produces (`results.csv`, `diagnose.json`, `preset-diff.json`, `effective-config.json`, `spec-history.json`, `pareto_front.json`, `workflow-graph.json`, `workflow-state.json`, `native-values/*.json`, `.control-room/` brief, approvals and logbook):
 
 ```bash
 node studio/test-fixtures/make-fixture.mjs            # -> studio/test-fixtures/repo/ (gitignored)
