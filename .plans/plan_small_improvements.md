@@ -15,6 +15,7 @@ Created 2026-12-18 from the Phase 6 hand-over review ([`plan_control_room_and_ag
 | SI-4 | Naming audit: FluidForge keys vs. native OpenFOAM / Gmsh / CalculiX keywords | Medium | Open — audit below, decisions pending |
 | SI-5 | Control Room shows the native keyword and the value actually written for every setting | Medium | Open |
 | SI-6 | Champion status is only valid under the current specification version | Medium | Open — rule to be written down, display to be fixed |
+| SI-7 | Attach documents, images and drawings to the project brief | **High** (must-have) | Open — not implemented yet |
 
 ---
 
@@ -231,3 +232,40 @@ hours of compute); it is an explicit step that the agent proposes in the logbook
    under the current spec version.
 5. Tests: two spec versions, better variant in v1 → `diagnose.json` champion is the v2 best, v1 best appears as
    `FormerChampion`.
+
+---
+
+## SI-7 Attach documents, images and drawings to the project brief (must-have)
+
+**Requirement (user, 2026-12-18).** In the Brief view the user must be able to upload whole documents (e.g. a
+requirements spec as PDF/DOCX), images (photos, sketches) and technical drawings, so the agent works from the same
+material as the engineer. Without this, everything outside the form fields is lost at the handover.
+
+**Today.** Not possible. The Brief view ([`BriefView.tsx`](../studio/src/views/BriefView.tsx)) has only form fields;
+the server ([`brief.ts`](../studio/server/src/brief.ts)) writes `project_brief.json`, `AGENT_BRIEF.md` and, at
+sign-off, `constraints_lock.json` with the brief's hash. No upload endpoint, no attachment list in the contract
+([`ControlRoomContract.cs`](../src/FluidForge/Core/ControlRoom/ControlRoomContract.cs) `ProjectBrief`).
+
+**Change.**
+1. **Upload:** drag & drop / file picker in the Brief view; files are stored under
+   `<project>/.control-room/attachments/` (original file name, sanitised; collisions get a suffix). Accepted:
+   documents (`.pdf`, `.docx`, `.md`, `.txt`, `.xlsx`/`.csv`), images (`.png`, `.jpg`, `.svg`), drawings and geometry
+   (`.dxf`, `.dwg`, `.step`/`.stp`, `.stl`). Size limit per file (e.g. 50 MB); executables and archives are refused.
+2. **Contract:** `ProjectBrief.Attachments[]` with `File`, `Sha256`, `Kind` (`Requirements`, `Drawing`, `Image`,
+   `ReferenceGeometry`, `Other`), a short user `Description` and an optional `Binding` flag (the document states
+   requirements the design must meet vs. background information). Schema regenerated with `--export-schemas`,
+   `config-reference.md`/`control-room.md` updated.
+3. **Sign-off / integrity:** the lock stores every attachment's hash; an attachment that is added, removed or changed
+   after sign-off shows "brief changed since sign-off" exactly like an edited form field. Attachments are read-only for
+   the agent (playbook rule); the integrity check reports any change by someone other than the Control Room.
+4. **Handover:** `AGENT_BRIEF.md` lists every attachment with path, kind, description and binding flag, and the
+   prompt tells the agent to read them before scaffolding (agents such as Claude Code read PDFs and images directly).
+   For CAD formats the agent cannot read well (`.dwg`, `.step`), the view suggests also attaching a PDF/PNG export of
+   the drawing.
+5. **View:** thumbnails for images, inline PDF viewer, STL in the existing 3D viewer, download link for the rest.
+6. **Git / sync:** decide whether attachments are committed (they belong to the brief, so probably yes; large files
+   maybe via a size warning or Git LFS). They are not needed on the simulation server: exclude them in
+   `scripts/sync/meta-filter.rules` and the sim-runner packing.
+7. **Tests:** upload + hash + sign-off change detection (server unit tests), refused file types and size limit,
+   `AGENT_BRIEF.md` lists attachments, e2e: drag & drop a PDF and a PNG, sign off, replace the PNG → "changed since
+   sign-off".
