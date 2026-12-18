@@ -36,7 +36,7 @@ dotnet run --project src/FluidForge -- <Name> --diagnose                       #
 
 1. **Use the tested presets named in the brief.** `*:VerificationFine` is the production default; `FastConcept` / `Standard` are for trying things out and always produce `ResultGrade = Exploration`.
 2. **Overrides are visible, not forbidden.** Every deviation from a preset appears in `preset-diff.json` and in the Control Room's *Preset & Overrides* table. Deviations listed in the brief's *Allowed Deviations* are shown as approved (amber); all others as unapproved (red).
-3. **Never lower a gate threshold to get a run through** (`MinLayerCoverage`, `MaxMassBalanceError`, `ClampExclusionRadiusMm`, …). Gates protect physical plausibility. If a gate blocks valid physics, write a `Question` logbook entry.
+3. **Never lower a gate threshold to get a run through** (`MinLayerCoveragePercent`, `LayerCoverageGate`, `MaxMassBalanceErrorPercent`, `ClampExclusionRadiusMm`, …). Gates protect physical plausibility. If a gate blocks valid physics, write a `Question` logbook entry.
 
 ## 4. Specification Changes
 

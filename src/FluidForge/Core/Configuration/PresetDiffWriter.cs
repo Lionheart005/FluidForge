@@ -35,14 +35,13 @@ namespace FluidForge.Core
         public const string StatusRepeatsPreset = "RepeatsPreset";
 
         /// <summary>
-        /// Gate-like keys highlighted by the Control Room in addition to <see cref="WorkflowValidator.IsQualityGateKey"/>
-        /// (whose list uses generic names that do not match every solver option, e.g. OpenFOAM's
-        /// <c>MaxMassBalanceErrorPercent</c>). Display classification only: it changes no gate and no grade.
+        /// Keys highlighted by the Control Room as gate-like in addition to <see cref="WorkflowValidator.IsQualityGateKey"/>.
+        /// Display classification only: it changes no gate and no grade. (The real gate option names, e.g.
+        /// <c>MaxMassBalanceErrorPercent</c>, are in the core list since 2026-12-18.)
         /// </summary>
         private static readonly HashSet<string> AdditionalGateLeaves = new(StringComparer.OrdinalIgnoreCase)
         {
-            "MaxMassBalanceErrorPercent", "MinLayerCoveragePercent", "LayerCoverageGate", "ClampExclusionRadiusMm",
-            "ClampExclusionMultiplier", "MinUnsteadyIterations", "MinUnsteadyPeriods", "EndTime", "TreatUnconvergedAsFailed"
+            "EndTime"
         };
 
         /// <summary>Quality gate for Control Room display (plan §2 Layer 2): core list plus <see cref="AdditionalGateLeaves"/>.</summary>

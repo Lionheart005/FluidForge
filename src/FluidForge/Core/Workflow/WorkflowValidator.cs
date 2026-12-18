@@ -59,22 +59,37 @@ namespace FluidForge.Core.Workflow
     /// </summary>
     public static class WorkflowValidator
     {
+        /// <summary>
+        /// Leaf names of keys that set a plausibility gate threshold or switch. Every entry must name an existing option
+        /// property (checked by <c>GateKeyNamesTests</c>): a misspelled entry silently never matches (until 2026-12-18
+        /// this list held <c>MaxMassBalanceError</c> / <c>MinBoundaryLayerCoverage</c>, which exist nowhere).
+        /// </summary>
         private static readonly HashSet<string> QualityGateKeys = new(StringComparer.OrdinalIgnoreCase)
         {
-            "MaxMassBalanceError",
-            "MinBoundaryLayerCoverage",
+            // OpenFOAM (OpenFoamOptions)
+            "MaxMassBalanceErrorPercent",
+            "MinLayerCoveragePercent",
+            "LayerCoverageGate",
             "ResidualTarget",
             "MaxNonOrthogonality",
             "MaxSkewness",
-            "MaxAspectRatio",
+            "TreatUnconvergedAsFailed",
+            "MinUnsteadyIterations",
+            "MinUnsteadyPeriods",
+            // SU2 / calibration (SimulationConfig)
             "CauchyTolerance",
             "IterativeToleranceFraction",
-            "ConvergenceTolerance",
+            // FEM (FemOptions)
             "MinJacobianThreshold",
             "MeshConvergenceTolerance",
             "SingularityGrowthThreshold",
-            "RigidBodyDisplacementMultiplier"
+            "RigidBodyDisplacementMultiplier",
+            "ClampExclusionRadiusMm",
+            "ClampExclusionMultiplier"
         };
+
+        /// <summary>The quality-gate leaf names (read-only view for tests and documentation).</summary>
+        internal static IReadOnlyCollection<string> QualityGateKeyNames => QualityGateKeys;
 
         /// <summary>
         /// Phase 5.1 WP7: numerical keys owned by the presets, per configuration file. A project file that sets one of
@@ -94,8 +109,10 @@ namespace FluidForge.Core.Workflow
             ["solvers/openfoam.json"] = new(StringComparer.OrdinalIgnoreCase)
             {
                 "CellsPerCharacteristicLength", "BaseCellSizeMm", "EndTime", "ResidualTarget", "MaxNonOrthogonality", "MaxSkewness",
-                "MaxAspectRatio", "AddLayers", "BoundaryLayerLayers", "TargetYPlus", "MaxMassBalanceError", "ConvergenceCheckInterval",
-                "TrailingWindowFraction", "SecondOrderTurbulence"
+                "AddLayers", "BoundaryLayerLayers", "TargetYPlus", "MaxMassBalanceErrorPercent", "ConvergenceCheckInterval",
+                "TrailingWindowFraction", "SecondOrderTurbulence",
+                // plausibility gates the presets leave at the code default: a project may not loosen them
+                "MinLayerCoveragePercent", "LayerCoverageGate", "TreatUnconvergedAsFailed", "MinUnsteadyIterations", "MinUnsteadyPeriods"
             },
             ["simulation.json"] = new(StringComparer.OrdinalIgnoreCase)
             {
