@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SyncTransport } from "./sync/transports.js";
-import type { ProcessLauncher } from "./runControl.js";
+import type { Builder, ProcessLauncher } from "./runControl.js";
 
 /**
  * Control Room configuration. The studio runs OUTSIDE src/FluidForge/ and reads the repository as plain files plus
@@ -27,6 +27,8 @@ export interface StudioConfig {
   remoteDir: string;
   transport?: SyncTransport;
   launcher?: ProcessLauncher;
+  /** Build step before a local launch (K1); injectable so tests never run dotnet. */
+  builder?: Builder;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));

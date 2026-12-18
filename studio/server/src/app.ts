@@ -7,7 +7,7 @@ import type { StudioConfig } from "./config.js";
 import { ATTACHMENT_TYPES, attachmentChanges, attachmentPath, deleteAttachmentFile, storeAttachment } from "./attachments.js";
 import { checkLock, emptyBrief, persistBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
 import { exists, nowUtc, readJson, readText, safeJoin } from "./fsx.js";
-import { coreIntegrity } from "./git.js";
+import { coreIntegrity, headCommit } from "./git.js";
 import { buildLogbook } from "./logbook.js";
 import { recordDecision, type Decision } from "./approvals.js";
 import { applyOperational, approveCandidates, previewOperational, readOperational } from "./operational.js";
@@ -18,6 +18,11 @@ import { runStatus, startRun, stopRun } from "./runControl.js";
 import { SchemaRegistry } from "./schemas.js";
 import { loadState, saveState } from "./state.js";
 import { SshTransport, type SyncTransport } from "./sync/transports.js";
+import { localDeployHash } from "./sync/deployHash.js";
+
+function safeDeployHash(repoRoot: string): string | null {
+  try { return localDeployHash(repoRoot); } catch { return null; }
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json", ".stl": "model/stl", ".md": "text/markdown; charset=utf-8",
@@ -66,7 +71,7 @@ export function createApp(cfg: StudioConfig) {
     });
   });
 
-  app.get("/api/projects/:p/overview", c => {
+  app.get("/api/projects/:p/overview", async c => {
     const p = c.req.param("p");
     projectDir(cfg, p);
     const source = src(c);
@@ -76,7 +81,7 @@ export function createApp(cfg: StudioConfig) {
     const run = primary ? loadRunData(cfg, p, source, primary.id) : null;
     const state = readJson<{ OverallStatus?: string }>(path.join(root, "workflow-state.json"));
     // Single-loop runs have no workflow-state.json: run-info.json carries running / completed / aborted.
-    const info = primary ? readJson<{ Status?: string }>(path.join(runDirPath(root, primary.id), "run-info.json")) : null;
+    const info = primary ? readJson<{ Status?: string; Source?: { Commit?: string | null; Branch?: string | null; DeployHash?: string | null; DeployedAt?: string | null; UncommittedChanges?: string } }>(path.join(runDirPath(root, primary.id), "run-info.json")) : null;
     const infoState = info?.Status === "completed" ? "Completed" : info?.Status === "aborted" ? "Failed" : info?.Status === "running" ? "Running" : null;
     const pause = dirs.map(d => readJson<{ State: string; SpecVersion: string }>(path.join(runDirPath(root, d.id), "spec-pause.json"))).find(Boolean) ?? null;
     const brief = readBrief(cfg, p);
@@ -94,7 +99,15 @@ export function createApp(cfg: StudioConfig) {
       runState: pause ? (pause.State === "Rejected" ? "Rejected" : "PausedForApproval") : state?.OverallStatus ?? infoState ?? (run ? (run.rows.length > 0 ? "HasResults" : "Empty") : "NoResults"),
       syncInfo: readJson(path.join(root, ".sync-info.json")),
       control: runStatus(cfg, p),
-      lastVisit: loadState(cfg).lastVisit[p] ?? null
+      lastVisit: loadState(cfg).lastVisit[p] ?? null,
+      // K1: which code produced the shown results (run-info.json) next to the local tree the integrity badge checks.
+      code: {
+        run: info?.Source ? {
+          commit: info.Source.Commit ?? null, branch: info.Source.Branch ?? null, deployHash: info.Source.DeployHash ?? null,
+          deployedAt: info.Source.DeployedAt ?? null, uncommitted: info.Source.UncommittedChanges ?? "unknown"
+        } : null,
+        local: { commit: await headCommit(cfg.repoRoot), deployHash: safeDeployHash(cfg.repoRoot) }
+      }
     });
   });
 

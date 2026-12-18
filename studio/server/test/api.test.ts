@@ -41,7 +41,7 @@ describe("Control Room API (createApp against a temporary fixture repository)", 
 
   it("refuses to launch while Core Integrity is red unless acknowledged; starts and stops via the injected launcher", async () => {
     const launched: string[][] = [];
-    const t = makeTestRepo({ launcher: (cmd, args) => { launched.push([cmd, ...args]); return 999999; } });
+    const t = makeTestRepo({ launcher: (cmd, args) => { launched.push([cmd, ...args]); return 999999; }, builder: async () => ({ ok: true, exitCode: 0 }) });
     cleanup = t.cleanup;
     fs.mkdirSync(path.dirname(t.cfg.appDll), { recursive: true });
     fs.writeFileSync(t.cfg.appDll, "fake");
@@ -56,7 +56,7 @@ describe("Control Room API (createApp against a temporary fixture repository)", 
 
     const started = await json(await post("/api/projects/DemoManifold/control/start", { target: "local", resume: true, acknowledgeCoreModified: true }));
     expect(started.status).toBe(200);
-    expect(launched[0]).toEqual(["dotnet", t.cfg.appDll, "DemoManifold", "--resume"]);
+    expect(launched[0]).toEqual(["dotnet", path.join(t.cfg.stateDir, "bin", "DemoManifold", "FluidForge.dll"), "DemoManifold", "--resume"]);
     const stopped = await json(await post("/api/projects/DemoManifold/control/stop", {}));
     expect(stopped.body.running).toBe(false);
   });

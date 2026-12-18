@@ -232,10 +232,12 @@ ssh my-server 'echo "Cores: $(nproc)"; uptime'
 
 ## How Deployment Works
 
-1. `src/`, `config/`, and `scripts/` are packed from disk (not from git, so local projects that are not
-   committed deploy too), excluding `bin/`, `obj/`, `*.local.json`, `*.md`, `*.ps1`, `*.pdf` and brief
-   attachments (`.control-room/attachments/`).
-2. A SHA-256 fingerprint over paths and contents is compared against `.deploy_hash` on the server.
+1. `src/`, `config/`, `scripts/` and `third_party/` are packed from disk (not from git, so local projects that are
+   not committed deploy too), excluding `bin/`, `obj/`, `*.local.json`, `*.md`, `*.ps1`, `*.pdf` and brief
+   attachments (`.control-room/attachments/`). The selection is defined in `scripts/sync/deploy-files.rules`.
+2. A SHA-256 fingerprint over paths and contents is compared against `.deploy_hash` on the server. The Control
+   Room computes the same fingerprint from the same rules file and starts a run on the server only when both
+   match (*Launch on server*).
 3. **Unchanged** -> no upload; an active run is left untouched.
 4. **Changed while running** -> stops the active run, uploads, builds, and restarts
    (unless `-NoRestart` is passed, which uploads without building).

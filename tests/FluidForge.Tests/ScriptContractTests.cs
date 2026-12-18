@@ -164,16 +164,25 @@ namespace FluidForge.Tests
         /// The upload filter protects machine-specific files — including new ones inside the
         /// project folder, because it matches a name pattern rather than a path. It also keeps
         /// the Windows side itself off the server: the fingerprint is computed over this exact
-        /// list, otherwise fixing a README would restart a running job.
+        /// list, otherwise fixing a README would restart a running job. Brief attachments stay on
+        /// the engineer's machine (SI-7). The selection lives in scripts/sync/deploy-files.rules,
+        /// which sim.ps1 and the Control Room both read (K1); the Control Room side is checked by
+        /// studio/server/test/deployHash.test.ts against the real sim.ps1 functions.
         /// </summary>
         [Fact]
         public void The_Deploy_Filter_Still_Protects_The_Machine_Specific_Files()
         {
+            string[] rules = File.ReadAllLines(Path.Combine(ScriptsDirectory, "sync", "deploy-files.rules"));
             string sim = Read("sim.ps1");
 
-            Assert.Contains("*.local.json", sim);
-            Assert.Contains(JsonConfigLoader.MachineSpecificSuffix, sim);
-            Assert.Contains("'.pdf'", sim);
+            Assert.Contains("- *" + JsonConfigLoader.MachineSpecificSuffix, rules);
+            Assert.Contains("- *.md", rules);
+            Assert.Contains("- *.ps1", rules);
+            Assert.Contains("- *.pdf", rules);
+            Assert.Contains("- bin/", rules);
+            Assert.Contains("- obj/", rules);
+            Assert.Contains("- .control-room/attachments/", rules);
+            Assert.Contains("sync/deploy-files.rules", sim);
         }
 
         /// <summary>

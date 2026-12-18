@@ -148,10 +148,11 @@ $RunnerCall = "bash scripts/sim-runner.sh"
 # inside the tmux session on the server continues undisturbed.
 $SshOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=60', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=6')
 
-# Directories deployed to the server. tests/ stays local: the server should compute,
-# not run unit tests -- and without tests/ the .sln would not build there, so we build
-# the csproj directly on the server.
-$DeployRoots = @('src', 'config', 'scripts', 'third_party')
+# Which files are deployed (and hashed) is defined in scripts/sync/deploy-files.rules,
+# shared with the Control Room so both compute the same .deploy_hash. tests/ stays
+# local: the server should compute, not run unit tests -- and without tests/ the .sln
+# would not build there, so we build the csproj directly on the server.
+$DeployRulesFile = Join-Path $PSScriptRoot 'sync/deploy-files.rules'
 
 # ---------------------------------------------------------------------------
 # Helper functions
@@ -166,7 +167,7 @@ function Write-Warn([string]$Text) {
     Write-Host "    $Text" -ForegroundColor Yellow
 }
 
-# All files included in deployment:
+# All files included in deployment, as defined in scripts/sync/deploy-files.rules:
 #   - bin/ and obj/     Build artifacts, regenerated on the server
 #   - *.local.json      Machine-specific overrides. A simulation.local.json on the
 #                       server survives every deploy.
@@ -174,21 +175,59 @@ function Write-Warn([string]$Text) {
 #                       The server needs none of these -- and because the hash is
 #                       computed over this exact list, editing a README will not
 #                       restart a running simulation.
-function Get-DeployFiles {
-    $files = @()
-    foreach ($root in $DeployRoots) {
-        $full = Join-Path $RepoRoot $root
-        if (-not (Test-Path $full)) { continue }
-        $files += Get-ChildItem -Path $full -Recurse -File
+#   - .control-room/attachments/  Brief attachments stay on the engineer's machine (SI-7).
+# The Control Room (studio/server/src/sync/deployHash.ts) reads the same file.
+function Get-DeployRules {
+    $rules = @{ Roots = @(); DirExcludes = @(); FileExcludes = @() }
+    foreach ($raw in [System.IO.File]::ReadAllLines($DeployRulesFile)) {
+        $line = $raw.Trim()
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        if ($line.StartsWith('root ')) { $rules.Roots += $line.Substring(5).Trim() }
+        elseif ($line.StartsWith('- ') -and $line.EndsWith('/')) { $rules.DirExcludes += $line.Substring(2, $line.Length - 3) }
+        elseif ($line.StartsWith('- ')) { $rules.FileExcludes += $line.Substring(2) }
     }
+    return $rules
+}
 
-    # Brief attachments (.control-room/attachments/) stay on the engineer's machine (SI-7).
-    $files | Where-Object {
-        $_.FullName -notmatch '\\(bin|obj)\\' -and
-        $_.FullName -notmatch '\\\.control-room\\attachments\\' -and
-        $_.Name -notlike '*.local.json' -and
-        $_.Extension -notin @('.md', '.ps1', '.pdf')
-    } | Sort-Object FullName
+# A pattern without '/' matches the directory name; one with '/' matches the trailing
+# path segments (e.g. '.control-room/attachments'). -like is case-insensitive.
+function Test-DeployDirExcluded([string]$RelDir, $Rules) {
+    $segs = $RelDir.Split('/')
+    foreach ($pattern in $Rules.DirExcludes) {
+        $parts = @($pattern.Split('/') | Where-Object { $_ })
+        if ($parts.Count -gt $segs.Count) { continue }
+        $offset = $segs.Count - $parts.Count
+        $match = $true
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            if (-not ($segs[$offset + $i] -like $parts[$i])) { $match = $false; break }
+        }
+        if ($match) { return $true }
+    }
+    return $false
+}
+
+function Get-DeployFiles {
+    $rules = Get-DeployRules
+    $result = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    foreach ($root in $rules.Roots) { $pending.Push($root.Replace('\', '/').TrimEnd('/')) }
+    while ($pending.Count -gt 0) {
+        $rel = $pending.Pop()
+        $dir = Join-Path $RepoRoot $rel
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        # -Force: hidden files count too, so the selection does not depend on file attributes.
+        foreach ($item in Get-ChildItem -LiteralPath $dir -Force) {
+            $childRel = "$rel/$($item.Name)"
+            if ($item.PSIsContainer) {
+                if (-not (Test-DeployDirExcluded $childRel $rules)) { $pending.Push($childRel) }
+                continue
+            }
+            $skip = $false
+            foreach ($pattern in $rules.FileExcludes) { if ($item.Name -like $pattern) { $skip = $true; break } }
+            if (-not $skip) { $result.Add($item) }
+        }
+    }
+    $result | Sort-Object FullName
 }
 
 function Get-RelativePath([System.IO.FileInfo]$File) {
@@ -204,7 +243,11 @@ function Get-LocalHash {
         "$(Get-RelativePath $file):$fileHash"
     }
 
-    $joined = ($lines | Sort-Object) -join "`n"
+    # Ordinal (byte-order) sort: culture-aware sorting would differ between machines and
+    # from the Control Room, which computes the same hash (deploy-files.rules).
+    $sorted = [string[]]@($lines)
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    $joined = $sorted -join "`n"
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($joined)
 
     $sha = [System.Security.Cryptography.SHA256]::Create()

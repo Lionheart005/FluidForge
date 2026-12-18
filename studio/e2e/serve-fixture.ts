@@ -18,7 +18,9 @@ const { cfg, root } = makeTestRepo({
     const child = spawn("sleep", ["900"], { detached: true, stdio: "ignore" });
     child.unref();
     return child.pid ?? -1;
-  }
+  },
+  // Fake build (K1): the real one runs `dotnet build`; here the placeholder DLL below stands for its output.
+  builder: async (_cfg, logFile) => { fs.appendFileSync(logFile, "fake dotnet build: Build succeeded.\n"); return { ok: true, exitCode: 0 }; }
 });
 
 // A "server" whose results are a local directory: the Sync button exercises the real selection and swap logic.
@@ -26,7 +28,7 @@ const { cfg, root } = makeTestRepo({
 const serverMirror = fs.mkdtempSync(path.join(os.tmpdir(), "ff-fake-server-"));
 fs.cpSync(path.join(root, "results"), serverMirror, { recursive: true });
 cfg.transport = new LocalDirectoryTransport(cfg.repoRoot, serverMirror);
-// The local "Launch run" needs a built DLL path; a placeholder file is enough because the launcher is injected.
+// The local "Launch run" copies the built DLL folder; a placeholder file is enough because the launcher is injected.
 fs.mkdirSync(path.dirname(cfg.appDll), { recursive: true });
 fs.writeFileSync(cfg.appDll, "placeholder");
 

@@ -32,6 +32,10 @@ export interface Overview {
   syncInfo: { Server?: string; SyncedUtc?: string } | null;
   control: RunControlStatus;
   lastVisit: string | null;
+  code?: {
+    run: { commit: string | null; branch: string | null; deployHash: string | null; deployedAt: string | null; uncommitted: string } | null;
+    local: { commit: string | null; deployHash: string | null };
+  };
 }
 
 export interface AppCtx {
@@ -50,6 +54,30 @@ function readHash(): { project?: string; view?: ViewId; source?: string } {
 
 const runStateTone = (s: string): Tone =>
   s === "Completed" ? "ok" : s === "Failed" || s === "Rejected" ? "bad" : s === "PausedForApproval" ? "warn" : s === "Running" ? "run" : "neutral";
+
+/**
+ * K1: for server results, the code that produced them (run-info.json: commit, uncommitted changes, deploy hash) next
+ * to the local tree the integrity badge refers to. Green only when the deploy hashes match.
+ */
+function CodeOrigin({ code }: { code: Overview["code"] }) {
+  const run = code?.run;
+  const local = code?.local;
+  const same = !!run?.deployHash && run.deployHash === local?.deployHash;
+  const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : "—");
+  const title = run
+    ? `Results produced by commit ${run.commit ?? "unknown"}${run.branch ? ` (${run.branch})` : ""}, uncommitted changes: ${run.uncommitted}, deploy hash ${run.deployHash ?? "unknown"}${run.deployedAt ? `, deployed ${run.deployedAt}` : ""}.\n`
+      + `Local tree: commit ${local?.commit ?? "unknown"}, deploy hash ${local?.deployHash ?? "unknown"}.\n`
+      + (same ? "Same code as the local tree." : "The server ran other code than the local tree: the integrity badge does not cover these results.")
+    : "No run-info.json in the selected server results.";
+  return (
+    <span data-testid="code-origin" title={title}>
+      <Marker tone={!run ? "neutral" : same ? "ok" : "warn"} label={
+        <span>Code <span className="mono">{short(run?.commit)}{run?.uncommitted === "true" ? "+dirty" : ""} · {run?.deployHash ?? "—"}</span>
+          <span className="hidden text-fg-2 min-[1500px]:inline"> (local <span className="mono">{short(local?.commit)} · {local?.deployHash ?? "—"}</span>)</span></span>
+      } />
+    </span>
+  );
+}
 
 export function App() {
   const initial = readHash();
@@ -130,6 +158,7 @@ export function App() {
           <button className="hover:underline" onClick={() => go("run", "outcome")} title="Outcome against the reference specification">
             <Marker tone={outcomeTone(ov?.outcome)} label={<span><span className="hidden min-[1500px]:inline">Outcome </span><span className="mono">{outcomeLabel(ov?.outcome)}</span></span>} />
           </button>
+          {source.startsWith("server:") && <CodeOrigin code={ov?.code} />}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <button
