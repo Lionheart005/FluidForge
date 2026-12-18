@@ -102,7 +102,7 @@ namespace FluidForge.Core.Workflow
             ["solvers/fem.json"] = new(StringComparer.OrdinalIgnoreCase)
             {
                 "ElementOrder", "ElementsPerCharacteristicLength", "ElementsThroughThickness", "CharacteristicLengthMm",
-                "MinWallThicknessMm", "TargetElementSizeMm", "MinElementSizeMm", "MaxElementSizeMm", "MeshSizeFromCurvature",
+                "MinWallThicknessMm", "TargetElementSizeMm", "MinElementSizeMm", "MaxElementSizeMm", "CurvatureElementsPerCircle",
                 "MaxElements", "OptimizeNetgen", "SecondOrderLinear", "MeshConvergenceCheck", "MeshConvergenceTolerance",
                 "SingularityGrowthThreshold", "MinJacobianThreshold", "RigidBodyDisplacementMultiplier", "ClampExclusionMultiplier"
             },

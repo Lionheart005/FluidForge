@@ -231,7 +231,7 @@ namespace FluidForge.Tests
             Assert.Null(fineMesher.Options.TargetElementSizeMm);
             Assert.Equal(50.0, fineMesher.Options.ElementsPerCharacteristicLength, 6);
             Assert.Equal(3.0, fineMesher.Options.ElementsThroughThickness, 6);
-            Assert.Equal(48, fineMesher.Options.MeshSizeFromCurvature);
+            Assert.Equal(48, fineMesher.Options.CurvatureElementsPerCircle);
             Assert.True(fineMesher.Options.MeshConvergenceCheck);
             Assert.True(fineMesher.Options.OptimizeNetgen);
         }

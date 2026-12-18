@@ -128,7 +128,7 @@ namespace FluidForge.Tests
             {
                 TargetElementSizeMm = 5.0,
                 ElementOrder = 2,
-                MeshSizeFromCurvature = 0,
+                CurvatureElementsPerCircle = 0,
                 MaxElements = 100_000
             };
             var mesher = new GmshFemMesher(options);
@@ -185,7 +185,7 @@ namespace FluidForge.Tests
             // Apply Standard preset numerics (with ScaleToFit) to validate full remesh -> Gmsh -> CalculiX live
             femOptions.ElementsPerCharacteristicLength = 25;
             femOptions.ElementsThroughThickness = 2;
-            femOptions.MeshSizeFromCurvature = 24;
+            femOptions.CurvatureElementsPerCircle = 24;
             femOptions.MaxElements = 1_000_000;
             femOptions.ElementOrder = 2;
             femOptions.MeshConvergenceCheck = false;

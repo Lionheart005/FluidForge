@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import type { LockCheck, RunData } from "../../shared/types";
+import type { LockCheck, NativeMap, RunData } from "../../shared/types";
+import { FixedValuesPanel, findNative, NativeCell } from "../components/NativeKeys";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { IntegrityPanel, LockPanel, PresetTable } from "../components/TrustPanels";
@@ -14,6 +15,7 @@ export function ConfigView({ ctx }: { ctx: AppCtx }) {
   const src = ctx.source === "local" ? null : ctx.source;
   const run = useApi<RunData>(activeDir != null ? `/api/projects/${p}/run${qs({ dir: activeDir, source: src })}` : null);
   const lock = useApi<LockCheck>(`/api/projects/${p}/lock-check${qs({ dir: activeDir ?? "", source: src })}`);
+  const nativeMap = useApi<NativeMap>("/api/native-map");
 
   return (
     <div className="grid grid-cols-1 min-[1600px]:grid-cols-[minmax(0,1fr)_460px] gap-px bg-border" data-testid="config-view">
@@ -24,19 +26,20 @@ export function ConfigView({ ctx }: { ctx: AppCtx }) {
             <button key={d.id} onClick={() => setDir(d.id)} className={`mono h-6 border px-2 text-xs ${d.id === activeDir ? "border-accent bg-raised" : "border-border text-fg-2"}`}>{d.label}</button>
           ))}
         </div>
-        <PresetTable id="preset-table" run={run.data} lock={lock.data} />
-        <EffectiveConfig config={run.data?.effectiveConfig ?? null} />
+        <PresetTable id="preset-table" run={run.data} lock={lock.data} nativeMap={nativeMap.data} />
+        <EffectiveConfig config={run.data?.effectiveConfig ?? null} nativeMap={nativeMap.data} />
       </div>
       <div className="space-y-px bg-border">
         <IntegrityPanel integrity={ctx.integrity} />
         <LockPanel check={lock.data} />
         <OperationalEditor ctx={ctx} />
+        <FixedValuesPanel map={nativeMap.data} />
       </div>
     </div>
   );
 }
 
-function EffectiveConfig({ config }: { config: Record<string, any> | null }) {
+function EffectiveConfig({ config, nativeMap }: { config: Record<string, any> | null; nativeMap: NativeMap | null }) {
   const [filter, setFilter] = useState("");
   const sections = useMemo(() => {
     const out: { section: string; rows: { key: string; value: string; origin: string | null }[] }[] = [];
@@ -76,6 +79,7 @@ function EffectiveConfig({ config }: { config: Record<string, any> | null }) {
                     <tr key={r.key} className="border-t border-border/50">
                       <td className="mono w-1/3 px-3 py-0.5 text-fg-2">{r.key}</td>
                       <td className="mono break-all px-2 py-0.5">{r.value}</td>
+                      <td className="px-2 py-0.5"><NativeCell setting={findNative(nativeMap, s.section, r.key)} /></td>
                       <td className="mono px-2 py-0.5 text-fg-3">{r.origin ? (r.origin.startsWith("preset:") ? r.origin : "project") : "default"}</td>
                     </tr>
                   ))}

@@ -93,6 +93,14 @@ export interface LockCheck {
   approvedOverrides: { section: string; key: string; effectiveValue: string; reason: string }[];
 }
 
+/** SI-5: schemas/native-keywords.json (generated from the C# [Setting]/[NativeKey] attributes). */
+export interface NativeSetting {
+  Kind: "Native" | "Derived" | "FluidForgeOnly" | "Machine";
+  Native: { File: string; Key: string }[];
+  Note: string; FormerNames: string[]; Description: string;
+}
+export type NativeMap = Record<string, unknown>;
+
 export interface PresetDiffEntry {
   Section: string; Key: string; Preset: string; PresetValue: string; EffectiveValue: string;
   Status: "Preset" | "Overridden" | "RepeatsPreset"; OverriddenBy: string | null; QualityGate: boolean; AllowedByBrief?: boolean;

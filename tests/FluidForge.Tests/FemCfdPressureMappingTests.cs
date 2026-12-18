@@ -255,7 +255,7 @@ namespace FluidForge.Tests
                 Material = new FemMaterialOptions { Preset = "Steel_316L_Wrought" },
                 ElementsPerCharacteristicLength = 50.0,
                 ElementsThroughThickness = 3.0,
-                MeshSizeFromCurvature = 48,
+                CurvatureElementsPerCircle = 48,
                 MaxElements = 2_000_000,
                 MeshConvergenceCheck = true,
                 Threads = 4,

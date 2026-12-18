@@ -362,13 +362,15 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 
 ## 6. `solvers/openfoam.json` (`OpenFoamOptions`)
 
+> **Where does a setting end up in OpenFOAM?** Every key below is classified in [`schemas/native-keywords.json`](../schemas/native-keywords.json) (generated from the code by `--export-schemas`): **Native** = written 1:1 to the named keyword (e.g. `NRelaxIter` → `system/snappyHexMeshDict` → `addLayersControls.nRelaxIter`), **Derived** = FluidForge computes the written value (e.g. the layer planner sets `nSurfaceLayers`, `expansionRatio` and `minThickness` from `TargetYPlus` unless the layers are set manually), **FluidForgeOnly** = a FluidForge gate, convergence judge or orchestration switch without an OpenFOAM keyword. The same text appears as a hover tooltip in editors that use the schema and in the Control Room's Config view, which also lists the values FluidForge always writes (`snapControls`, fixed `meshQualityControls`, `fvSolution` solvers and relaxation). Keys that are passed 1:1 carry the OpenFOAM name (`Application`, `SlipFeatureAngle`, `MinMedialAxisAngle`, `NRelaxIter`, `NRelaxedIter`, `NMedialAxisIter`); their former names (`Solver`, `SlipFeatureAngleDeg`, `MinMedialAxisAngleDeg`, `LayerRelaxIterations`, `LayerRelaxedIterations`, `LayerMedialAxisIterations`) still load and print a rename hint.
+
 ### Domain, Backend & Turbulence
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `DomainMode` | `string` | `"Internal3D"` | Flow domain mode: `"Internal3D"` (multi-patch internal volume) or `"External3D"` (virtual wind/water tunnel). |
 | `MesherBackend` | `string` | `"SnappyHexMesh"` | Meshing backend: `"SnappyHexMesh"` (default) or `"CfMesh"` (`cartesianMesh`). |
 | `FallbackToCfMesh` | `bool` | `false` | Falls back to `cfMesh` if `snappyHexMesh` fails. |
-| `Solver` | `string` | `"simpleFoam"` | OpenFOAM solver application (default `"simpleFoam"`). |
+| `Application` | `string` | `"simpleFoam"` | OpenFOAM solver application, written to `system/controlDict` → `application` (default `"simpleFoam"`). Former name `Solver` (still accepted). |
 | `TurbulenceModel` | `string` | `"kOmegaSST"` | Turbulence model: `"kOmegaSST"`, `"kOmegaSSTLM"`, `"kEpsilon"`, `"SpalartAllmaras"`, or `"laminar"`. |
 | `SecondOrderTurbulence` | `bool` | `false` | Uses second-order `bounded Gauss linearUpwind` schemes for turbulence transport (`true` in `*:VerificationFine` presets, `false` in `FastConcept`/`StandardRans`). |
 | `TurbulenceIntensity` | `float` | `0.05` | Inlet turbulence intensity as a fraction (`0.05` = 5%) (`Internal3D` only). |
@@ -427,12 +429,12 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `MinFirstLayerToSurfaceCellRatio` | `float` | `0.0333` (1/30) | Smallest allowed `firstLayerThickness / surfaceCellSize` for physics-sized layers (`TargetYPlus`, `BoundaryLayerLayers: 0`). A thinner first layer makes snappyHexMesh collapse the layers over large areas, so the **effective y+ is raised** until the ratio is met (log: `TargetYPlus raised from X to Y for snappy robustness`), and layer count and expansion are re-planned (total thickness ~ one surface cell, expansion <= 1.3, 3..12 layers). The effective value is published as `EffectiveTargetYPlus`. `0` disables the limit. |
 | `LayerCoverageGate` | `string` | `"Fail"` | Gate on the wall layer coverage parsed from the snappyHexMesh layer table (`AddLayers = true`): `Off` (only `MinLayerCoveragePercent` applies), `Warn` (warn below 95 %), `Fail` (below 85 % the mesh stage fails with reason code `LayerCoverage`, below 95 % a warning is logged). |
 | `LayerFeatureAngleDeg` | `float` | `60` | Feature angle in degrees written to `addLayersControls.featureAngle`. |
-| `SlipFeatureAngleDeg` | `float` | `0` | Optional `addLayersControls.slipFeatureAngle` in degrees (`<= 0` omits the keyword). |
-| `MinMedialAxisAngleDeg` | `float` | `90` | Minimum medial-axis angle in degrees written to `addLayersControls.minMedialAxisAngle`. |
+| `SlipFeatureAngle` | `float` | `0` | Optional `addLayersControls.slipFeatureAngle` in degrees (`<= 0` omits the keyword). |
+| `MinMedialAxisAngle` | `float` | `90` | Minimum medial-axis angle in degrees written to `addLayersControls.minMedialAxisAngle`. |
 | `MaxThicknessToMedialRatio` | `float` | `0.3` | Maximum layer-thickness-to-medial-axis ratio written to `addLayersControls.maxThicknessToMedialRatio`. |
-| `LayerRelaxIterations` | `int` | `5` | Number of mesh relaxation iterations written to `addLayersControls.nRelaxIter`. |
-| `LayerRelaxedIterations` | `int` | `0` | Optional `addLayersControls.nRelaxedIter` count (`<= 0` omits the keyword). |
-| `LayerMedialAxisIterations` | `int` | `0` | Optional `addLayersControls.nMedialAxisIter` smoothing iterations (`<= 0` omits the keyword). |
+| `NRelaxIter` | `int` | `5` | Number of mesh relaxation iterations written to `addLayersControls.nRelaxIter` (`snapControls.nRelaxIter` stays 5). |
+| `NRelaxedIter` | `int` | `0` | Optional `addLayersControls.nRelaxedIter` count (`<= 0` omits the keyword). |
+| `NMedialAxisIter` | `int` | `0` | Optional `addLayersControls.nMedialAxisIter` smoothing iterations (`<= 0` omits the keyword). |
 | `DecompositionMethod` | `string` | `"scotch"` | Domain decomposition method written to `system/decomposeParDict` (`"scotch"`, `"hierarchical"`, `"simple"`, `"kahip"`). |
 | `SerialSnappyMeshing` | `bool` | `false` | Runs `snappyHexMesh` serially on 1 core for deterministic meshing while keeping `simpleFoam` parallel across `MpiCores`. |
 
@@ -565,6 +567,8 @@ Reported metrics: `TopoOpt_ComplianceNmm` (fᵀu, N·mm) and `TopoOpt_StrainEner
 
 ## 8. `solvers/fem.json` (`FemOptions`)
 
+> **Where does a setting end up in CalculiX / Gmsh?** See [`schemas/native-keywords.json`](../schemas/native-keywords.json) (same classification as for OpenFOAM): e.g. `EquationSolver` → `job.inp` `*STATIC, SOLVER=`, `Material` → `*MATERIAL` / `*ELASTIC` / `*DENSITY`, `ElementOrder` → `Mesh.ElementOrder` and `C3D10`/`C3D4`; the relative sizing keys are **Derived** (FluidForge computes `Mesh.CharacteristicLengthMax`/`Min`). Gmsh options FluidForge always writes (`Mesh.Algorithm`, `Mesh.Algorithm3D`, `Mesh.RandomSeed`, `Mesh.MeshSizeFromCurvature = 0`, `Mesh.Optimize`) are listed there as well.
+
 Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). See [Structural FEM Guide](fem-guide.md) for unit conventions, boundary zones, and verification benchmarks.
 
 ### General, Meshing & Execution (`FemOptions`)
@@ -585,7 +589,7 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `TargetElementSizeMm` | `double?` | `null` | Expert override: absolute element size in mm instead of the relative sizing. Prints a warning; results are graded `Exploration` unless the mesh-convergence check passes. |
 | `MinElementSizeMm` | `double?` | `null` | Expert override: absolute minimum element size for curvature refinement (default $h/4$). |
 | `MaxElementSizeMm` | `double?` | `null` | **Deprecated, ignored** (prints a warning): the target size already is the largest element size Gmsh produces. |
-| `MeshSizeFromCurvature` | `int` | `16` | Curvature refinement in elements per full circle (12 / 24 / 48 per preset; 48 in VerificationFine resolves a hole stress concentration to ~0.1 r, measured on the Kirsch plate: 24 gave +2...3 % on K_t): local size $2\pi r/N$ from the principal curvature of the STL's vertex positions (quadric tangent plane + exact osculating-circle normal curvatures + Euler fit, per smooth sheet; facet normals are not used because marching-cubes slivers make them noisy), clamped to $[h/4, h]$, passed to Gmsh as a background field. Gmsh's own discrete-curvature sizing is disabled (it refined flat faces of faceted STLs to $h_{min}$). `0` disables refinement. |
+| `CurvatureElementsPerCircle` | `int` | `16` | FluidForge's own curvature size field — **not** Gmsh's `Mesh.MeshSizeFromCurvature`, which FluidForge always writes as `0`. Former name `MeshSizeFromCurvature` (still accepted). Curvature refinement in elements per full circle (12 / 24 / 48 per preset; 48 in VerificationFine resolves a hole stress concentration to ~0.1 r, measured on the Kirsch plate: 24 gave +2...3 % on K_t): local size $2\pi r/N$ from the principal curvature of the STL's vertex positions (quadric tangent plane + exact osculating-circle normal curvatures + Euler fit, per smooth sheet; facet normals are not used because marching-cubes slivers make them noisy), clamped to $[h/4, h]$, passed to Gmsh as a background field. Gmsh's own discrete-curvature sizing is disabled (it refined flat faces of faceted STLs to $h_{min}$). `0` disables refinement. |
 | `MaxElements` | `int` | `1000000` | Element budget (300k / 1M / 2M per preset). Checked from $V/h^3$ before Gmsh runs and on the actual mesh, for the primary and the $h/1.5$ mesh separately; `ElementBudgetPolicy` decides what happens above it. |
 | `ElementBudgetPolicy` | `enum` | `ScaleToFit` | What happens above `MaxElements`. `ScaleToFit`: coarsens to $h_{fit} = h\,(N / 0.9 N_{max})^{1/3}$, first so that the $h/1.5$ convergence mesh fits too, otherwise without the convergence check; re-meshes at most twice if the real mesh is still too large. Reports `Fem_BudgetCapped` and `Fem_BudgetScaleFactor` ($h_{used}/h_{preset}$); the result is `Exploration` unless `Fem_MeshConverged = 1`. `Fail`: rejects the variant. Both fail with `FemTooManyElements` when $h_{fit} > t_{min}$ (thin-walled shells need shell elements, not supported yet). See [FEM guide §2](fem-guide.md#2-curated-fem-presets-relative-thickness-aware-sizing). |
 | `OptimizeNetgen` | `bool` | `true` | Enables Gmsh Netgen 3D tetrahedral quality optimization (`-optimize_netgen`). |

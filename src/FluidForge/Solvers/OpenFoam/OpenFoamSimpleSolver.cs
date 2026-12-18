@@ -79,7 +79,7 @@ namespace FluidForge.Solvers.OpenFoam
             File.WriteAllText(Path.Combine(caseDir, "case.foam"), string.Empty);
 
             int mpiCores = Math.Max(1, config.MpiCores);
-            string solverName = string.IsNullOrWhiteSpace(_options.Solver) ? "simpleFoam" : _options.Solver.Trim();
+            string solverName = string.IsNullOrWhiteSpace(_options.Application) ? "simpleFoam" : _options.Application.Trim();
             int maxEndTime = ReadEndTimeBudget(caseDir, _options.EndTime);
 
             if (mpiCores > 1)

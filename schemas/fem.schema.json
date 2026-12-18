@@ -17,7 +17,8 @@
         "Thermal",
         "ThermoMechanical"
       ],
-      "default": "StaticLinear"
+      "default": "StaticLinear",
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *STATIC | *FREQUENCY | *BUCKLE (written 1:1). StaticLinear -\u003E *STATIC, Frequency -\u003E *FREQUENCY, Buckling -\u003E *STATIC \u002B *BUCKLE."
     },
     "BoundaryConditions": {
       "type": "array",
@@ -110,11 +111,13 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *BOUNDARY, *CLOAD, *DSLOAD, *DISTRIBUTING (written 1:1). Supports and loads on named zones (node sets)."
     },
     "CalculixPath": {
       "type": "string",
-      "default": "ccx"
+      "default": "ccx",
+      "description": "Machine setting (not part of the problem). ccx executable."
     },
     "Centrifugal": {
       "type": "object",
@@ -136,29 +139,46 @@
           "default": 0
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *DLOAD, EALL, CENTRIF (written 1:1)."
     },
     "CharacteristicLengthMm": {
-      "type": "number"
+      "type": "number",
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.CharacteristicLengthMax (value computed by FluidForge). L_ref of the relative sizing (default: bounding-box diagonal)."
     },
     "ClampExclusionMultiplier": {
-      "type": "number"
+      "type": "number",
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Deprecated and ignored."
     },
     "ClampExclusionRadiusMm": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Excludes nodes near supports from Fem_MaxVonMisesEvalMPa only (never from the gate value)."
     },
     "ComputeBucklingModes": {
       "type": "integer",
-      "default": 0
+      "default": 0,
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *BUCKLE (value computed by FluidForge). Adds a *BUCKLE step after each static step (0 = off)."
     },
     "ComputeModalModes": {
       "type": "integer",
-      "default": 0
+      "default": 0,
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *FREQUENCY (value computed by FluidForge). Adds a *FREQUENCY step after the static steps (0 = off)."
+    },
+    "CurvatureElementsPerCircle": {
+      "type": "integer",
+      "default": 16,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). FluidForge\u0027s own curvature size field (elements per full circle, 0 = off). Gmsh\u0027s Mesh.MeshSizeFromCurvature is always written as 0 because it is unreliable on STL input; former name \u0027MeshSizeFromCurvature\u0027."
+    },
+    "MeshSizeFromCurvature": {
+      "type": "integer",
+      "description": "Former name of \u0027CurvatureElementsPerCircle\u0027 (still accepted; rename it). FluidForge only (no CalculiX \u002B Gmsh keyword). FluidForge\u0027s own curvature size field (elements per full circle, 0 = off). Gmsh\u0027s Mesh.MeshSizeFromCurvature is always written as 0 because it is unreliable on STL input; former name \u0027MeshSizeFromCurvature\u0027.",
+      "deprecated": true
     },
     "EigenModesCount": {
       "type": "integer",
-      "default": 6
+      "default": 6,
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *FREQUENCY / *BUCKLE first data line (number of modes) (written 1:1). Clamped to 1..50."
     },
     "ElementBudgetPolicy": {
       "type": "string",
@@ -166,19 +186,23 @@
         "Fail",
         "ScaleToFit"
       ],
-      "default": "ScaleToFit"
+      "default": "ScaleToFit",
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Above the budget: ScaleToFit (coarsen) or Fail."
     },
     "ElementOrder": {
       "type": "integer",
-      "default": 2
+      "default": 2,
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.ElementOrder; job.inp (CalculiX) \u2192 *ELEMENT, TYPE=C3D10 | C3D4 (written 1:1). 2 = C3D10 (quadratic tetrahedra), 1 = C3D4."
     },
     "ElementsPerCharacteristicLength": {
       "type": "number",
-      "default": 25
+      "default": 25,
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.CharacteristicLengthMax (value computed by FluidForge). Relative sizing h = min(L_ref / N_L, t_min / n_t); h is written as CharacteristicLengthMax, h/4 as CharacteristicLengthMin."
     },
     "ElementsThroughThickness": {
       "type": "number",
-      "default": 2
+      "default": 2,
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.CharacteristicLengthMax (value computed by FluidForge). Relative sizing h = min(L_ref / N_L, t_min / n_t); h is written as CharacteristicLengthMax, h/4 as CharacteristicLengthMin."
     },
     "EquationSolver": {
       "type": "string",
@@ -189,29 +213,35 @@
         "Pastix",
         "Pardiso"
       ],
-      "default": "Auto"
+      "default": "Auto",
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *STATIC, SOLVER= (written 1:1). Auto: SPOOLES up to IterativeSolverMinEquations, ITERATIVE CHOLESKY above."
     },
     "ExportVtu": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Writes job.vtu for ParaView."
     },
     "GmshPath": {
       "type": "string",
-      "default": "gmsh"
+      "default": "gmsh",
+      "description": "Machine setting (not part of the problem). gmsh executable."
     },
     "GravityMmS2": {
       "type": "array",
       "items": {
         "type": "number"
-      }
+      },
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *DLOAD, EALL, GRAV (written 1:1)."
     },
     "IterativeSolverMinEquations": {
       "type": "integer",
-      "default": 300000
+      "default": 300000,
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *STATIC, SOLVER= (value computed by FluidForge). Equation count above which Auto selects ITERATIVE CHOLESKY."
     },
     "KeepRawFrd": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Keeps job.frd after VTU export."
     },
     "LoadCases": {
       "type": "array",
@@ -349,7 +379,8 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *STEP ... *END STEP (written 1:1). One *STEP per load case on one mesh; peaks are the worst case."
     },
     "Material": {
       "type": "object",
@@ -400,71 +431,84 @@
           "type": "number"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *MATERIAL, *ELASTIC, *DENSITY (*ORIENTATION for orthotropic) (written 1:1). Preset or custom; density converted from kg/m^3 to t/mm^3."
     },
     "MaxElementSizeMm": {
-      "type": "number"
+      "type": "number",
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Deprecated and ignored."
     },
     "MaxElements": {
       "type": "integer",
-      "default": 1000000
+      "default": 1000000,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Element budget checked before and after meshing."
     },
     "MeshConvergenceCheck": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Solves a second mesh at h/1.5 and compares compliance, displacement and peak stress."
     },
     "MeshConvergenceTolerance": {
       "type": "number",
-      "default": 0.02
-    },
-    "MeshSizeFromCurvature": {
-      "type": "integer",
-      "default": 16
+      "default": 0.02,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Gate of the mesh-convergence check."
     },
     "MinElementSizeMm": {
-      "type": "number"
+      "type": "number",
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.CharacteristicLengthMin (value computed by FluidForge). Expert override of h_min (mm, scaled with the geometry; default h/4)."
     },
     "MinJacobianThreshold": {
       "type": "number",
-      "default": 0.01
+      "default": 0.01,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Gate: elements below this scaled Jacobian are invalid (mesher retry)."
     },
     "MinWallThicknessMm": {
-      "type": "number"
+      "type": "number",
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.CharacteristicLengthMax (value computed by FluidForge). t_min of the relative sizing (default: ray-cast estimate)."
     },
     "OptimizeNetgen": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.OptimizeNetgen (written 1:1)."
     },
     "OutputIntegrationPointStress": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *EL PRINT, ELSET=EALL (S) (written 1:1). Also parses Fem_MaxVonMisesIpMPa."
     },
     "RigidBodyDisplacementMultiplier": {
       "type": "number",
-      "default": 10
+      "default": 10,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Gate: displacement above this multiple of the bounding-box diagonal fails (FemRigidBody)."
     },
     "SecondOrderLinear": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.SecondOrderLinear (written 1:1). false enables Mesh.HighOrderOptimize = 2 instead."
     },
     "SingularityGrowthThreshold": {
       "type": "number",
-      "default": 0.1
+      "default": 0.1,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Stress growth between h and h/1.5 above which a node is flagged as a singularity."
     },
     "StressPNormExponent": {
       "type": "number",
-      "default": 8
+      "default": 8,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Exponent of the p-mean stress metric Fem_VonMisesPNormMPa."
     },
     "TargetElementSizeMm": {
-      "type": "number"
+      "type": "number",
+      "description": "CalculiX \u002B Gmsh: mesh.geo (Gmsh) \u2192 Mesh.CharacteristicLengthMax (value computed by FluidForge). Expert override of h (mm, scaled with the geometry)."
     },
     "Threads": {
       "type": "integer",
-      "default": 4
+      "default": 4,
+      "description": "Machine setting (not part of the problem). OMP_NUM_THREADS for ccx."
     },
     "TimeoutSeconds": {
       "type": "integer",
-      "default": 600
+      "default": 600,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Run time limit for one ccx call."
     }
   },
   "additionalProperties": false

@@ -82,7 +82,22 @@ namespace FluidForge.Core
                         propSchema["default"] = defaultNode;
                 }
 
+                // SI-5: editors show where the setting ends up in OpenFOAM / CalculiX / Gmsh on hover.
+                string? native = NativeSettings.Describe(prop);
+                if (native != null && !propSchema.ContainsKey("description"))
+                    propSchema["description"] = native;
+
                 properties[jsonName] = propSchema;
+
+                // Former names stay valid (the loader renames them); mark them deprecated so editors suggest the new name.
+                foreach (FormerNameAttribute former in prop.GetCustomAttributes<FormerNameAttribute>())
+                {
+                    var formerSchema = (JsonObject)propSchema.DeepClone();
+                    formerSchema.Remove("default");
+                    formerSchema["deprecated"] = true;
+                    formerSchema["description"] = $"Former name of '{jsonName}' (still accepted; rename it). " + (native ?? "");
+                    properties[former.Name] = formerSchema;
+                }
             }
 
             return new JsonObject

@@ -694,7 +694,7 @@ namespace FluidForge.Core
                         ["ElementOrder"] = 2,
                         ["ElementsPerCharacteristicLength"] = 12.0,
                         ["ElementsThroughThickness"] = 1.0,
-                        ["MeshSizeFromCurvature"] = 12,
+                        ["CurvatureElementsPerCircle"] = 12,
                         ["MaxElements"] = 300000,
                         ["MeshConvergenceCheck"] = false,
                         ["OptimizeNetgen"] = false
@@ -732,7 +732,7 @@ namespace FluidForge.Core
                         ["ElementOrder"] = 2,
                         ["ElementsPerCharacteristicLength"] = 25.0,
                         ["ElementsThroughThickness"] = 2.0,
-                        ["MeshSizeFromCurvature"] = 24,
+                        ["CurvatureElementsPerCircle"] = 24,
                         ["MaxElements"] = 1000000,
                         ["MeshConvergenceCheck"] = false,
                         ["OptimizeNetgen"] = true
@@ -768,7 +768,7 @@ namespace FluidForge.Core
                         ["ElementOrder"] = 2,
                         ["ElementsPerCharacteristicLength"] = 50.0,
                         ["ElementsThroughThickness"] = 3.0,
-                        ["MeshSizeFromCurvature"] = 48,
+                        ["CurvatureElementsPerCircle"] = 48,
                         ["MaxElements"] = 2000000,
                         ["MeshConvergenceCheck"] = true,
                         ["OptimizeNetgen"] = true

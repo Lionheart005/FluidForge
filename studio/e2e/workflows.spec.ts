@@ -143,6 +143,18 @@ test("config: unapproved gate override is red, approved deviation amber; operati
   await expect(page.getByTestId("operational-preview")).toContainText("requirement relaxed");
 });
 
+test("config: native OpenFOAM keyword next to each key and the values FluidForge always writes (SI-5)", async ({ page }) => {
+  await page.goto("/#/DemoManifold/config");
+  const table = page.getByTestId("preset-table");
+  await expect(table).toContainText("Native keyword");
+  await page.getByText(/show all \d+ preset keys/).click();
+  await expect(table).toContainText("nSurfaceLayers");
+  await expect(table).toContainText("FluidForge only");
+  await page.getByTestId("fixed-values").first().locator("summary").click();
+  await expect(page.getByTestId("fixed-values").first()).toContainText("snapControls.nRelaxIter");
+  await page.screenshot({ path: "screenshots/native-keywords.png", fullPage: false });
+});
+
 test("6C.1: the lazy-loaded 3D preview opens a variant STL", async ({ page }) => {
   await page.goto("/#/DemoManifold/run");
   await page.getByTestId("variant-table").getByText("Gen1_Var1", { exact: true }).click();

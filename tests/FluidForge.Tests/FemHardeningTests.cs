@@ -582,6 +582,16 @@ namespace FluidForge.Tests
             Assert.Equal(50.0, CalculixResultParser.WeightedPercentile(samples, 0.99), 6);
         }
 
+        /// <summary>SI-4.5: the Gmsh options listed as fixed really appear in the generated .geo.</summary>
+        [Fact]
+        public void BuildGmshGeo_Writes_Every_Listed_Fixed_Entry()
+        {
+            var attempt = new GmshAttempt("a", TargetMm: 4.0, MinMm: 1.0, SwapAlgorithm: false, OptimizeThreshold: 0.3, Smoothing: 5);
+            string geo = new GmshFemMesher(new FemOptions()).BuildGmshGeo("part.stl", attempt, classifySurfaces: false, useNetgen: true);
+            foreach (FixedNativeEntry e in GmshFemMesher.FixedEntries)
+                Assert.Contains($"{e.Key} = {e.Value};", geo);
+        }
+
         [Fact]
         public void BuildGmshGeo_Disables_Boundary_Size_Extension_Only_When_SizeField_Is_Active()
         {

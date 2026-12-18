@@ -181,7 +181,7 @@ namespace FluidForge.Tests
                 // never lowered (Phase 5.1 §0.2); the mesher repairs/retries instead.
                 ["ElementsPerCharacteristicLength"] = 12.0,
                 ["ElementsThroughThickness"] = 1.0,
-                ["MeshSizeFromCurvature"] = 0,
+                ["CurvatureElementsPerCircle"] = 0,
                 ["MeshConvergenceCheck"] = false,
                 ["OptimizeNetgen"] = false,
                 ["ExportVtu"] = false
