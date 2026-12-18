@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FluidForge\FluidForge.csproj" />
+    <!-- Build order only: McpFacadeTests start the built MCP facade as a separate process. -->
+    <ProjectReference Include="..\..\tools\FluidForge.Mcp\FluidForge.Mcp.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!--
