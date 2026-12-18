@@ -1,31 +1,10 @@
-Folgende dinge: 
+zur ui umsetzung phase 6 und bedienung von ki agenten: 
 
-Das Programm wird gerade etwas zu abstraktu und unübersichtlich für mich.
-ich habe das gefühl man müsste sich sehr lange einarbeiten um überhaupt irgendwie etwas per hand einstellen zu können.
-gleichzeitig gibt es genug etablierte programme die darauf ausgelegt sind dass man sie als mensch bedient und die ihre nische in der industrie gefunden haben.
+wenn man mit der KI zusammen das Problem definiert und also die hypothese aufstellt, also die ziel/ pareto -parameter / funktion definiert, dann gibt es folgendes problem:
+1. die definition des Ziels war nicht wirklich sinvoll für die eigentlich gewollte problemlösung, und muss also zwischendrin angepasst werden, bzw so früh wie möglich erkannt und verbessert werden
+2. die zieldefinition war schon genau richtig, aber es findet sich keine sinvolle optimierte variante und die KI passt also die definition des ziels an anstatt die bauteile anzupassen oder aber mit dem resultat zu beednen (was auch definitiv möglich sein sollte), dass es keine vernünftige optimierung finden konnte.
 
-ich will nach dem die fem integration komplett gelaufen ist also alle aktuellen pläne funktionieren, dass es besser bedienbar gemacht wird.
-dafür hatte ich folgende idee: wäre es nicht sehr gut wenn man eine geordnetere und bessere oberfläche hätte in der man das problem beschreibt und definiert und man selbst grobe einstellungen machen kann, wie simulationsbaukasten ablauf selber bauen und hin und her schieben und die presets für die simulation einstellt und auch abweichungen vom preset anmerken kann ,
-dann aber ein frontier llm diese probleme und einstellungen abstrahiert und entsprechend das projekt baut. 
-das mache ich sowieso schon die ganze zeit so, ich habe aber nur das gefühl dass ich es schlecht kontrollieren kann.
-heißt es soll in der ui die möglichkeit geben für den nutzer besser zu kontrollieren was genau passiert und das visuell und anschaulich vorgeführt bekommen.
-also z.b. während simulationen laufen zu sehen was gerade läuft, live die fitness bzw pareto geplottet bekommt, außerdem immer automatisch kleine render von den geometrien erzeugt werden oder auch bevor die optimierungs startet immer erstmal ein render oder noch besser eine technische zeichnung der projektgeometrie erstellt wird sodass man genau sieht was die ki gemacht hat und eine kleine textbeschreibung dazu wie die logik und verändernden paramtere aussehen...
-und das ganze so schön in ein protokoll bzw harness gebaut dass es sich nach einem stabilen tool und nicht nach einer haluzinationskette aussieht und man auch wirklich verifizieren kann was passiert
-dann auch bei allen simulationen die presets mit allen einstellungen ausgegeben bekommt und auch eine tabelle mit allen werten die bisher gerechnet wurden und abbruch rate und so weiter
-also eigentlich eine grafischer kontrollraum wo genau übersichtlich angezeigt wird was man wissen muss um als ingenieur einschätzen zu können was gerade passiert und ob das sinvoll ist und diese blackbox des KI codes irgendwie transparent machen zu können. 
+--> das heißt wir dürfen die zieldefinition nicht komplett festschrauben und unantastbar machen, aber wir müssen auch irgendwie verhindern dass die KI benchmaxing bw rewardhacking betreibt indem sie das ziel nach den daten anpasst ohne dass es eigentlich der idee wirklich hilft. 
 
-auch soll man natürlich zwischendrin der KI fragen stellen oder anweisungen geben was sie verändern soll, bzw sachen wie lauf abbrechen oder beenden oder neu starten oder kleine anpassungen selber im ui vornehmen. 
-wenn das ganze irgendwie live gehen würde wäre natürlich cool, aber es reicht auch schon durch einen button einfach die aktuellen werte sich vom server runterzuladen und dann halt manuell zu aktualisieren...
-
-also: ich kommitte auf die idee das das ganze KI gesteuert wird. das soll über api gehen, aber auch über ki abo modelle wie claude code oder antigravity... muss ich mir noch was ausdenken wie man das am besten macht
-dafür soll das ganze aber besser optimiert sein um ki agenten das gut bedienen zu lassen und klare guidelines, aber auch restricitons, z.b. dass sie das hauptprogramm nicht anfassen dürfen...
-es soll trotzdem noch vom menschen aus bedienbar sein. aber halt nicht zwangsläufig darauf ausgelegt. 
-dafür halt aber die überprüfung und transparenz demenstrpechend ausgelegt ist, dass man nicht davon ausgeht, dass ein mensch den ganzen projektcode ließt, sondern halt über die ui (das kontrollzentrum) das alles überprüfen und monitoren kann.
-(ich muss hierbei irgendwie vom marketing her das elegant rüberbringen, dass nicht alle alteingesessenen ingenieure abspringen sobald sie sehen dass ein statistisches LLM im Prozess involviert ist also das ganze nicht komplett deterministisch ist. also dass die bedienung über llm funktioniert, aber die rechnung, validierung usw alles hart deterministisch und pyhsikalisch akkurat ist)
-
------
-
-zu femnatürlich brauchen wir hier auch ein getestetes preset...
-
-außerdem will ich eine weiteren kleinen geometrie code haben im core programm für lamellen strukturen für wärmetauscher und kühler. diese sollen ähnlich wie bei leap 71 in verschiedensten und organischen, aber auch technischen formen möglich sein, und wachsen können und komplex werden und mit openFOAM termodynamik auch rechenbar...
-
+wie macht man das am besten? immer eine warnung rausgeben wenn die zielfunktion oder zielparameter verändert wurden im UI und die KI dazu zwingen einen zweiten rewview agenten zu spawnen, der das gleiche intelligente modell ist und überprüft, ob die änderung sinvoll ist? also quasi systemprompt mäßig?
+aber eigetnlich würde ich gerne harte deterministische kontrollmechanismen und nicht statistische wie andere KI modelle. 

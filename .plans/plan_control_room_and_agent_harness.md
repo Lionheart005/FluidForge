@@ -41,7 +41,7 @@ FluidForge solves this with a strict, engineer-credible separation of responsibi
 
 ### Why This Strengthens Engineering Credibility
 - **Zero probabilistic physics:** FluidForge never asks an LLM to estimate pressure drop, stress, or convergence. Every number comes from deterministic solvers and verified presets.
-- **No silent reward hacking:** Every preset deviation and every file touched outside `src/projects/<Name>/` is exposed independently by the Control Room.
+- **No silent reward hacking:** Every preset deviation, every specification change (objectives, constraints, load cases, evaluator code — see §2a), and every file touched outside `src/projects/<Name>/` is detected by FluidForge / the Control Room itself — regardless of which AI agent is used and whether the agent reports it.
 - **Transparent human review without reading 1,000 lines of C#:** Before spending hours of server compute, the engineer visually verifies the generated geometry, boundary zones, parameter extremes, pipeline graph, and plain-language design summary in one structured Pre-Flight screen.
 
 ---
@@ -56,13 +56,62 @@ A critical security/reliability question: *"If core integrity checks live inside
    - The Control Room backend (`studio/server/`, TypeScript/Node) runs completely outside `src/FluidForge/` and **never trusts self-reported C# integrity flags**.
    - Directly invokes system `git status --porcelain` and `git diff --name-only` against protected paths (`src/FluidForge/**`, `schemas/**`, `scripts/**`, `studio/**`) plus computes SHA-256 checksums of `constraints_lock.json` vs. `effective-config.json`.
    - Displays an unavoidable top-bar **Core Integrity Badge**:
-     - **Green (`Core Verified @ <short-sha>`):** zero tracked/untracked modifications outside `src/projects/<Name>/` and all locked preset/constraint hashes match.
+     - **Green (`Core Verified @ <short-sha>`):** zero tracked/untracked modifications outside `src/projects/<Name>/`. (Specification changes *inside* the project are not a core-integrity issue; they are versioned and shown as change cards, see §2a.)
      - **Red (`Core Modified — Review Required`):** lists the exact modified file paths outside the project folder and blocks the UI's "Launch Run" button unless explicitly acknowledged/reverted by the human engineer.
 2. **Layer 2 — Transparent Preset-Override Diff & Gate Audit:**
    - Whenever a project references a tested preset (e.g., `Internal3D:Turbulent:StandardRans`, `Fem:StaticLinear:Standard`), FluidForge emits both the resolved `effective-config.json` and the preset baseline values (`preset-diff.json`).
    - The Control Room renders a dedicated **Preset & Overrides** panel showing every parameter, with any override from the preset highlighted in amber/red — especially quality gates (`MinLayerCoverage`, `MaxMassBalanceError`, `EndTime`, `ClampExclusionRadiusMm`, `MinUnsteadyIterations`).
 3. **Layer 3 — Workspace Write-Boundary Hygiene (Optional OS Lock + Agent Guidelines):**
    - Provide an optional helper script (`scripts/core-lock.ps1` / `scripts/core-lock.sh`) that toggles read-only permissions on `src/FluidForge/` and `studio/` during agent sessions (`chmod -R a-w` / `attrib +R`), plus concise machine-friendly workspace rules (`docs/agent-playbook.md`) explicitly instructing agents to operate strictly inside `src/projects/<Name>/`.
+
+---
+
+## 2a. Specification Changes, Agent Logbook & Honest Outcomes
+
+**Design goal:** The agent *may* change anything inside the project — objectives, constraints, load cases, workflow — because problem classes nobody anticipated will need such adjustments. What must be impossible is an **unnoticed** change. Balance constraint and control: no write bans, no review loops, only deterministic visibility. All mechanisms below live inside FluidForge / `studio/`, are model-agnostic (they work identically for any agent, or for a human editing files by hand), and never rely on the agent reporting its own changes.
+
+### 2a.1 Automatic Specification Versioning
+- The **specification** is everything that defines *what is measured and what counts as good*: objectives (metric, direction, weight), constraints / acceptance limits, load cases & boundary conditions, material, preset tier & gate thresholds, workflow structure, and a hash of the project's evaluator code.
+- FluidForge fingerprints the specification at every evaluation and writes a `SpecVersion` column into `results.csv` / `run-journal.jsonl`. Any change creates the next version (`v2`, `v3`, …) with a deterministic diff in `spec-history.json`.
+- Objectives and constraints should preferably be **declared as data** in `project.json`, so diffs read as plain language ("Weight `MassKg` 0.5 → 0.3", "Max. von Mises 180 → 220 MPa"). Code-based evaluators stay allowed for unusual problems; their changes appear as "Evaluator code changed" + git diff.
+- **Display classes** (labels, not write bans):
+  - 🔴 **Requirement relaxed** — constraint limit moved in the permissive direction; load case / BC changed (whether a load change relaxes the problem is not generically decidable → always red); preset tier lowered; gate threshold changed.
+  - 🟠 **Objective changed** — weights, objective set, normalization, evaluator code.
+  - ⚪ **Not flagged, only logged** — design space: geometry generator, parameters, bounds.
+- **Reference specification** = the last version a human acknowledged; initially the brief at sign-off (`constraints_lock.json`).
+
+### 2a.2 Change Cards (No Variant-Wide Re-Comparison)
+For each new spec version the Control Room shows **one compact card** — never a re-ranking of hundreds of variants under several objective versions:
+- **What** — the deterministic diff from §2a.1 (generated by FluidForge, never by the agent).
+- **Why** — the agent's justification, taken from the logbook entry referencing this `SpecVersion` (§2a.4). If none exists: **"No justification given"** (deterministic check).
+- **Effect** — champions only: one small table of key physical metrics of the champion before vs. after the change, plus two yes/no flags:
+  1. *Does the new champion meet the reference requirements?*
+  2. *Is the new champion Pareto-dominated by the old one under the reference objectives?*
+
+  Both fine → the change at most steered the search (benign by construction). Otherwise the card states plainly that requirements were relaxed / the result is worse under the original goal — possibly legitimate (original spec was wrong, problem infeasible), but never invisible.
+  For objective/constraint changes both flags come directly from stored metrics. For setup changes (loads, BCs, presets) flag 1 needs a simulation: it shows as *pending* and is settled by extending the existing `ChampionVerification` — if the spec changed, the final champion is additionally verified against the reference spec (one extra evaluation per run).
+- **"Acknowledge as reference"** button — makes this version the new reference specification. Never required to continue a run (see §2a.3).
+
+### 2a.3 Configurable Human-in-the-Loop (`SpecChangePolicy`)
+Chosen in the project brief:
+- **`Autonomous`** (default, for long unattended runs) — changes take effect immediately; change cards and flags are created; nothing blocks.
+- **`ApprovalRequired`** — the runner pauses at the next evaluation when it detects an unapproved spec version (reuses the `PauseForApproval` mechanism). Approve → resume; Reject → stays paused until the project is back on an approved fingerprint.
+
+Detection and change cards are identical in both modes; only blocking differs. Approvals are recorded by `studio/` with timestamp; a forged approval stays visible in git history (tamper-evident, not tamper-proof — sufficient for the goal "no unnoticed changes").
+
+### 2a.4 Agent Logbook (Live Report Panel)
+A Control Room panel maintained by the agent for the user. File-only contract, so any agent that can write files can use it — `src/projects/<Name>/.control-room/logbook/`:
+- `status.md` — the **situation summary**, overwritten by the agent, max ~150 words, fixed headings: *Current goal · What is being tested and why · Last result · Next step · Questions for you*. This is what a user reads after 10 h of absence.
+- `entries.jsonl` — append-only timeline: `timestamp`, `type` (`Idea` | `Experiment` | `Result` | `SpecChange` | `Question`), `title` (≤ 80 chars), `text` (≤ 600 chars), optional `specVersion`, `runId` / `variantIds`, `attachments` (PNG/SVG generated by the agent, stored in `logbook/media/`).
+- Validated against `schemas/logbook.schema.json`; invalid or oversized entries are shown collapsed with a hint.
+- **Layout:** `status.md` on top, next to a deterministic **"Since your last visit"** strip computed from FluidForge data (evaluations, valid %, spec changes by class, best significant improvement vs. baseline, failures) — the agent's narrative always stands next to hard facts it can be checked against. Below: the timeline, collapsed and filterable by type, with change cards inlined at their spec version.
+- Agent images are rendered as `<img>` (no SVG script execution).
+- Writing style (plain language, abstract, no detail dumps, no spam) is defined in `docs/agent-playbook.md` and `AGENT_BRIEF.md` — the model-agnostic "system prompt".
+
+### 2a.5 Honest Outcomes: Baseline, Significance, Negative Results
+- **Run 0 evaluates a baseline** (reference design from the brief, or the nominal parameter set).
+- **Improvement** = better than the baseline by more than the numerical uncertainty band from Phase 5.1 verification (GCI / `verification-report.json`). Anything smaller is noise — this also catches the optimizer itself exploiting mesh artifacts.
+- FluidForge classifies every run deterministically against the reference specification: `Improved` | `NoSignificantImprovement` | `Infeasible` (no variant met the reference requirements). The playbook states explicitly that a well-documented negative result is a valid, complete deliverable; open specification questions go to the logbook as `Question` entries.
 
 ---
 
@@ -74,11 +123,12 @@ A critical security/reliability question: *"If core integrity checks live inside
   - Target physics & workflow intent (e.g., Internal CFD, Vascular 3D, Structural FEM, Coupled CFD+FEM, CFD → Solid → AM-SIMP → Validation FEM),
   - **Tested Preset Selection** (3×3 CFD presets, FEM presets `FastConcept` / `Standard` / `VerificationFine`, Material preset, Optimizer backend),
   - **Explicit Allowed Deviations / Notes from Preset** (documented in the brief so the Control Room distinguishes *approved* overrides from *unapproved* ones!),
-  - Target objectives, hard constraints, and compute budget (`MaxIterations`, `VariantsPerIteration`, server target).
+  - Target objectives, hard constraints, and compute budget (`MaxIterations`, `VariantsPerIteration`, server target),
+  - Baseline design and **Specification Change Policy** (`Autonomous` / `ApprovalRequired`, see §2a.3).
 - Saving the form writes three deterministic files into `src/projects/<Name>/.control-room/`:
   1. `project_brief.json` — structured machine-readable spec,
-  2. `constraints_lock.json` — SHA-256-locked presets, objectives, constraints, and allowed override list,
-  3. `AGENT_BRIEF.md` — crisp markdown assignment summarizing the problem, allowed edit directory (`src/projects/<Name>/`), forbidden directories, required verification CLI commands (`--check`, `--smoke-test --render`, `--explain-workflow --format json`), and required `design_summary.md` format.
+  2. `constraints_lock.json` — the **reference specification**: SHA-256 fingerprint of presets, objectives, constraints, load cases, and allowed override list. Baseline for change detection (§2a), not a write lock,
+  3. `AGENT_BRIEF.md` — crisp markdown assignment summarizing the problem, allowed edit directory (`src/projects/<Name>/`), forbidden directories, required verification CLI commands (`--check`, `--smoke-test --render`, `--explain-workflow --format json`), required `design_summary.md` format, and the logbook contract (§2a.4).
 - **1-Click Prompt Buttons:**
   - **"Copy Initial Build Prompt"** → copies a short, crystal-clear prompt referencing `src/projects/<Name>/.control-room/AGENT_BRIEF.md` and `docs/agent-playbook.md` for immediate paste into Claude Code, Antigravity, Codex, or Cursor.
   - **"Copy Refinement / Debug Prompt"** (during/after a run) → copies a focused prompt referencing `diagnose.json`, current failure/abort statistics, and optional user notes typed into a simple quick-note box.
@@ -152,12 +202,15 @@ Keeping the entire Control Room in **TypeScript** inside a dedicated top-level `
 - [ ] **6A.2 — Preset-Override Diff & `diagnose.json` Exporter:** Emit `preset-diff.json` alongside `effective-config.json` and add `--diagnose <Project>` / per-iteration `diagnose.json` generation in `src/FluidForge/Core/Logging/` & `Cli/`.
 - [ ] **6A.3 — Deterministic Headless Inspection Renderer (`scripts/visualization/render_inspection_sheet.py`):** Implement `pyvista`/`vtk` 3-view + isometric + cross-section + `BoundaryZones` color overlay + bounding-box dimensions + Min/Nominal/Max parameter-extreme thumbnail strip; wire into `--inspect <Project>` and `--smoke-test --render` (plus lightweight per-variant thumbnail generation during runs).
 - [ ] **6A.4 — Lightweight Server Metadata Pull (`scripts/sim.ps1 pull-meta`):** Add a fast sync command pulling only CSV, JSON manifests, `diagnose.json`, `workflow-graph.json`, `workflow-state.json`, and PNG thumbnails from remote Linux servers.
+- [ ] **6A.5 — Specification Versioning & Honest Outcomes (Core):** Spec fingerprint + `SpecVersion` column, `spec-history.json` with plain-language diff and display class, declarative objectives/constraints in `project.json` (code evaluators still allowed and hashed), `SpecChangePolicy` pause in the runner, baseline run 0, significance against the Phase 5.1 uncertainty band, outcome classification, `ChampionVerification` against the reference spec (§2a.1–2a.3, 2a.5).
+- [ ] **6A.6 — Logbook Contract:** `schemas/logbook.schema.json`, `status.md` template, writing-style rules in `docs/agent-playbook.md` and the `AGENT_BRIEF.md` template (§2a.4).
 
 ### Phase 6b — Engineering Control Room MVP (`studio/`)
 - [ ] **6B.1 — Local Bridge Server & Independent Trust Verifier (`studio/server/`):** Implement Hono/Fastify TypeScript server with independent `git status` / `git diff` Core-Integrity verification, `constraints_lock.json` vs. `effective-config.json` SHA-256 verification, project/run artifact endpoints, `sim.ps1 pull-meta` sync trigger, and run Start/Stop/Resume endpoints.
 - [ ] **6B.2 — Project Brief, Presets & 1-Click Agent Handover UI:** Build the setup form, preset picker, allowed-deviation notes, `.control-room/` file writer, and 1-Click "Copy Initial / Refinement Agent Prompt" actions.
 - [ ] **6B.3 — Pre-Flight Inspection & Read-Only Pipeline View:** Integrate `@xyflow/react` + `dagre` rendering `workflow-graph.json` with clickable stage/preset/gate detail panels, alongside the `render_inspection_sheet.py` viewer, `design_summary.md` reader, Core Integrity Badge, and Preset-Override Diff table.
 - [ ] **6B.4 — Run Monitoring Dashboard:** Build the "Sync from Server" button, Plotly.js Fitness/Pareto/Constraint charts, TanStack Table of all variants with abort/failure KPIs, full resolved Preset/Config viewer, and Stop/Restart/HITL-Approval controls.
+- [ ] **6B.5 — Agent Logbook Panel & Change Cards:** Status summary + deterministic "Since your last visit" strip, filterable timeline with inlined change cards, Acknowledge/Approve/Reject actions, `SpecChangePolicy` selector in the brief form (§2a.2–2a.4).
 
 ### Phase 6c — Optional Extensions (Post-MVP)
 - [ ] **6C.1 — Optional Interactive 3D STL Modal:** Lazy-loaded Three.js STL viewer inside the variant detail drawer.
@@ -172,3 +225,7 @@ Keeping the entire Control Room in **TypeScript** inside a dedicated top-level `
 - [ ] **Preset Override Visibility Test:** Overriding any CFD or FEM preset gate (e.g., `MinLayerCoverage` or `ClampExclusionRadiusMm`) surfaces immediately in `preset-diff.json` and the Control Room's amber/red override table.
 - [ ] **Pre-Flight Inspection Test:** `--smoke-test --render` produces a clear multi-view Engineering Inspection Sheet with color-coded `BoundaryZones` and parameter-extreme renders on `TwoTierRing` and a Phase 5 FEM project.
 - [ ] **End-to-End Agent Handover Dry Run:** Engineer defines brief + presets in Control Room → 1-click prompt handover to external workspace agent → agent creates project inside `src/projects/<Test>/` → Control Room verifies clean core, displays visual pipeline graph + inspection sheet → launches run & syncs plots/table from server.
+- [ ] **Silent Spec Change Test:** Raising a constraint limit or changing a load case by hand (no logbook entry) creates a new `SpecVersion` in `results.csv` and a red change card marked "No justification given".
+- [ ] **Policy Test:** The same change lets an `Autonomous` run continue and pauses an `ApprovalRequired` run at the next evaluation.
+- [ ] **Reference Verification Test:** A champion found under a relaxed spec is verified against the reference spec; the change card shows the flag result.
+- [ ] **Negative Result Test:** A project where no variant beats the baseline beyond the uncertainty band ends as `NoSignificantImprovement`, not `Improved`.
