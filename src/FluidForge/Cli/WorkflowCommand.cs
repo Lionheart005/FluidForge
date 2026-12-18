@@ -236,6 +236,11 @@ namespace FluidForge.Cli
             foreach (string message in stageConfigErrors.Distinct())
                 errors.Add(new WorkflowDiagnostic(WorkflowDiagnosticSeverity.Error, "WF_STAGE_CONFIG", null, message));
 
+            // Phase 6 (6A.6): the agent logbook is checked against its contract; problems are warnings, never errors
+            // (the logbook documents the work, it does not gate it).
+            foreach (string problem in Core.ControlRoom.LogbookContract.CheckProject(context.ProjectDirectory))
+                warnings.Add(new WorkflowDiagnostic(WorkflowDiagnosticSeverity.Warning, "CR_LOGBOOK", null, problem));
+
             foreach (WorkflowDiagnostic w in warnings)
                 Console.WriteLine($"[WARNING] [{w.Code}] {w.Message}");
 
