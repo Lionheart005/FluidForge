@@ -83,3 +83,4 @@ src/projects/*
 
 # Control Room brief attachments (documents, images, drawings) never go into git
 **/.control-room/attachments/
+.plans/fluidforge_modern_cfd_fem_solver_strategy.md
