@@ -1,5 +1,5 @@
 {
   // MyProject2D -- Gmsh 2D Mesher. All meshing defaults come from the active Preset in ../simulation.json.
-  // Override any expert keys here if needed (full list: docs/config-reference.md or `--dump-preset External2D:Turbulent:VerificationFine`).
+  // Override any expert keys here if needed (full list: docs/config-reference.md or `--dump-preset External2D:Turbulent:StandardFine`).
   "$schema": "../../../../schemas/gmsh2d.schema.json"
 }

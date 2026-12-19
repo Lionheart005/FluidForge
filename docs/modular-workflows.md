@@ -80,21 +80,24 @@ Candidates selected by `Select` steps or referenced as inputs to downstream step
 | Command | Description |
 |---|---|
 | `--workflow <file>` | Executes a Level-2 `workflow.json` DAG. Combine with `--resume` to continue after a `PauseForApproval` gate or interruption. |
-| `--explain-workflow [--format ascii\|mermaid\|json]` | Renders the resolved Level-1/Level-2 workflow graph without running solvers (`ascii` default, `mermaid` for docs, `json` for tooling) and writes `workflow-graph.json`. |
+| `--explain-workflow [--format ascii\|mermaid\|json]` | Renders the resolved Level-1/Level-2 workflow graph without running solvers (`ascii` default, `mermaid` for docs, `json` for tooling); `--out <file>` writes it to a file (e.g. `results/<Name>/workflow-graph.json`, where the Control Room reads it); workflow runs write `workflow-graph.json` themselves. |
 | `--check` | Validates `simulation.json`, `project.json`, solver configs, `Stages[]`, and `workflow.json` (schema, references, DAG acyclicity, solver availability) without starting a run. |
 | `--export-schemas` | Exports up-to-date JSON Schemas (including `simulation.json` `Stages` and `workflow.json`) into `schemas/` for editor validation and autocomplete. |
+| `--smoke-test --render` / `--inspect` | Phase 6: smoke test plus the **Engineering Inspection Sheet** in `results/<Name>/inspection/` (`inspection-sheet.png`: Top/Front/Side/isometric views, mid-plane cross-section, colour-coded boundary zones, bounding box, watertightness, volume, area, minimum-thickness estimate; `parameter-strip.png`: Min/Nominal/Max of the three most sensitive parameters at a common scale; `inspection-summary.json`). Rendered headless by `scripts/visualization/render_inspection_sheet.py` (pyvista, `opt-py`). `--inspect` returns 0 when the sheet was rendered; `--smoke-test --render` additionally requires the smoke test to pass. |
+| `--thumbnails` | Phase 6: renders `thumbnails/Gen<i>_Var<v>.png` (isometric, 320×240) for every evaluated variant with an STL in `results/<Name>/` and each workflow step; existing thumbnails are kept. Run it on the server before `sim.ps1 pull-meta` to sync previews. |
+| `--diagnose` | Phase 6: regenerates `diagnose.json` (failure breakdown, tightest constraints, boundary hits, ARD relevance, champion, Pareto/hypervolume, outcome) for every result directory of the project from `results.csv`. Runs also write it after every iteration. |
 
 ---
 
 ## 4. Examples
 
-### Example 1: BiDirPipe 2-Stage CFD (`simulation.json`)
+### Example 1: Two-Stage CFD, Forward and Reverse Flow (`simulation.json`)
 
 Evaluates forward and reverse flow on the same OpenFOAM mesh via `ReuseMeshFromStageId`, using `MetricPrefix` and `SolverOverrides`:
 
 ```json
 {
-  "Preset": "Internal3D:Turbulent:StandardRans",
+  "Preset": "Internal3D:Turbulent:Medium",
   "MaxIterations": 8,
   "VariantsPerIteration": 8,
   "Stages": [

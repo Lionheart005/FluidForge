@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FluidForge\FluidForge.csproj" />
+    <!-- Build order only: McpFacadeTests start the built MCP facade as a separate process. -->
+    <ProjectReference Include="..\..\tools\FluidForge.Mcp\FluidForge.Mcp.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!--
@@ -49,6 +51,15 @@
              Exclude="..\..\src\projects\_TemplateInternal3D\**\bin\**;..\..\src\projects\_TemplateInternal3D\**\obj\**" />
     <Compile Include="..\..\src\projects\_TemplateVascular3D\**\*.cs"
              Exclude="..\..\src\projects\_TemplateVascular3D\**\bin\**;..\..\src\projects\_TemplateVascular3D\**\obj\**" />
+  </ItemGroup>
+
+  <!--
+    Project tests live in their project folder (src/projects/<Name>/Tests/). Local projects are not part of the public
+    repository (see .gitignore); the glob simply finds nothing for a project that is not present.
+  -->
+  <ItemGroup>
+    <Compile Include="..\..\src\projects\*\Tests\**\*.cs"
+             Exclude="..\..\src\projects\*\Tests\**\bin\**;..\..\src\projects\*\Tests\**\obj\**" />
   </ItemGroup>
 
   <ItemGroup>

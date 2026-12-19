@@ -582,6 +582,16 @@ namespace FluidForge.Tests
             Assert.Equal(50.0, CalculixResultParser.WeightedPercentile(samples, 0.99), 6);
         }
 
+        /// <summary>SI-4.5: the Gmsh options listed as fixed really appear in the generated .geo.</summary>
+        [Fact]
+        public void BuildGmshGeo_Writes_Every_Listed_Fixed_Entry()
+        {
+            var attempt = new GmshAttempt("a", TargetMm: 4.0, MinMm: 1.0, SwapAlgorithm: false, OptimizeThreshold: 0.3, Smoothing: 5);
+            string geo = new GmshFemMesher(new FemOptions()).BuildGmshGeo("part.stl", attempt, classifySurfaces: false, useNetgen: true);
+            foreach (FixedNativeEntry e in GmshFemMesher.FixedEntries)
+                Assert.Contains($"{e.Key} = {e.Value};", geo);
+        }
+
         [Fact]
         public void BuildGmshGeo_Disables_Boundary_Size_Extension_Only_When_SizeField_Is_Active()
         {
@@ -666,6 +676,15 @@ namespace FluidForge.Tests
             int occurrences = inpOn.Split("*EL PRINT, ELSET=EALL\nS\n").Length - 1;
             Assert.Equal(2, occurrences);
             Assert.Contains("*EL PRINT, ELSET=EALL, TOTALS=ONLY\nELSE, EVOL", inpOn);
+
+            // SI-5: what was written into job.inp is recorded in <run dir>/native-values/fem_<case>.json.
+            string recorded = Path.Combine(_dir, "native-values", "fem_deck_ip_on.json");
+            Assert.True(File.Exists(recorded), recorded);
+            var values = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(recorded))!["Values"]!.AsArray();
+            Assert.Contains(values, v => v!["Setting"]!.GetValue<string>() == "OutputIntegrationPointStress"
+                                         && v["Written"]!.GetValue<string>().StartsWith("*EL PRINT, ELSET=EALL", StringComparison.Ordinal));
+            Assert.Contains(values, v => v!["Setting"]!.GetValue<string>() == "EquationSolver"
+                                         && v["Written"]!.GetValue<string>().StartsWith("*STATIC", StringComparison.Ordinal));
         }
 
         [Fact]

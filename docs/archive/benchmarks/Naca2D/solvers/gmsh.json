@@ -4,7 +4,7 @@
   // ===================================================================
   //  Naca2D -- Gmsh 2D Mesher
   // ===================================================================
-  // Base y+ (1.0) and 500c farfield come from External2D:Turbulent:StandardRans.
+  // Base y+ (1.0) and 500c farfield come from External2D:Turbulent:Medium.
 
   "BoundaryLayerGrowthRate": 1.2,
   "SurfaceCellSizeFactor": 0.005,

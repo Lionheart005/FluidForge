@@ -249,13 +249,13 @@ namespace FluidForge.Tests
             string pressureCsv = Path.Combine(_tempRoot, "cfd_wall_pressure.csv");
             new SurfacePressureField("OpenFOAM", "wall", 0.0, true, cfdFaces).WriteCsv(pressureCsv);
 
-            // Configure VerificationFine preset options
+            // Configure StandardFine preset options
             var options = new FemOptions
             {
                 Material = new FemMaterialOptions { Preset = "Steel_316L_Wrought" },
                 ElementsPerCharacteristicLength = 50.0,
                 ElementsThroughThickness = 3.0,
-                MeshSizeFromCurvature = 48,
+                CurvatureElementsPerCircle = 48,
                 MaxElements = 2_000_000,
                 MeshConvergenceCheck = true,
                 Threads = 4,

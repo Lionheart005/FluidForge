@@ -28,7 +28,7 @@ namespace FluidForge.Core
 
     /// <summary>
     /// Ranking calibration: finds the cheapest mesh of the optimization preset that still reproduces the differences between
-    /// designs predicted by the fine reference preset (<c>*:VerificationFine</c>).
+    /// designs predicted by the fine reference preset (<c>*:StandardFine</c>).
     /// </summary>
     public static class RankingCalibration
     {

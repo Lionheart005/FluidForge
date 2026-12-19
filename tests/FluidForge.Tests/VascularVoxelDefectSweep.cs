@@ -34,14 +34,9 @@ namespace FluidForge.Tests
             int FluidComps, int ShellComps, double LeakMm3, double MinObstacleMarginMm, double MinKeepInMarginMm, double Seconds,
             double MinObstacleMarginSphereRuleMm, double MinKeepInMarginSphereRuleMm);
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_VOXEL_SWEEP", "the voxel defect sweep (needs PicoGK + xvfb)")]
         public void RunVoxelDefectSweep()
         {
-            if (!string.Equals(Environment.GetEnvironmentVariable("RUN_VASCULAR_VOXEL_SWEEP"), "1", StringComparison.Ordinal))
-            {
-                _output.WriteLine("Skipped: set RUN_VASCULAR_VOXEL_SWEEP=1 to run the voxel defect sweep (needs PicoGK + xvfb).");
-                return;
-            }
 
             int n = int.TryParse(Environment.GetEnvironmentVariable("VASCULAR_SWEEP_N"), out int nv) ? Math.Max(2, nv) : 30;
             float voxel = float.TryParse(Environment.GetEnvironmentVariable("VASCULAR_SWEEP_VOXEL"), NumberStyles.Float, CultureInfo.InvariantCulture, out float vv) ? vv : 0.5f;

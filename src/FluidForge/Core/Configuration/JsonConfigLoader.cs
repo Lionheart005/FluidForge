@@ -117,6 +117,7 @@ namespace FluidForge.Core
             if (!string.IsNullOrWhiteSpace(presetName) && presetOverlay != null && presetOverlay.Count > 0 && merged is JsonObject presetTarget)
             {
                 string presetLabel = $"preset:{presetName}";
+                PrintFormerNameHints(NativeSettings.ApplyFormerNames(typeof(T), presetOverlay, presetLabel));
                 ConfigSchema.Validate(typeof(T), presetOverlay, presetLabel);
                 Merge(presetTarget, presetOverlay, prefix: string.Empty, presetLabel, report, machineSpecific: false);
             }
@@ -150,7 +151,9 @@ namespace FluidForge.Core
 
                 if (merged is not JsonObject target || overlay is not JsonObject source) continue;
 
-                // Validate before merging so typos fail immediately.
+                // Former key names (renames towards the native tool's names) still load; then validate before merging
+                // so typos fail immediately.
+                PrintFormerNameHints(NativeSettings.ApplyFormerNames(typeof(T), source, label));
                 ConfigSchema.Validate(typeof(T), source, path);
 
                 bool machineSpecific = IsMachineSpecific(path);
@@ -167,6 +170,7 @@ namespace FluidForge.Core
                 string overlayLabel = string.IsNullOrWhiteSpace(inlineOverlaySourceLabel)
                     ? "stage-override"
                     : inlineOverlaySourceLabel;
+                PrintFormerNameHints(NativeSettings.ApplyFormerNames(typeof(T), inlineOverlay, overlayLabel));
                 ConfigSchema.Validate(typeof(T), inlineOverlay, overlayLabel);
                 Merge(inlineTarget, inlineOverlay, prefix: string.Empty, overlayLabel, report, machineSpecific: false);
             }
@@ -179,6 +183,19 @@ namespace FluidForge.Core
                 report.PrintOrigins();
 
             return new ConfigLoadResult<T>(result, report);
+        }
+
+        private static readonly HashSet<string> PrintedFormerNameHints = new(StringComparer.Ordinal);
+
+        /// <summary>Prints each renamed-key hint once per process (files are loaded several times per run).</summary>
+        private static void PrintFormerNameHints(List<string> hints)
+        {
+            foreach (string hint in hints)
+            {
+                bool first;
+                lock (PrintedFormerNameHints) first = PrintedFormerNameHints.Add(hint);
+                if (first) Console.WriteLine(hint);
+            }
         }
 
         /// <summary>

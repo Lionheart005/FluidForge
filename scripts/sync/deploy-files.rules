@@ -1,0 +1,40 @@
+# FluidForge deploy file selection -- single source of truth for WHICH files a deploy uploads and hashes.
+#
+# Used by:  scripts/sim.ps1                       (Get-DeployFiles / Get-LocalHash: deploy, run, resume)
+#           studio/server/src/sync/deployHash.ts  (Control Room: "Launch on server" refuses to start when the
+#                                                  server's .deploy_hash differs from the local tree)
+#
+# Semantics (deliberately small, identical in both implementations):
+#   "root <dir>"   a directory (relative to the repository root) whose files are deployed recursively
+#   "- name/"      directory pattern: a directory whose NAME matches is skipped with everything below it;
+#                  a pattern containing "/" (e.g. ".control-room/attachments/") matches the END of the
+#                  directory's relative path, whole segments only
+#   "- name"       file pattern: a file whose NAME matches is never deployed
+#   everything else under a root is deployed
+# Patterns: "*" any characters, "?" one character; matched case-insensitively.
+#
+# Hash (both implementations): one line "<relative/path>:<SHA-256 of the content, upper-case hex>" per file,
+# lines sorted ordinally (byte order), joined with "\n", UTF-8, SHA-256; the first 16 hex characters, lower case.
+#
+# Changing this file changes the hash: the next "sim.ps1 deploy" then uploads and rebuilds once.
+
+root src
+root config
+root scripts
+root third_party
+
+# Build output is regenerated on the server.
+- bin/
+- obj/
+
+# Brief attachments stay on the engineer's machine (SI-7).
+- .control-room/attachments/
+
+# Machine-specific overrides: a simulation.local.json on the server survives every deploy.
+- *.local.json
+
+# Documentation, reports and the Windows client itself: the server needs none of them, and because the hash covers
+# exactly this selection, editing a README does not restart a running simulation.
+- *.md
+- *.ps1
+- *.pdf

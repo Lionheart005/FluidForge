@@ -10,87 +10,108 @@
     },
     "BoundaryLayerGrowthRate": {
       "type": "number",
-      "default": 1.2
+      "default": 1.2,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].Ratio (written 1:1)."
     },
     "BoundaryLayerLayers": {
       "type": "integer",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].NbLayers (value computed by FluidForge). Explicit layer count (0 = planned from y\u002B)."
     },
     "BoundaryLayerMinLayers": {
       "type": "integer",
-      "default": 4
+      "default": 4,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].NbLayers (value computed by FluidForge). Lower bound of the planned layer count."
     },
     "DetailBox": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Adds the detail box field."
     },
     "DetailBoxCellSizeFactor": {
       "type": "number",
-      "default": 0.01
+      "default": 0.01,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Relative to the chord."
     },
     "DetailBoxLengthFactor": {
       "type": "number",
-      "default": 1
+      "default": 1,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Relative to the chord."
     },
     "DetailBoxWidthFactor": {
       "type": "number",
-      "default": 0.25
+      "default": 0.25,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 detail Box field (value computed by FluidForge). Relative to the chord."
     },
     "EdgeRefinementDistanceFactor": {
       "type": "number",
-      "default": 0.1
+      "default": 0.1,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 edge Distance/Threshold fields (value computed by FluidForge). Relative to the chord."
     },
     "EdgeRefinementFactor": {
       "type": "number",
-      "default": 0.25
+      "default": 0.25,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 edge Distance/Threshold fields (value computed by FluidForge). Leading/trailing edge cell size relative to the surface size."
     },
     "FarfieldCellSizeFactor": {
       "type": "number",
-      "default": 25
+      "default": 25,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[3].SizeMax (value computed by FluidForge). Relative to the chord."
     },
     "FarfieldCircleSegments": {
       "type": "integer",
-      "default": 64
+      "default": 64,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 farfield Circle (value computed by FluidForge). Number of arcs of the farfield circle."
     },
     "FarfieldRadiusFactor": {
       "type": "number",
-      "default": 500
+      "default": 500,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 farfield Circle (value computed by FluidForge). Farfield circle radius in chord lengths."
     },
     "NearfieldCellSizeFactor": {
       "type": "number",
-      "default": 0.04
+      "default": 0.04,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[3].SizeMin (value computed by FluidForge). Relative to the chord."
     },
     "NearfieldGrowthDistanceFactor": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[3].DistMax (value computed by FluidForge). Relative to the chord."
     },
     "SurfaceCellSizeFactor": {
       "type": "number",
-      "default": 0.01
+      "default": 0.01,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].SizeFar (value computed by FluidForge). Surface cell size relative to the chord."
     },
     "SurfaceCellSizeMm": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].SizeFar (value computed by FluidForge). Absolute surface cell size (overrides the factor)."
     },
     "TargetYPlus": {
       "type": "number",
-      "default": 1
+      "default": 1,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].Size (value computed by FluidForge). First layer height from y\u002B."
     },
     "WakeCellSizeFactor": {
       "type": "number",
-      "default": 0.04
+      "default": 0.04,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Relative to the chord."
     },
     "WakeLengthFactor": {
       "type": "number",
-      "default": 3
+      "default": 3,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Relative to the chord."
     },
     "WakeRefinement": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Adds the wake refinement field."
     },
     "WakeWidthFactor": {
       "type": "number",
-      "default": 0.6
+      "default": 0.6,
+      "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 wake Box field (value computed by FluidForge). Relative to the chord."
     }
   },
   "additionalProperties": false

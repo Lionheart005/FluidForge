@@ -1,0 +1,44 @@
+# FluidForge lightweight metadata sync (Phase 6, 6A.4) -- single source of truth for WHAT is pulled.
+#
+# Used by:  scripts/sync/select-meta.sh   (server side: sim-runner.sh pack <Project> meta -> sim.ps1 pull-meta)
+#           studio/server/src/sync/metaFilter.ts (Control Room "Sync" and local live refresh)
+#
+# Semantics (deliberately small, identical in both implementations):
+#   "- name/"   directory pattern: a directory whose NAME matches is skipped with everything below it
+#   "- name"    file pattern: a file whose NAME matches is never pulled (checked before includes)
+#   "+ name"    file pattern: a file whose NAME matches is pulled
+#   anything else is not pulled
+# Patterns match the file or directory NAME only ("*" any characters, "?" one character).
+# max-file-mb: files larger than this are skipped (reported), even when included.
+#
+# max-file-mb: 50
+
+# Heavy solver data: never
+- processor*/
+- VTK/
+- polyMesh/
+- postProcessing/
+- OpenFoamCase_*/
+- FemCase_*/
+- Su2Case_*/
+- source-snapshot/
+- extremes/
+- smoke-test/
+- error-logs/
+- *.vtk
+- *.vtu
+- *.vtp
+- *.vtm
+- *.frd
+- *.stl
+- *.su2
+- *.dat
+- *.tmp
+
+# Telemetry, manifests and previews
++ results.csv
++ verification.csv
++ Bayes_History.csv
++ journal.jsonl
++ *.json
++ *.png

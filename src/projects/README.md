@@ -19,8 +19,10 @@ src/projects/
 ├── _Template2D/          2D external-flow template (Planar2D -> Gmsh 2D -> SU2; see _Template2D/README.md)
 ├── _TemplateInternal3D/  3D internal-flow template (PicoGK + ShapeKernel -> OpenFOAM; see _TemplateInternal3D/README.md)
 ├── _TemplateVascular3D/  vascular branched-channel template (Kernels.Vascular -> OpenFOAM; see docs/vascular-routing.md)
-└── TwoTierRing/          1-to-20 distributor ring in two tiers (vascular showcase, OpenFOAM)
+└── TwoTierRing/          1-to-20 distributor ring in two tiers; Scenario A: OpenFOAM CFD -> SIMP topology optimization -> CalculiX
 ```
+
+> **Projects stay local (not in the public repository):** `.gitignore` excludes every folder under `src/projects/` except the templates and the example `TwoTierRing`. A new project is therefore never committed by accident; it still deploys to the server (`sim.ps1` packs files from disk, not from git). Project tests go into `src/projects/<Name>/Tests/` (compiled by `FluidForge.Tests`, excluded from the app), so a clone without the project still builds. To publish a project deliberately, add a `!src/projects/<Name>/` line to `.gitignore`.
 
 For archived benchmarks and legacy example projects, see [`docs/archive/README.md`](../../docs/archive/README.md).
 
@@ -45,12 +47,14 @@ dotnet run --project src\FluidForge -- --list-projects   # locally
 
 ### 1. Create the Folder
 
-```powershell
-.\scripts\new-project.ps1 Propeller                      # External 3D (PicoGK -> Gmsh 3D -> SU2, default)
-.\scripts\new-project.ps1 MyAirfoil -Template 2D         # External 2D (Planar2D -> Gmsh 2D -> SU2)
-.\scripts\new-project.ps1 MyPipe -Template Internal3D    # Internal 3D (PicoGK + ShapeKernel -> OpenFOAM)
-.\scripts\new-project.ps1 MyManifold -Template Vascular3D # Vascular branched channels (Kernels.Vascular -> OpenFOAM)
+```bash
+dotnet run --project src/FluidForge -- --new-project Propeller --template 3D           # External 3D (PicoGK -> Gmsh 3D -> SU2)
+dotnet run --project src/FluidForge -- --new-project MyAirfoil --template 2D           # External 2D (Planar2D -> Gmsh 2D -> SU2)
+dotnet run --project src/FluidForge -- --new-project MyPipe --template Internal3D      # Internal 3D (PicoGK + ShapeKernel -> OpenFOAM)
+dotnet run --project src/FluidForge -- --new-project MyManifold --template Vascular3D  # Organic branched channels (Kernels.Vascular -> OpenFOAM)
 ```
+
+The same command runs behind the Control Room's *New project* dialog and the Windows wrapper `.\scripts\new-project.ps1 <Name> -Template <Key>` (default `3D`). It never overwrites an existing folder and never changes the template.
 
 This copies `_Template3D/`, `_Template2D/`, `_TemplateInternal3D/`, or `_TemplateVascular3D/` to `<Name>/` and replaces the placeholder (`MyProject`, `MyProject2D`, `MyInternalProject`, or `MyVascularProject`) everywhere — in filenames, class names, namespaces, and JSON comment headers. The name must be a valid C# identifier because it also becomes the class and namespace name.
 
@@ -132,7 +136,7 @@ Constants for the formula live in `OptimizationTargets` in `project.json`. List 
 
 ### 5. Presets & Minimal Overrides
 
-The templates select a curated `Preset` in `simulation.json` (`"External3D:Turbulent:VerificationFine"` or `"External2D:Turbulent:VerificationFine"`) and only override project-specific budget, cores, or fluid properties. Use `dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:VerificationFine` to inspect all inherited preset values.
+The templates select a curated `Preset` in `simulation.json` (`"External3D:Turbulent:StandardFine"` or `"External2D:Turbulent:StandardFine"`) and only override project-specific budget, cores, or fluid properties. Use `dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:StandardFine` to inspect all inherited preset values.
 
 For details on every JSON key, see [`docs/config-reference.md`](../../docs/config-reference.md) and [`docs/physics-presets.md`](../../docs/physics-presets.md).
 

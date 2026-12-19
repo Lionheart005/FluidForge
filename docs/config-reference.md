@@ -15,7 +15,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 ### Preset & Tool Paths
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `Preset` | `string` | `""` | Curated Layer 1.5 preset (e.g. `"External3D:Turbulent:StandardRans"`, `"External2D:Turbulent:StandardRans"`, or `"Custom"` / `""` for none). The former two-part names (`"External3D:StandardRans"`) still work as aliases. |
+| `Preset` | `string` | `""` | Curated Layer 1.5 preset (e.g. `"External3D:Turbulent:Medium"`, `"External2D:Turbulent:Medium"`, or `"Custom"` / `""` for none). The former two-part names (`"External3D:Medium"`) still work as aliases. |
 | `MpiRunPath` | `string` | `"mpirun"` | MPI launcher path or executable name (on server, bare `mpirun`/`mpiexec` auto-prefers MPICH). |
 | `Su2Path` | `string` | `"SU2_CFD"` | SU2 solver executable path or name. |
 | `GmshPath` | `string` | `"gmsh"` | Gmsh mesher executable path or name. |
@@ -139,7 +139,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `Mode` | `string` | `"Auto"` | `"Auto"` (calibrate at run start) or `"Manual"` (use `MeshRefinementFactor`). |
-| `Criterion` | `string` | `"Ranking"` | `"Ranking"`: cheapest mesh that reproduces the differences between designs predicted by `<Domain>:<Flow>:VerificationFine`. `"Absolute"`: grid convergence of the base design against the finest level (`Tolerance`); also used without a curated preset and with `Use2DPrecalibration`. |
+| `Criterion` | `string` | `"Ranking"` | `"Ranking"`: cheapest mesh that reproduces the differences between designs predicted by `<Domain>:<Flow>:StandardFine`. `"Absolute"`: grid convergence of the base design against the finest level (`Tolerance`); also used without a curated preset and with `Use2DPrecalibration`. |
 | `Probes` | `string` | `"ThreeVariants"` | `"ThreeVariants"`: base design plus two designs inside `ParameterBounds`, so the ranking is checked. `"BaseOnly"`: base design only (a third of the cost, no ranking check; useful for expensive SU2 3D cases). |
 | `MaxAbsoluteDeviation` | `float` | `0.10` | `Ranking`: largest allowed deviation of any monitored metric from the reference (`0.10` = 10 %). A constant offset within this limit is accepted. |
 | `MaxRankingDeviation` | `float` | `0.25` | `Ranking`: largest allowed error of a design-to-design difference, relative to the largest difference between the probe designs (`0.25` = 25 %). |
@@ -155,7 +155,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 |---|---|---|---|
 | `Mode` | `string` | `"FinalTopN"` | `"Off"`, `"Final"`, `"FinalTopN"`, or `"EachIteration"`. |
 | `TopN` | `int` | `3` | Number of top candidates verified when `Mode = "FinalTopN"`. |
-| `Reference` | `string` | `"Auto"` | `"Auto"`: verify the best designs with `<Domain>:<Flow>:VerificationFine`. `"Off"` (or no curated preset): refine the optimization mesh by `RefinementSteps`. |
+| `Reference` | `string` | `"Auto"` | `"Auto"`: verify the best designs with `<Domain>:<Flow>:StandardFine`. `"Off"` (or no curated preset): refine the optimization mesh by `RefinementSteps`. |
 | `RefinementSteps` | `int` | `1` | Number of $\div \sqrt{2}$ mesh refinement steps relative to the effective factor. |
 | `Tolerance` | `float` | `0.05` | Relative deviation threshold above which a mesh-dependency warning is logged. |
 
@@ -207,10 +207,18 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `ParameterBounds` | `Dictionary<string, {Min, Max}>` | `{}` | Hard parameter bounds (`Min`, `Max`). Setting `Min == Max` fixes a parameter. |
 | `OptimizationTargets` | `Dictionary<string, float>` | `{}` | Named constants read by `*FitnessCalculator.cs`. |
 | `DimensionalParameters` | `string[]` | `[]` | Parameter names carrying physical length units (mm) scaled by `RubberBandScaler`. |
+| `Objectives` | `ObjectiveDeclaration[]` | `[]` | Phase 6: objectives declared as data (`Name`, optional `Metric` and `FallbackMetrics`, `Direction` `Minimize`/`Maximize`, `Weight`, `Transform` `None`/`Abs`, `Unit`). Evaluated by `DeclarativeObjectiveEvaluator` when the project's `CreateFitness` returns it; always part of the specification fingerprint, so a change reads as a plain-language diff (e.g. "Weight MassKg 0.5 → 0.3"). Empty = objectives are defined in evaluator code (still versioned via the evaluator code hash). |
+| `Constraints` | `ConstraintDeclaration[]` | `[]` | Phase 6: hard constraints declared as data (`Name`, optional `Metric`/`FallbackMetrics`, exactly one of `AtMost` / `AtLeast`, `Unit`). Moving a limit in the permissive direction is classified *requirement relaxed* in `spec-history.json`. |
+
+### 2.1 Specification versioning (Phase 6)
+
+Every run fingerprints its **specification** — declared `Objectives`/`Constraints`, active presets, quality-gate thresholds and stage gates, preset overrides, load cases/BCs/material (`solvers/*.json` without preset-owned and machine keys such as `*Path`, `*Cores`, `Threads`), `OptimizationTargets`, `workflow.json` (comment-insensitive) and the project's evaluator source files. The result is a `SpecVersion` (`v1`, `v2`, …) stamped into `results.csv` (last column) and `resume/journal.jsonl`, and a deterministic diff with display class in `results/<Name>/…/spec-history.json`. When the evaluator code changed, the new version's entry also carries the unified code diff (`EvaluatorDiff`); project folders are local and have no git history, so this is where the change card takes it from. To compute the next diff, `spec-history.json` keeps the evaluator sources of the version that ran last (`EvaluatorSources`), nothing older. Parameters, bounds and geometry code are the design space: logged, never versioned. Policy, baseline and reference specification come from `.control-room/` (see [Agent Playbook](agent-playbook.md) and [Control Room](control-room.md)); without that folder the behavior is unchanged (`Autonomous`, no baseline run).
 
 ---
 
 ## 3. `solvers/su2.json` (`Su2SolverOptions`)
+
+> **Where does a setting end up in SU2?** Classified in [`schemas/native-keywords.json`](../schemas/native-keywords.json) like the OpenFOAM keys: the names already follow the SU2 config keys in PascalCase (`CflNumber` → `CFL_NUMBER`, `SlopeLimiterFlow` → `SLOPE_LIMITER_FLOW`, `FreestreamNuFactor` → `FREESTREAM_NU_FACTOR`, `HistoryOutput` → `HISTORY_OUTPUT`); inflow speed, angle of attack and reference area are **Derived** (`INC_VELOCITY_INIT`, `AOA`, `REF_AREA`); convergence-judge keys are **FluidForgeOnly**. Config lines FluidForge always writes (`SOLVER= INC_RANS`, `CONV_NUM_METHOD_FLOW= FDS`, `MUSCL_FLOW= YES`, …) are listed there too; `ITER` and `CONV_CAUCHY_*` come from `simulation.json`.
 
 ### Fluid, Freestream & Reference Values
 | Key | Type | Default | Description |
@@ -243,10 +251,10 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `DriftWindowIterations` | `int` | `1000` | Long window (iterations) for the linear-slope drift check on `history.csv`; slow smooth drift that passes the short Cauchy-sized window is judged as not converged (`0` disables; shorter histories use the short-window check only). |
 | `DriftSlopeRtolPer1000` | `float` | `2e-4` | Allowed linear drift per 1000 iterations relative to the long-window mean (`rtol * \|mean\| + atol`, `atol` from `MetricTolerance`). Only statistically significant slopes count, so limit cycles are not flagged. |
 | `PlateauConsecutiveWindows` | `int` | `3` | Consecutive half-overlapping `DriftWindowIterations` windows that must be stationary for `Su2PlateauDetector.ShouldStopOnPlateau` (plateau stop and the "already on a plateau" log line for runs that reached `ITER`). |
-| `PlateauChunkIterations` | `int` | `0` | Plateau stop for steady runs: `0` = off (one SU2 block up to `Su2MaxIterations`). A positive value runs SU2 in blocks of this many iterations (continued via `RESTART_SOL`, never shorter than `CauchyElements + 100`), judges the stitched history after each full block, and ends the run once all `ResultMetrics` are stationary; a Cauchy stop inside a block still ends the run as usual. Plateau-stop blocks do not count against `MaxConvergenceRestarts`. Ignored for time-accurate and control runs. Enabled (`1000`) by the `External2D:Turbulent:VerificationFine` and `External3D:Turbulent:VerificationFine` presets. |
+| `PlateauChunkIterations` | `int` | `0` | Plateau stop for steady runs: `0` = off (one SU2 block up to `Su2MaxIterations`). A positive value runs SU2 in blocks of this many iterations (continued via `RESTART_SOL`, never shorter than `CauchyElements + 100`), judges the stitched history after each full block, and ends the run once all `ResultMetrics` are stationary; a Cauchy stop inside a block still ends the run as usual. Plateau-stop blocks do not count against `MaxConvergenceRestarts`. Ignored for time-accurate and control runs. Enabled (`1000`) by the `External2D:Turbulent:StandardFine` and `External3D:Turbulent:StandardFine` presets. |
 | `ResultAveraging` | `string` | `"TailMean"` | Metric aggregation over `history.csv`: `"TailMean"`, `"Last"`, or `"CauchyWindowMean"`. |
 | `SlopeLimiterFlow` | `string` | `"VENKATAKRISHNAN"` | Convective flow slope limiter (`SLOPE_LIMITER_FLOW`): `"VENKATAKRISHNAN"`, `"NONE"`, `"VENKATAKRISHNAN_WANG"`, `"BARTH_JESPERSEN"`, or `"VAN_ALBADA_EDGE"`. `VENKAT_LIMITER_COEFF` is emitted only for Venkatakrishnan limiters. |
-| `VenkatLimiterCoeff` | `float` | `0.05` | Venkatakrishnan limiter coefficient (`VENKAT_LIMITER_COEFF`) emitted when `SlopeLimiterFlow` starts with `"VENKATAKRISHNAN"` (must be finite and $> 0$). Lower values (`0.05`, SU2 default) maximize stability on coarse/unstructured meshes but can over-damp subsonic pressure drag $C_{D,p}$ on slender bodies (e.g. $-15\%$ $C_D$ on NACA 0012 $\alpha=0^\circ$, reduced to $+0.45\%$ at `0.5`); `External2D:Turbulent:VerificationFine` and `External3D:Turbulent:VerificationFine` use `VAN_ALBADA_EDGE`, so the coefficient (`0.5` in the 2D preset) only matters if a project switches back to Venkatakrishnan. |
+| `VenkatLimiterCoeff` | `float` | `0.05` | Venkatakrishnan limiter coefficient (`VENKAT_LIMITER_COEFF`) emitted when `SlopeLimiterFlow` starts with `"VENKATAKRISHNAN"` (must be finite and $> 0$). Lower values (`0.05`, SU2 default) maximize stability on coarse/unstructured meshes but can over-damp subsonic pressure drag $C_{D,p}$ on slender bodies (e.g. $-15\%$ $C_D$ on NACA 0012 $\alpha=0^\circ$, reduced to $+0.45\%$ at `0.5`); `External2D:Turbulent:StandardFine` and `External3D:Turbulent:StandardFine` use `VAN_ALBADA_EDGE`, so the coefficient (`0.5` in the 2D preset) only matters if a project switches back to Venkatakrishnan. |
 | `CflNumber` | `float` | `5.0` | Initial SU2 CFL number. |
 | `CflAdapt` | `bool` | `true` | Enables adaptive CFL control (`CFL_ADAPT= YES`). |
 | `CflAdaptFactorDown` | `float` | `0.5` | CFL reduction factor. |
@@ -280,6 +288,8 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 ---
 
 ## 4. `solvers/gmsh.json` — 3D Mesher (`GmshMesherOptions`)
+
+> **Where does a setting end up in Gmsh?** See [`schemas/native-keywords.json`](../schemas/native-keywords.json): almost every key is **Derived** — FluidForge scales sizes with the mesh factor and the geometry scale and writes them into size fields (`Field[2].SizeMin/SizeMax/DistMin/DistMax`, wake `Field[3]`, detail box `Field[5]`) or extruded layers; the wind-tunnel keys are **FluidForgeOnly** (FluidForge builds the tunnel surface). Note: in `Threshold` mode `MeshSizeFromCurvature = true` writes `Mesh.MeshSizeFromCurvature = 1` (Gmsh: elements per 2π) and ignores `CurvatureElements`; the Hexa/Prism modes write `CurvatureElements`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -328,6 +338,8 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 
 ## 5. `solvers/gmsh.json` — 2D Mesher (`Gmsh2DMesherOptions`)
 
+> Classified in [`schemas/native-keywords.json`](../schemas/native-keywords.json) (section `solvers/gmsh.json (2D projects)`): `BoundaryLayerGrowthRate` → `Field[1].Ratio` is written 1:1; layer count, first height and the near/far-field sizes are **Derived** (`Field[1].NbLayers`, `Field[1].Size`, `Field[3].SizeMin/SizeMax`).
+
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `FarfieldRadiusFactor` | `float` | `500.0` | Circular farfield radius as a multiple of chord $c$ (500 matches NASA TMR grids). |
@@ -356,15 +368,19 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 
 ## 6. `solvers/openfoam.json` (`OpenFoamOptions`)
 
+> **What was actually written?** For every generated case FluidForge records the values as written into the input files in `results/<Project>/<run>/native-values/<tool>_<case>.json` (read back from the generated dictionaries, `job.inp`, `.geo` and `.cfg`; small, included in `sim.ps1 pull-meta`). The Control Room shows them next to the native keyword and in the variant details.
+>
+> **Where does a setting end up in OpenFOAM?** Every key below is classified in [`schemas/native-keywords.json`](../schemas/native-keywords.json) (generated from the code by `--export-schemas`): **Native** = written 1:1 to the named keyword (e.g. `NRelaxIter` → `system/snappyHexMeshDict` → `addLayersControls.nRelaxIter`), **Derived** = FluidForge computes the written value (e.g. the layer planner sets `nSurfaceLayers`, `expansionRatio` and `minThickness` from `TargetYPlus` unless the layers are set manually), **FluidForgeOnly** = a FluidForge gate, convergence judge or orchestration switch without an OpenFOAM keyword. The same text appears as a hover tooltip in editors that use the schema and in the Control Room's Config view, which also lists the values FluidForge always writes (`snapControls`, fixed `meshQualityControls`, `fvSolution` solvers and relaxation). Keys that are passed 1:1 carry the OpenFOAM name (`Application`, `SlipFeatureAngle`, `MinMedialAxisAngle`, `NRelaxIter`, `NRelaxedIter`, `NMedialAxisIter`); their former names (`Solver`, `SlipFeatureAngleDeg`, `MinMedialAxisAngleDeg`, `LayerRelaxIterations`, `LayerRelaxedIterations`, `LayerMedialAxisIterations`) still load and print a rename hint.
+
 ### Domain, Backend & Turbulence
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `DomainMode` | `string` | `"Internal3D"` | Flow domain mode: `"Internal3D"` (multi-patch internal volume) or `"External3D"` (virtual wind/water tunnel). |
 | `MesherBackend` | `string` | `"SnappyHexMesh"` | Meshing backend: `"SnappyHexMesh"` (default) or `"CfMesh"` (`cartesianMesh`). |
 | `FallbackToCfMesh` | `bool` | `false` | Falls back to `cfMesh` if `snappyHexMesh` fails. |
-| `Solver` | `string` | `"simpleFoam"` | OpenFOAM solver application (default `"simpleFoam"`). |
+| `Application` | `string` | `"simpleFoam"` | OpenFOAM solver application, written to `system/controlDict` → `application` (default `"simpleFoam"`). Former name `Solver` (still accepted). |
 | `TurbulenceModel` | `string` | `"kOmegaSST"` | Turbulence model: `"kOmegaSST"`, `"kOmegaSSTLM"`, `"kEpsilon"`, `"SpalartAllmaras"`, or `"laminar"`. |
-| `SecondOrderTurbulence` | `bool` | `false` | Uses second-order `bounded Gauss linearUpwind` schemes for turbulence transport (`true` in `*:VerificationFine` presets, `false` in `FastConcept`/`StandardRans`). |
+| `SecondOrderTurbulence` | `bool` | `false` | Uses second-order `bounded Gauss linearUpwind` schemes for turbulence transport (`true` in `*:StandardFine` presets, `false` in `FastAndDirty`/`Medium`). |
 | `TurbulenceIntensity` | `float` | `0.05` | Inlet turbulence intensity as a fraction (`0.05` = 5%) (`Internal3D` only). |
 | `FreestreamTurbulenceIntensity` | `float` | `0.002` | Freestream turbulence intensity for `External3D` (0.2%). |
 | `FreestreamViscosityRatio` | `float` | `1.0` | Freestream eddy-to-laminar viscosity ratio `nu_t/nu` for `External3D`. |
@@ -421,12 +437,12 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `MinFirstLayerToSurfaceCellRatio` | `float` | `0.0333` (1/30) | Smallest allowed `firstLayerThickness / surfaceCellSize` for physics-sized layers (`TargetYPlus`, `BoundaryLayerLayers: 0`). A thinner first layer makes snappyHexMesh collapse the layers over large areas, so the **effective y+ is raised** until the ratio is met (log: `TargetYPlus raised from X to Y for snappy robustness`), and layer count and expansion are re-planned (total thickness ~ one surface cell, expansion <= 1.3, 3..12 layers). The effective value is published as `EffectiveTargetYPlus`. `0` disables the limit. |
 | `LayerCoverageGate` | `string` | `"Fail"` | Gate on the wall layer coverage parsed from the snappyHexMesh layer table (`AddLayers = true`): `Off` (only `MinLayerCoveragePercent` applies), `Warn` (warn below 95 %), `Fail` (below 85 % the mesh stage fails with reason code `LayerCoverage`, below 95 % a warning is logged). |
 | `LayerFeatureAngleDeg` | `float` | `60` | Feature angle in degrees written to `addLayersControls.featureAngle`. |
-| `SlipFeatureAngleDeg` | `float` | `0` | Optional `addLayersControls.slipFeatureAngle` in degrees (`<= 0` omits the keyword). |
-| `MinMedialAxisAngleDeg` | `float` | `90` | Minimum medial-axis angle in degrees written to `addLayersControls.minMedialAxisAngle`. |
+| `SlipFeatureAngle` | `float` | `0` | Optional `addLayersControls.slipFeatureAngle` in degrees (`<= 0` omits the keyword). |
+| `MinMedialAxisAngle` | `float` | `90` | Minimum medial-axis angle in degrees written to `addLayersControls.minMedialAxisAngle`. |
 | `MaxThicknessToMedialRatio` | `float` | `0.3` | Maximum layer-thickness-to-medial-axis ratio written to `addLayersControls.maxThicknessToMedialRatio`. |
-| `LayerRelaxIterations` | `int` | `5` | Number of mesh relaxation iterations written to `addLayersControls.nRelaxIter`. |
-| `LayerRelaxedIterations` | `int` | `0` | Optional `addLayersControls.nRelaxedIter` count (`<= 0` omits the keyword). |
-| `LayerMedialAxisIterations` | `int` | `0` | Optional `addLayersControls.nMedialAxisIter` smoothing iterations (`<= 0` omits the keyword). |
+| `NRelaxIter` | `int` | `5` | Number of mesh relaxation iterations written to `addLayersControls.nRelaxIter` (`snapControls.nRelaxIter` stays 5). |
+| `NRelaxedIter` | `int` | `0` | Optional `addLayersControls.nRelaxedIter` count (`<= 0` omits the keyword). |
+| `NMedialAxisIter` | `int` | `0` | Optional `addLayersControls.nMedialAxisIter` smoothing iterations (`<= 0` omits the keyword). |
 | `DecompositionMethod` | `string` | `"scotch"` | Domain decomposition method written to `system/decomposeParDict` (`"scotch"`, `"hierarchical"`, `"simple"`, `"kahip"`). |
 | `SerialSnappyMeshing` | `bool` | `false` | Runs `snappyHexMesh` serially on 1 core for deterministic meshing while keeping `simpleFoam` parallel across `MpiCores`. |
 
@@ -449,7 +465,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `MinUnsteadyPeriods` | `float` | `2.5` | Minimum number of complete dominant oscillation periods required inside the trailing window before accepting `UnsteadyStationary` (unless `EndTime` is reached). |
 | `AbsoluteTolerances` | `Dictionary<string, float>` | `{}` | Per-metric minimum absolute tolerance overrides used with `MetricTolerance` (`|Δ| <= RelativeDriftTolerance * |mean| + Absolute`). |
 | `TreatUnconvergedAsFailed` | `bool` | `true` | Marks unconverged runs as failed (`SimulationFailed = true`). |
-| `TargetYPlus` | `float` | `5.0` | Target wall $y^+$ (`FastConcept = 50.0`, `StandardRans = 50.0`, `VerificationFine = 30.0`; `nutUSpaldingWallFunction` + `omegaWallFunction` `binomial`). |
+| `TargetYPlus` | `float` | `5.0` | Target wall $y^+$ (`FastAndDirty = 50.0`, `Medium = 50.0`, `StandardFine = 30.0`; `nutUSpaldingWallFunction` + `omegaWallFunction` `binomial`). |
 | `YPlusWarnFactor` | `float` | `3.0` | Warning multiplier on the **effective** `TargetYPlus` (the y+ the layer planning aimed for, `EffectiveTargetYPlus`); `YPlus_P95` above it logs `[YPlusP95]` and sets `YPlusP95Warning = 1` (no failure). |
 | `ExportVtk` | `bool` | `false` | Runs `foamToVTK` after solving to export VTK post-processing files. |
 | `OpenFoamBashrcPath` | `string` | `""` | Explicit path to OpenFOAM's `etc/bashrc` (`""` auto-detects `/usr/lib/openfoam/openfoam2506/etc/bashrc` or fallback paths). |
@@ -559,6 +575,8 @@ Reported metrics: `TopoOpt_ComplianceNmm` (fᵀu, N·mm) and `TopoOpt_StrainEner
 
 ## 8. `solvers/fem.json` (`FemOptions`)
 
+> **Where does a setting end up in CalculiX / Gmsh?** See [`schemas/native-keywords.json`](../schemas/native-keywords.json) (same classification as for OpenFOAM): e.g. `EquationSolver` → `job.inp` `*STATIC, SOLVER=`, `Material` → `*MATERIAL` / `*ELASTIC` / `*DENSITY`, `ElementOrder` → `Mesh.ElementOrder` and `C3D10`/`C3D4`; the relative sizing keys are **Derived** (FluidForge computes `Mesh.CharacteristicLengthMax`/`Min`). Gmsh options FluidForge always writes (`Mesh.Algorithm`, `Mesh.Algorithm3D`, `Mesh.RandomSeed`, `Mesh.MeshSizeFromCurvature = 0`, `Mesh.Optimize`) are listed there as well.
+
 Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). See [Structural FEM Guide](fem-guide.md) for unit conventions, boundary zones, and verification benchmarks.
 
 ### General, Meshing & Execution (`FemOptions`)
@@ -572,19 +590,19 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `CalculixPath` | `string` | `"ccx"` | CalculiX executable name or path. |
 | `GmshPath` | `string` | `"gmsh"` | Gmsh executable name or path used for 3D tetrahedral meshing. |
 | `ElementOrder` | `int` | `2` | `2` = quadratic `C3D10` (every preset). `1` = linear `C3D4` is an expert option only and prints a warning: C3D4 locks in bending (−33 % / −69 % deflection on stocky / thin cantilevers). |
-| `ElementsPerCharacteristicLength` | `double` | `25.0` | $N_L$ of the relative sizing $h = \min(L_{ref}/N_L,\ t_{min}/n_t)$ (preset-owned: 12 / 25 / 50 for FastConcept / Standard / VerificationFine). |
+| `ElementsPerCharacteristicLength` | `double` | `25.0` | $N_L$ of the relative sizing $h = \min(L_{ref}/N_L,\ t_{min}/n_t)$ (preset-owned: 12 / 25 / 50 for FastAndDirty/Medium / StandardFine). |
 | `ElementsThroughThickness` | `double` | `2.0` | $n_t$: quadratic elements through the minimum wall thickness $t_{min}$ (preset-owned: 1 / 2 / 3). |
 | `CharacteristicLengthMm` | `double?` | `null` | Optional explicit $L_{ref}$ in mm (default: bounding-box diagonal of the FEM input geometry). |
 | `MinWallThicknessMm` | `double?` | `null` | Optional explicit $t_{min}$ in mm (default: area-weighted 5th percentile of inward ray-cast wall thickness of the STL). |
 | `TargetElementSizeMm` | `double?` | `null` | Expert override: absolute element size in mm instead of the relative sizing. Prints a warning; results are graded `Exploration` unless the mesh-convergence check passes. |
 | `MinElementSizeMm` | `double?` | `null` | Expert override: absolute minimum element size for curvature refinement (default $h/4$). |
 | `MaxElementSizeMm` | `double?` | `null` | **Deprecated, ignored** (prints a warning): the target size already is the largest element size Gmsh produces. |
-| `MeshSizeFromCurvature` | `int` | `16` | Curvature refinement in elements per full circle (12 / 24 / 48 per preset; 48 in VerificationFine resolves a hole stress concentration to ~0.1 r, measured on the Kirsch plate: 24 gave +2...3 % on K_t): local size $2\pi r/N$ from the principal curvature of the STL's vertex positions (quadric tangent plane + exact osculating-circle normal curvatures + Euler fit, per smooth sheet; facet normals are not used because marching-cubes slivers make them noisy), clamped to $[h/4, h]$, passed to Gmsh as a background field. Gmsh's own discrete-curvature sizing is disabled (it refined flat faces of faceted STLs to $h_{min}$). `0` disables refinement. |
+| `CurvatureElementsPerCircle` | `int` | `16` | FluidForge's own curvature size field — **not** Gmsh's `Mesh.MeshSizeFromCurvature`, which FluidForge always writes as `0`. Former name `MeshSizeFromCurvature` (still accepted). Curvature refinement in elements per full circle (12 / 24 / 48 per preset; 48 in StandardFine resolves a hole stress concentration to ~0.1 r, measured on the Kirsch plate: 24 gave +2...3 % on K_t): local size $2\pi r/N$ from the principal curvature of the STL's vertex positions (quadric tangent plane + exact osculating-circle normal curvatures + Euler fit, per smooth sheet; facet normals are not used because marching-cubes slivers make them noisy), clamped to $[h/4, h]$, passed to Gmsh as a background field. Gmsh's own discrete-curvature sizing is disabled (it refined flat faces of faceted STLs to $h_{min}$). `0` disables refinement. |
 | `MaxElements` | `int` | `1000000` | Element budget (300k / 1M / 2M per preset). Checked from $V/h^3$ before Gmsh runs and on the actual mesh, for the primary and the $h/1.5$ mesh separately; `ElementBudgetPolicy` decides what happens above it. |
 | `ElementBudgetPolicy` | `enum` | `ScaleToFit` | What happens above `MaxElements`. `ScaleToFit`: coarsens to $h_{fit} = h\,(N / 0.9 N_{max})^{1/3}$, first so that the $h/1.5$ convergence mesh fits too, otherwise without the convergence check; re-meshes at most twice if the real mesh is still too large. Reports `Fem_BudgetCapped` and `Fem_BudgetScaleFactor` ($h_{used}/h_{preset}$); the result is `Exploration` unless `Fem_MeshConverged = 1`. `Fail`: rejects the variant. Both fail with `FemTooManyElements` when $h_{fit} > t_{min}$ (thin-walled shells need shell elements, not supported yet). See [FEM guide §2](fem-guide.md#2-curated-fem-presets-relative-thickness-aware-sizing). |
 | `OptimizeNetgen` | `bool` | `true` | Enables Gmsh Netgen 3D tetrahedral quality optimization (`-optimize_netgen`). |
 | `SecondOrderLinear` | `bool` | `true` | Keeps `C3D10` mid-edge nodes at straight edge midpoints (`Mesh.SecondOrderLinear = 1`); STL input is planar-faceted, so curved mid-nodes add no accuracy but can invert Gauss-point Jacobians. When `false`, `Mesh.HighOrderOptimize = 2` is used. |
-| `MeshConvergenceCheck` | `bool` | `false` | WP2.5: solves a second mesh at $h/1.5$ (on in `VerificationFine`), reports `Fem_MeshDeltaCompliance`, `Fem_MeshDeltaDisplacement`, `Fem_MeshDeltaPeakStress`, `Fem_MeshConverged`, reports the finer mesh, and enables stress-singularity detection. |
+| `MeshConvergenceCheck` | `bool` | `false` | WP2.5: solves a second mesh at $h/1.5$ (on in `StandardFine`), reports `Fem_MeshDeltaCompliance`, `Fem_MeshDeltaDisplacement`, `Fem_MeshDeltaPeakStress`, `Fem_MeshConverged`, reports the finer mesh, and enables stress-singularity detection. |
 | `MeshConvergenceTolerance` | `double` | `0.02` | Maximum relative change of compliance and max displacement between $h$ and $h/1.5$ for `Fem_MeshConverged = 1`. |
 | `SingularityGrowthThreshold` | `double` | `0.10` | Relative growth of the local von Mises stress between $h$ and $h/1.5$ (with converged compliance) above which a node is flagged as a non-converging stress singularity (re-entrant 90° corner ≈ +20 %, clamped free edge ≈ +12 %, resolved concentrations a few %). |
 | `StressPNormExponent` | `double` | `8.0` | Exponent $p$ of the volume-normalised p-mean aggregate `Fem_VonMisesPNormMPa`. |

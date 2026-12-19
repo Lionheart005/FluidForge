@@ -28,6 +28,18 @@ namespace FluidForge.Cli
         public bool HasConstraints { get; init; }
         public bool ConstraintsSatisfied { get; init; } = true;
         public List<ConstraintEvaluation> Constraints { get; init; } = new();
+
+        /// <summary>Phase 6 (6A.3): named surface patch STLs (inlet, outlet_01, wall, ...) for the inspection sheet.</summary>
+        public Dictionary<string, string> Patches { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Phase 6 (6A.3): boundary zones exported by the generator (supports, loads, keep-outs).</summary>
+        public List<BoundaryZoneSpec> Zones { get; init; } = new();
+
+        /// <summary>Phase 6 (6A.3): named geometries (e.g. <c>geometry.solid</c>) exported by the generator.</summary>
+        public Dictionary<string, string> NamedGeometries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Phase 6 (6A.3): factor from geometry-file units to mm (1 / rubber-band shrink factor).</summary>
+        public float ScaleToMm { get; init; } = 1f;
     }
 
     internal sealed class SmokeTestSensitivityResult
@@ -207,7 +219,7 @@ namespace FluidForge.Cli
             return report;
         }
 
-        private static SmokeTestProbeResult EvaluateProbe(
+        internal static SmokeTestProbeResult EvaluateProbe(
             int index,
             string label,
             Dictionary<string, float> parameters,
@@ -341,6 +353,10 @@ namespace FluidForge.Cli
                             FileSizeBytes = fileSize,
                             FileSha256 = sha256,
                             Passed = false,
+                            Patches = new Dictionary<string, string>(geoResult.SurfacePatches, StringComparer.OrdinalIgnoreCase),
+                            Zones = geoResult.BoundaryZones.ToList(),
+                            NamedGeometries = new Dictionary<string, string>(geoResult.NamedGeometries, StringComparer.OrdinalIgnoreCase),
+                            ScaleToMm = scaler.ShrinkFactor > 0f ? 1f / scaler.ShrinkFactor : 1f,
                             ErrorMessage = $"Non-watertight STL: {openEdges} open edge(s), {nonManifoldEdges} non-manifold edge(s).",
                             ElementCount = triangles.Count,
                             OpenEdges = openEdges,
@@ -385,6 +401,10 @@ namespace FluidForge.Cli
                     FileSizeBytes = fileSize,
                     FileSha256 = sha256,
                     Passed = true,
+                    Patches = new Dictionary<string, string>(geoResult.SurfacePatches, StringComparer.OrdinalIgnoreCase),
+                    Zones = geoResult.BoundaryZones.ToList(),
+                    NamedGeometries = new Dictionary<string, string>(geoResult.NamedGeometries, StringComparer.OrdinalIgnoreCase),
+                    ScaleToMm = scaler.ShrinkFactor > 0f ? 1f / scaler.ShrinkFactor : 1f,
                     ElementCount = elementCount,
                     OpenEdges = openEdges,
                     NonManifoldEdges = nonManifoldEdges,

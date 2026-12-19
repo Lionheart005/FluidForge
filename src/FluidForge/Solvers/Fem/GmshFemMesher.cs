@@ -429,7 +429,7 @@ namespace FluidForge.Solvers.Fem
             {
                 for (int i = 0; i < attempts.Count; i++)
                 {
-                    CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, _options.MeshSizeFromCurvature);
+                    CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, _options.CurvatureElementsPerCircle);
                     if (field.RefinedVertexCount == 0) continue;
                     string posName = $"size_field_{attempts[i].Label}.pos";
                     CurvatureSizeField.WritePos(Path.Combine(caseDir, posName), surface, field);
@@ -862,7 +862,7 @@ namespace FluidForge.Solvers.Fem
             string mshFileName = Path.GetFileName(mshPath);
 
             bool useNetgen = _options.OptimizeNetgen && !_netgenUnavailable;
-            bool skipClassify = (_options.SecondOrderLinear && _options.MeshSizeFromCurvature <= 0)
+            bool skipClassify = (_options.SecondOrderLinear && _options.CurvatureElementsPerCircle <= 0)
                                 || (alreadyRemeshed && facetCount > 5_000);
             FemCommandResult lastRes = default!;
             if (!skipClassify)
@@ -1178,6 +1178,19 @@ rm.export(out_stl)
             }
         }
 
+        /// <summary>
+        /// Gmsh options this mesher always writes (small-improvements plan SI-4.5); a test checks them against
+        /// <see cref="BuildGmshGeo"/>.
+        /// </summary>
+        public static readonly IReadOnlyList<FixedNativeEntry> FixedEntries = new[]
+        {
+            new FixedNativeEntry("mesh.geo (Gmsh)", "Mesh.Algorithm", "6", "Frontal-Delaunay 2D."),
+            new FixedNativeEntry("mesh.geo (Gmsh)", "Mesh.Algorithm3D", "1", "Delaunay; 10 (HXT) when the STL surfaces are classified. The retry ladder swaps the two."),
+            new FixedNativeEntry("mesh.geo (Gmsh)", "Mesh.RandomSeed", "1", "Deterministic meshes."),
+            new FixedNativeEntry("mesh.geo (Gmsh)", "Mesh.MeshSizeFromCurvature", "0", "Gmsh's curvature sizing is unreliable on STL; FluidForge uses CurvatureElementsPerCircle instead."),
+            new FixedNativeEntry("mesh.geo (Gmsh)", "Mesh.Optimize", "1", "")
+        };
+
         internal string BuildGmshGeo(string stlFileName, GmshAttempt attempt, bool classifySurfaces, bool useNetgen)
         {
             var sb = new StringBuilder();
@@ -1194,14 +1207,14 @@ rm.export(out_stl)
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMin = {0:G9};", attempt.MinMm));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMax = {0:G9};", attempt.TargetMm));
             // Gmsh's own curvature sizing is disabled: on discrete STL geometry it refines even flat faces to h_min.
-            // Curvature refinement comes from CurvatureSizeField (MeshSizeFromCurvature elements per full circle).
+            // Curvature refinement comes from CurvatureSizeField (CurvatureElementsPerCircle elements per full circle).
             sb.AppendLine("Mesh.MeshSizeFromCurvature = 0;");
             bool hasSizeField = !string.IsNullOrWhiteSpace(attempt.SizeFieldPos);
             if (hasSizeField)
             {
                 // With an active PostView background field, MeshSizeExtendFromBoundary = 1 propagates the smallest
-                // boundary size (h_min) into the entire surface/volume (4x-5x inflation on curved parts like the
-                // WindTower hollow profile).
+                // boundary size (h_min) into the entire surface/volume (4x-5x inflation on curved parts such as
+                // hollow mast profiles).
                 sb.AppendLine("Mesh.MeshSizeExtendFromBoundary = 0;");
                 sb.AppendLine("Mesh.MeshSizeFromPoints = 0;");
             }

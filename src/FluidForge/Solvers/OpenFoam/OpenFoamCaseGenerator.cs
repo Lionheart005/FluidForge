@@ -57,6 +57,56 @@ namespace FluidForge.Solvers.OpenFoam
         private static string F(float value) => (value == 0f ? 0f : value).ToString("G6", CultureInfo.InvariantCulture);
 
         /// <summary>
+        /// Values this generator always writes (not configurable except via <see cref="OpenFoamOptions.CustomDictionaryOverrides"/>).
+        /// Listed so an OpenFOAM engineer sees the complete setup (small-improvements plan SI-4.5); a test checks that
+        /// every entry really appears in a generated case.
+        /// </summary>
+        private static string? ReadGeneratedFile(string caseDirectory, string file)
+        {
+            if (file.IndexOfAny(new[] { ' ', '*', '<', '|' }) >= 0) return null;
+            string path = Path.Combine(caseDirectory, file.Replace('/', Path.DirectorySeparatorChar));
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+
+        public static readonly IReadOnlyList<FixedNativeEntry> FixedEntries = new[]
+        {
+            new FixedNativeEntry("system/snappyHexMeshDict", "castellatedMeshControls.minRefinementCells", "10"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "castellatedMeshControls.maxLoadUnbalance", "0.10"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "castellatedMeshControls.nCellsBetweenLevels", "3"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "snapControls.nSmoothPatch", "3"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "snapControls.tolerance", "2.0"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "snapControls.nSolveIter", "30"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "snapControls.nRelaxIter", "5", "The configurable NRelaxIter is addLayersControls.nRelaxIter."),
+            new FixedNativeEntry("system/snappyHexMeshDict", "snapControls.nFeatureSnapIter", "10"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "snapControls.implicitFeatureSnap", "false"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "snapControls.explicitFeatureSnap", "true", "Feature edges from surfaceFeatureExtract."),
+            new FixedNativeEntry("system/snappyHexMeshDict", "addLayersControls.nGrow", "0"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "addLayersControls.nSmoothSurfaceNormals", "1"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "addLayersControls.nSmoothNormals", "3"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "addLayersControls.nSmoothThickness", "10"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "addLayersControls.maxFaceThicknessRatio", "0.5"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "addLayersControls.nBufferCellsNoExtrude", "0"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "addLayersControls.nLayerIter", "50"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.maxConcave", "80"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.minVol", "1e-18"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.minTetQuality", "-1e30"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.minTwist", "0.02"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.minDeterminant", "0.001"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.minFaceWeight", "0.05"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.minVolRatio", "0.01"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.nSmoothScale", "4"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "meshQualityControls.errorReduction", "0.75"),
+            new FixedNativeEntry("system/snappyHexMeshDict", "mergeTolerance", "1e-6"),
+            new FixedNativeEntry("system/fvSolution", "solvers.p.solver", "GAMG", "smoother GaussSeidel, tolerance 1e-7, relTol 0.01"),
+            new FixedNativeEntry("system/fvSolution", "solvers.p.relTol", "0.01"),
+            new FixedNativeEntry("system/fvSolution", "solvers.\"(U|k|omega|epsilon|nuTilda)\".solver", "smoothSolver", "smoother symGaussSeidel, tolerance 1e-7, relTol 0.1"),
+            new FixedNativeEntry("system/fvSolution", "solvers.\"(U|k|omega|epsilon|nuTilda)\".relTol", "0.1"),
+            new FixedNativeEntry("system/fvSolution", "SIMPLE.nNonOrthogonalCorrectors", "1"),
+            new FixedNativeEntry("system/fvSolution", "SIMPLE.consistent", "yes", "SIMPLEC"),
+            new FixedNativeEntry("system/fvSolution", "relaxationFactors.equations.U", "0.7", "Same 0.7 for k, omega, epsilon, nuTilda.")
+        };
+
+        /// <summary>
         /// Writes a complete OpenFOAM case into <paramref name="caseDirectory"/> for <paramref name="request"/>.
         /// </summary>
         public static OpenFoamCaseInfo Generate(
@@ -145,6 +195,17 @@ namespace FluidForge.Solvers.OpenFoam
                 caseDirectory, request, options, isExternal, symAxis, scaledPatches,
                 inletName, outletPrefix, outletPatchNames, wallName,
                 locationInMesh, minBounds, maxBounds, diagM, meshPlan, referenceAreaM2, inletDirection);
+
+            // SI-5: record the values as written (Control Room "Written" column; part of the metadata sync).
+            string caseFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(caseDirectory));
+            string caseName = Path.GetFileName(caseFull);
+            string? runDir = Path.GetDirectoryName(caseFull);
+            if (runDir != null)
+            {
+                var placeholders = new Dictionary<string, string> { ["<wall>"] = wallName, ["<inlet>"] = inletName, ["<outlet*>"] = outletPrefix + "*" };
+                NativeValuesWriter.TryWrite(runDir, "openfoam_" + (caseName.StartsWith("OpenFoamCase_", StringComparison.Ordinal) ? caseName["OpenFoamCase_".Length..] : caseName),
+                    () => NativeValuesWriter.Build("solvers/openfoam.json", typeof(OpenFoamOptions), FixedEntries, file => ReadGeneratedFile(caseFull, file), placeholders));
+            }
 
             return new OpenFoamCaseInfo(
                 caseDirectory,
@@ -1308,7 +1369,7 @@ namespace FluidForge.Solvers.OpenFoam
 
             var sb = new StringBuilder();
             AppendFoamHeader(sb, "dictionary", "system", "controlDict");
-            sb.AppendLine($"application     {options.Solver};");
+            sb.AppendLine($"application     {options.Application};");
             sb.AppendLine("startFrom       startTime;");
             sb.AppendLine("startTime       0;");
             sb.AppendLine("stopAt          endTime;");
@@ -1601,7 +1662,7 @@ namespace FluidForge.Solvers.OpenFoam
         /// whole; the boxes then start at the plane. For a compact body (cross-flow extents equal, at least 0.5 L)
         /// this reproduces the former centre ± 0.6 / 1.5 × size boxes. The former rule used the largest cross-flow
         /// extent for both axes and centred the box on the symmetry plane, so a tall slender mast on a ground plane
-        /// got a box ± its height wide in the thin direction (24 M cells at VerificationFine) that still ended at
+        /// got a box ± its height wide in the thin direction (24 M cells at StandardFine) that still ended at
         /// 0.6 × its height.
         /// </summary>
         internal static (Vector3 NearMin, Vector3 NearMax, Vector3 WakeMin, Vector3 WakeMax) ComputeRefinementBoxes(
@@ -1806,19 +1867,19 @@ namespace FluidForge.Solvers.OpenFoam
             sb.AppendLine($"    minThickness    {F(plan.MinLayerThicknessM)};");
             sb.AppendLine("    nGrow           0;");
             sb.AppendLine($"    featureAngle    {F(options.LayerFeatureAngleDeg)};");
-            if (options.SlipFeatureAngleDeg > 0f)
-                sb.AppendLine($"    slipFeatureAngle {F(options.SlipFeatureAngleDeg)};");
-            sb.AppendLine($"    nRelaxIter      {Math.Max(1, options.LayerRelaxIterations)};");
-            if (options.LayerRelaxedIterations > 0)
-                sb.AppendLine($"    nRelaxedIter    {options.LayerRelaxedIterations};");
-            if (options.LayerMedialAxisIterations > 0)
-                sb.AppendLine($"    nMedialAxisIter {options.LayerMedialAxisIterations};");
+            if (options.SlipFeatureAngle > 0f)
+                sb.AppendLine($"    slipFeatureAngle {F(options.SlipFeatureAngle)};");
+            sb.AppendLine($"    nRelaxIter      {Math.Max(1, options.NRelaxIter)};");
+            if (options.NRelaxedIter > 0)
+                sb.AppendLine($"    nRelaxedIter    {options.NRelaxedIter};");
+            if (options.NMedialAxisIter > 0)
+                sb.AppendLine($"    nMedialAxisIter {options.NMedialAxisIter};");
             sb.AppendLine("    nSmoothSurfaceNormals 1;");
             sb.AppendLine("    nSmoothNormals  3;");
             sb.AppendLine("    nSmoothThickness 10;");
             sb.AppendLine("    maxFaceThicknessRatio 0.5;");
             sb.AppendLine($"    maxThicknessToMedialRatio {F(options.MaxThicknessToMedialRatio)};");
-            sb.AppendLine($"    minMedialAxisAngle {F(options.MinMedialAxisAngleDeg)};");
+            sb.AppendLine($"    minMedialAxisAngle {F(options.MinMedialAxisAngle)};");
             sb.AppendLine("    nBufferCellsNoExtrude 0;");
             sb.AppendLine("    nLayerIter      50;");
             sb.AppendLine("}");

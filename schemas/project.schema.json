@@ -14,6 +14,37 @@
         "type": "number"
       }
     },
+    "Constraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "AtLeast": {
+            "type": "number"
+          },
+          "AtMost": {
+            "type": "number"
+          },
+          "FallbackMetrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "Metric": {
+            "type": "string"
+          },
+          "Name": {
+            "type": "string",
+            "default": ""
+          },
+          "Unit": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "DimensionalParameters": {
       "type": "array",
       "items": {
@@ -24,6 +55,43 @@
       "type": "object",
       "additionalProperties": {
         "type": "number"
+      }
+    },
+    "Objectives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Direction": {
+            "type": "string",
+            "default": "Minimize"
+          },
+          "FallbackMetrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "Metric": {
+            "type": "string"
+          },
+          "Name": {
+            "type": "string",
+            "default": ""
+          },
+          "Transform": {
+            "type": "string",
+            "default": "None"
+          },
+          "Unit": {
+            "type": "string"
+          },
+          "Weight": {
+            "type": "number",
+            "default": 1
+          }
+        },
+        "additionalProperties": false
       }
     },
     "OptimizationTargets": {

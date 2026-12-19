@@ -26,7 +26,7 @@ And you immediately get the printable `.stl` model right along with it!
 
 The optimization algorithms and the physics solvers are modular and interchangeable, while the underlying principle stays the same. You can choose between native C# **Bayesian Optimization** (`Bayes`, default) and an **Inverse-Distance-Weighting baseline** (`IdwBaseline`), or hybrid Python optimizers (**`BoTorch`** and **`pymoo`**) for single- and multi-objective Pareto optimization. You can calibrate your complexity level along the classic trade-off: **Speed vs. Accuracy**. Running at lower accuracy saves expensive CFD compute time while still evaluating every candidate with real physics and validating the best results at the end. I try to keep the core framework as problem-independent as possible; it supports 2D and 3D external aerodynamics (`External2D`, `External3D`), 3D internal flow (`Internal3D`), and organic branched-channel **Vascular 3D routing** (showcased by the `TwoTierRing` 1-to-20 distributor ring).
 
-For all the technical details, check out the guides and `.md` files linked below. They cover everything you need to know about configuration and settings. (And hallelujah, there are a lot of them by now — I even lost track myself in a few places, which is why we now have physics presets like `External3D:Turbulent:VerificationFine` and `Internal3D:Turbulent:VerificationFine` so you can get started with just a handful of settings and only touch the deep knobs when you want to.)
+For all the technical details, check out the guides and `.md` files linked below. They cover everything you need to know about configuration and settings. (And hallelujah, there are a lot of them by now — I even lost track myself in a few places, which is why we now have physics presets like `External3D:Turbulent:StandardFine` and `Internal3D:Turbulent:StandardFine` so you can get started with just a handful of settings and only touch the deep knobs when you want to.)
 
 For my work so far, I have used **SU2**, **Gmsh**, and **OpenFOAM** (`Internal3D` / Vascular 3D / `TwoTierRing`) for meshing and CFD simulation. The 3D geometry kernel is **PicoGK** (paired with **`LEAP71_ShapeKernel`** for implicit pipes and ducts and `Kernels.Vascular` for organic branched networks), the 2D kernel is **`Planar2D`**, and optimization supports both native C# (`Bayes`, `IdwBaseline`) and hybrid Python backends (**`BoTorch`** / **`pymoo`**)!
 
@@ -117,7 +117,9 @@ FluidForge does not bundle its own flow solvers, instead interfacing with establ
 - **OpenFOAM** paired with `snappyHexMesh` (and `cfMesh`) — primary solver for `Internal3D` / Vascular 3D and optional `External3D`
 - **SU2** paired with **Gmsh** (2D/3D) — primary solver for `External2D` and `External3D`
 
-- **CalculiX** paired with **Gmsh** (quadratic `C3D10` tetrahedra) — linear static structural FEM, standalone or as a stage after CFD, plus a **Voxel-SIMP topology optimizer** with the Langelaar (2016) overhang filter (Python worker). See the [FEM guide](docs/fem-guide.md) for the verification suite (`--verify-fem`).
+- **CalculiX** paired with **Gmsh** (quadratic `C3D10` tetrahedra) — linear static structural FEM with multiple load cases, orthotropic FDM material, companion linear buckling (`*BUCKLE`) and modal (`*FREQUENCY`) analyses, PaStiX/PARDISO/SPOOLES solver selection, and 1-way CFD → FEM surface-pressure mapping (`LoadSource: CfdSurfacePressureField`); standalone or as a stage after CFD, plus a **Voxel-SIMP topology optimizer** with the Langelaar (2016) overhang filter (Python worker). See the [FEM guide](docs/fem-guide.md) for the verification suite (`--verify-fem`).
+
+**Readable for solver experts.** Every setting in `solvers/openfoam.json`, `solvers/fem.json`, `solvers/su2.json` and `solvers/gmsh.json` states where it ends up in the native input — e.g. `NRelaxIter` → `system/snappyHexMeshDict` → `addLayersControls.nRelaxIter` — and whether it is written 1:1, computed by FluidForge (e.g. layer count from $y^+$) or a FluidForge-only gate ([`schemas/native-keywords.json`](schemas/native-keywords.json), editor hover, Control Room). Settings passed 1:1 carry the native name. For every generated case the values actually written are recorded in `native-values/*.json` next to the results.
 
 ### Optimization Methods
 
@@ -132,61 +134,96 @@ For exploring the parameter space, FluidForge offers both built-in C# algorithms
 - **Automatic Mesh Calibration:** Before the main optimization run begins, progressively coarsened meshes are compared against a fine reference. As long as the deviation stays below a defined threshold and remains consistent across refinement levels, the optimizer runs on the coarser mesh to save compute time without compromising candidate comparability.
 - **Two-Stage Multi-Fidelity Screening (`TwoStageFilter`):** Screens candidates cheaply before committing full fine-mesh CFD compute.
 - **Champion Validation:** The best designs discovered are re-evaluated at the end on a finer mesh or under slight parameter perturbations to filter out numerical artifacts and apparent lucky hits.
+- **Engineering Control Room & Agent Harness (`studio/`, Phase 6):** A local web app for the engineer: structured project brief with attachments (requirement documents, drawings, images) and 1-click prompt handover to any coding agent (no LLM inside FluidForge), pre-flight inspection sheet, pipeline graph, run monitoring and server sync, an independent Core Integrity check (git), preset & override table with the native keyword and written value of every setting, and change cards for every specification version (`SpecVersion`) with an honest outcome against the baseline. Champions count only under the current specification. See [Control Room](docs/control-room.md) and [Agent Playbook](docs/agent-playbook.md).
 - **Lossless Storage Compaction & Workflow Janitor (`Storage` / `--compact` / `--prune`):** Opt-in post-evaluation OpenFOAM compaction (`DeleteProcessors`, verified `CompactVtkArchive`) and lifecycle-aware pruning of dominated heavy solver directories while preserving all CSV/journal/config reproducibility metadata, STLs, and Pareto/Top-K winners (*locally unit-tested; live Linux OpenFOAM server validation pending*).
 
 ---
 
 ## Physics & Workflow Presets
 
-Instead of tuning dozens of solver and meshing knobs manually, `simulation.json` can select a curated Layer 1.5 preset (`Domain:FlowRegime:Accuracy`, e.g. `External3D:Turbulent:VerificationFine`; all current CFD presets are `Turbulent`, steady, incompressible and isothermal):
+Instead of tuning dozens of solver and meshing knobs manually, `simulation.json` can select a curated Layer 1.5 preset (`Domain:FlowRegime:Accuracy`, e.g. `External3D:Turbulent:StandardFine`; all current CFD presets are `Turbulent`, steady, incompressible and isothermal). The three tiers are `FastAndDirty`, `Medium` and `StandardFine` (renamed 2026-12-18 from `FastConcept`, `StandardRans`/`Standard` and `VerificationFine`; the former names still load):
 
-> **`VerificationFine` is the production default.** It is the only level checked against literature; the shorthands (`External3D`, `Internal3D`, `Fem`, …) and all templates resolve to it. `FastConcept` and `StandardRans`/`Standard` are for smoke tests and screening: their results are labelled `ResultGrade: "Exploration"` and the run prints an `[PRESET] EXPLORATION ONLY` banner. Presets set accuracy, not the optimizer budget. Validity: [validity table](docs/physics-presets.md#21-validity), policy: [preset policy](docs/physics-presets.md#0-preset-policy--verificationfine-is-the-production-default-phase-51).
+> **`StandardFine` is the production default.** It is the only level checked against literature; the shorthands (`External3D`, `Internal3D`, `Fem`, …) and all templates resolve to it. `FastAndDirty` and `Medium` are for smoke tests and screening: their results are labelled `ResultGrade: "Exploration"` and the run prints an `[PRESET] EXPLORATION ONLY` banner. Presets set accuracy, not the optimizer budget. Validity: [validity table](docs/physics-presets.md#21-validity), policy: [preset policy](docs/physics-presets.md#0-preset-policy--standardfine-is-the-production-default-phase-51).
 
-| Domain \ Accuracy | `FastConcept` | `StandardRans` | `VerificationFine` |
+| Domain \ Accuracy | `FastAndDirty` | `Medium` | `StandardFine` |
 |---|---|---|---|
 | `External2D` | 2D manual 1.5x mesh, $y^+ \approx 1.5$, 200c farfield | 2D auto-calibrated (5%), $y^+ \approx 1.0$, 500c farfield | 2D manual 0.5x mesh, $y^+ \approx 0.8$, 10k SU2 iters |
 | `External3D` | 3D manual 1.5x mesh, prism $y^+ \approx 2.0$, fast budget (OpenFOAM: blockwise convergence, 30% trailing avg) | 3D auto-calibrated (5%), prism $y^+ \approx 1.5$, Top-3 verify (OpenFOAM: blockwise convergence, 30% trailing avg) | 3D manual 0.8x mesh, prism $y^+ \approx 1.0$, DetailBox on (OpenFOAM: wall functions, $y^+ \approx 30$, 30% trailing avg) |
 | `Internal3D` | OpenFOAM auto-sized ($D_h$, 10 cells/$D_h$), auto layers, $y^+ \approx 50$, blockwise convergence, 30% trailing avg | OpenFOAM auto-calibrated (5%, 20 cells/$D_h$), auto layers, $y^+ \approx 50$, blockwise convergence, 30% trailing avg | OpenFOAM 32 cells/$D_h$, auto layers, $y^+ \approx 30$, 2nd-order turb., blockwise convergence, 30% trailing avg |
 
-> **Literature agreement of `VerificationFine` (2026-11):** NACA 0012 $C_D$ +1.0 % (0°) / +2.1 % (10°), straight pipe friction +1.5 %, DARPA SUBOFF drag +1.3 % (OpenFOAM) / -1.5 % (SU2), and 5-outlet `BenchmarkManifold` flow-distribution validation. Higher accuracy on smooth bodies is possible with wall-resolved OpenFOAM layers, see [Wall-resolved option](docs/physics-presets.md#23-wall-resolved-openfoam-layers-expert-option-not-a-preset).
+> **Literature agreement of `StandardFine` (2026-11):** NACA 0012 $C_D$ +1.0 % (0°) / +2.1 % (10°), straight pipe friction +1.5 %, DARPA SUBOFF drag +1.3 % (OpenFOAM) / -1.5 % (SU2), and 5-outlet `BenchmarkManifold` flow-distribution validation. Higher accuracy on smooth bodies is possible with wall-resolved OpenFOAM layers, see [Wall-resolved option](docs/physics-presets.md#23-wall-resolved-openfoam-layers-expert-option-not-a-preset).
 
 Inspect presets and effective values anytime via CLI:
 ```powershell
 dotnet run --project src\FluidForge -- --dump-preset
-dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:VerificationFine
+dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:StandardFine
 ```
 
 ---
 
-## 5-Minute Quickstart
+## Usage
 
-1. **Create a new project** from the 3D, 2D, Internal3D, or Vascular3D template:
-   ```powershell
-   .\scripts\new-project.ps1 MyComponent                      # External 3D (PicoGK -> Gmsh 3D -> SU2)
-   .\scripts\new-project.ps1 MyAirfoil -Template 2D         # External 2D (Planar2D -> Gmsh 2D -> SU2)
-   .\scripts\new-project.ps1 MyPipe -Template Internal3D    # Internal 3D (PicoGK / ShapeKernel -> OpenFOAM)
-   .\scripts\new-project.ps1 MyManifold -Template Vascular3D # Organic branched channels (docs/vascular-routing.md)
+FluidForge can be used in two ways. Both run the same deterministic engine; the second adds a local web app for the
+engineer and lets an AI coding agent write the project.
+
+### A — Manually with the CLI
+
+1. **Create a project** from a template (Linux, WSL, macOS or Windows; on Windows also `.\scripts\new-project.ps1 <Name> -Template <Key>`):
+   ```bash
+   dotnet run --project src/FluidForge -- --new-project MyComponent --template 3D          # external 3D: PicoGK -> Gmsh 3D -> SU2
+   dotnet run --project src/FluidForge -- --new-project MyAirfoil   --template 2D          # external 2D: Planar2D -> Gmsh 2D -> SU2
+   dotnet run --project src/FluidForge -- --new-project MyPipe      --template Internal3D  # internal 3D: PicoGK + ShapeKernel -> OpenFOAM
+   dotnet run --project src/FluidForge -- --new-project MyManifold  --template Vascular3D  # branched channels (docs/vascular-routing.md)
    ```
-2. **Edit geometry, fitness, and parameters:**
-   - Parameters & bounds (`project.json`, Single Source of Truth)
-   - Geometry (`<Name>GeometryGenerator.cs`)
-   - Objective function (`<Name>FitnessCalculator.cs`, framework maximizes `Fitness`)
-   - Preset & overrides (`simulation.json`, e.g. `"Preset": "External3D:Turbulent:VerificationFine"`)
-3. **Verify configuration & run unit tests locally (no CFD solvers needed):**
-   ```powershell
+   The project lives in `src/projects/<Name>/` and stays local (gitignored).
+2. **Describe the part:** parameters and bounds in `project.json` (single source of truth), geometry in
+   `<Name>GeometryGenerator.cs`, objective in `<Name>FitnessCalculator.cs` (FluidForge maximizes `Fitness`), preset and
+   the few settings that differ in `simulation.json` and `solvers/*.json`.
+3. **Check before computing** (no solver needed for the first two):
+   ```bash
    dotnet build FluidForge.sln
-   dotnet test FluidForge.sln --filter "Category!=Integration"
-   dotnet run --project src\FluidForge --no-build -- MyComponent --print-config
-   dotnet run --project src\FluidForge --no-build -- MyComponent --smoke-test
+   dotnet run --project src/FluidForge --no-build -- MyComponent --check                 # configuration, workflow, presets, schemas
+   dotnet run --project src/FluidForge --no-build -- MyComponent --print-config          # effective values and their origin
+   dotnet run --project src/FluidForge --no-build -- MyComponent --smoke-test --render   # one geometry + inspection sheet
    ```
-4. **Deploy and run on the Linux compute server:**
-   - **First-Time Server Setup:** Run [`src/FluidForge/setup_server.sh`](src/FluidForge/setup_server.sh) once on a fresh Ubuntu server (rootless, installs Miniforge3 into `~/miniconda`, `conda-forge` packages, SU2, MPICH, Gmsh, PicoGK, .NET 9, and `opt-py`). Configure an SSH host alias + key in `~/.ssh/config` and enter the alias once as default of `$Server` in [`scripts/sim.ps1`](scripts/sim.ps1). See [`scripts/README.md`](scripts/README.md) for details.
+4. **Run** locally (`dotnet run --project src/FluidForge --no-build -- MyComponent`, results in `results/MyComponent/`)
+   or on a Linux compute server with [`scripts/sim.ps1`](scripts/sim.ps1). First-time server setup:
+   [`src/FluidForge/setup_server.sh`](src/FluidForge/setup_server.sh) (rootless) and an SSH host alias, see
+   [`scripts/README.md`](scripts/README.md).
    ```powershell
    .\scripts\sim.ps1 doctor -Project MyComponent
-   .\scripts\sim.ps1 run    -Project MyComponent
+   .\scripts\sim.ps1 run    -Project MyComponent      # deploy, build on the server, start
    .\scripts\sim.ps1 log
    .\scripts\sim.ps1 fetch  -Project MyComponent
    ```
+5. **Evaluate:** `results.csv`, `diagnose.json` (`--diagnose`), `effective-config.json` and `preset-diff.json` in the
+   run folder; [Server Workflow](docs/server-workflow.md) covers resume, calibration and rechecks.
+
+### B — With the Control Room and an AI agent
+
+The [Control Room](docs/control-room.md) (`studio/`) is a local web app. It contains no LLM: you bring your own coding
+agent (Claude Code, Codex, Cursor, …), and the Control Room shows what the agent built and checks it independently.
+Run it where `dotnet`, `git` and the runs live — on Windows that is WSL:
+
+```bash
+cd studio && npm install && npm run dev       # http://localhost:5173
+```
+
+1. **New project:** name, physics intent and template; the Control Room runs the same `--new-project` command.
+2. **Brief:** problem statement, tested presets, allowed deviations, objectives, constraints, budget, baseline and
+   attachments (requirement documents, drawings). *Save*, then *Sign off*: the signed brief becomes the reference
+   specification.
+3. **Hand over:** *Copy initial build prompt* and paste it into your agent. It builds the project inside
+   `src/projects/<Name>/` following the [Agent Playbook](docs/agent-playbook.md) and reports in a logbook.
+4. **Pre-Flight:** inspection sheet, measured geometry, the agent's design summary, the **Core Integrity** badge
+   (nothing outside the project changed, sign-off and approvals as recorded, no gate overridden on this machine) and
+   preset overrides.
+5. **Launch:** locally (FluidForge is built first and runs from its own copy) or on a server (only when the server
+   runs exactly the checked code; deploy with `sim.ps1 deploy`).
+6. **Monitor:** run view with KPIs and plots, pipeline graph, logbook with *Since your last visit*, and a change card
+   for every specification change, including the evaluator code diff and an honest outcome against the baseline.
+   Results changed after the fact are flagged. An agent may watch server runs only with a read-only SSH key.
+7. **Decide:** acknowledge, approve or reject specification versions; *Copy refinement prompt* for the next round.
 
 ## Documentation (`docs/` & Guides)
 
@@ -194,12 +231,16 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Verifi
 - **[Physics Presets & Configuration Layers (`docs/physics-presets.md`)](docs/physics-presets.md)** — Preset matrix, Layer 1–4 precedence, `--print-config`, `--dump-preset`, and VS Code JSON Schemas (`schemas/`).
 - **[Server Workflow (`docs/server-workflow.md`)](docs/server-workflow.md)** — Deploying, monitoring, fetching, resuming, calibrating, and rechecking with `scripts/sim.ps1`.
 - **[Server, Deployment & Setup Guide (`scripts/README.md`)](scripts/README.md)** — SSH key setup, one-time rootless `setup_server.sh`, deployment internals, and troubleshooting.
-- **[Configuration Reference (`docs/config-reference.md`)](docs/config-reference.md)** — Exhaustive key-by-key reference for `simulation.json`, `project.json`, `solvers/su2.json`, `solvers/gmsh.json`, and `solvers/openfoam.json`.
-- **[Project Folder Overview (`src/projects/README.md`)](src/projects/README.md)** — Templates (`_Template3D`, `_Template2D`, `_TemplateInternal3D`, `_TemplateVascular3D`) and showcase project (`TwoTierRing`); see [`docs/archive/README.md`](docs/archive/README.md) for benchmarks, comparison parts, and archived legacy examples.
+- **[Configuration Reference (`docs/config-reference.md`)](docs/config-reference.md)** — Exhaustive key-by-key reference for `simulation.json`, `project.json`, `workflow.json` and `solvers/*.json` (SU2, Gmsh, OpenFOAM, FEM), with the native keyword of every solver setting ([`schemas/native-keywords.json`](schemas/native-keywords.json)).
+- **[Project Folder Overview (`src/projects/README.md`)](src/projects/README.md)** — Templates (`_Template3D`, `_Template2D`, `_TemplateInternal3D`, `_TemplateVascular3D`) and showcase project (`TwoTierRing`); new projects stay local by default (`.gitignore`). See [`docs/archive/README.md`](docs/archive/README.md) for benchmarks, comparison parts, and archived legacy examples.
 - **[Vascular Routing (`docs/vascular-routing.md`)](docs/vascular-routing.md)** — New organic branched-channel part (manifold, cooling channels) in 5 steps, without touching the routing kernel.
 - **[3D Geometry Kernel: PicoGK (`src/FluidForge/Kernels/PicoGk/README.md`)](src/FluidForge/Kernels/PicoGk/README.md)** — Voxel modeling (`Lattice`, `Voxels`, `Mesh`, `Offset`, `StlSmoother`).
 - **[2D Geometry Kernel: `Planar2D` (`src/FluidForge/Kernels/Planar2D/README.md`)](src/FluidForge/Kernels/Planar2D/README.md)** — Analytical 2D contours (`Shape2D`, `Lattice2D`, corner detection).
 - **[Architecture & Developer Guide (`src/FluidForge/README.md`)](src/FluidForge/README.md)** — Clean architecture, interfaces, pipeline internals, and test suite.
+- **[Engineering Control Room (`docs/control-room.md`)](docs/control-room.md)** — Phase 6 local web app (`studio/`): brief with attachments and 1-click agent handover, inspection sheet, pipeline graph, run monitoring and sync, independent Core Integrity check, native keywords and written values, change cards and agent logbook. Start with `cd studio && npm install && npm run dev`.
+- **[Agent Playbook (`docs/agent-playbook.md`)](docs/agent-playbook.md)** — Rules for any workspace AI agent: creating the project, edit boundaries, verification commands, presets/gates, specification changes, logbook, read-only results.
+- **[Known Issues (`docs/known-issues.md`)](docs/known-issues.md)** — Tests that fail for a documented reason (category `KnownIssue`) and other known limitations.
+- **[MCP Facade (`tools/FluidForge.Mcp/README.md`)](tools/FluidForge.Mcp/README.md)** — Optional stdio MCP server exposing `--check`, `--smoke-test --render`, `--explain-workflow`, `--diagnose` and `preset-diff.json` as tools (no LLM inside).
 - **[Local Override Escape Hatch (`config/README.md`)](config/README.md)** — Machine-specific `*.local.json` rules.
 - **[Third-Party Notices (`THIRD_PARTY_NOTICES.md`)](THIRD_PARTY_NOTICES.md)** — PicoGK, LEAP 71 ShapeKernel, Clipper2, SU2, OpenFOAM, Gmsh, MPICH, BoTorch, and pymoo licenses.
 
@@ -208,16 +249,25 @@ dotnet run --project src\FluidForge -- --dump-preset External3D:Turbulent:Verifi
 FluidForge is in an early, actively evolving stage with several known limitations:
 
 - **Compute time:** Full 3D CFD optimizations remain computationally demanding. Tiered presets and automatic mesh calibration ease the burden, but do not replace an adequate compute budget.
-- **Physical scope:** Steady-state, incompressible, isothermal flow and linear static structural FEM (solid `C3D10`). Thermal coupling, transient effects, nonlinear materials, buckling, shell elements for large thin-walled parts, and a CFD surface-pressure → FEM field mapping are not implemented (CFD → FEM coupling is via scalar metrics such as a drag coefficient or pressure drop, `LoadFromMetrics`).
+- **Physical scope:** Steady-state, incompressible, isothermal flow and linear structural FEM (solid `C3D10`: static, linear buckling, modal). CFD → FEM coupling is one-way (scalar metrics via `LoadFromMetrics`, or the mapped wall-pressure field). Thermal and conjugate heat transfer (planned, Phase 7), transient flow, nonlinear materials and shell elements for large thin-walled parts are not implemented.
 - **Extreme geometries:** Near the boundaries of large search spaces, geometrically invalid or hard-to-mesh variants can still arise and must be caught cleanly.
 - **Problem formulation:** An optimizer always finds whatever the objective function and constraints reward — carefully defining boundary conditions and restrictions remains essential engineering work.
+- **Control Room trust boundary:** It makes changes visible (core, sign-off, approvals, results, machine overrides) and blocks launches until you acknowledge them, but it is tamper-evident, not tamper-proof: a process with your user rights can defeat it deliberately. See [what is protected — and what is not](docs/control-room.md#what-is-protected--and-what-is-not). A change card cannot yet re-evaluate a champion under the reference setup automatically.
+- **Known failing tests:** four live/benchmark tests fail for documented reasons, e.g. the FEM hole-plate nodal stress peak at `StandardFine` lies 2.3–2.4 % above the analytical reference (tolerance 2 %, not raised). They are listed with their diagnosis in [Known Issues](docs/known-issues.md).
 
 ## Roadmap & Contributing
 
 Contributions, bug reports, critique, and ideas are warmly welcome — not only from software engineering, but equally from **fluid mechanics**, **numerical optimization**, **additive manufacturing**, and **algorithmic geometry generation**!
 
-- **[Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)** — Local build/test commands, Core Integrity Rule, coding conventions, and PR checklist.
-- **[Planning & Roadmap (`.plans/README.md`)](.plans/README.md)** — Active milestones ([`.plans/ROADMAP.md`](.plans/ROADMAP.md)) and prioritized backlog ([`.plans/FUTURE_IMPROVEMENTS.md`](.plans/FUTURE_IMPROVEMENTS.md)).
+- **[Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)** — Local build/test commands, the binding project rules, test criteria, coding conventions, and PR checklist.
+
+**Roadmap**
+
+- **Phase 7 — Heat exchangers and thermal CFD:** an organic and technical fin / lamella geometry kernel and OpenFOAM
+  thermal simulation up to conjugate heat transfer.
+- **Extended FEM example:** a second public example focused on structural FEM workflows.
+- **Phase 8 (optional) — outer-loop code evolution:** an external wrapper that drives the CLI / MCP facade and the
+  Control Room; FluidForge itself stays free of LLMs.
 
 ## License
 

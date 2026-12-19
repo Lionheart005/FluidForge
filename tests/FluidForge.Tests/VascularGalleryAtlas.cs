@@ -72,14 +72,9 @@ namespace FluidForge.Tests
             float MeanGenerations, int MaxGenerations, float MeanSpreadAngleDeg, float MaxParentTurnDeg,
             string Signature, double RuntimeMs);
 
-        [Fact]
+        [OptInFact("RUN_VASCULAR_GALLERY", "the three-domain gallery atlas")]
         public void RunGalleryAtlas()
         {
-            if (!string.Equals(Environment.GetEnvironmentVariable("RUN_VASCULAR_GALLERY"), "1", StringComparison.Ordinal))
-            {
-                _output.WriteLine("Skipped: set RUN_VASCULAR_GALLERY=1 to run the three-domain gallery atlas.");
-                return;
-            }
 
             int n = int.TryParse(Environment.GetEnvironmentVariable("VASCULAR_GALLERY_N"), out int nv) ? Math.Max(12, nv) : 300;
             string tag = Environment.GetEnvironmentVariable("VASCULAR_GALLERY_TAG") is { Length: > 0 } t ? t : "dev";

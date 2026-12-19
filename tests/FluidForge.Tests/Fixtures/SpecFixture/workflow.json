@@ -1,0 +1,7 @@
+// SpecFixture: a single optimization step (only hashed by the tests, never run).
+{
+  "WorkflowName": "spec-fixture",
+  "Steps": [
+    { "Id": "opt", "Type": "Optimize" }
+  ]
+}

@@ -148,6 +148,18 @@ namespace FluidForge.Solvers.Su2
             {
                 WriteStructuredWallGeo(options, flow, geoScriptPath, modelStlPath, safeModelPath, safeTunnelPath, tunnelStlPath, config, safeScale, scaleString, factor, sizeMax, distMin, distMax, curvMinFactor, isHexa, wallFieldPath, classifyAngleDeg, symAxis);
             }
+
+            // SI-5: record the values as written (wall script first, volume script last: the last assignment wins).
+            string? runDir = Path.GetDirectoryName(Path.GetFullPath(geoScriptPath));
+            if (runDir != null)
+                NativeValuesWriter.TryWrite(runDir, "gmsh_" + Path.GetFileNameWithoutExtension(geoScriptPath),
+                    () => NativeValuesWriter.Build("solvers/gmsh.json", typeof(GmshMesherOptions), Array.Empty<FixedNativeEntry>(), file =>
+                    {
+                        if (!file.Contains(".geo", StringComparison.Ordinal)) return null;
+                        string wallPath = WallScriptPath(geoScriptPath);
+                        string wall = !isThreshold && File.Exists(wallPath) ? File.ReadAllText(wallPath) + "\n" : "";
+                        return wall + File.ReadAllText(geoScriptPath);
+                    }));
         }
 
         private static void WriteThresholdGeo(

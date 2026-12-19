@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using FluidForge.Core;
 
 namespace FluidForge.Solvers.Fem
 {
@@ -443,38 +444,52 @@ namespace FluidForge.Solvers.Fem
     /// Uses consistent SI-mm units: length in mm, force in N, stress/pressure in MPa (N/mm²),
     /// density in tonne/mm³ (converted internally from <see cref="FemMaterialOptions.DensityKgM3"/>).
     /// </summary>
+    [NativeTool("CalculiX + Gmsh")]
     public sealed class FemOptions
     {
         [JsonPropertyName("$schema")]
         public string? Schema { get; set; }
 
+        [Setting(SettingKind.Native, "StaticLinear -> *STATIC, Frequency -> *FREQUENCY, Buckling -> *STATIC + *BUCKLE.")]
+        [NativeKey("job.inp (CalculiX)", "*STATIC | *FREQUENCY | *BUCKLE")]
         public FemAnalysisType AnalysisType { get; set; } = FemAnalysisType.StaticLinear;
 
         /// <summary>
         /// Number of eigenmodes requested for standalone <see cref="FemAnalysisType.Buckling"/> or
         /// <see cref="FemAnalysisType.Frequency"/> analyses (1..50; default 6).
         /// </summary>
+        [Setting(SettingKind.Native, "Clamped to 1..50.")]
+        [NativeKey("job.inp (CalculiX)", "*FREQUENCY / *BUCKLE first data line (number of modes)")]
         public int EigenModesCount { get; set; } = 6;
 
         /// <summary>
         /// Companion linear buckling modes computed on the same mesh after each <c>*STATIC</c> step when
         /// <see cref="AnalysisType"/> is <see cref="FemAnalysisType.StaticLinear"/> (0 = disabled, 1..50).
         /// </summary>
+        [Setting(SettingKind.Derived, "Adds a *BUCKLE step after each static step (0 = off).")]
+        [NativeKey("job.inp (CalculiX)", "*BUCKLE")]
         public int ComputeBucklingModes { get; set; } = 0;
 
         /// <summary>
         /// Companion natural frequency modes computed on the same mesh after static steps when
         /// <see cref="AnalysisType"/> is <see cref="FemAnalysisType.StaticLinear"/> (0 = disabled, 1..50).
         /// </summary>
+        [Setting(SettingKind.Derived, "Adds a *FREQUENCY step after the static steps (0 = off).")]
+        [NativeKey("job.inp (CalculiX)", "*FREQUENCY")]
         public int ComputeModalModes { get; set; } = 0;
 
+        [Setting(SettingKind.Machine, "ccx executable.")]
         public string CalculixPath { get; set; } = "ccx";
+        [Setting(SettingKind.Machine, "gmsh executable.")]
         public string GmshPath { get; set; } = "gmsh";
 
         /// <summary>
         /// 2 = quadratic tetrahedra (C3D10, default in every preset). 1 = linear C3D4 is an expert option only:
         /// C3D4 locks in bending (measured -33 % deflection on a stocky, -69 % on a thin cantilever).
         /// </summary>
+        [Setting(SettingKind.Native, "2 = C3D10 (quadratic tetrahedra), 1 = C3D4.")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.ElementOrder")]
+        [NativeKey("job.inp (CalculiX)", "*ELEMENT, TYPE=C3D10 | C3D4")]
         public int ElementOrder { get; set; } = 2;
 
         // --- Relative, thickness-aware sizing (Phase 5.1 WP1) -------------------------------------------------
@@ -484,39 +499,58 @@ namespace FluidForge.Solvers.Fem
         // t_min    = MinWallThicknessMm ?? area-weighted 5th percentile of inward ray-cast wall thickness
 
         /// <summary>N_L: elements along the characteristic length (bounding-box diagonal).</summary>
+        [Setting(SettingKind.Derived, "Relative sizing h = min(L_ref / N_L, t_min / n_t); h is written as CharacteristicLengthMax, h/4 as CharacteristicLengthMin.")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.CharacteristicLengthMax")]
         public double ElementsPerCharacteristicLength { get; set; } = 25.0;
 
         /// <summary>n_t: quadratic elements through the minimum wall thickness.</summary>
+        [Setting(SettingKind.Derived, "Relative sizing h = min(L_ref / N_L, t_min / n_t); h is written as CharacteristicLengthMax, h/4 as CharacteristicLengthMin.")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.CharacteristicLengthMax")]
         public double ElementsThroughThickness { get; set; } = 2.0;
 
         /// <summary>Optional explicit characteristic length L_ref in mm (default: bounding-box diagonal).</summary>
+        [Setting(SettingKind.Derived, "L_ref of the relative sizing (default: bounding-box diagonal).")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.CharacteristicLengthMax")]
         public double? CharacteristicLengthMm { get; set; }
 
         /// <summary>Optional explicit minimum wall thickness t_min in mm (default: ray-cast estimate from the STL).</summary>
+        [Setting(SettingKind.Derived, "t_min of the relative sizing (default: ray-cast estimate).")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.CharacteristicLengthMax")]
         public double? MinWallThicknessMm { get; set; }
 
         /// <summary>
         /// Expert override: absolute target element size in mm. Replaces the relative sizing; the result grade is
         /// <c>Exploration</c> unless the run also passes the mesh-convergence check.
         /// </summary>
+        [Setting(SettingKind.Derived, "Expert override of h (mm, scaled with the geometry).")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.CharacteristicLengthMax")]
         public double? TargetElementSizeMm { get; set; }
 
         /// <summary>Expert override: absolute minimum element size in mm for curvature refinement (default h_target / 4).</summary>
+        [Setting(SettingKind.Derived, "Expert override of h_min (mm, scaled with the geometry; default h/4).")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.CharacteristicLengthMin")]
         public double? MinElementSizeMm { get; set; }
 
         /// <summary>
         /// Deprecated and ignored: the target size is already the largest element size Gmsh produces
         /// (<c>Mesh.CharacteristicLengthMax</c>), so a separate maximum never had an effect. Setting it prints a warning.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Deprecated and ignored.")]
         public double? MaxElementSizeMm { get; set; }
 
-        /// <summary>Curvature refinement: elements per full circle (<c>Mesh.MeshSizeFromCurvature</c>); 0 disables it.</summary>
-        public int MeshSizeFromCurvature { get; set; } = 16;
+        /// <summary>
+        /// Curvature refinement by FluidForge's own size field (<c>CurvatureSizeField</c>): elements per full circle; 0 disables it.
+        /// Not Gmsh's <c>Mesh.MeshSizeFromCurvature</c>, which FluidForge always sets to 0 (unreliable on STL input).
+        /// </summary>
+        [FormerName("MeshSizeFromCurvature")]
+        [Setting(SettingKind.FluidForgeOnly, "FluidForge's own curvature size field (elements per full circle, 0 = off). Gmsh's Mesh.MeshSizeFromCurvature is always written as 0 because it is unreliable on STL input; former name 'MeshSizeFromCurvature'.")]
+        public int CurvatureElementsPerCircle { get; set; } = 16;
 
         /// <summary>
         /// Element-count guard. The mesher estimates the element count from volume and h_target before calling Gmsh and
         /// checks the real mesh again; <see cref="ElementBudgetPolicy"/> decides what happens above the budget.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Element budget checked before and after meshing.")]
         public int MaxElements { get; set; } = 1_000_000;
 
         /// <summary>
@@ -524,8 +558,11 @@ namespace FluidForge.Solvers.Fem
         /// <c>Exploration</c> unless the mesh-convergence check passes. <c>Fail</c> rejects the variant with
         /// <c>FemTooManyElements</c>. Both reject meshes with less than one element through the minimum wall thickness.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Above the budget: ScaleToFit (coarsen) or Fail.")]
         public ElementBudgetPolicy ElementBudgetPolicy { get; set; } = ElementBudgetPolicy.ScaleToFit;
 
+        [Setting(SettingKind.Native)]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.OptimizeNetgen")]
         public bool OptimizeNetgen { get; set; } = true;
 
         /// <summary>
@@ -533,15 +570,19 @@ namespace FluidForge.Solvers.Fem
         /// STL input is planar-faceted, so curving mid-nodes adds no geometric accuracy but can invert Gauss-point
         /// Jacobians. When false, Gmsh's high-order optimizer (<c>Mesh.HighOrderOptimize = 2</c>) is enabled.
         /// </summary>
+        [Setting(SettingKind.Native, "false enables Mesh.HighOrderOptimize = 2 instead.")]
+        [NativeKey("mesh.geo (Gmsh)", "Mesh.SecondOrderLinear")]
         public bool SecondOrderLinear { get; set; } = true;
 
         /// <summary>
         /// WP2.5: solve a second mesh at h / 1.5 and report the relative change of compliance, displacement and peak
-        /// stress (<c>Fem_MeshConverged</c>); also enables stress-singularity detection. On in <c>VerificationFine</c>.
+        /// stress (<c>Fem_MeshConverged</c>); also enables stress-singularity detection. On in <c>StandardFine</c>.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Solves a second mesh at h/1.5 and compares compliance, displacement and peak stress.")]
         public bool MeshConvergenceCheck { get; set; } = false;
 
         /// <summary>Maximum relative change of compliance / max displacement between h and h/1.5 for <c>Fem_MeshConverged = 1</c>.</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gate of the mesh-convergence check.")]
         public double MeshConvergenceTolerance { get; set; } = 0.02;
 
         /// <summary>
@@ -549,18 +590,28 @@ namespace FluidForge.Solvers.Fem
         /// singularity (only when compliance and displacement are converged). A re-entrant 90° corner grows by
         /// ~1.5^0.46 - 1 = 20 %, a clamped free edge (nu = 0.3) by ~1.5^0.29 - 1 = 12 %; resolved concentrations change by a few percent.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Stress growth between h and h/1.5 above which a node is flagged as a singularity.")]
         public double SingularityGrowthThreshold { get; set; } = 0.10;
 
         /// <summary>Exponent p of the volume-normalized p-mean stress aggregate <c>Fem_VonMisesPNormMPa</c>.</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Exponent of the p-mean stress metric Fem_VonMisesPNormMPa.")]
         public double StressPNormExponent { get; set; } = 8.0;
 
+        [Setting(SettingKind.Native, "Preset or custom; density converted from kg/m^3 to t/mm^3.")]
+        [NativeKey("job.inp (CalculiX)", "*MATERIAL, *ELASTIC, *DENSITY (*ORIENTATION for orthotropic)")]
         public FemMaterialOptions Material { get; set; } = new();
+        [Setting(SettingKind.Native, "Supports and loads on named zones (node sets).")]
+        [NativeKey("job.inp (CalculiX)", "*BOUNDARY, *CLOAD, *DSLOAD, *DISTRIBUTING")]
         public List<FemBoundaryConditionSpec> BoundaryConditions { get; set; } = new();
 
         /// <summary>Optional gravity vector in mm/s² (e.g. [0, 0, -9810]). Null disables gravity.</summary>
+        [Setting(SettingKind.Native)]
+        [NativeKey("job.inp (CalculiX)", "*DLOAD, EALL, GRAV")]
         public double[]? GravityMmS2 { get; set; }
 
         /// <summary>Optional centrifugal body load (rotating part). Null disables it.</summary>
+        [Setting(SettingKind.Native)]
+        [NativeKey("job.inp (CalculiX)", "*DLOAD, EALL, CENTRIF")]
         public FemCentrifugalSpec? Centrifugal { get; set; }
 
         /// <summary>
@@ -568,6 +619,8 @@ namespace FluidForge.Solvers.Fem
         /// <see cref="BoundaryConditions"/>, <see cref="GravityMmS2"/> and <see cref="Centrifugal"/>: every load case is
         /// complete on its own (supports and loads). Reported peaks are the worst case over all load cases.
         /// </summary>
+        [Setting(SettingKind.Native, "One *STEP per load case on one mesh; peaks are the worst case.")]
+        [NativeKey("job.inp (CalculiX)", "*STEP ... *END STEP")]
         public List<FemLoadCaseSpec>? LoadCases { get; set; }
 
         /// <summary>
@@ -575,9 +628,11 @@ namespace FluidForge.Solvers.Fem
         /// (e.g. a bolt seat modelled as rigid). 0 = no exclusion (default). Never affects the conservative
         /// <c>Fem_MaxVonMisesMPa</c> used by gates and the safety factor.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Excludes nodes near supports from Fem_MaxVonMisesEvalMPa only (never from the gate value).")]
         public double ClampExclusionRadiusMm { get; set; } = 0.0;
 
         /// <summary>Deprecated and ignored: the stress exclusion is no longer scaled with the element size (Phase 5.1 WP3).</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Deprecated and ignored.")]
         public double? ClampExclusionMultiplier { get; set; }
 
         /// <summary>
@@ -586,6 +641,7 @@ namespace FluidForge.Solvers.Fem
         /// stiffness matrix becomes ill-conditioned (Shewchuk 2002) and curved C3D10 Gauss-point Jacobians can turn
         /// negative. Projects may not lower it (a [CONFIG] error); raising it only makes meshing stricter.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gate: elements below this scaled Jacobian are invalid (mesher retry).")]
         public double MinJacobianThreshold { get; set; } = DefaultMinJacobianThreshold;
 
         /// <summary>Default and lowest allowed <see cref="MinJacobianThreshold"/>.</summary>
@@ -595,6 +651,7 @@ namespace FluidForge.Solvers.Fem
         /// Last-resort sanity bound only: max displacement above this multiple of the bounding-box diagonal fails with
         /// <c>FemRigidBody</c>. Mechanisms are primarily caught by the equilibrium/energy gates.
         /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gate: displacement above this multiple of the bounding-box diagonal fails (FemRigidBody).")]
         public double RigidBodyDisplacementMultiplier { get; set; } = 10.0;
 
         /// <summary>
@@ -935,8 +992,11 @@ namespace FluidForge.Solvers.Fem
             return copy;
         }
 
+        [Setting(SettingKind.FluidForgeOnly, "Writes job.vtu for ParaView.")]
         public bool ExportVtu { get; set; } = true;
+        [Setting(SettingKind.Machine, "OMP_NUM_THREADS for ccx.")]
         public int Threads { get; set; } = 4;
+        [Setting(SettingKind.FluidForgeOnly, "Run time limit for one ccx call.")]
         public int TimeoutSeconds { get; set; } = 600;
 
         /// <summary>
@@ -946,10 +1006,15 @@ namespace FluidForge.Solvers.Fem
         /// equal to 6e-7, nodal von Mises within 0.16 %; 803k equations SPOOLES &gt; 600 s / &gt; 12 GB vs. iterative 59 s / 1 GB.
         /// The energy and equilibrium gates reject an unconverged iterative solution; <c>Auto</c> then retries with SPOOLES.
         /// </summary>
+        [Setting(SettingKind.Native, "Auto: SPOOLES up to IterativeSolverMinEquations, ITERATIVE CHOLESKY above.")]
+        [NativeKey("job.inp (CalculiX)", "*STATIC, SOLVER=")]
         public FemEquationSolver EquationSolver { get; set; } = FemEquationSolver.Auto;
 
         /// <summary>Number of equations (3 x nodes) above which <see cref="FemEquationSolver.Auto"/> selects the iterative solver.</summary>
+        [Setting(SettingKind.Derived, "Equation count above which Auto selects ITERATIVE CHOLESKY.")]
+        [NativeKey("job.inp (CalculiX)", "*STATIC, SOLVER=")]
         public int IterativeSolverMinEquations { get; set; } = 300_000;
+        [Setting(SettingKind.FluidForgeOnly, "Keeps job.frd after VTU export.")]
         public bool KeepRawFrd { get; set; } = false;
 
         /// <summary>
@@ -958,6 +1023,8 @@ namespace FluidForge.Solvers.Fem
         /// integration points on large meshes produces large <c>.dat</c> files. <c>Fem_MaxVonMisesMPa</c> (nodal)
         /// remains the conservative default for safety factors and gates.
         /// </summary>
+        [Setting(SettingKind.Native, "Also parses Fem_MaxVonMisesIpMPa.")]
+        [NativeKey("job.inp (CalculiX)", "*EL PRINT, ELSET=EALL (S)")]
         public bool OutputIntegrationPointStress { get; set; } = false;
     }
 }

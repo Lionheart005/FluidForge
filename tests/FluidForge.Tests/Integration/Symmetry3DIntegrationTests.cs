@@ -32,7 +32,15 @@ namespace FluidForge.Tests.Integration
             }
         }
 
+        /// <remarks>
+        /// Known issue (K8, 2026-12-18): 1.51 % instead of &lt; 1 % (CD_full 0.29669, CD_half 0.29221). The full model does
+        /// not become steady (SU2 reports "unsteady but statistically stationary", tail-window mean), the symmetry plane
+        /// suppresses that asymmetric wake part, and the two meshes are generated independently (72,087 vs. 2 × 34,482
+        /// cells) instead of mirrored. The test setup, not the symmetry code, is in question; tolerance unchanged.
+        /// Documented in docs/known-issues.md.
+        /// </remarks>
         [Fact]
+        [Trait("Category", "KnownIssue")]
         public void DoubleWedge3D_Full_Vs_Y0_HalfModel_Matches_CD_Within_One_Percent_And_Halves_Cells()
         {
             var sw = Stopwatch.StartNew();

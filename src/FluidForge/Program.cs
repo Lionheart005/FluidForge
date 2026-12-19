@@ -20,7 +20,8 @@ namespace FluidForge
     class Program
     {
         /// <summary>
-        /// Usage: <c>&lt;ProjectName&gt; [ProjectDirectory] [--list-projects] [--print-config]
+        /// Usage: <c>--new-project &lt;Name&gt; [--template 3D|2D|Internal3D|Vascular3D]</c>, or
+        /// <c>&lt;ProjectName&gt; [ProjectDirectory] [--list-projects] [--print-config]
         /// [--smoke-test] [--calibrate] [--recheck[=Variant]] [--resume]</c>
         /// </summary>
         /// <returns>0 on success, 1 on failure.</returns>
@@ -30,6 +31,9 @@ namespace FluidForge
             {
                 if (VerifyFemCommand.IsRequested(args))
                     return VerifyFemCommand.Run(args);
+
+                if (NewProjectCommand.IsRequested(args))
+                    return NewProjectCommand.Run(args);
 
                 CliArguments cli = CliArguments.Parse(args);
                 var registry = ProjectRegistry.Discover();
@@ -71,6 +75,30 @@ namespace FluidForge
 
                 ProjectContext context = OptimizeCommand.LoadConfiguration(definition, cli.ProjectDirectoryArgument);
 
+                // K5: finished results are read-only between commands. Release them for this command (it may resume,
+                // recheck or write diagnose.json) and seal every completed run again when it ends, successful or not.
+                string resultsRoot = SimulationContext.DefaultWorkingDirectory(context.Project);
+                ResultProtection.Release(resultsRoot);
+                try
+                {
+                    return RunProjectCommand(cli, args, definition, context);
+                }
+                finally
+                {
+                    ResultProtection.SealCompleted(resultsRoot);
+                }
+            }
+            catch (Exception e)
+            {
+                OptimizeCommand.Report(e);
+                return 1;
+            }
+        }
+
+        private static int RunProjectCommand(CliArguments cli, string[] args, IProjectDefinition definition, ProjectContext context)
+        {
+            {
+
                 // --print-config prints the effective configuration and exits without starting a run.
                 if (cli.PrintConfig)
                 {
@@ -93,13 +121,30 @@ namespace FluidForge
                     return 0;
                 }
 
+                if (cli.Diagnose)
+                {
+                    return DiagnoseCommand.Run(context);
+                }
+
                 if (cli.Check)
                 {
                     return WorkflowCommand.CheckProject(definition, context, cli.WorkflowFile) ? 0 : 1;
                 }
 
+                if (cli.Inspect)
+                {
+                    return InspectionCommand.Run(definition, context, requireSmokePass: false);
+                }
+
+                if (cli.Thumbnails)
+                {
+                    return InspectionCommand.RunThumbnails(context);
+                }
+
                 if (cli.SmokeTest)
                 {
+                    if (cli.Render)
+                        return InspectionCommand.Run(definition, context, requireSmokePass: true);
                     return SmokeTestCommand.Run(definition, context) ? 0 : 1;
                 }
 
@@ -123,11 +168,6 @@ namespace FluidForge
 
                 OptimizeCommand.RunOptimization(definition, context, args, resume: cli.Resume);
                 return 0;
-            }
-            catch (Exception e)
-            {
-                OptimizeCommand.Report(e);
-                return 1;
             }
         }
 

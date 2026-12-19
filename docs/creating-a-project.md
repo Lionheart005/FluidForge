@@ -12,14 +12,18 @@ Every component project lives in its own folder under `src/projects/<Name>/`. **
 
 ---
 
+> **Projects stay local (not in the public repository):** `.gitignore` excludes every folder under `src/projects/` except the templates and the example `TwoTierRing`. A new project is therefore never committed by accident; it still deploys to the server (`sim.ps1` packs files from disk, not from git). Project tests go into `src/projects/<Name>/Tests/` (compiled by `FluidForge.Tests`, excluded from the app), so a clone without the project still builds. To publish a project deliberately, add a `!src/projects/<Name>/` line to `.gitignore`.
+
 ## 1. Scaffold from a Template
 
-```powershell
-.\scripts\new-project.ps1 Propeller                      # External 3D (PicoGK -> Gmsh 3D -> SU2)
-.\scripts\new-project.ps1 MyAirfoil -Template 2D         # External 2D (Planar2D -> Gmsh 2D -> SU2)
-.\scripts\new-project.ps1 MyPipe -Template Internal3D    # Internal 3D (PicoGK / ShapeKernel -> OpenFOAM)
-.\scripts\new-project.ps1 MyManifold -Template Vascular3D # Organic branched channels (Kernels.Vascular -> OpenFOAM), see docs/vascular-routing.md
+```bash
+dotnet run --project src/FluidForge -- --new-project Propeller --template 3D           # External 3D (PicoGK -> Gmsh 3D -> SU2)
+dotnet run --project src/FluidForge -- --new-project MyAirfoil --template 2D           # External 2D (Planar2D -> Gmsh 2D -> SU2)
+dotnet run --project src/FluidForge -- --new-project MyPipe --template Internal3D      # Internal 3D (PicoGK + ShapeKernel -> OpenFOAM)
+dotnet run --project src/FluidForge -- --new-project MyManifold --template Vascular3D  # Organic branched channels (Kernels.Vascular -> OpenFOAM)
 ```
+
+The same command runs behind the Control Room's *New project* dialog and the Windows wrapper `.\scripts\new-project.ps1 <Name> -Template <Key>` (default `3D`). It never overwrites an existing folder and never changes the template.
 
 This creates `src/projects/<Name>/` containing:
 
@@ -87,7 +91,7 @@ The optimizer **always maximizes `record.Fitness`**:
 
 ## 5. Choose a Preset & Verify Locally
 
-Select a preset in `simulation.json` (e.g. `"Preset": "External3D:Turbulent:VerificationFine"`; for FEM stages `"Fem:StaticLinear:VerificationFine"`). **`VerificationFine` is the production default**; use `FastConcept`/`StandardRans` only while developing the pipeline — their results are labelled `Exploration` (see [preset policy](physics-presets.md#0-preset-policy--verificationfine-is-the-production-default-phase-51)). Choose the optimizer budget (`MaxIterations`, `VariantsPerIteration`, `AutoStop`) for your problem; presets do not set it.
+Select a preset in `simulation.json` (e.g. `"Preset": "External3D:Turbulent:StandardFine"`; for FEM stages `"Fem:StaticLinear:StandardFine"`). **`StandardFine` is the production default**; use `FastAndDirty`/`Medium` only while developing the pipeline — their results are labelled `Exploration` (see [preset policy](physics-presets.md#0-preset-policy--standardfine-is-the-production-default-phase-51)). Choose the optimizer budget (`MaxIterations`, `VariantsPerIteration`, `AutoStop`) for your problem; presets do not set it.
 
 Keep only the physics and the load case in your files: fluid properties and result metrics in `solvers/openfoam.json`/`su2.json`; material, supports and loads in `solvers/fem.json`. Mesh sizes, element order and quality gates belong to the preset — an override is reported as `[PRESET-OVERRIDE]` by `--check`/`--print-config` and makes the result `Exploration`. A structural load that follows from the flow can be derived per candidate from an earlier stage's metrics (`LoadFromMetrics`, e.g. drag coefficient × frontal area × ½ρv²γ); document the formula in `fem.json`.
 
@@ -101,3 +105,5 @@ dotnet run --project src\FluidForge --no-build -- <Name> --smoke-test
 ```
 
 `--smoke-test` generates geometry at 6 deterministic parameter probes (`Base`, `Min`, `Mid`, `Max`, plus 2 LHS points), verifies mesh watertightness / 2D contour validity, evaluates pre-CFD constraints, and checks ±5 % parameter sensitivity.
+
+Add `--render` (`--smoke-test --render`) to also write the **Engineering Inspection Sheet** (`results/<Name>/inspection/inspection-sheet.png` and `parameter-strip.png`, see [Modular Workflows §3](modular-workflows.md#3-cli-commands)). Look at it before spending server hours: boundary zones, wall thickness and the Min/Max parameter extremes must make physical sense.

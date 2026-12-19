@@ -1271,7 +1271,7 @@ cmd_pack() {
     local proj="${1:-}"
     local scope="${2:-standard}"
 
-    if [ "$proj" = "standard" ] || [ "$proj" = "champion" ] || [ "$proj" = "all" ]; then
+    if [ "$proj" = "standard" ] || [ "$proj" = "champion" ] || [ "$proj" = "all" ] || [ "$proj" = "meta" ]; then
         if [ -n "$PROJECT_NAME" ]; then
             scope="$proj"
             proj="$PROJECT_NAME"
@@ -1285,9 +1285,9 @@ cmd_pack() {
     require_project pack
 
     case "$scope" in
-        standard|champion|all) ;;
+        standard|champion|all|meta) ;;
         *)
-            say "[RUNNER] ERROR: Unknown scope '$scope'. Allowed: standard, champion, all"
+            say "[RUNNER] ERROR: Unknown scope '$scope'. Allowed: standard, champion, all, meta"
             exit 2
             ;;
     esac
@@ -1304,6 +1304,19 @@ cmd_pack() {
             tar_args+=(-C "$RESULT_DIR" .)
             have_files=1
         fi
+    elif [ "$scope" = "meta" ]; then
+        # Phase 6 (6A.4): lightweight telemetry only (CSV, JSON manifests, journal, PNG previews), selected by
+        # scripts/sync/meta-filter.rules -- never processor*/ or VTK dumps. No simulation.log (use "status"/"log").
+        local list="$archive_dir/sim_${PROJECT_NAME}_meta_$$.list"
+        bash "$REPO_DIR/scripts/sync/select-meta.sh" "$RESULT_DIR" >"$list"
+        if [ -s "$list" ]; then
+            tar -czf "$archive" -C "$RESULT_DIR" -T "$list"
+        else
+            tar -czf "$archive" -T /dev/null
+        fi
+        rm -f "$list"
+        printf '%s\n' "$archive"
+        return 0
     else
         local std_items=(
             "results.csv"
@@ -1373,6 +1386,15 @@ cmd_pack() {
     printf '%s\n' "$archive"
 }
 
+# Phase 6 (6A.4): isometric thumbnails for every evaluated variant, so "sim.ps1 pull-meta -Thumbnails" can sync
+# previews without pulling STLs. Synchronous and short (one Python process per result directory).
+cmd_thumbnails() {
+    require_project thumbnails
+    load_env
+    cd "$REPO_DIR"
+    LP_NUM_THREADS=1 xvfb-run -a dotnet "$APP_DLL" "$PROJECT_NAME" --thumbnails
+}
+
 usage() {
     cat <<'TEXT'
 Usage: bash scripts/sim-runner.sh <command> [argument]
@@ -1389,7 +1411,8 @@ Usage: bash scripts/sim-runner.sh <command> [argument]
   results [lines]     Header and last lines of results.csv                   [Project]
   projects            List known projects and existing results on server
   lastproject         Print the name of the last run project
-  pack [scope]        Pack results as tar.gz (standard|champion|all)         [Project]
+  pack [scope]        Pack results as tar.gz (standard|champion|all|meta)    [Project]
+  thumbnails          Render variant thumbnails (FluidForge --thumbnails)     [Project]
   delete [yes]        Delete results of ALL projects and logs; without "yes"
                       only lists targets
   running             Exit code 0 if a run is active (for scripts)
@@ -1422,6 +1445,7 @@ case "${1:-}" in
     pack)        cmd_pack "${2:-}" "${3:-standard}" ;;
     calibrate)   cmd_calibrate ;;
     recheck)     cmd_recheck "${@:2}" ;;
+    thumbnails)  cmd_thumbnails ;;
     _foreground) shift; cmd_foreground "$@" ;;
     ""|-h|--help|help) usage ;;
     *)           say "Unknown command: $1"; say ""; usage; exit 2 ;;

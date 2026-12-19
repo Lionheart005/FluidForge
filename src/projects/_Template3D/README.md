@@ -19,5 +19,5 @@ This copies the template to `src/projects/MyComponent/` and automatically replac
   `src/projects/_Template3D/` is excluded in `src/FluidForge/FluidForge.csproj` so that no placeholder `MyProject` definition exists without a matching folder (and does not appear in `--list-projects`). Instead, `tests/FluidForge.Tests/` compiles and validates it so interface changes fail immediately on `dotnet test`.
 - **Single Source of Truth (`project.json`):**  
   Parameters, bounds, and dimensional keys are defined solely in `project.json` (no C# `CreateDefaults()` duplicate; `MaxDeviations` is auto-derived from `ParameterBounds` when omitted).
-- **Physics Preset (`External3D:Turbulent:VerificationFine`):**  
-  `simulation.json` selects `"Preset": "External3D:Turbulent:VerificationFine"` and sets a small initial budget (`MaxIterations = 5`, `VariantsPerIteration = 5`). `solvers/su2.json` overrides seawater fluid properties, while `solvers/gmsh.json` inherits all 3D prism boundary-layer and tunnel defaults from the preset. All JSON files reference `schemas/*.schema.json` for VS Code validation.
+- **Physics Preset (`External3D:Turbulent:StandardFine`):**  
+  `simulation.json` selects `"Preset": "External3D:Turbulent:StandardFine"` and sets a small initial budget (`MaxIterations = 5`, `VariantsPerIteration = 5`). `solvers/su2.json` overrides seawater fluid properties, while `solvers/gmsh.json` inherits all 3D prism boundary-layer and tunnel defaults from the preset. All JSON files reference `schemas/*.schema.json` for VS Code validation.

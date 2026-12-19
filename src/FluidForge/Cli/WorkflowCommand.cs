@@ -236,6 +236,11 @@ namespace FluidForge.Cli
             foreach (string message in stageConfigErrors.Distinct())
                 errors.Add(new WorkflowDiagnostic(WorkflowDiagnosticSeverity.Error, "WF_STAGE_CONFIG", null, message));
 
+            // Phase 6 (6A.6): the agent logbook is checked against its contract; problems are warnings, never errors
+            // (the logbook documents the work, it does not gate it).
+            foreach (string problem in Core.ControlRoom.LogbookContract.CheckProject(context.ProjectDirectory))
+                warnings.Add(new WorkflowDiagnostic(WorkflowDiagnosticSeverity.Warning, "CR_LOGBOOK", null, problem));
+
             foreach (WorkflowDiagnostic w in warnings)
                 Console.WriteLine($"[WARNING] [{w.Code}] {w.Message}");
 
@@ -275,6 +280,7 @@ namespace FluidForge.Cli
 
             string resultsRoot = SimulationContext.DefaultWorkingDirectory(context.Project);
             Directory.CreateDirectory(resultsRoot);
+            ResultProtection.Release(resultsRoot); // K5: writers must not fail on sealed results of earlier runs
 
             IGeometryKernel kernel = definition.CreateKernel();
             SolverStage[] baseStages = definition.CreateStages(context);
@@ -431,6 +437,12 @@ namespace FluidForge.Cli
                 };
 
                 EffectiveConfigWriter.Write(stepWorkingDirectory, stepContext, simContext);
+
+                // Phase 6 (6A.5): specification versioning per step working directory; a baseline (run 0) only for
+                // Optimize steps (Evaluate steps re-evaluate given candidates).
+                OptimizeCommand.AttachSpecification(controller, stepContext, stepWorkingDirectory);
+                if (step.Type != WorkflowStepType.Optimize) controller.BaselineParameters = null;
+
                 return new WorkflowControllerSession(controller, simContext, stepContext, journal);
             }
 

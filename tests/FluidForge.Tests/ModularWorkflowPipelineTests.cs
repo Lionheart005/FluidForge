@@ -9,7 +9,6 @@ using FluidForge.Cli;
 using FluidForge.Composition;
 using FluidForge.Core;
 using FluidForge.Core.Workflow;
-using FluidForge.Projects.BiDirPipe;
 using FluidForge.Solvers.OpenFoam;
 using FluidForge.Solvers.Su2;
 using Xunit;
@@ -19,7 +18,7 @@ namespace FluidForge.Tests
     /// <summary>
     /// End-to-end and unit test suite covering the Level-1 multi-stage solver pipeline,
     /// Level-2 DAG workflow orchestration, HITL pause/resume, janitor pinning &amp; compaction,
-    /// static validation, graph export, and the <c>BiDirPipe</c> reference project.
+    /// static validation and graph export (project-specific pipeline tests live in their project folders).
     /// </summary>
     public sealed class ModularWorkflowPipelineTests : IDisposable
     {
@@ -583,7 +582,7 @@ namespace FluidForge.Tests
         public void WorkflowValidator_Detects_Cycle_InvalidRefs_BadReuseOrder_Unknowns_BudgetWarning_And_PresetDiffs()
         {
             var simConfig = SimulationConfig.CreateDefault();
-            simConfig.Preset = "Internal3D:Turbulent:StandardRans";
+            simConfig.Preset = "Internal3D:Turbulent:Medium";
             simConfig.OptimizationAlgorithm = "Bayes";
             simConfig.MaxIterations = 1;
             simConfig.VariantsPerIteration = 2; // Budget = 2 <= InitialSamples (6) -> Warning!
@@ -596,7 +595,7 @@ namespace FluidForge.Tests
             report.Origins["MaxNonOrthogonality"] = "openfoam.json";
             report.PresetOverrides.Add(new PresetOverride(
                 "MaxNonOrthogonality",
-                "preset:Internal3D:Turbulent:StandardRans",
+                "preset:Internal3D:Turbulent:Medium",
                 "openfoam.json",
                 "65",
                 "72"));
@@ -665,11 +664,11 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Override_Detection_Ignores_A_Project_That_Repeats_The_Preset_Value()
         {
-            // TwoTierRing case: top-level Internal3D VerificationFine preset, simulation.json repeats
+            // TwoTierRing case: top-level Internal3D StandardFine preset, simulation.json repeats
             // UseStlSmoothing / UseRubberBandScaler = false (the preset's values). The merge reports no override,
             // and the fallback must not invent one (it used to flag every key the project sets -> Exploration).
             var simConfig = SimulationConfig.CreateDefault();
-            simConfig.Preset = "Internal3D:Turbulent:VerificationFine";
+            simConfig.Preset = "Internal3D:Turbulent:StandardFine";
             simConfig.UseStlSmoothing = false;
             simConfig.UseRubberBandScaler = false;
             var context = new ProjectContext("Repeat", null, null, simConfig, new ProjectConfig());
@@ -973,95 +972,6 @@ namespace FluidForge.Tests
             Assert.Equal(2, spyCompactor.CompactedPaths.Count);
             Assert.Contains(Path.GetFullPath(stageFwdDir), spyCompactor.CompactedPaths);
             Assert.Contains(Path.GetFullPath(stageRevDir), spyCompactor.CompactedPaths);
-        }
-
-        // ===================================================================
-        // 12. WorkflowGraphExporter (ascii, mermaid, json + file) & --check
-        // ===================================================================
-
-        [Fact]
-        public void WorkflowGraphExporter_And_CheckProject_Validate_And_Render_BiDirPipe()
-        {
-            string? biDirPath = ProjectPaths.ResolveProjectDirectory("BiDirPipe");
-            Assert.NotNull(biDirPath);
-
-            var definition = new BiDirPipeDefinition();
-            var simConfig = JsonConfigLoader.Load(
-                SimulationConfig.CreateDefault(),
-                Path.Combine(biDirPath!, "simulation.json"));
-            var projectConfig = JsonConfigLoader.Load(
-                ProjectConfigDto.FromProjectConfig(definition.CreateDefaults()),
-                Path.Combine(biDirPath!, ProjectPaths.ManifestFileName)).ToProjectConfig();
-
-            var context = new ProjectContext("BiDirPipe", biDirPath, null, simConfig, projectConfig);
-
-            // --check must pass (exit code 0 -> true) on BiDirPipe
-            bool checkOk = WorkflowCommand.CheckProject(definition, context, explicitWorkflowPath: null);
-            Assert.True(checkOk);
-
-            // Load BiDirPipe workflow.json & build graph manifest
-            Assert.True(WorkflowCommand.TryLoadWorkflow(context, null, out WorkflowConfig? workflow, out _));
-            Assert.NotNull(workflow);
-
-            WorkflowValidationResult validation = WorkflowValidator.Validate(
-                workflow!, context, definition, SolverStageFactory.Default);
-            Assert.True(validation.IsValid);
-
-            WorkflowGraphManifest manifest = WorkflowGraphExporter.BuildManifest(workflow!, context, validation);
-            Assert.Equal(2, manifest.Nodes.Count);
-            Assert.Single(manifest.Edges);
-            Assert.Equal(2, manifest.Nodes[0].Stages.Count); // CfdForward + CfdReverse
-
-            // ASCII rendering
-            string ascii = WorkflowGraphExporter.RenderAscii(manifest);
-            Assert.Contains("bidir_opt", ascii);
-            Assert.Contains("pick_best", ascii);
-            Assert.Contains("CfdForward", ascii);
-            Assert.Contains("CfdReverse", ascii);
-
-            // Mermaid rendering with stage subgraph
-            string mermaid = WorkflowGraphExporter.RenderMermaid(manifest);
-            Assert.Contains("flowchart LR", mermaid);
-            Assert.Contains("subgraph bidir_opt", mermaid);
-            Assert.Contains("CfdForward", mermaid);
-            Assert.Contains("CfdReverse", mermaid);
-            Assert.Contains("bidir_opt -->", mermaid);
-
-            // JSON rendering & workflow-graph.json file export
-            string json = WorkflowGraphExporter.RenderJson(manifest);
-            using (JsonDocument doc = JsonDocument.Parse(json))
-            {
-                Assert.Equal("BiDirPipe", doc.RootElement.GetProperty("ProjectName").GetString());
-                Assert.Equal(2, doc.RootElement.GetProperty("Nodes").GetArrayLength());
-            }
-
-            string graphFile = Path.Combine(_tempRoot, WorkflowGraphManifest.DefaultFileName);
-            WorkflowGraphExporter.WriteGraphFile(graphFile, manifest);
-            Assert.True(File.Exists(graphFile));
-
-            // Invalid workflow must fail --check (return false -> exit code 1)
-            string invalidWorkflowPath = Path.Combine(_tempRoot, "invalid_workflow.json");
-            File.WriteAllText(invalidWorkflowPath, """
-                {
-                  "WorkflowName": "Broken",
-                  "Steps": [
-                    { "Id": "a", "Type": "Select", "InputStep": "b" },
-                    { "Id": "b", "Type": "Select", "InputStep": "a" }
-                  ]
-                }
-                """);
-            bool invalidCheck = WorkflowCommand.CheckProject(definition, context, invalidWorkflowPath);
-            Assert.False(invalidCheck);
-
-            // BiDirPipeFitness GetRequiredMetrics stage awareness -- called through the interface, as the CLI does
-            // (Phase 5.1: before re-declaring IFitnessCalculator the default interface method silently won)
-            IFitnessCalculator fitness = new BiDirPipeFitness(projectConfig);
-            Assert.Equal(
-                new[] { "CfdForward_PressureDrop", "CfdReverse_PressureDrop" },
-                fitness.GetRequiredMetrics(new[] { "CfdForward", "CfdReverse" }));
-            Assert.Equal(
-                new[] { "CfdForward_PressureDrop" },
-                fitness.GetRequiredMetrics(new[] { "CfdForward" }));
         }
 
         // ===================================================================

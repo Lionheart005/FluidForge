@@ -35,6 +35,7 @@ FluidForge runs computations on a Linux server via SSH, `tmux`, and `xvfb-run` u
 | `log` | Streams `simulation.log` live with colorization (`Ctrl+C` exits only the viewer; `-NoFollow` prints once; `-Lines N` sets tail count). |
 | `stop` | Stops the `tmux` session and kills lingering `FluidForge.dll`, `SU2_CFD`, `mpirun`, and `xvfb-run` processes. |
 | `fetch` | Downloads results into `server-results/<Server>_<Project>_<Timestamp>/`. Scopes: default (CSV, log, config, histories, calibration), `-Champion` (+champion/top-N VTUs), `-All` (entire results directory). |
+| `pull-meta` | Phase 6 Control Room sync: pulls only lightweight telemetry (`results.csv`, `resume/journal.jsonl`, every `*.json` manifest such as `effective-config.json`, `preset-diff.json`, `diagnose.json`, `spec-history.json`, `workflow-graph.json`, `workflow-state.json`, `native-values/*.json` (values as written into the solver input), and `*.png` previews) selected by [`scripts/sync/meta-filter.rules`](../scripts/sync/meta-filter.rules) — never `processor*/`, VTK/VTU, STL or case folders. Replaces `server-results/<Server>/<Project>/` atomically. `-Thumbnails` first renders variant previews on the server (`FluidForge <Project> --thumbnails`). |
 | `build` | Runs `dotnet build` on the server and refreshes `libpicogk.so` next to `FluidForge.dll`. |
 | `projects` | Lists runnable projects known to the server and existing result folders under `results/`. |
 | `delete` | Removes all `results/`, `simulation.log`, `logs/`, `.last_exit`, and `.last_project` on the server after confirmation (`-Force` skips prompt). Preserves code, `bin/`, and `*.local.json`. |
@@ -44,7 +45,7 @@ FluidForge runs computations on a Linux server via SSH, `tmux`, and `xvfb-run` u
 ## 2. Project Selection Rules
 
 - Pass `-Project <Name>` explicitly for `run`, `deploy`, `resume`, `doctor`, `calibrate`, and `recheck` (if omitted, `sim.ps1` falls back to `MantaAuv` with a warning).
-- `status` and `fetch` automatically query the server's `.last_project` when `-Project` is omitted.
+- `status`, `fetch` and `pull-meta` automatically query the server's `.last_project` when `-Project` is omitted.
 - `sim-runner.sh` on Linux has **no** silent default and requires `SIM_PROJECT=<Name>` for project-scoped commands.
 
 ---

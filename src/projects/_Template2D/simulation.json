@@ -1,7 +1,7 @@
 {
   // MyProject2D -- Framework Settings. Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
   "$schema": "../../../schemas/simulation.schema.json",
-  "Preset": "External2D:Turbulent:VerificationFine",
+  "Preset": "External2D:Turbulent:StandardFine",
   // Optimizer budget belongs to the project (presets set accuracy only): size it for your problem.
   "MaxIterations": 5,
   "VariantsPerIteration": 5,

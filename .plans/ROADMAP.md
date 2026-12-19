@@ -1,8 +1,9 @@
 # FluidForge Roadmap
 
 > **Status:** Phases 1–4, Wave 1, **Phase 4.7** (Modular Workflow Pipeline), and **Phase 5 + 5.1 + 5.2 + 5.3** (Structural FEM `CalculiX` + `Gmsh C3D10`, Problem-Independent FEM Presets, Physics Gates, 39-Run Literature Benchmark Suite incl. 3D `ν = 0.3` `PlateWithHole3D`, Overhang-Free Multi-Load 3D Voxel-SIMP Langelaar + PicoGK QEM Surface Remeshing & Live `TwoTierRing` CalculiX Validation, `ElementBudgetPolicy: ScaleToFit`, Multi-Load Cases + Distributing Coupling + Centrifugal, `OrthotropicFdm` + Principal/Interlayer Stress, `PaStiX`/`PARDISO` Capabilities, `*BUCKLE` & `*FREQUENCY`, and 1-Way CFD→FEM Spatial Surface Pressure Mapping) are **complete** (2026-12-17).  
-> **Next Step:** **Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness** ([`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md)).  
-> **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine. Real optimizations run at **`VerificationFine`**; `FastConcept`/`Standard` presets are for testing and exploration only.
+> **Phase 6** (Engineering Control Room UI & Agent-Ready Verification Harness, [`plan_control_room_and_agent_harness.md`](.oldOrNotPursued/plan_control_room_and_agent_harness.md)) and the follow-up **small improvements** SI-1..SI-9 ([`plan_small_improvements.md`](plan_small_improvements.md): preset tiers renamed to `FastAndDirty` / `Medium` / `StandardFine`, real gate-key names, native keyword of every solver setting + written values, champion only under the current specification, brief attachments, local projects) are **implemented on branch `phase6-control-room`** (2026-12-18, not yet merged; real-server sync and visual sign-off by the engineer pending).  
+> **Next Step:** merge `phase6-control-room` after the engineer's review, then **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)).  
+> **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine. Real optimizations run at **`StandardFine`**; `FastAndDirty`/`Medium` presets are for testing and exploration only.
 
 ---
 
@@ -31,7 +32,7 @@
 | **Objectives, Constraints & Optimizers** | Separate pre-solve and post-solve constraints; single- and multi-objective (Pareto). Built-in zero-dependency C# `Bayes` with native multi-objective `ParEGO`, plus hybrid JSON Ask/Tell bridge to Python (`BoTorch` `qLogEI` / `qLogNEHVI` with failure-aware GP, `pymoo` `NSGA-II`). |
 | **Multi-Physics Solvers** | **OpenFOAM** (`snappyHexMesh` / `cfMesh` + `simpleFoam`, expanding to convective & CHT thermal in Phase 7) for `Internal3D` & `External3D`; **SU2** (`Gmsh` + `SU2_CFD`) for `External2D` & `External3D`; **CalculiX** (`Gmsh C3D10` + `ccx`, Phase 5) for structural FEM; pluggable **AM Topology Optimization** (`VoxelSimpLangelaar` + PicoGK reconstruction, Phase 5). |
 | **Reusable Geometry Kernels** | `PicoGK` + `LEAP71_ShapeKernel` + `SolidPart` (printable housings, supports, `TopologyOptPrep`), `Planar2D` (analytical 2D contours), `Kernels.Vascular` (organic 3D branched routing), and upcoming `Kernels.PicoGk.HeatExchanger` (organic & technical fins/lamellae, Phase 7). |
-| **Tested Presets with Full Auditability** | 3×3 CFD preset matrix (`External2D`/`External3D`/`Internal3D` × `FastConcept`/`StandardRans`/`VerificationFine`), **FEM Solver Presets** (`FastConcept`/`Standard`/`VerificationFine`, hardened to problem-independent sizing in Phase 5.1) + Material Library, and Thermal Presets (Phase 7) — every override audited via `effective-config.json` & `preset-diff.json`. **`VerificationFine` is the production default**; the lower levels are for testing/exploration only and are labelled `ResultGrade: "Exploration"`. |
+| **Tested Presets with Full Auditability** | 3×3 CFD preset matrix (`External2D`/`External3D`/`Internal3D` × `FastAndDirty`/`Medium`/`StandardFine`), **FEM Solver Presets** (`FastAndDirty`/`Medium`/`StandardFine`, hardened to problem-independent sizing in Phase 5.1) + Material Library, and Thermal Presets (Phase 7) — every override audited via `effective-config.json` & `preset-diff.json`. **`StandardFine` is the production default**; the lower levels are for testing/exploration only and are labelled `ResultGrade: "Exploration"`. |
 | **Gates Protect Plausibility, Never Prevent It** | Every gate (mesh quality, equilibrium, mass/energy balance, convergence, stage gates) rejects only physically implausible or numerically invalid results, has a documented justification and a two-sided test, and is never lowered per project to get a run through. |
 | **Lifecycle-Aware Storage** | Built-in lossless compaction (`DeleteProcessors` / `CompactVtkArchive`) and dependency-aware `ArtifactJanitor` keeping all parameters, CSV/journal metadata, and Pareto/Top-K winners while pruning dominated heavy solver directories safely. |
 
@@ -58,12 +59,12 @@
                                         v
   [Functional] Phase 5 — Structural FEM (CalculiX), FEM Presets & Overhang-Free TopoOpt
          -> plan_fem_and_topology_optimization.md
-         - CalculiX + Gmsh C3D10 + BoundaryZones + FEM Presets (Fast/Standard/Fine)
+         - CalculiX + Gmsh C3D10 + BoundaryZones + FEM Presets (FastAndDirty/Medium/StandardFine)
          - Analytical Verification only on stocky geometry (Cantilever & Lamé < 0.8% in WSL)
          - Voxel-SIMP + Langelaar 45-deg AM Overhang Filter (FD adjoint 5.06e-10) + PicoGK Reconstruct
          - Scenarios A (TwoTierRing) & B (WindTower) run end-to-end, but as pipeline demos
            without physically consistent load cases
-         - Review 2026-12-16: FastConcept -33..-69 % error, thin geometry fails to mesh,
+         - Review 2026-12-16: FastAndDirty -33..-69 % error, thin geometry fails to mesh,
            stress metric non-conservative at supports, SIMP pressure wrong -> Phase 5.1
                                         |
                                         v
@@ -73,16 +74,16 @@
          - Conservative, mesh-independent stress metrics; equilibrium/energy gates; singularity detector
          - Gate philosophy: gates protect plausibility, never prevent valid physics
          - SIMP load/BC consistency with CalculiX; independent printability check
-         - Literature suite: 34/36 pass (11/12 VF), verification-report.json
-         - VerificationFine = production default (ResultGrade Final vs. Exploration)
-         - WindTower VF Final verified end-to-end; TwoTierRing CFD+SIMP verified
+         - Literature suite: 34/36 pass (11/12 StandardFine), verification-report.json
+         - StandardFine = production default (ResultGrade Final vs. Exploration)
+         - WindTower StandardFine Final verified end-to-end; TwoTierRing CFD+SIMP verified
                                         |
                                         v
   [Done] Phase 5.2 & 5.3 — Practical FEM Completion & Structural Multiphysics (2026-12-17)
          -> plan_phase5_2_fem_mesh_and_budget.md & plan_phase5_3_fem_multiphysics_and_solver_speed.md
          - WP5.2.1: ElementBudgetPolicy (ScaleToFit + t_min floor + ResultGrading) & OpenFOAM cap audit
          - WP5.2.2: Pure-C# QEM StlSurfaceRemesher; live TwoTierRing CalculiX (303.9k tets, eq 4e-6)
-         - WP5.2.3: Gauss IP stress (Fem_MaxVonMisesIpMPa) & 3D nu=0.3 PlateWithHole3D (+0.79% VF)
+         - WP5.2.3: Gauss IP stress (Fem_MaxVonMisesIpMPa) & 3D nu=0.3 PlateWithHole3D (+0.79% StandardFine)
          - WP5.2.4: Multi-load LoadCases[] (CalculiX & SIMP), Moment/RemoteForce, Centrifugal (< 0.6%)
          - WP5.2.5: OrthotropicFdm engineering constants + 3x3 principal & interlayer Z-stress + VTU
          - WP5.3.1: PaStiX/PARDISO capability probing, thread policy & sim-runner doctor diagnostics
@@ -90,14 +91,17 @@
          - WP5.3.3: 1-Way CFD->FEM SurfacePressureField mapping (OpenFOAM/SU2 -> CalculiX, 0.60%)
                                         |
                                         v
-  [Next] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
-         -> plan_control_room_and_agent_harness.md
+  [Implemented, review pending] Phase 6 — Engineering Control Room UI & Agent-Ready Verification Harness
+         -> plan_control_room_and_agent_harness.md + plan_small_improvements.md (2026-12-18, branch phase6-control-room)
          - 100% LLM-free Core; 1-Click Agent Context Brief & Prompt Copy (Claude/Antigravity/Codex)
          - Separate TypeScript Control Room (studio/) = Independent Trust Boundary
            (independent git/SHA-256 Core Integrity Badge + Preset-Override Diff table)
          - Read-Only Visual Pipeline Graph (@xyflow/react from workflow-graph.json)
          - Deterministic Pre-Flight Engineering Inspection Sheet (3-view/iso/section + zones)
          - Run Monitoring & Server Sync Button (Plotly Fitness/Pareto, Variant & Abort Table, Controls)
+         - Spec versioning + change cards + honest outcome vs. baseline; agent logbook contract
+         - Follow-ups: tiers FastAndDirty/Medium/StandardFine, native keyword + written value for every
+           OpenFOAM/CalculiX/Gmsh/SU2 setting, brief attachments, champion only under current spec
                                         |
                                         v
   [Open] Phase 7 — Organic & Technical Fin / Heat-Exchanger Kernel & OpenFOAM Thermal CFD
@@ -120,15 +124,16 @@
 | Milestone | Plan Document | Status | Best Starting Point |
 | :--- | :--- | :--- | :--- |
 | **Backlog Index** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Active | Curated overview of open work packages across Phases 4.7–8 |
-| **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](plan_modular_workflow_pipeline.md) | **Complete** | Implemented & verified (`BiDirPipe`, `ModularWorkflowPipelineTests`, live WSL OpenFOAM) |
-| **Phase 5 — FEM, Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](plan_fem_and_topology_optimization.md) | **Complete (hardened in 5.1)** | Core FEM, SIMP & scenarios hardened & verified in Phase 5.1 |
-| **Phase 5.1 — Physics & Verification Hardening** | [`plan_phase5_1_physics_hardening.md`](plan_phase5_1_physics_hardening.md) | **Complete (2026-12-17)** | WP1–WP12 done; 11/12 VF benchmarks + WindTower VF `Final` |
-| **Phase 5.2 — Practical FEM Completion** | [`plan_phase5_2_fem_mesh_and_budget.md`](plan_phase5_2_fem_mesh_and_budget.md) | **Complete (2026-12-17)** | All 5 WPs committed (`e4c95aa`..`17374f3`) & live-verified (`TwoTierRing` CalculiX, multi-load, orthotropic, 3D hole-plate) |
-| **Phase 5.3 — Structural Multiphysics & Solver Speed** | [`plan_phase5_3_fem_multiphysics_and_solver_speed.md`](plan_phase5_3_fem_multiphysics_and_solver_speed.md) | **Complete (2026-12-17)** | All 3 WPs committed (`a677262`, `a2979f0`, `06e201f`): PaStiX/PARDISO probe, `*BUCKLE`/`*FREQUENCY` (`+0.05%`), 1-way CFD→FEM (`0.60%`) |
-| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](plan_control_room_and_agent_harness.md) | **Next Major Milestone** | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
+| **Phase 4.7 — Modular Workflow Pipeline** | [`plan_modular_workflow_pipeline.md`](.oldOrNotPursued/plan_modular_workflow_pipeline.md) | **Complete** | Implemented & verified (`BiDirPipe`, `ModularWorkflowPipelineTests`, live WSL OpenFOAM) |
+| **Phase 5 — FEM, Presets & AM TopoOpt** | [`plan_fem_and_topology_optimization.md`](.oldOrNotPursued/plan_fem_and_topology_optimization.md) | **Complete (hardened in 5.1)** | Core FEM, SIMP & scenarios hardened & verified in Phase 5.1 |
+| **Phase 5.1 — Physics & Verification Hardening** | [`plan_phase5_1_physics_hardening.md`](.oldOrNotPursued/plan_phase5_1_physics_hardening.md) | **Complete (2026-12-17)** | WP1–WP12 done; 11/12 StandardFine benchmarks + WindTower StandardFine `Final` |
+| **Phase 5.2 — Practical FEM Completion** | [`plan_phase5_2_fem_mesh_and_budget.md`](.oldOrNotPursued/plan_phase5_2_fem_mesh_and_budget.md) | **Complete (2026-12-17)** | All 5 WPs committed (`e4c95aa`..`17374f3`) & live-verified (`TwoTierRing` CalculiX, multi-load, orthotropic, 3D hole-plate) |
+| **Phase 5.3 — Structural Multiphysics & Solver Speed** | [`plan_phase5_3_fem_multiphysics_and_solver_speed.md`](.oldOrNotPursued/plan_phase5_3_fem_multiphysics_and_solver_speed.md) | **Complete (2026-12-17)** | All 3 WPs committed (`a677262`, `a2979f0`, `06e201f`): PaStiX/PARDISO probe, `*BUCKLE`/`*FREQUENCY` (`+0.05%`), 1-way CFD→FEM (`0.60%`) |
+| **Phase 6 — Engineering Control Room & Agent Harness** | [`plan_control_room_and_agent_harness.md`](.oldOrNotPursued/plan_control_room_and_agent_harness.md) | **Implemented on `phase6-control-room` (2026-12-18), review pending** | `studio/` (React+TS+Vite+Hono), `scripts/visualization/render_inspection_sheet.py`, `docs/agent-playbook.md` |
+| **Small Improvements (post Phase 6)** | [`plan_small_improvements.md`](plan_small_improvements.md) | **SI-1..SI-9 done** (archived); open: SI-10 (private project repository), SI-11 (Gmsh curvature setting) | Tier rename, gate keys, native keywords, written values, champion rule, attachments, local projects |
 | **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | Detailed Plan Ready | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
 | **Phase 8 — Autonomous Outer-Loop Code Evolution** | [`phase5_llm_code_evolution.md`](phase5_llm_code_evolution.md) | Concept (Optional) | External wrapper over Phase 6 CLI/MCP + `diagnose.json` + Control Room |
-| **Archived / Not Pursued** | [`.oldOrNotPursued/`](.oldOrNotPursued/) | Done / Archived | Completed Wave 1 specs (`wave1_execution_status.md`, `plan_backlog_*.md`) & unpursued Docker plan |
+| **Archived / Not Pursued** | [`.oldOrNotPursued/`](.oldOrNotPursued) | Done / Archived | Completed Wave 1 specs (`wave1_execution_status.md`, `plan_backlog_*.md`) & unpursued Docker plan |
 
 ---
 

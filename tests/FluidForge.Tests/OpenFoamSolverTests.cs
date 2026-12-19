@@ -783,7 +783,7 @@ wall 3075     2        1.98     0.00111   97.3
             Assert.Equal("PipeBend90", projectDef.Name);
 
             ProjectContext ctx = OptimizeCommand.LoadConfiguration(projectDef, ArchiveProjectPaths.ResolveArchiveRoot());
-            Assert.Equal("Internal3D:Turbulent:StandardRans", ctx.Simulation.Preset);
+            Assert.Equal("Internal3D:Turbulent:Medium", ctx.Simulation.Preset);
             Assert.False(ctx.Simulation.UseRubberBandScaler);
             Assert.False(ctx.Simulation.UseStlSmoothing);
             Assert.Empty(ctx.Project.DimensionalParameters);

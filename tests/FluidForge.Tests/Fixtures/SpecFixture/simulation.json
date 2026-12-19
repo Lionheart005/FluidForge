@@ -1,0 +1,8 @@
+// SpecFixture: StandardFine internal flow; UseStlSmoothing repeats the preset value (not an override).
+{
+  "Preset": "Internal3D:Turbulent:StandardFine",
+  "UseStlSmoothing": false,
+  "MaxIterations": 2,
+  "VariantsPerIteration": 2,
+  "MpiCores": 8
+}

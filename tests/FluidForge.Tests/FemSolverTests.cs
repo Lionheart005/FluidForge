@@ -208,8 +208,8 @@ namespace FluidForge.Tests
             var context = new ProjectContext("FemStageTest", null, null, SimulationConfig.CreateDefault(), new ProjectConfig());
             var dtos = new List<StageConfigDto>
             {
-                new() { Id = "FemFast", Solver = "CalculiX", Preset = "Fem:StaticLinear:FastConcept", SolverOverrides = MaterialOverlay() },
-                new() { Id = "FemFine", Solver = "Fem", Preset = "Fem:StaticLinear:VerificationFine", SolverOverrides = MaterialOverlay() }
+                new() { Id = "FemFast", Solver = "CalculiX", Preset = "Fem:StaticLinear:FastAndDirty", SolverOverrides = MaterialOverlay() },
+                new() { Id = "FemFine", Solver = "Fem", Preset = "Fem:StaticLinear:StandardFine", SolverOverrides = MaterialOverlay() }
             };
 
             SolverStage[] stages = SolverStageFactory.Default.BuildStages(context, dtos);
@@ -231,7 +231,7 @@ namespace FluidForge.Tests
             Assert.Null(fineMesher.Options.TargetElementSizeMm);
             Assert.Equal(50.0, fineMesher.Options.ElementsPerCharacteristicLength, 6);
             Assert.Equal(3.0, fineMesher.Options.ElementsThroughThickness, 6);
-            Assert.Equal(48, fineMesher.Options.MeshSizeFromCurvature);
+            Assert.Equal(48, fineMesher.Options.CurvatureElementsPerCircle);
             Assert.True(fineMesher.Options.MeshConvergenceCheck);
             Assert.True(fineMesher.Options.OptimizeNetgen);
         }

@@ -20,6 +20,7 @@ namespace FluidForge.Cli
         public static void RunRecheck(IProjectDefinition definition, ProjectContext context, string? variantTarget, int finer, bool isUnsteady = false)
         {
             Console.WriteLine($"{OutputConventions.SystemTag} Starting recheck for project: {context.Name} (Target: '{variantTarget ?? "latest"}', Finer: {finer}, Unsteady: {isUnsteady})");
+            ResultProtection.Release(SimulationContext.DefaultWorkingDirectory(context.Project)); // K5
 
             var simulationContext = new SimulationContext(context.Simulation, context.Project);
             simulationContext.EnsureDirectories();

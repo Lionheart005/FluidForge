@@ -164,6 +164,10 @@ namespace FluidForge.Core
                 header += ";" + string.Join(";", constraintNames.Select(n => $"Con_{n}_Margin"));
             }
             header += ";ResultGrade";
+            // Phase 6 (6A.5): appended last and only when known, so older readers (scripts/plot_*.py, --recheck) that
+            // address columns by name keep working unchanged.
+            bool withSpecVersion = History.Any(r => !string.IsNullOrEmpty(r.SpecVersion));
+            if (withSpecVersion) header += ";" + SpecColumns.SpecVersion;
             csvBuilder.AppendLine(header);
 
             // Data rows. Invariant culture ensures "." decimal separators regardless of OS locale.
@@ -202,6 +206,7 @@ namespace FluidForge.Core
                 }
 
                 line += ";" + ResultGrading.ForResult(ConfigResultGrade, record.PassiveParameters, !record.SimulationFailed, record.Feasible).Grade;
+                if (withSpecVersion) line += ";" + (record.SpecVersion ?? "");
                 csvBuilder.AppendLine(line);
             }
 

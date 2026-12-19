@@ -1,6 +1,6 @@
 {
   "$schema": "../../../../schemas/simulation.schema.json",
-  "Preset": "External2D:Turbulent:VerificationFine",
+  "Preset": "External2D:Turbulent:StandardFine",
   "MaxIterations": 1,
   "VariantsPerIteration": 1,
   "UseRubberBandScaler": false,

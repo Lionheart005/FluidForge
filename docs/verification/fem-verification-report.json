@@ -4,7 +4,7 @@
   "summary": [
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -58,7 +58,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -108,7 +108,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -162,7 +162,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -212,7 +212,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -262,7 +262,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -312,7 +312,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -366,7 +366,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": false,
       "error": null,
       "metrics": {
@@ -417,7 +417,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": false,
       "error": null,
       "metrics": {
@@ -468,7 +468,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -519,7 +519,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -573,7 +573,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {
@@ -627,14 +627,14 @@
     },
     {
       "benchmark": "UnderConstrained",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "pass": true,
       "error": null,
       "metrics": {}
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -678,7 +678,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -722,7 +722,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -766,7 +766,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -810,7 +810,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -854,7 +854,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -898,7 +898,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -942,7 +942,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -987,7 +987,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1032,7 +1032,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1077,7 +1077,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1121,7 +1121,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1165,14 +1165,14 @@
     },
     {
       "benchmark": "UnderConstrained",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "pass": true,
       "error": null,
       "metrics": {}
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1216,7 +1216,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1260,7 +1260,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1304,7 +1304,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1348,7 +1348,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1392,7 +1392,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1436,7 +1436,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1480,7 +1480,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1525,7 +1525,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": false,
       "error": null,
       "metrics": {
@@ -1570,7 +1570,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1615,7 +1615,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1659,7 +1659,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {
@@ -1703,7 +1703,7 @@
     },
     {
       "benchmark": "UnderConstrained",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "pass": true,
       "error": null,
       "metrics": {}
@@ -1712,7 +1712,7 @@
   "results": [
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Tip deflection u_z(L,0,0) [mm]",
       "value": 0.6054898217601735,
@@ -1724,7 +1724,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "\u03C3_xx(L/2, top fibre) [MPa]",
       "value": 30.0071,
@@ -1736,7 +1736,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MaxVonMisesMPa vs nominal root stress [MPa]",
       "value": 60.41383743286133,
@@ -1748,7 +1748,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 1.3267223257507066E-11,
@@ -1760,7 +1760,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.4239331846965797E-07,
@@ -1772,7 +1772,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -1784,7 +1784,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Tip deflection u_z(L,0,0) [mm]",
       "value": 3.7760700000000003,
@@ -1796,7 +1796,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "\u03C3_xx(L/2, top fibre) [MPa]",
       "value": 37.4994,
@@ -1808,7 +1808,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MaxVonMisesMPa vs nominal root stress [MPa]",
       "value": 76.79377746582031,
@@ -1820,7 +1820,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 7.139394631039409E-10,
@@ -1832,7 +1832,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 5.030782901371822E-08,
@@ -1844,7 +1844,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -1856,7 +1856,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x0.1: deflection error \u2212 error at x1",
       "value": 1.3382944968717142E-05,
@@ -1868,7 +1868,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x0.1: element count / count at x1 \u2212 1",
       "value": -0.017868572647749104,
@@ -1880,7 +1880,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x1: deflection error \u2212 error at x1",
       "value": 0,
@@ -1892,7 +1892,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x1: element count / count at x1 \u2212 1",
       "value": 0,
@@ -1904,7 +1904,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x10: deflection error \u2212 error at x1",
       "value": -2.5720206209845983E-05,
@@ -1916,7 +1916,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x10: element count / count at x1 \u2212 1",
       "value": -0.002400256027309533,
@@ -1928,7 +1928,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "u_r(r_i, 45\u00B0, H/2) [mm]",
       "value": 0.006966260508696899,
@@ -1940,7 +1940,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "von Mises at inner wall (45\u00B0, H/2) [MPa]",
       "value": 26.196924509366394,
@@ -1952,7 +1952,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Fem_MaxVonMisesMPa vs Lam\u00E9 inner-wall von Mises [MPa]",
       "value": 26.325952529907227,
@@ -1964,7 +1964,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Pressure zone area [mm\u00B2]",
       "value": 1256.5247029215504,
@@ -1976,7 +1976,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 9.740673704072833E-05,
@@ -1988,7 +1988,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 3.172215823354918E-10,
@@ -2000,7 +2000,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2012,7 +2012,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "u_r(r_i, 45\u00B0, H/2) [mm]",
       "value": 0.014402629907470453,
@@ -2024,7 +2024,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "von Mises at inner wall (45\u00B0, H/2) [MPa]",
       "value": 32.17387558784658,
@@ -2036,7 +2036,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Fem_MaxVonMisesMPa vs Lam\u00E9 inner-wall von Mises [MPa]",
       "value": 32.426517486572266,
@@ -2048,7 +2048,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Pressure zone area [mm\u00B2]",
       "value": 1884.9379092256852,
@@ -2060,7 +2060,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 1.990685859709629E-06,
@@ -2072,7 +2072,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.0057798505158644E-07,
@@ -2084,7 +2084,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2096,7 +2096,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "\u03C3_yy at D (2000, 0) [MPa]",
       "value": 93.82931862555178,
@@ -2108,7 +2108,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 5.507229070644826E-05,
@@ -2120,7 +2120,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 4.520190444168293E-08,
@@ -2132,7 +2132,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2144,7 +2144,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "\u03C3_yy at D (2000, 0, 300) [MPa]",
       "value": -5.453790758999285,
@@ -2156,7 +2156,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 2.852959732990712E-05,
@@ -2168,7 +2168,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.1016901169114135E-07,
@@ -2180,7 +2180,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2192,7 +2192,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Fem_MaxVonMisesMPa vs K_t \u03C3_net [MPa]",
       "value": 320.740966796875,
@@ -2204,7 +2204,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "\u03C3_xx at hole edge (0, r, t/2) [MPa]",
       "value": 318.01513637809495,
@@ -2216,7 +2216,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "No singularity flagged at a resolved concentration",
       "value": 0,
@@ -2228,7 +2228,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 0.001100007677450776,
@@ -2240,7 +2240,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 4.1674292106108624E-07,
@@ -2252,7 +2252,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2264,7 +2264,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Fem_MaxVonMisesMPa vs K_t \u03C3_net [MPa]",
       "value": 307.08953857421875,
@@ -2276,7 +2276,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "\u03C3_xx at hole edge (0, r, t/2) [MPa]",
       "value": 300.47039848900715,
@@ -2288,7 +2288,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "No singularity flagged at a resolved concentration",
       "value": 0,
@@ -2300,7 +2300,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 0.001151304692029953,
@@ -2312,7 +2312,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 3.7280878473211487E-07,
@@ -2324,7 +2324,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2336,7 +2336,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "\u03C3_xx at hole edge mid-plane (0, r, 0) [MPa]",
       "value": 315.07112477163275,
@@ -2348,7 +2348,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "3D triaxiality: \u03C3_xx(mid) \u003E \u03C3_xx(surface)",
       "value": 315.07112477163275,
@@ -2360,7 +2360,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "3D triaxiality: \u03C3_zz(mid) \u003E 0 [MPa]",
       "value": 32.462890762009295,
@@ -2372,7 +2372,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "No singularity flagged at a resolved 3D hole",
       "value": 0,
@@ -2384,7 +2384,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 0.0017902727704495192,
@@ -2396,7 +2396,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 5.456954355054222E-08,
@@ -2408,7 +2408,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2420,7 +2420,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Singularity detected",
       "value": 1,
@@ -2432,7 +2432,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Singularity distance to corner (40, 40) [mm]",
       "value": 0.6761093139648438,
@@ -2444,7 +2444,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 0.0008688298403285444,
@@ -2456,7 +2456,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.6952488951792475E-07,
@@ -2468,7 +2468,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2480,7 +2480,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "filleted corner (converging concentration)",
       "quantity": "No node excluded within 15 mm of the fillet",
       "value": 0,
@@ -2492,7 +2492,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "filleted corner (converging concentration)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F| (iterative solver)",
       "value": 0.0017929847817867994,
@@ -2504,7 +2504,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "filleted corner (converging concentration)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.552079934048379E-07,
@@ -2516,7 +2516,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "filleted corner (converging concentration)",
       "quantity": "Fem_MeshConverged",
       "value": 1,
@@ -2528,7 +2528,7 @@
     },
     {
       "benchmark": "UnderConstrained",
-      "preset": "Fem:StaticLinear:VerificationFine",
+      "preset": "Fem:StaticLinear:StandardFine",
       "reference": "mechanism must be rejected",
       "quantity": "Rejected by a physics gate (FemRigidBody)",
       "value": 1,
@@ -2540,7 +2540,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Tip deflection u_z(L,0,0) [mm]",
       "value": 0.6042170011877532,
@@ -2552,7 +2552,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "\u03C3_xx(L/2, top fibre) [MPa]",
       "value": 30.0059,
@@ -2564,7 +2564,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MaxVonMisesMPa vs nominal root stress [MPa]",
       "value": 60.684661865234375,
@@ -2576,7 +2576,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 3.0158419164760808E-12,
@@ -2588,7 +2588,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.9121216610074043E-07,
@@ -2600,7 +2600,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Tip deflection u_z(L,0,0) [mm]",
       "value": 3.77406,
@@ -2612,7 +2612,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "\u03C3_xx(L/2, top fibre) [MPa]",
       "value": 37.4894,
@@ -2624,7 +2624,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MaxVonMisesMPa vs nominal root stress [MPa]",
       "value": 75.22222900390625,
@@ -2636,7 +2636,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 1.377191277684986E-10,
@@ -2648,7 +2648,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.253016250757355E-07,
@@ -2660,7 +2660,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x0.1: deflection error \u2212 error at x1",
       "value": -1.9653675323610953E-05,
@@ -2672,7 +2672,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x0.1: element count / count at x1 \u2212 1",
       "value": -0.010204081632653073,
@@ -2684,7 +2684,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x1: deflection error \u2212 error at x1",
       "value": 0,
@@ -2696,7 +2696,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x1: element count / count at x1 \u2212 1",
       "value": 0,
@@ -2708,7 +2708,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x10: deflection error \u2212 error at x1",
       "value": -4.420160622651756E-05,
@@ -2720,7 +2720,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x10: element count / count at x1 \u2212 1",
       "value": -0.012059369202226389,
@@ -2732,7 +2732,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "u_r(r_i, 45\u00B0, H/2) [mm]",
       "value": 0.006954289844442503,
@@ -2744,7 +2744,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "von Mises at inner wall (45\u00B0, H/2) [MPa]",
       "value": 25.898992753308352,
@@ -2756,7 +2756,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Fem_MaxVonMisesMPa vs Lam\u00E9 inner-wall von Mises [MPa]",
       "value": 26.615068435668945,
@@ -2768,7 +2768,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Pressure zone area [mm\u00B2]",
       "value": 1256.0476087814752,
@@ -2780,7 +2780,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 1.8548325542155908E-08,
@@ -2792,7 +2792,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.0918278547933369E-07,
@@ -2804,7 +2804,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "u_r(r_i, 45\u00B0, H/2) [mm]",
       "value": 0.014406368353190542,
@@ -2816,7 +2816,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "von Mises at inner wall (45\u00B0, H/2) [MPa]",
       "value": 32.07284140242112,
@@ -2828,7 +2828,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Fem_MaxVonMisesMPa vs Lam\u00E9 inner-wall von Mises [MPa]",
       "value": 32.330379486083984,
@@ -2840,7 +2840,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Pressure zone area [mm\u00B2]",
       "value": 1884.8234901036196,
@@ -2852,7 +2852,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 1.6979913652903633E-07,
@@ -2864,7 +2864,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 9.959855873376E-08,
@@ -2876,7 +2876,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "\u03C3_yy at D (2000, 0) [MPa]",
       "value": 94.03333143759674,
@@ -2888,7 +2888,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 1.1501349916898107E-07,
@@ -2900,7 +2900,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.4861945391307927E-08,
@@ -2912,7 +2912,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "\u03C3_yy at D (2000, 0, 300) [MPa]",
       "value": -5.429593990078692,
@@ -2924,7 +2924,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.385034912957053E-08,
@@ -2936,7 +2936,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.2365381962808897E-07,
@@ -2948,7 +2948,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Fem_MaxVonMisesMPa vs K_t \u03C3_net [MPa]",
       "value": 323.5510559082031,
@@ -2960,7 +2960,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "\u03C3_xx at hole edge (0, r, t/2) [MPa]",
       "value": 322.7690308254903,
@@ -2972,7 +2972,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 2.343388949554992E-08,
@@ -2984,7 +2984,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 3.5691817856786656E-07,
@@ -2996,7 +2996,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Fem_MaxVonMisesMPa vs K_t \u03C3_net [MPa]",
       "value": 314.6193542480469,
@@ -3008,7 +3008,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "\u03C3_xx at hole edge (0, r, t/2) [MPa]",
       "value": 305.67573154483847,
@@ -3020,7 +3020,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 2.4657170527575545E-08,
@@ -3032,7 +3032,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.6642368905195326E-07,
@@ -3044,7 +3044,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "\u03C3_xx at hole edge mid-plane (0, r, 0) [MPa]",
       "value": 313.9593568721084,
@@ -3056,7 +3056,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "3D triaxiality: \u03C3_xx(mid) \u003E \u03C3_xx(surface)",
       "value": 313.9593568721084,
@@ -3068,7 +3068,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "3D triaxiality: \u03C3_zz(mid) \u003E 0 [MPa]",
       "value": 33.9698465204032,
@@ -3080,7 +3080,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 2.343388949554992E-08,
@@ -3092,7 +3092,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.4312350060663448E-07,
@@ -3104,9 +3104,9 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "re-entrant corner singularity (Williams 1952)",
-      "quantity": "Solve completes (singularity detection runs in VerificationFine only)",
+      "quantity": "Solve completes (singularity detection runs in StandardFine only)",
       "value": 1,
       "referenceValue": 1,
       "error": 0,
@@ -3116,7 +3116,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.1661823730471115E-13,
@@ -3128,7 +3128,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.560615541824518E-07,
@@ -3140,9 +3140,9 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "filleted corner (converging concentration)",
-      "quantity": "Solve completes (singularity detection runs in VerificationFine only)",
+      "quantity": "Solve completes (singularity detection runs in StandardFine only)",
       "value": 1,
       "referenceValue": 1,
       "error": 0,
@@ -3152,7 +3152,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "filleted corner (converging concentration)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.938546858783421E-13,
@@ -3164,7 +3164,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "filleted corner (converging concentration)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.3950562422214716E-07,
@@ -3176,7 +3176,7 @@
     },
     {
       "benchmark": "UnderConstrained",
-      "preset": "Fem:StaticLinear:Standard",
+      "preset": "Fem:StaticLinear:Medium",
       "reference": "mechanism must be rejected",
       "quantity": "Rejected by a physics gate (FemRigidBody)",
       "value": 1,
@@ -3188,7 +3188,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Tip deflection u_z(L,0,0) [mm]",
       "value": 0.6022732317961759,
@@ -3200,7 +3200,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "\u03C3_xx(L/2, top fibre) [MPa]",
       "value": 29.999700000000004,
@@ -3212,7 +3212,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MaxVonMisesMPa vs nominal root stress [MPa]",
       "value": 61.859832763671875,
@@ -3224,7 +3224,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.956151808399589E-12,
@@ -3236,7 +3236,7 @@
     },
     {
       "benchmark": "Cantilever",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 9.125347588678778E-08,
@@ -3248,7 +3248,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Tip deflection u_z(L,0,0) [mm]",
       "value": 3.76826,
@@ -3260,7 +3260,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "\u03C3_xx(L/2, top fibre) [MPa]",
       "value": 37.4482,
@@ -3272,7 +3272,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Fem_MaxVonMisesMPa vs nominal root stress [MPa]",
       "value": 72.75590515136719,
@@ -3284,7 +3284,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 1.1964147450527207E-09,
@@ -3296,7 +3296,7 @@
     },
     {
       "benchmark": "ThinStrut",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Timoshenko beam \u002B Cowper shear coefficient",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 4.422908972401274E-08,
@@ -3308,7 +3308,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x0.1: deflection error \u2212 error at x1",
       "value": 1.6471343276897032E-05,
@@ -3320,7 +3320,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x0.1: element count / count at x1 \u2212 1",
       "value": 0,
@@ -3332,7 +3332,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x1: deflection error \u2212 error at x1",
       "value": 0,
@@ -3344,7 +3344,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x1: element count / count at x1 \u2212 1",
       "value": 0,
@@ -3356,7 +3356,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x10: deflection error \u2212 error at x1",
       "value": -1.2577073270920308E-06,
@@ -3368,7 +3368,7 @@
     },
     {
       "benchmark": "ScaleInvariance",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "relative sizing: same error and element count at x0.1 / x1 / x10",
       "quantity": "x10: element count / count at x1 \u2212 1",
       "value": 0,
@@ -3380,7 +3380,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "u_r(r_i, 45\u00B0, H/2) [mm]",
       "value": 0.006903700295483484,
@@ -3392,7 +3392,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "von Mises at inner wall (45\u00B0, H/2) [MPa]",
       "value": 25.447801204320964,
@@ -3404,7 +3404,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Fem_MaxVonMisesMPa vs Lam\u00E9 inner-wall von Mises [MPa]",
       "value": 27.52490234375,
@@ -3416,7 +3416,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Pressure zone area [mm\u00B2]",
       "value": 1254.5364170196829,
@@ -3428,7 +3428,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 2.812990373968205E-08,
@@ -3440,7 +3440,7 @@
     },
     {
       "benchmark": "ThickCylinderLame",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=20, r_o=35, r/t=1.83)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 5.5180617408723265E-08,
@@ -3452,7 +3452,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "u_r(r_i, 45\u00B0, H/2) [mm]",
       "value": 0.01440924330526938,
@@ -3464,7 +3464,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "von Mises at inner wall (45\u00B0, H/2) [MPa]",
       "value": 32.078178855471634,
@@ -3476,7 +3476,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Fem_MaxVonMisesMPa vs Lam\u00E9 inner-wall von Mises [MPa]",
       "value": 32.427337646484375,
@@ -3488,7 +3488,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Pressure zone area [mm\u00B2]",
       "value": 1884.648990726049,
@@ -3500,7 +3500,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.765193040157101E-08,
@@ -3512,7 +3512,7 @@
     },
     {
       "benchmark": "ThinTubePressure",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Lam\u00E9 thick-walled cylinder, open ends (r_i=30, r_o=32, r/t=15.5)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.1612740991040482E-08,
@@ -3524,7 +3524,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "\u03C3_yy at D (2000, 0) [MPa]",
       "value": 97.60979324331824,
@@ -3536,7 +3536,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 7.68532970596425E-08,
@@ -3548,7 +3548,7 @@
     },
     {
       "benchmark": "NafemsLE1",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "NAFEMS LE1 elliptic membrane, \u03C3_yy(D) = 92.7 MPa",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 5.4269705174192495E-08,
@@ -3560,7 +3560,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "\u03C3_yy at D (2000, 0, 300) [MPa]",
       "value": -5.416972666614319,
@@ -3572,7 +3572,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 2.9391696187985872E-08,
@@ -3584,7 +3584,7 @@
     },
     {
       "benchmark": "NafemsLE10",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "NAFEMS LE10 thick plate, \u03C3_yy(D) = \u22125.38 MPa",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 1.2731891274597729E-07,
@@ -3596,7 +3596,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Fem_MaxVonMisesMPa vs K_t \u03C3_net [MPa]",
       "value": 333.37225341796875,
@@ -3608,7 +3608,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "\u03C3_xx at hole edge (0, r, t/2) [MPa]",
       "value": 332.266557306229,
@@ -3620,7 +3620,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.444444456908059E-08,
@@ -3632,7 +3632,7 @@
     },
     {
       "benchmark": "PlateWithHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.5065 (d/W = 0.2), \u03BD = 0",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.1696071428323194E-07,
@@ -3644,7 +3644,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Fem_MaxVonMisesMPa vs K_t \u03C3_net [MPa]",
       "value": 370.9768981933594,
@@ -3656,7 +3656,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "\u03C3_xx at hole edge (0, r, t/2) [MPa]",
       "value": 351.01413479198476,
@@ -3668,7 +3668,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.444444456908059E-08,
@@ -3680,7 +3680,7 @@
     },
     {
       "benchmark": "KirschSmallHole",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Peterson/Howland K_tn = 2.8520 (d/W = 0.05), \u03BD = 0",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.9126704248483293E-07,
@@ -3692,7 +3692,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "\u03C3_xx at hole edge mid-plane (0, r, 0) [MPa]",
       "value": 348.0336856659127,
@@ -3704,7 +3704,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "3D triaxiality: \u03C3_xx(mid) \u003E \u03C3_xx(surface)",
       "value": 348.0336856659127,
@@ -3716,7 +3716,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "3D triaxiality: \u03C3_zz(mid) \u003E 0 [MPa]",
       "value": 46.41797576022958,
@@ -3728,7 +3728,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 4.444444456908059E-08,
@@ -3740,7 +3740,7 @@
     },
     {
       "benchmark": "PlateWithHole3D",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "Folias \u0026 Wang (1990) / Sternberg \u0026 Sadowsky (1949) 3D hole plate, d/W = 0.1, t/d = 1.0, \u03BD = 0.3 (K_t,mid = 3.126)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 9.280770996156207E-08,
@@ -3752,9 +3752,9 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "re-entrant corner singularity (Williams 1952)",
-      "quantity": "Solve completes (singularity detection runs in VerificationFine only)",
+      "quantity": "Solve completes (singularity detection runs in StandardFine only)",
       "value": 1,
       "referenceValue": 1,
       "error": 0,
@@ -3764,7 +3764,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 1.4424552318651612E-13,
@@ -3776,7 +3776,7 @@
     },
     {
       "benchmark": "LBracketSharp",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "re-entrant corner singularity (Williams 1952)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 2.3518586544923892E-07,
@@ -3788,9 +3788,9 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "filleted corner (converging concentration)",
-      "quantity": "Solve completes (singularity detection runs in VerificationFine only)",
+      "quantity": "Solve completes (singularity detection runs in StandardFine only)",
       "value": 1,
       "referenceValue": 1,
       "error": 0,
@@ -3800,7 +3800,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "filleted corner (converging concentration)",
       "quantity": "Equilibrium |\u03A3RF\u002B\u03A3F|/|F|",
       "value": 5.216254403243858E-13,
@@ -3812,7 +3812,7 @@
     },
     {
       "benchmark": "LBracketFillet",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "filleted corner (converging concentration)",
       "quantity": "Energy |\u00BDf\u1D40u\u2212U|/U",
       "value": 4.3858710796484957E-07,
@@ -3824,7 +3824,7 @@
     },
     {
       "benchmark": "UnderConstrained",
-      "preset": "Fem:StaticLinear:FastConcept",
+      "preset": "Fem:StaticLinear:FastAndDirty",
       "reference": "mechanism must be rejected",
       "quantity": "Rejected by a physics gate (FemRigidBody)",
       "value": 1,

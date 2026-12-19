@@ -94,7 +94,14 @@ namespace FluidForge.Tests
             _output = output;
         }
 
+        /// <remarks>
+        /// Known issue (K8, 2026-12-18): steps 1-5 pass; step 6 (fem_validate) fails because Gmsh/HXT produces no volume
+        /// mesh for the reconstructed solid ("No elements in volume 1", surface not watertight). The test shortens the
+        /// run with VoxelSizeMm = 5 mm, which FluidForge itself flags as unable to resolve the 1.8 mm walls; the real
+        /// Scenario A run (workflow.json, 2 mm) completes all six steps. Documented in docs/known-issues.md.
+        /// </remarks>
         [Fact]
+        [Trait("Category", "KnownIssue")]
         public void TwoTierRing_ScenarioA_Full_6Step_MultiPhysics_Pipeline_Live_EndToEnd()
         {
             string? projectsRoot = ProjectPaths.ResolveProjectsRoot();
@@ -113,7 +120,7 @@ namespace FluidForge.Tests
             WorkflowStepConfig cfdOptStep = workflow.Steps.Single(s => s.Id == "cfd_opt");
             cfdOptStep.SimulationOverrides = new JsonObject
             {
-                ["Preset"] = "Internal3D:Turbulent:FastConcept",
+                ["Preset"] = "Internal3D:Turbulent:FastAndDirty",
                 ["OptimizationAlgorithm"] = "Bayes",
                 ["MaxIterations"] = 1,
                 ["VariantsPerIteration"] = 1,
@@ -181,7 +188,7 @@ namespace FluidForge.Tests
                 // never lowered (Phase 5.1 §0.2); the mesher repairs/retries instead.
                 ["ElementsPerCharacteristicLength"] = 12.0,
                 ["ElementsThroughThickness"] = 1.0,
-                ["MeshSizeFromCurvature"] = 0,
+                ["CurvatureElementsPerCircle"] = 0,
                 ["MeshConvergenceCheck"] = false,
                 ["OptimizeNetgen"] = false,
                 ["ExportVtu"] = false

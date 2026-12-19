@@ -38,7 +38,7 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>
         /// Conservative peak used by gates and the safety factor: all nodes except automatically detected,
-        /// non-converging stress singularities (VerificationFine convergence check). Explicit exclusions never apply.
+        /// non-converging stress singularities (StandardFine convergence check). Explicit exclusions never apply.
         /// </summary>
         public double MaxVonMisesMPa { get; set; }
 

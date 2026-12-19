@@ -1,0 +1,15 @@
+// SpecFixture: test-only project (tests/FluidForge.Tests/Fixtures/SpecFixture/README.md).
+{
+  "BaseParameters": {
+    "WidthMm": 20.0,
+    "WallMm": 2.0
+  },
+  "ParameterBounds": {
+    "WidthMm": { "Min": 10.0, "Max": 30.0 },
+    "WallMm":  { "Min": 1.0, "Max": 4.0 }
+  },
+  "OptimizationTargets": {
+    "MaxPressureDropPa": 500.0
+  },
+  "DimensionalParameters": []
+}

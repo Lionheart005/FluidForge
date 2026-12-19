@@ -6,9 +6,9 @@
   // ===================================================================
   //
   // 2D CFD multi-point optimization and NASA TMR validation.
-  // Inherits External2D:Turbulent:StandardRans (Auto calibration at 5%, Cauchy 5e-5, y+ ~ 1.0).
+  // Inherits External2D:Turbulent:Medium (Auto calibration at 5%, Cauchy 5e-5, y+ ~ 1.0).
 
-  "Preset": "External2D:Turbulent:StandardRans",
+  "Preset": "External2D:Turbulent:Medium",
 
   // --- Iterations & budget ---
   "MaxIterations": 10,

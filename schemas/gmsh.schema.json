@@ -10,163 +10,203 @@
     },
     "BoundaryLayerCoverage": {
       "type": "number",
-      "default": 1
+      "default": 1,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Total layer thickness relative to the boundary-layer estimate."
     },
     "BoundaryLayerDistMax": {
       "type": "number",
-      "default": 40
+      "default": 40,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].DistMax (value computed by FluidForge). Scaled with the geometry scale; VolumeGrowthRate \u003E 0 replaces it."
     },
     "BoundaryLayerDistMin": {
       "type": "number",
-      "default": 3
+      "default": 3,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].DistMin (value computed by FluidForge). Scaled with the geometry scale."
     },
     "BoundaryLayerGrowthRate": {
       "type": "number",
-      "default": 1.28
+      "default": 1.28,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Layer heights grow geometrically with this rate."
     },
     "BoundaryLayerLayers": {
       "type": "integer",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Explicit layer count (0 = planned from y\u002B)."
     },
     "BoundaryLayerMinLayers": {
       "type": "integer",
-      "default": 4
+      "default": 4,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). Lower bound of the planned layer count."
     },
     "BoundaryLayerMode": {
       "type": "string",
-      "default": "Prism"
+      "default": "Prism",
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). Selects the wall treatment: Threshold size field, or extruded Prism/Hexa layers."
     },
     "BoundaryLayerSizeMax": {
       "type": "number",
-      "default": 120
+      "default": 120,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].SizeMax; Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeMax (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written."
     },
     "BoundaryLayerSizeMin": {
       "type": "number",
-      "default": 1.2
+      "default": 1.2,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].SizeMin (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written. Threshold field near the wall."
     },
     "ClassifyAngleDeg": {
       "type": "number",
-      "default": 40
+      "default": 40,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 ClassifySurfaces{angle, ...} (value computed by FluidForge). Written in radians; a retry ladder may lower it."
     },
     "CurvatureElements": {
       "type": "integer",
-      "default": 20
+      "default": 20,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). Written in Hexa/Prism modes; Threshold mode writes 1 instead."
     },
     "CurvatureMinSizeFactor": {
       "type": "number",
-      "default": 0.5
+      "default": 0.5,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeMin (value computed by FluidForge). Mesh.MeshSizeMin = size x this factor (clamped 0.1..1)."
     },
     "DetailBox": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5] = Box (value computed by FluidForge). Adds the detail Box field around the body."
     },
     "DetailBoxCellSize": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].VIn (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written. 0 = 2.5 x the base size."
     },
     "DetailBoxLengthFactor": {
       "type": "number",
-      "default": 1.5
+      "default": 1.5,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].XMax (value computed by FluidForge). Detail box extent in body lengths."
     },
     "DetailBoxMinHeightLengthFactor": {
       "type": "number",
-      "default": 0.15
+      "default": 0.15,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].ZMin/ZMax (value computed by FluidForge). Minimum detail box height in body lengths."
     },
     "DetailBoxWidthFactor": {
       "type": "number",
-      "default": 0.25
+      "default": 0.25,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[5].YMin/YMax (value computed by FluidForge). Detail box extent in body widths."
     },
     "MeshSizeFromCurvature": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). Threshold mode writes Mesh.MeshSizeFromCurvature = 1; Hexa/Prism modes write CurvatureElements."
     },
     "SurfaceCellSize": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeMax (wall step); Meshing_*.geo (Gmsh) \u2192 Field[2].SizeMin (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written. 0 = BoundaryLayerSizeMin."
     },
     "SymmetryPlane": {
       "type": "string",
-      "default": "None"
+      "default": "None",
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 symmetry surface (value computed by FluidForge). Half model: clips the body and tunnel at the plane."
     },
     "TargetYPlus": {
       "type": "number",
-      "default": 1.5
+      "default": 1.5,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). First layer height of the extruded layers from y\u002B (Prism/Hexa modes)."
     },
     "TunnelCenterX": {
       "type": "number",
-      "default": 200
+      "default": 200,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelCenterY": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelCenterZ": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelDiameter": {
       "type": "number",
-      "default": 300
+      "default": 300,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelLength": {
       "type": "number",
-      "default": 1000
+      "default": 1000,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelMaxBlockagePercent": {
       "type": "number",
-      "default": 0.3
+      "default": 0.3,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). Enlarges the tunnel until the blockage is below this value."
     },
     "TunnelMinDownstreamFactor": {
       "type": "number",
-      "default": 15
+      "default": 15,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). Minimum clearance FluidForge enforces when it builds the tunnel."
     },
     "TunnelMinLateralFactor": {
       "type": "number",
-      "default": 5
+      "default": 5,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). Minimum clearance FluidForge enforces when it builds the tunnel."
     },
     "TunnelMinUpstreamFactor": {
       "type": "number",
-      "default": 5
+      "default": 5,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). Minimum clearance FluidForge enforces when it builds the tunnel."
     },
     "TunnelSegments": {
       "type": "integer",
-      "default": 64
+      "default": 64,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelShape": {
       "type": "string",
-      "default": "Box"
+      "default": "Box",
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelSizeX": {
       "type": "number",
-      "default": 1000
+      "default": 1000,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelSizeY": {
       "type": "number",
-      "default": 300
+      "default": 300,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "TunnelSizeZ": {
       "type": "number",
-      "default": 300
+      "default": 300,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). FluidForge builds the wind-tunnel surface that Gmsh meshes (no Gmsh option)."
     },
     "VolumeGrowthRate": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[2].DistMax (value computed by FluidForge). \u003E 0 computes DistMax from the size difference and this growth rate."
     },
     "WakeCellSize": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3].VIn (value computed by FluidForge). Scaled with the mesh refinement factor and the geometry scale before it is written."
     },
     "WakeLengthFactor": {
       "type": "number",
-      "default": 2
+      "default": 2,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3].XMax (value computed by FluidForge). Wake box length in body lengths."
     },
     "WakeRefinement": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3] = Box (value computed by FluidForge). Adds the wake Box field."
     },
     "WakeWidthFactor": {
       "type": "number",
-      "default": 0.5
+      "default": 0.5,
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Field[3].YMin/YMax/ZMin/ZMax (value computed by FluidForge). Wake box half width in body widths."
     }
   },
   "additionalProperties": false

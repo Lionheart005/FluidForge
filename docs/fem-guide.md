@@ -30,16 +30,16 @@ $$h = \min\left(\frac{L_{ref}}{N_L},\ \frac{t_{min}}{n_t}\right),\qquad h_{min} 
 
 - $L_{ref}$: bounding-box diagonal of the FEM input (or `CharacteristicLengthMm`).
 - $t_{min}$: minimum wall thickness, estimated in C# by inward ray casting from surface samples (area-weighted 5th percentile; or `MinWallThicknessMm`).
-- Curved surfaces get $2\pi r/N_c$ from the principal curvature of the STL (`CurvatureSizeField`, a Gmsh background field clamped to $[h_{min}, h]$). The curvature comes from vertex positions: a quadric fit gives the tangent plane, then exact osculating-circle normal curvatures 2z/(x²+y²+z²) and Euler's formula. Facet normals are not used, because the slivers of marching-cubes (PicoGK) surfaces make them noisy. The former per-edge dihedral-angle estimate pinned 32 % of a reconstructed part's surface at $h_{min}$. Gmsh's own `MeshSizeFromCurvature` is disabled: on faceted STLs it refined flat faces to $h_{min}$ (quarter cylinder: 1.19 M instead of 83 k tets).
+- Curved surfaces get $2\pi r/N_c$ from the principal curvature of the STL (`CurvatureSizeField`, $N_c$ = `CurvatureElementsPerCircle`, a Gmsh background field clamped to $[h_{min}, h]$). The curvature comes from vertex positions: a quadric fit gives the tangent plane, then exact osculating-circle normal curvatures 2z/(x²+y²+z²) and Euler's formula. Facet normals are not used, because the slivers of marching-cubes (PicoGK) surfaces make them noisy. The former per-edge dihedral-angle estimate pinned 32 % of a reconstructed part's surface at $h_{min}$. Gmsh's own `MeshSizeFromCurvature` is disabled: on faceted STLs it refined flat faces to $h_{min}$ (quarter cylinder: 1.19 M instead of 83 k tets).
 - The element count is estimated before meshing and checked on the real mesh. Above `MaxElements`, `ElementBudgetPolicy` applies (see below).
 
 | Preset | $N_L$ | $n_t$ | $N_c$ | `MaxElements` | Convergence check | Documented accuracy (§6) | Use |
 |---|---:|---:|---:|---:|---|---|---|
-| `Fem:StaticLinear:FastConcept` | 12 | 1 | 12 | 300 k | – | ≤ 15 % | smoke tests, exploration |
-| `Fem:StaticLinear:Standard` | 25 | 2 | 24 | 1 M | – | ≤ 5 % | screening, exploration |
-| `Fem:StaticLinear:VerificationFine` | 50 | 3 | 48 | 2 M | $h$ vs. $h/1.5$, finer mesh reported | ≤ 2 % | **production default** |
+| `Fem:StaticLinear:FastAndDirty` | 12 | 1 | 12 | 300 k | – | ≤ 15 % | smoke tests, exploration |
+| `Fem:StaticLinear:Medium` | 25 | 2 | 24 | 1 M | – | ≤ 5 % | screening, exploration |
+| `Fem:StaticLinear:StandardFine` | 50 | 3 | 48 | 2 M | $h$ vs. $h/1.5$, finer mesh reported | ≤ 2 % | **production default** |
 
-The shorthand `"Fem"` maps to `Fem:StaticLinear:VerificationFine`. Per-stage presets are set on `StageConfigDto` entries (`"Preset": "Fem:StaticLinear:VerificationFine"`). Project `fem.json` files should only define material, supports and loads; overriding a preset-owned numerical key is reported as `[PRESET-OVERRIDE]` and makes the result `Exploration` (see [physics presets §0](physics-presets.md#0-preset-policy--verificationfine-is-the-production-default-phase-51)). `TargetElementSizeMm` / `MinElementSizeMm` remain as expert overrides (`Fem_AbsoluteSizingOverride = 1`); `MaxElementSizeMm` and `ClampExclusionMultiplier` are deprecated.
+The shorthand `"Fem"` maps to `Fem:StaticLinear:StandardFine`. Per-stage presets are set on `StageConfigDto` entries (`"Preset": "Fem:StaticLinear:StandardFine"`). Project `fem.json` files should only define material, supports and loads; overriding a preset-owned numerical key is reported as `[PRESET-OVERRIDE]` and makes the result `Exploration` (see [physics presets §0](physics-presets.md#0-preset-policy--standardfine-is-the-production-default-phase-51)). `TargetElementSizeMm` / `MinElementSizeMm` remain as expert overrides (`Fem_AbsoluteSizingOverride = 1`); `MaxElementSizeMm` and `ClampExclusionMultiplier` are deprecated.
 
 **Element budget (`ElementBudgetPolicy`).** `MaxElements` limits each mesh (primary and $h/1.5$) separately.
 
@@ -51,7 +51,7 @@ The shorthand `"Fem"` maps to `Fem:StaticLinear:VerificationFine`. Per-stage pre
   If curvature refinement pushes the real Gmsh mesh over the budget, the same rules are applied to the measured count, with at most two re-meshing runs; then `FemTooManyElements`.
 - **`Fail`** rejects every variant above the budget with `FemTooManyElements`.
 
-`Fem_BudgetCapped = 1` marks a result whose mesh was scaled or whose convergence check was skipped; `Fem_BudgetScaleFactor` is $h_{used}/h_{preset}$ (it stays 1 when only the check was skipped). Such a result is graded `Exploration` unless `Fem_MeshConverged = 1` proves that the coarser mesh is still converged. Presets with $n_t = 1$ (`FastConcept`) cannot be scaled when the wall thickness governs $h$, because $h$ already equals $t_{min}$.
+`Fem_BudgetCapped = 1` marks a result whose mesh was scaled or whose convergence check was skipped; `Fem_BudgetScaleFactor` is $h_{used}/h_{preset}$ (it stays 1 when only the check was skipped). Such a result is graded `Exploration` unless `Fem_MeshConverged = 1` proves that the coarser mesh is still converged. Presets with $n_t = 1$ (`FastAndDirty`) cannot be scaled when the wall thickness governs $h$, because $h$ already equals $t_{min}$.
 
 **Optimization loops:** scaling is decided per variant, so variants near the budget can get different discretization errors, which biases the ranking. If the base design already reports `Fem_BudgetCapped = 1`, set one sizing for the whole run (e.g. lower `ElementsPerCharacteristicLength` / `ElementsThroughThickness`, or a higher `MaxElements`).
 
@@ -119,9 +119,9 @@ Notes:
 
 **Physics gates** (every load case): **equilibrium** $|\Sigma R + \Sigma F| / \text{scale} \le 10^{-3}$ (direct solver; $10^{-2}$ for a PCG solution, whose stopping criterion bounds the residual norm, not the residual sum) with $\text{scale} = \max(|\Sigma F|, \Sigma|f_{\text{node}}|, \Sigma|M|/L_{\text{ref}})$ so self-equilibrated loads with $\Sigma F \approx 0$ (pure moment, symmetric rotating disk) are protected from division by zero (CalculiX `RF` = $Ku$ on the support set includes loads applied to support nodes; these exact consistent loads are subtracted), **energy** $|\tfrac12 f^Tu - U|/U \le 1\,\%$ (also catching lost or mis-distributed moments and centrifugal loads), NaN/rigid-body motion, and a CalculiX log scan (`*ERROR`, zero pivot, singular matrix → fail; `*WARNING` counted in `Fem_SolverWarnings`, excluding harmless ccx 2.21 parameter-echo warnings on `TYPE=DISTRIBUTING` / `OP=NEW`).
 
-**Mesh convergence (VerificationFine):** the part is solved on $h$ and $h/1.5$; the finer result is reported with `Fem_MeshConverged`, `Fem_MeshDeltaCompliance`, `Fem_MeshDeltaDisplacement`, `Fem_MeshDeltaPeakStress`.
+**Mesh convergence (StandardFine):** the part is solved on $h$ and $h/1.5$; the finer result is reported with `Fem_MeshConverged`, `Fem_MeshDeltaCompliance`, `Fem_MeshDeltaDisplacement`, `Fem_MeshDeltaPeakStress`.
 
-**Stress-singularity detection (VerificationFine):** fixed supports, re-entrant corners and point-like loads create elastic singularities whose peak grows without bound ($\sigma \sim r^{\lambda-1}$; Williams 1952). On the mesh pair the **local peak** (maximum within one coarse element size) of every high-stress node is compared; growth > `SingularityGrowthThreshold` (10 %) with converged compliance marks the node singular. Only singular nodes plus one element layer are excluded from `Fem_MaxVonMisesMPa`, the location is logged and reported (`Fem_StressSingularityDetected`, `Fem_StressSingularityLocationMm`, `Fem_StressSingularityGrowth`), and the `.vtu` field `StressExcluded` shows the region. Resolved concentrations (fillets, holes) are not flagged and stay in the evaluation. Fix a flagged singularity in the geometry (fillet) or the boundary condition, not by excluding regions.
+**Stress-singularity detection (StandardFine):** fixed supports, re-entrant corners and point-like loads create elastic singularities whose peak grows without bound ($\sigma \sim r^{\lambda-1}$; Williams 1952). On the mesh pair the **local peak** (maximum within one coarse element size) of every high-stress node is compared; growth > `SingularityGrowthThreshold` (10 %) with converged compliance marks the node singular. Only singular nodes plus one element layer are excluded from `Fem_MaxVonMisesMPa`, the location is logged and reported (`Fem_StressSingularityDetected`, `Fem_StressSingularityLocationMm`, `Fem_StressSingularityGrowth`), and the `.vtu` field `StressExcluded` shows the region. Resolved concentrations (fillets, holes) are not flagged and stay in the evaluation. Fix a flagged singularity in the geometry (fillet) or the boundary condition, not by excluding regions.
 
 When `ExportVtu = true` (default), `CalculixVtuWriter` writes `job.vtu` (`VTK_QUADRATIC_TETRA`) with `Displacement_mm`, `VonMises_MPa`, `MaxPrincipal_MPa`, `BuildDirStress_MPa` and `StressExcluded`.
 
@@ -132,14 +132,14 @@ When `ExportVtu = true` (default), `CalculixVtuWriter` writes `job.vtu` (`VTK_QU
 The suite (`Solvers/Fem/Verification/FemBenchmarkSuite.cs`) runs real Gmsh + CalculiX with each preset's own settings — no per-case numerical overrides, no lowered gates. Reproduce with
 
 ```bash
-dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:VerificationFine] [--case Cantilever] [--out DIR]
+dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:StandardFine] [--case Cantilever] [--out DIR]
 ```
 
-which writes `verification-report.json`. The same cases run as `FemAnalyticalVerificationTests` (`Category=FemIntegration`). Every case additionally checks the equilibrium and energy gates with the production tolerances (equilibrium ≤ 1e-3 with the direct solver, ≤ 1e-2 with the PCG solver used above 300 k equations; measured ≤ 1.5e-3 with PCG, ≤ 1e-8 direct; energy ≤ 4e-7) and, in `VerificationFine`, mesh convergence $h \to h/1.5$.
+which writes `verification-report.json`. The same cases run as `FemAnalyticalVerificationTests` (`Category=FemIntegration`). Every case additionally checks the equilibrium and energy gates with the production tolerances (equilibrium ≤ 1e-3 with the direct solver, ≤ 1e-2 with the PCG solver used above 300 k equations; measured ≤ 1.5e-3 with PCG, ≤ 1e-8 direct; energy ≤ 4e-7) and, in `StandardFine`, mesh convergence $h \to h/1.5$.
 
 Measured 2026-12-17 with WP5.2.3 (`OutputIntegrationPointStress` enabled on the three hole-plate notch benchmarks; Gmsh 4.12.1, CalculiX 2.21, AlSi10Mg unless stated; relative error vs. reference; Gmsh runs with 4 threads, so repeated runs scatter by about ±0.2 pp; full machine-readable report in [`docs/verification/fem-verification-report.json`](verification/fem-verification-report.json)):
 
-| Case | Reference | Quantity | VerificationFine | Standard | FastConcept |
+| Case | Reference | Quantity | StandardFine | Medium | FastAndDirty |
 |---|---|---|---:|---:|---:|
 | Cantilever 100 × 10 × 10 mm | Timoshenko | tip deflection | −0.87 % | −1.08 % | −1.40 % |
 | | beam theory | σ_xx at L/2 | +0.02 % | +0.02 % | 0.00 % |
@@ -153,17 +153,17 @@ Measured 2026-12-17 with WP5.2.3 (`OutputIntegrationPointStress` enabled on the 
 | Kirsch plate, d/W = 0.05, ν = 0 | Peterson/Howland K_tn | σ_xx hole edge / nodal / Gauss IP | +0.09 % / **+2.29 %** / −1.78 % | +1.82 % / +4.80 % / −4.86 % | **+16.92 %** / **+23.57 %** / +1.85 % |
 | 3D hole plate, d/W = 0.1, t/d = 1.0, ν = 0.3 | Folias & Wang (1990) K_t,mid = 3.126 | σ_xx mid-plane (nodal / IP vM) | +0.79 % (305.0 / 293.2 MPa) | +0.43 % (308.7 / 289.0 MPa) | +11.34 % (523.8 / 599.6 MPa) |
 | | 3D triaxiality | σ_xx(mid) > σ_xx(surf); σ_zz(mid) > 0 | 315.1 > 273.1 MPa; σ_zz = 32.5 MPa | 314.0 > 271.4 MPa; σ_zz = 34.0 MPa | 348.0 > 294.9 MPa; σ_zz = 46.4 MPa |
-| L-bracket, sharp re-entrant corner | Williams (1952) | singularity detected at (40, 40) | yes, 0.68 mm | (VF only) | (VF only) |
-| L-bracket, fillet r = 10 mm | — | no node excluded near the fillet | yes (clamped support edge flagged) | (VF only) | (VF only) |
+| L-bracket, sharp re-entrant corner | Williams (1952) | singularity detected at (40, 40) | yes, 0.68 mm | (StandardFine only) | (StandardFine only) |
+| L-bracket, fillet r = 10 mm | — | no node excluded near the fillet | yes (clamped support edge flagged) | (StandardFine only) | (StandardFine only) |
 | Mechanism (sliding support only) | — | rejected | `FemRigidBody` | `FemRigidBody` | `FemRigidBody` |
 | Load bookkeeping (cylinders) | π/2·r_i·H | loaded area | −0.01 % / 0.00 % | | |
 
 **Documented accuracy (36/39 benchmark runs pass).**
-- **`VerificationFine` (11/13):** ≤ 2 % on displacements, section and reference-point stresses, including the new 3D finite-thickness hole plate `PlateWithHole3D` (`+0.79 %` at mid-plane; physical 3D triaxiality `σ_xx(mid) = 315.1 MPa > σ_xx(2D) = 303.5 MPa > σ_xx(surface) = 273.1 MPa` and `σ_zz(mid) = 32.5 MPa > 0`, `σ_zz(surface) = −0.75 MPa`). At curved `ν = 0` notches, the unextrapolated Gauss integration-point peak `Fem_MaxVonMisesIpMPa` is within 2 % (`−0.95 %` on `PlateWithHole`, `−1.78 %` on `KirschSmallHole`), while the conservative nodal peak `Fem_MaxVonMisesMPa` overshoots slightly (`+2.37 %` / `+2.29 %` vs. 2 % tol) due to C3D10 Gauss-point-to-node stress extrapolation at the curved boundary.
-- **`Standard` (13/13):** all 13 benchmarks pass within ≤ 5 % (`PlateWithHole3D` `+0.43 %`, `KirschSmallHole` nodal `+4.80 %`, hole edge `+1.82 %`, Gauss IP `−4.86 %`).
-- **`FastConcept` (13/13 after raising pre-remesh threshold to `100,000`):** Clean analytical STLs like `KirschSmallHole` (27,136 facets) now stay native to Gmsh instead of triggering pre-emptive QEM decimation at coarse `h = 10 mm`, keeping all 13 `FastConcept` checks within ≤ 15 % (pre-change `20,000` report snapshot recorded `12/13` with `+23.57 %` on `KirschSmallHole @ FastConcept`; see `fem-verification-report.json`).
+- **`StandardFine` (11/13):** ≤ 2 % on displacements, section and reference-point stresses, including the new 3D finite-thickness hole plate `PlateWithHole3D` (`+0.79 %` at mid-plane; physical 3D triaxiality `σ_xx(mid) = 315.1 MPa > σ_xx(2D) = 303.5 MPa > σ_xx(surface) = 273.1 MPa` and `σ_zz(mid) = 32.5 MPa > 0`, `σ_zz(surface) = −0.75 MPa`). At curved `ν = 0` notches, the unextrapolated Gauss integration-point peak `Fem_MaxVonMisesIpMPa` is within 2 % (`−0.95 %` on `PlateWithHole`, `−1.78 %` on `KirschSmallHole`), while the conservative nodal peak `Fem_MaxVonMisesMPa` overshoots slightly (`+2.37 %` / `+2.29 %` vs. 2 % tol) due to C3D10 Gauss-point-to-node stress extrapolation at the curved boundary.
+- **`Medium` (13/13):** all 13 benchmarks pass within ≤ 5 % (`PlateWithHole3D` `+0.43 %`, `KirschSmallHole` nodal `+4.80 %`, hole edge `+1.82 %`, Gauss IP `−4.86 %`).
+- **`FastAndDirty` (13/13 after raising pre-remesh threshold to `100,000`):** Clean analytical STLs like `KirschSmallHole` (27,136 facets) now stay native to Gmsh instead of triggering pre-emptive QEM decimation at coarse `h = 10 mm`, keeping all 13 `FastAndDirty` checks within ≤ 15 % (pre-change `20,000` report snapshot recorded `12/13` with `+23.57 %` on `KirschSmallHole @ FastAndDirty`; see `fem-verification-report.json`).
 
-**Hole-arc discretization check (48 vs. 96 segments).** Refining `QuarterPlateWithHole` from 48 to 96 quarter-circle segments was tested directly without changing presets or tolerances: it increased the STL facet count to 50,944–89,024 (`O(n²)` polar grid), triggering `StlSurfaceRemesher` on `Standard` (`PlateWithHole` nodal error worsened from `+3.27 %` to `+10.23 %`; `KirschSmallHole` from `+4.80 %` to `+14.29 %`) and worsening `PlateWithHole @ VerificationFine` even without remeshing (`+4.02 %` vs. `+2.37 %`, `minJac = 0.090` vs. `0.125`, while Gauss IP was `+0.88 %` vs. `−0.95 %`). The benchmarks therefore keep 48 segments; this confirms that the ~+2.3 % nodal overshoot on `VerificationFine` is C3D10 Gauss-point-to-node extrapolation, not 48-segment STL faceting. Not tuned away.
+**Hole-arc discretization check (48 vs. 96 segments).** Refining `QuarterPlateWithHole` from 48 to 96 quarter-circle segments was tested directly without changing presets or tolerances: it increased the STL facet count to 50,944–89,024 (`O(n²)` polar grid), triggering `StlSurfaceRemesher` on `Medium` (`PlateWithHole` nodal error worsened from `+3.27 %` to `+10.23 %`; `KirschSmallHole` from `+4.80 %` to `+14.29 %`) and worsening `PlateWithHole @ StandardFine` even without remeshing (`+4.02 %` vs. `+2.37 %`, `minJac = 0.090` vs. `0.125`, while Gauss IP was `+0.88 %` vs. `−0.95 %`). The benchmarks therefore keep 48 segments; this confirms that the ~+2.3 % nodal overshoot on `StandardFine` is C3D10 Gauss-point-to-node extrapolation, not 48-segment STL faceting. Not tuned away.
 
 ---
 

@@ -12,7 +12,7 @@ namespace FluidForge.Tests
     [Collection(ProcessWideStateCollection.Name)]
     public sealed class TwoTierRingSolidTests : TempDirectoryTest
     {
-        [Fact]
+        [RequiresPicoGkFact]
         public void Printable_Part_Is_One_Closed_Body_Within_180_Mm()
         {
             VascularProblemSpec spec = TwoTierRingProblem.BuildSpec(null);

@@ -203,6 +203,36 @@ namespace FluidForge.Tests
             Assert.Equal(1f, mesher.LastMeshMetrics[OpenFoamSnappyMesher.BudgetCappedKey]);
         }
 
+        /// <summary>SI-4.5: every value listed as fixed really appears in a generated case (the list cannot drift).</summary>
+        [Fact]
+        public void Fixed_Entries_Listed_For_The_Control_Room_Appear_In_The_Generated_Case()
+        {
+            string stlPath = WriteSimplePipeStl("fixed.stl");
+            string dir = Sub("fixed_entries");
+            var options = new OpenFoamOptions { DomainMode = "External3D", AddLayers = true, BaseCellSizeMm = 4f };
+            OpenFoamCaseGenerator.Generate(dir, new MeshRequest(stlPath, 1, 1, new SimulationConfig { MpiCores = 1 }, 1.0f, dir, 1.0f), options);
+            Assert.NotEmpty(OpenFoamCaseGenerator.FixedEntries);
+            foreach (FixedNativeEntry e in OpenFoamCaseGenerator.FixedEntries)
+            {
+                string text = File.ReadAllText(Path.Combine(dir, e.File.Replace('/', Path.DirectorySeparatorChar)));
+                string leaf = e.Key.Substring(e.Key.LastIndexOf('.') + 1);
+                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, $@"\b{System.Text.RegularExpressions.Regex.Escape(leaf)}\s+{System.Text.RegularExpressions.Regex.Escape(e.Value)};"),
+                    $"{e.File}: '{leaf} {e.Value};' not found");
+            }
+
+            // SI-5: the values as written are recorded next to the case (run dir/native-values/openfoam_<case>.json).
+            string recorded = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dir))!, "native-values", "openfoam_" + Path.GetFileName(dir) + ".json");
+            Assert.True(File.Exists(recorded), recorded);
+            var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(recorded))!;
+            var values = record["Values"]!.AsArray();
+            string Written(string setting, string keyEnd) => values.First(v => v!["Setting"]!.GetValue<string>() == setting && v["Key"]!.GetValue<string>().EndsWith(keyEnd))!["Written"]!.GetValue<string>();
+            Assert.Equal("5", Written("NRelaxIter", "nRelaxIter"));
+            Assert.Equal(options.BoundaryLayerLayers.ToString(), Written("BoundaryLayerLayers", "nSurfaceLayers"));
+            Assert.Equal(options.Application, Written("Application", "application"));
+            Assert.Equal(OpenFoamCaseGenerator.FixedEntries.Count, record["Fixed"]!.AsArray().Count);
+            Assert.All(record["Fixed"]!.AsArray(), f => Assert.Equal(f!["Expected"]!.GetValue<string>(), f["Written"]!.GetValue<string>()));
+        }
+
         [Fact]
         public void AddLayersControls_Emits_Default_And_Organic_Parameters_And_RetryLadder_Tracks_Stage()
         {
@@ -231,12 +261,12 @@ namespace FluidForge.Tests
                 AddLayers = true,
                 BaseCellSizeMm = 4f,
                 LayerFeatureAngleDeg = 120f,
-                SlipFeatureAngleDeg = 30f,
-                MinMedialAxisAngleDeg = 120f,
+                SlipFeatureAngle = 30f,
+                MinMedialAxisAngle = 120f,
                 MaxThicknessToMedialRatio = 0.45f,
-                LayerRelaxIterations = 8,
-                LayerRelaxedIterations = 20,
-                LayerMedialAxisIterations = 10
+                NRelaxIter = 8,
+                NRelaxedIter = 20,
+                NMedialAxisIter = 10
             };
             OpenFoamCaseGenerator.Generate(organicDir, new MeshRequest(stlPath, 1, 1, config, 1.0f, organicDir, 1.0f), organicOpts);
             string organicSnappy = File.ReadAllText(Path.Combine(organicDir, "system", "snappyHexMeshDict"));

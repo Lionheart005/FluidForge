@@ -28,13 +28,15 @@ namespace FluidForge.Core
         }
 
         /// <summary>
-        /// Returns <c>true</c> for coarse/low-fidelity labels (<c>Coarse</c>, <c>FastConcept</c>, <c>Low</c>).
+        /// Returns <c>true</c> for coarse/low-fidelity labels (<c>Coarse</c>, <c>FastAndDirty</c>, its former name
+        /// <c>FastConcept</c> as found in older results, <c>Low</c>).
         /// </summary>
         public static bool IsCoarse(string? level)
         {
             if (string.IsNullOrWhiteSpace(level)) return false;
             string trimmed = level.Trim();
             return trimmed.Equals(Coarse, StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("FastAndDirty", StringComparison.OrdinalIgnoreCase)
                 || trimmed.Equals("FastConcept", StringComparison.OrdinalIgnoreCase)
                 || trimmed.Equals("Low", StringComparison.OrdinalIgnoreCase);
         }
@@ -142,6 +144,13 @@ namespace FluidForge.Core
         public bool IsPreConstraintInfeasible => FailedStage == EvaluationFailureStage.PreConstraint;
 
         public float Fitness { get; set; }
+
+        /// <summary>
+        /// Phase 6 (6A.5): specification version (<c>v1</c>, <c>v2</c>, …) in effect when this variant was evaluated,
+        /// see <c>spec-history.json</c>. <c>null</c> for records of runs from before Phase 6.
+        /// </summary>
+        public string? SpecVersion { get; set; }
+
         public string StlPath { get; set; } = "";
         public string MeshPath { get; set; } = "";
 

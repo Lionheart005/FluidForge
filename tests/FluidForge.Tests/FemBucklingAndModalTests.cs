@@ -374,7 +374,7 @@ namespace FluidForge.Tests
     [Trait("Category", "FemIntegration")]
     public sealed class FemBucklingAndModalIntegrationTests : IDisposable
     {
-        private const string Preset = "Fem:StaticLinear:VerificationFine";
+        private const string Preset = "Fem:StaticLinear:StandardFine";
         private readonly ITestOutputHelper _output;
         private readonly string _tempRoot;
 

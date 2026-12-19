@@ -59,7 +59,7 @@ Solves coupled momentum + turbulence + energy/temperature inside the **fluid reg
     1. **Laminar Parallel-Plate / Circular Duct Heat Transfer** (fully developed $Nu = 3.66$ isothermal / $4.36$ isoflux for tube; $Nu = 7.54$ / $8.24$ for parallel plates — target `< 5%`),
     2. **Turbulent Pipe Forced Convection** vs. **Gnielinski / Dittus-Boelter correlation** (target `< 10%`).
 - **Curated, Tested Thermal Presets (`SimulationPresets.cs`):**
-  - `Thermal:Convection:FastConcept`, `Thermal:Convection:StandardRans`, `Thermal:Convection:VerificationFine` (with curated fluid property presets: `Air_20C`, `Water_20C`, `WaterGlycol_50_50`, `Oil_ISO32`).
+  - `Thermal:Convection:FastAndDirty`, `Thermal:Convection:Medium`, `Thermal:Convection:StandardFine` (with curated fluid property presets: `Air_20C`, `Water_20C`, `WaterGlycol_50_50`, `Oil_ISO32`).
 
 ### 3.2 Stage 7c — Multi-Region Conjugate Heat Transfer (CHT — `chtMultiRegionSimpleFoam`)
 Adds true **solid-body heat conduction inside the fins** coupled across the solid-fluid interface — essential when fin efficiency $\eta_f < 1$ matters (long thin fins, polymer/titanium/stainless heat sinks, or two-fluid heat exchangers where heat conducts across a separating wall):
@@ -69,7 +69,7 @@ Adds true **solid-body heat conduction inside the fins** coupled across the soli
 - **Solid Thermal Material Properties:** Extends the material library (shared with Phase 5 FEM) with thermal conductivity $k_s$ and specific heat $c_p$ (`AlSi10Mg`, `CuCrZr`, `Steel_316L`, `Ti6Al4V`, `GraphitePolymer`).
 - **Analytical CHT Verification Benchmark:**
   - **1D/3D Straight Rectangular Fin in Cross-Flow / Channel Flow:** Verify simulated solid base-to-tip temperature profile and total heat dissipation against the exact analytical fin-efficiency solution $\eta_f = \tanh(mL)/(mL)$ (target `< 5%`).
-- **Curated CHT Presets:** `Thermal:CHT:StandardRans` and `Thermal:CHT:VerificationFine`.
+- **Curated CHT Presets:** `Thermal:CHT:Medium` and `Thermal:CHT:StandardFine`.
 
 ---
 

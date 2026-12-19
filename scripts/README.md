@@ -187,7 +187,9 @@ The best variant is listed in `results.csv` (highest `Fitness`) and at the end o
 | `Model_GenX_VarY.stl` | Generated geometry (plus optional `*_printable.stl` for vascular projects) |
 | `Model_GenX_VarY.su2` | Computational mesh (SU2 projects) |
 | `Meshing_GenX_VarY.geo` | Gmsh script (SU2 projects) |
-| `openfoam_case/` | OpenFOAM case directory (`constant/`, `system/`, time folders, `postProcessing/`) |
+| `OpenFoamCase_GenX_VarY_<Stage>/` | OpenFOAM case directory (`constant/`, `system/`, time folders, `postProcessing/`) |
+| `native-values/<tool>_<case>.json` | Values as written into the generated solver input (OpenFOAM dictionaries, `job.inp`, `.geo`, `.cfg`), per case; small, included in `pull-meta` |
+| `preset-diff.json`, `diagnose.json`, `spec-history.json` | Phase 6: preset vs. effective values, deterministic run diagnostics, specification versions |
 | `pareto_front.json` | Non-dominated Pareto front summary (multi-objective runs) |
 | `pareto/` | Exported STLs of all Pareto-optimal variants (multi-objective runs) |
 | `error-logs/` | Console output of failed SU2 / OpenFOAM runs |
@@ -230,9 +232,12 @@ ssh my-server 'echo "Cores: $(nproc)"; uptime'
 
 ## How Deployment Works
 
-1. `src/`, `config/`, and `scripts/` are packed, excluding `bin/`, `obj/`, `*.local.json`,
-   `*.md`, `*.ps1`, and `*.pdf`.
-2. A SHA-256 fingerprint over paths and contents is compared against `.deploy_hash` on the server.
+1. `src/`, `config/`, `scripts/` and `third_party/` are packed from disk (not from git, so local projects that are
+   not committed deploy too), excluding `bin/`, `obj/`, `*.local.json`, `*.md`, `*.ps1`, `*.pdf` and brief
+   attachments (`.control-room/attachments/`). The selection is defined in `scripts/sync/deploy-files.rules`.
+2. A SHA-256 fingerprint over paths and contents is compared against `.deploy_hash` on the server. The Control
+   Room computes the same fingerprint from the same rules file and starts a run on the server only when both
+   match (*Launch on server*).
 3. **Unchanged** -> no upload; an active run is left untouched.
 4. **Changed while running** -> stops the active run, uploads, builds, and restarts
    (unless `-NoRestart` is passed, which uploads without building).
@@ -272,3 +277,52 @@ For a fresh Linux server without `sudo`:
   Verify `MpiCores` and `MpiRunPath` in `src/projects/<Project>/simulation.json`.
 - **`X connection broken` / `Display already in use`:**
   Always use `xvfb-run -a` (automatic display selection); clean up stale instances with `pkill -9 -f Xvfb` if needed.
+
+## `visualization/` (Phase 6)
+
+| Script | Purpose |
+| :--- | :--- |
+| `render_inspection_sheet.py` | Deterministic headless renderer for the Engineering Inspection Sheet, the parameter strip and variant thumbnails (pyvista/vtk in `opt-py`). Called by `FluidForge <Name> --smoke-test --render`, `--inspect` and `--thumbnails`; usable directly: `python render_inspection_sheet.py --stl part.stl --out sheet.png [--patch inlet=inlet.stl] [--zones zones.json]`. |
+| `test_render_inspection_sheet.py` | Renderer test: builds a tube with known dimensions (60 × 20 × 20 mm, 2 mm wall), renders sheet, strip and thumbnail and checks bounding box, watertightness, volume (±1 %) and the thickness estimate. Run with the `opt-py` interpreter; exit code 0 = passed. |
+
+## Optional core lock during agent sessions (Phase 6)
+
+| Script | Purpose |
+| :--- | :--- |
+| `core-lock.sh lock\|unlock\|status` | Removes (or restores) write permission on every git-tracked file under `src/FluidForge/`, `schemas/` and `studio/` and on their folders. Build output (`bin/`, `obj/`, `node_modules/`) stays writable, so build once before locking. |
+| `core-lock.ps1 lock\|unlock\|status` | Windows equivalent using the read-only file attribute (does not prevent creating new files). |
+
+Hygiene, not a security boundary: the owner can always unlock. The authority on core integrity is the Control Room's independent git check, which works with or without the lock.
+
+## Read-only key for an agent (Phase 6, K5)
+
+An AI agent may **watch** runs on the server (status, log, result metadata), but must never change them. Give it its
+own SSH key whose only possible command is `scripts/sim-readonly.sh`. Your own key stays unrestricted.
+
+1. On your machine, create a key for the agent (no passphrase, so the agent can use it non-interactively):
+
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/fluidforge_agent -N "" -C fluidforge-agent
+   ```
+
+2. On the server, append one line to `~/.ssh/authorized_keys` (adjust the path if you deploy with `-RemoteDir`):
+
+   ```text
+   command="bash ~/Documents/FluidForge/scripts/sim-readonly.sh",restrict ssh-ed25519 AAAA...contents of fluidforge_agent.pub... fluidforge-agent
+   ```
+
+   `restrict` disables port, agent and X11 forwarding and the terminal; `command=` replaces whatever the client asks
+   for. The script is deployed with the other scripts (`sim.ps1 deploy`).
+
+3. Tell the agent to use only this key (e.g. a host alias `fluidforge-ro` with `IdentityFile ~/.ssh/fluidforge_agent`
+   and `IdentitiesOnly yes` in `~/.ssh/config`):
+
+   ```bash
+   ssh fluidforge-ro "SIM_PROJECT=TwoTierRing status"
+   ssh fluidforge-ro "SIM_PROJECT=TwoTierRing log 200"
+   ssh fluidforge-ro "pack-stream TwoTierRing meta" > meta.tar.gz   # CSV, JSON, journal, previews
+   ```
+
+Allowed: `status [N]`, `log [N] [yes|no]`, `results [N]`, `running`, `hash`, `projects`, `lastproject`,
+`pack-stream <Project> meta`. Everything else (start, stop, delete, build, shells, scp, sftp) is refused with exit
+code 126. The Control Room's *Sync* and *Launch on server* use your own key, not this one.

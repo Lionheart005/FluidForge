@@ -4,6 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using FluidForge.Core;
+using FluidForge.Solvers.Common;
 
 namespace FluidForge.Solvers.Fem
 {
@@ -52,6 +54,25 @@ namespace FluidForge.Solvers.Fem
             => GenerateDeck(caseDirectory, meshInpFileName, options, meta, solver, mappedPressures).JobInpPath;
 
         /// <summary>Writes the deck and returns its path together with the reference-node assignment.</summary>
+        /// <summary>
+        /// SI-5: records what was written into job.inp and the Gmsh script of this case (newest <c>.geo</c> in the case
+        /// directory or its parent) as <c>native-values/fem_&lt;case&gt;.json</c> in the run directory.
+        /// </summary>
+        private static void WriteNativeValues(string caseDirectory, string jobInpPath)
+        {
+            string caseFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(caseDirectory));
+            string? runDir = Path.GetDirectoryName(caseFull);
+            if (runDir == null) return;
+            string? geo = new[] { caseFull, runDir }
+                .SelectMany(d => Directory.Exists(d) ? Directory.GetFiles(d, "*.geo") : Array.Empty<string>())
+                .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            string caseName = Path.GetFileName(caseFull);
+            NativeValuesWriter.TryWrite(runDir, "fem_" + (caseName.StartsWith("FemCase_", StringComparison.Ordinal) ? caseName["FemCase_".Length..] : caseName),
+                () => NativeValuesWriter.Build("solvers/fem.json", typeof(FemOptions), GmshFemMesher.FixedEntries,
+                    file => file.Contains(".inp", StringComparison.Ordinal) ? File.ReadAllText(jobInpPath)
+                          : file.Contains(".geo", StringComparison.Ordinal) && geo != null ? File.ReadAllText(geo) : null));
+        }
+
         public static CalculixDeck GenerateDeck(
             string caseDirectory,
             string meshInpFileName,
@@ -221,6 +242,7 @@ namespace FluidForge.Solvers.Fem
 
             string jobInpPath = Path.Combine(caseDirectory, "job.inp");
             File.WriteAllText(jobInpPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            WriteNativeValues(caseDirectory, jobInpPath);
             return new CalculixDeck(jobInpPath, couplings);
         }
 

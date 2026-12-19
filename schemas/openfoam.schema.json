@@ -12,43 +12,63 @@
       "type": "object",
       "additionalProperties": {
         "type": "number"
-      }
+      },
+      "description": "FluidForge only (no OpenFOAM keyword). Convergence judge: per-metric absolute drift floors."
     },
     "AddLayers": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayers (written 1:1). Also enables FluidForge\u0027s layer-coverage gate."
     },
     "AngleOfAttackDeg": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: 0/U \u2192 internalField / inlet; system/controlDict \u2192 functions.forceCoeffs.liftDir / dragDir (value computed by FluidForge). Rotates the inflow and the force directions in the XZ plane."
+    },
+    "Application": {
+      "type": "string",
+      "default": "simpleFoam",
+      "description": "OpenFOAM: system/controlDict \u2192 application (written 1:1). Former name \u0027Solver\u0027 (renamed to the OpenFOAM keyword; not to be confused with Stages[].Solver)."
+    },
+    "Solver": {
+      "type": "string",
+      "description": "Former name of \u0027Application\u0027 (still accepted; rename it). OpenFOAM: system/controlDict \u2192 application (written 1:1). Former name \u0027Solver\u0027 (renamed to the OpenFOAM keyword; not to be confused with Stages[].Solver).",
+      "deprecated": true
     },
     "AutoRestartOnDrift": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "FluidForge only (no OpenFOAM keyword). Restarts from latestTime with tighter residualControl when the trailing window drifts."
     },
     "BaseCellSizeMm": {
       "type": "number",
-      "default": 2
+      "default": 2,
+      "description": "OpenFOAM: system/blockMeshDict \u2192 blocks (cell counts) (value computed by FluidForge). Background cell size (mm; 0 = auto from CellsPerCharacteristicLength)."
     },
     "BoundaryLayerExpansionRatio": {
       "type": "number",
-      "default": 1.2
+      "default": 1.2,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.expansionRatio (value computed by FluidForge). Written 1:1 in manual layer mode; with TargetYPlus \u003E 0 and (BaseCellSizeMm \u003C= 0 or BoundaryLayerLayers \u003C= 0) FluidForge\u0027s layer planner computes the written value from y\u002B."
     },
     "BoundaryLayerLayers": {
       "type": "integer",
-      "default": 5
+      "default": 5,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.layers.\u003Cwall\u003E.nSurfaceLayers (value computed by FluidForge). Written 1:1 in manual layer mode; with TargetYPlus \u003E 0 and (BaseCellSizeMm \u003C= 0 or BoundaryLayerLayers \u003C= 0) FluidForge\u0027s layer planner computes the written value from y\u002B. 0 = auto."
     },
     "CellsPerCharacteristicLength": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: system/blockMeshDict \u2192 blocks (cell counts); system/snappyHexMeshDict \u2192 castellatedMeshControls.refinementSurfaces.\u003Cwall\u003E.level (value computed by FluidForge). Auto sizing: surface cells per D_h (Internal3D) or L (External3D)."
     },
     "CellsPerSmallestPort": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: system/blockMeshDict \u2192 blocks (cell counts) (value computed by FluidForge). Auto sizing: minimum surface cells across the smallest port."
     },
     "ConvergenceCheckInterval": {
       "type": "integer",
-      "default": 0
+      "default": 0,
+      "description": "FluidForge only (no OpenFOAM keyword). Iteration block size for FluidForge\u0027s convergence checks (0 = one run up to endTime)."
     },
     "CustomDictionaryOverrides": {
       "type": "object",
@@ -57,295 +77,387 @@
         "additionalProperties": {
           "type": "string"
         }
-      }
+      },
+      "description": "OpenFOAM: \u003Cdictionary\u003E \u2192 \u003Ckeyword\u003E (written 1:1). Pass-through: any keyword of any generated dictionary, e.g. { \u0022system/fvSolution\u0022: { \u0022nNonOrthogonalCorrectors\u0022: \u00222\u0022 } }."
     },
     "CustomTemplateDirectory": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "description": "OpenFOAM: system/* | constant/* | 0/* \u2192 whole file (written 1:1). Directory of complete dictionaries that replace the generated ones."
     },
     "DecompositionMethod": {
       "type": "string",
-      "default": "scotch"
+      "default": "scotch",
+      "description": "OpenFOAM: system/decomposeParDict \u2192 method (written 1:1)."
     },
     "Density": {
       "type": "number",
-      "default": 998.2
+      "default": 998.2,
+      "description": "OpenFOAM: constant/transportProperties \u2192 nu; 0/U \u2192 boundaryField.\u003Cinlet\u003E.rhoInlet (value computed by FluidForge). Kinematic viscosity nu = mu / rho; rhoInlet for mass flow inlets; rhoInf for forces."
     },
     "DomainMode": {
       "type": "string",
-      "default": "Internal3D"
+      "default": "Internal3D",
+      "description": "FluidForge only (no OpenFOAM keyword). Selects the case setup: Internal3D (duct with inlet/outlet patches) or External3D (wind tunnel built by blockMesh)."
     },
     "DynamicViscosity": {
       "type": "number",
-      "default": 0.001002
+      "default": 0.001002,
+      "description": "OpenFOAM: constant/transportProperties \u2192 nu (value computed by FluidForge). Written as kinematic viscosity nu = mu / rho."
     },
     "EndTime": {
       "type": "integer",
-      "default": 1000
+      "default": 1000,
+      "description": "OpenFOAM: system/controlDict \u2192 endTime (written 1:1). With ConvergenceCheckInterval \u003E 0 FluidForge advances in blocks up to this value."
     },
     "ExportVtk": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "FluidForge only (no OpenFOAM keyword). Runs foamToVTK after the solver."
     },
     "FallbackToCfMesh": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "FluidForge only (no OpenFOAM keyword). Runs cfMesh cartesianMesh when snappyHexMesh fails."
     },
     "FeatureAngleDeg": {
       "type": "number",
-      "default": 30
+      "default": 30,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.resolveFeatureAngle; system/surfaceFeatureExtractDict \u2192 extractFromSurfaceCoeffs.includedAngle (value computed by FluidForge). One value, two keywords: resolveFeatureAngle = x and surfaceFeatureExtract includedAngle = 180 - x."
     },
     "FinalLayerThickness": {
       "type": "number",
-      "default": 0.5
+      "default": 0.5,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.finalLayerThickness (written 1:1). Written only when relativeSizes is true."
     },
     "FirstLayerThickness": {
       "type": "number",
-      "default": 0.05
+      "default": 0.05,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.firstLayerThickness (value computed by FluidForge). Written 1:1 in manual layer mode; with TargetYPlus \u003E 0 and (BaseCellSizeMm \u003C= 0 or BoundaryLayerLayers \u003C= 0) FluidForge\u0027s layer planner computes the written value from y\u002B. Written only when relativeSizes is false."
     },
     "FreestreamTurbulenceIntensity": {
       "type": "number",
-      "default": 0.002
+      "default": 0.002,
+      "description": "OpenFOAM: 0/k \u2192 internalField / inlet (value computed by FluidForge). External3D freestream k from Tu and the inflow speed."
     },
     "FreestreamViscosityRatio": {
       "type": "number",
-      "default": 1
+      "default": 1,
+      "description": "OpenFOAM: 0/omega \u2192 internalField / inlet; 0/nut \u2192 internalField / inlet (value computed by FluidForge). External3D freestream omega from nu_t/nu."
     },
     "HydraulicDiameter": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: 0/omega \u2192 boundaryField.\u003Cinlet\u003E (value computed by FluidForge). Mixing length of the inlet turbulence (0 = from the inlet patch area)."
     },
     "InletCondition": {
       "type": "string",
-      "default": "Velocity"
+      "default": "Velocity",
+      "description": "OpenFOAM: 0/U \u2192 boundaryField.\u003Cinlet\u003E.type (value computed by FluidForge). Velocity -\u003E fixedValue; VolumetricFlowRate / MassFlowRate -\u003E flowRateInletVelocity."
     },
     "InletDirection": {
       "type": "array",
       "items": {
         "type": "number"
-      }
+      },
+      "description": "OpenFOAM: 0/U \u2192 boundaryField.\u003Cinlet\u003E.value (value computed by FluidForge). Empty = negated area-weighted inlet normal (External3D: from AngleOfAttackDeg)."
     },
     "InletMassFlowRate": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: 0/U \u2192 boundaryField.\u003Cinlet\u003E.massFlowRate (written 1:1)."
     },
     "InletPatchName": {
       "type": "string",
-      "default": "inlet"
+      "default": "inlet",
+      "description": "OpenFOAM: constant/triSurface \u002B 0/* \u2192 patch name (written 1:1). Patch name in the multi-solid STL and every dictionary."
     },
     "InletVelocity": {
       "type": "number",
-      "default": 1
+      "default": 1,
+      "description": "OpenFOAM: 0/U \u2192 boundaryField.\u003Cinlet\u003E.value; system/controlDict \u2192 functions.forceCoeffs.magUInf (value computed by FluidForge). Inlet speed times the inlet direction; External3D also forceCoeffs magUInf."
     },
     "InletVolumetricFlowRate": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: 0/U \u2192 boundaryField.\u003Cinlet\u003E.volumetricFlowRate (written 1:1)."
     },
     "LayerCoverageGate": {
       "type": "string",
-      "default": "Fail"
+      "default": "Fail",
+      "description": "FluidForge only (no OpenFOAM keyword). Gate switch for the layer coverage (Off / Warn / Fail at 85 %)."
     },
     "LayerFeatureAngleDeg": {
       "type": "number",
-      "default": 60
-    },
-    "LayerMedialAxisIterations": {
-      "type": "integer",
-      "default": 0
-    },
-    "LayerRelaxIterations": {
-      "type": "integer",
-      "default": 5
-    },
-    "LayerRelaxedIterations": {
-      "type": "integer",
-      "default": 0
+      "default": 60,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.featureAngle (written 1:1). Named with \u0027Layer\u0027 because castellatedMeshControls has a different feature angle (FeatureAngleDeg)."
     },
     "MaxConvergenceRestarts": {
       "type": "integer",
-      "default": 3
+      "default": 3,
+      "description": "FluidForge only (no OpenFOAM keyword). Maximum automatic restarts (AutoRestartOnDrift)."
     },
     "MaxGlobalCells": {
       "type": "integer",
-      "default": 15000000
+      "default": 15000000,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.maxGlobalCells (written 1:1)."
     },
     "MaxLocalCells": {
       "type": "integer",
-      "default": 4000000
+      "default": 4000000,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.maxLocalCells (written 1:1). Serial meshing writes max(maxLocalCells, maxGlobalCells)."
     },
     "MaxMassBalanceErrorPercent": {
       "type": "number",
-      "default": 1
+      "default": 1,
+      "description": "FluidForge only (no OpenFOAM keyword). Gate: mass-balance error of the converged solution above this fails the run."
     },
     "MaxNonOrthogonality": {
       "type": "number",
-      "default": 65
+      "default": 65,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 meshQualityControls.maxNonOrtho (written 1:1). Also FluidForge\u0027s checkMesh gate: a mesh above this value fails the mesh stage."
     },
     "MaxSkewness": {
       "type": "number",
-      "default": 4
+      "default": 4,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 meshQualityControls.maxBoundarySkewness; system/snappyHexMeshDict \u2192 meshQualityControls.maxInternalSkewness (written 1:1). One value for both keywords; also FluidForge\u0027s checkMesh gate."
     },
     "MaxThicknessToMedialRatio": {
       "type": "number",
-      "default": 0.3
+      "default": 0.3,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.maxThicknessToMedialRatio (written 1:1)."
     },
     "MesherBackend": {
       "type": "string",
-      "default": "SnappyHexMesh"
+      "default": "SnappyHexMesh",
+      "description": "FluidForge only (no OpenFOAM keyword). Selects the meshing application: snappyHexMesh or cfMesh cartesianMesh."
     },
     "MinFirstLayerToSurfaceCellRatio": {
       "type": "number",
-      "default": 0.033333335
+      "default": 0.033333335,
+      "description": "FluidForge only (no OpenFOAM keyword). Layer planner robustness limit: raises the effective y\u002B when the first layer is too thin for the surface cell."
     },
     "MinLayerCoveragePercent": {
       "type": "number",
-      "default": 50
+      "default": 50,
+      "description": "FluidForge only (no OpenFOAM keyword). Gate: wall layer coverage parsed from the snappyHexMesh log below this fails the mesh stage."
     },
     "MinLayerThickness": {
       "type": "number",
-      "default": 0.1
+      "default": 0.1,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.minThickness (value computed by FluidForge). Written 1:1 in manual layer mode; with TargetYPlus \u003E 0 and (BaseCellSizeMm \u003C= 0 or BoundaryLayerLayers \u003C= 0) FluidForge\u0027s layer planner computes the written value from y\u002B."
+    },
+    "MinMedialAxisAngle": {
+      "type": "number",
+      "default": 90,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.minMedialAxisAngle (written 1:1)."
     },
     "MinMedialAxisAngleDeg": {
       "type": "number",
-      "default": 90
+      "description": "Former name of \u0027MinMedialAxisAngle\u0027 (still accepted; rename it). OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.minMedialAxisAngle (written 1:1).",
+      "deprecated": true
     },
     "MinUnsteadyIterations": {
       "type": "integer",
-      "default": 2000
+      "default": 2000,
+      "description": "FluidForge only (no OpenFOAM keyword). Gate: minimum iterations before an UnsteadyStationary verdict is accepted."
     },
     "MinUnsteadyPeriods": {
       "type": "number",
-      "default": 2.5
+      "default": 2.5,
+      "description": "FluidForge only (no OpenFOAM keyword). Gate: minimum oscillation periods inside the averaging window."
     },
     "MpiRunPath": {
       "type": "string",
-      "default": "/usr/bin/mpirun"
+      "default": "/usr/bin/mpirun",
+      "description": "Machine setting (not part of the problem). MPI launcher."
+    },
+    "NMedialAxisIter": {
+      "type": "integer",
+      "default": 0,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.nMedialAxisIter (written 1:1). \u003C= 0 omits the keyword."
+    },
+    "LayerMedialAxisIterations": {
+      "type": "integer",
+      "description": "Former name of \u0027NMedialAxisIter\u0027 (still accepted; rename it). OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.nMedialAxisIter (written 1:1). \u003C= 0 omits the keyword.",
+      "deprecated": true
+    },
+    "NRelaxIter": {
+      "type": "integer",
+      "default": 5,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.nRelaxIter (written 1:1). addLayersControls only (snapControls.nRelaxIter is fixed at 5); at least 1."
+    },
+    "LayerRelaxIterations": {
+      "type": "integer",
+      "description": "Former name of \u0027NRelaxIter\u0027 (still accepted; rename it). OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.nRelaxIter (written 1:1). addLayersControls only (snapControls.nRelaxIter is fixed at 5); at least 1.",
+      "deprecated": true
+    },
+    "NRelaxedIter": {
+      "type": "integer",
+      "default": 0,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.nRelaxedIter (written 1:1). \u003C= 0 omits the keyword."
+    },
+    "LayerRelaxedIterations": {
+      "type": "integer",
+      "description": "Former name of \u0027NRelaxedIter\u0027 (still accepted; rename it). OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.nRelaxedIter (written 1:1). \u003C= 0 omits the keyword.",
+      "deprecated": true
     },
     "OpenFoamBashrcPath": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "description": "Machine setting (not part of the problem). Path of etc/bashrc."
     },
     "OutletPatchPrefix": {
       "type": "string",
-      "default": "outlet"
+      "default": "outlet",
+      "description": "OpenFOAM: constant/triSurface \u002B 0/* \u2192 patch name prefix (written 1:1). Patches whose name starts with this prefix are outlets."
     },
     "OutletPressure": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: 0/p \u2192 boundaryField.\u003Coutlet*\u003E.value (written 1:1). Kinematic pressure p/rho."
     },
     "ReferenceArea": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "OpenFOAM: system/controlDict \u2192 functions.forceCoeffs.Aref (written 1:1). 0 = from ReferenceAreaMetric."
     },
     "ReferenceAreaMetric": {
       "type": "string",
-      "default": "FrontalArea"
+      "default": "FrontalArea",
+      "description": "OpenFOAM: system/controlDict \u2192 functions.forceCoeffs.Aref (value computed by FluidForge). Geometry metric (mm^2) used as Aref when ReferenceArea is 0."
     },
     "ReferenceLength": {
       "type": "number",
-      "default": 0.1
+      "default": 0.1,
+      "description": "OpenFOAM: system/controlDict \u2192 functions.forceCoeffs.lRef (written 1:1). Also used by FluidForge for the Reynolds number."
     },
     "RelativeDriftTolerance": {
       "type": "number",
-      "default": 0.005
+      "default": 0.005,
+      "description": "FluidForge only (no OpenFOAM keyword). Convergence judge: allowed relative drift across the trailing window."
     },
     "RelativeLayerSizes": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.relativeSizes (value computed by FluidForge). Written 1:1 in manual layer mode; with TargetYPlus \u003E 0 and (BaseCellSizeMm \u003C= 0 or BoundaryLayerLayers \u003C= 0) FluidForge\u0027s layer planner computes the written value from y\u002B."
     },
     "ResidualTarget": {
       "type": "number",
-      "default": 0.0001
+      "default": 0.0001,
+      "description": "OpenFOAM: system/fvSolution \u2192 SIMPLE.residualControl.{p, U, (k|omega|epsilon|nuTilda)} (value computed by FluidForge). Same value for p, U and the turbulence fields; also FluidForge\u0027s convergence judge."
     },
     "ResidualTargetFloor": {
       "type": "number",
-      "default": 1E-07
+      "default": 1E-07,
+      "description": "FluidForge only (no OpenFOAM keyword). Lowest residualControl value automatic restarts may set."
     },
     "ResultMetrics": {
       "type": "object",
       "additionalProperties": {
         "type": "string"
-      }
+      },
+      "description": "FluidForge only (no OpenFOAM keyword). Maps FluidForge metric names to post-processed values (forces, pressure drop)."
     },
     "SecondOrderTurbulence": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "OpenFOAM: system/fvSchemes \u2192 divSchemes.div(phi,k|omega|epsilon|nuTilda) (value computed by FluidForge). true: bounded Gauss linearUpwind for k/omega/epsilon/nuTilda instead of upwind."
     },
     "SerialSnappyMeshing": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "FluidForge only (no OpenFOAM keyword). Runs snappyHexMesh on one core (deterministic mesh) while the solver stays parallel."
+    },
+    "SlipFeatureAngle": {
+      "type": "number",
+      "default": 0,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.slipFeatureAngle (written 1:1). \u003C= 0 omits the keyword."
     },
     "SlipFeatureAngleDeg": {
       "type": "number",
-      "default": 0
-    },
-    "Solver": {
-      "type": "string",
-      "default": "simpleFoam"
+      "description": "Former name of \u0027SlipFeatureAngle\u0027 (still accepted; rename it). OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.slipFeatureAngle (written 1:1). \u003C= 0 omits the keyword.",
+      "deprecated": true
     },
     "SurfaceRefinementLevelMax": {
       "type": "integer",
-      "default": 2
+      "default": 2,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.refinementSurfaces.\u003Cwall\u003E.level (value computed by FluidForge). Written as the second number of level (min max); auto sizing adjusts it."
     },
     "SurfaceRefinementLevelMin": {
       "type": "integer",
-      "default": 1
+      "default": 1,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.refinementSurfaces.\u003Cwall\u003E.level (value computed by FluidForge). Written as the first number of level (min max); auto sizing adjusts it."
     },
     "SymmetryPlane": {
       "type": "string",
-      "default": "None"
+      "default": "None",
+      "description": "OpenFOAM: system/blockMeshDict \u2192 boundary (symmetryPlane) (value computed by FluidForge). Builds the half model with a symmetryPlane patch at Y=0 or Z=0."
     },
     "TargetYPlus": {
       "type": "number",
-      "default": 5
+      "default": 5,
+      "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.firstLayerThickness / nSurfaceLayers (value computed by FluidForge). Layer planner input (first layer height from y\u002B) and FluidForge\u0027s y\u002B warning."
     },
     "TrailingWindowFraction": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "description": "FluidForge only (no OpenFOAM keyword). Convergence judge: trailing window as a fraction of the samples (0 = TrailingWindowIterations)."
     },
     "TrailingWindowIterations": {
       "type": "integer",
-      "default": 100
+      "default": 100,
+      "description": "FluidForge only (no OpenFOAM keyword). Convergence judge: trailing window for drift and metric averaging."
     },
     "TreatUnconvergedAsFailed": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "FluidForge only (no OpenFOAM keyword). Gate: unconverged runs count as failed."
     },
     "TunnelDownstreamFactor": {
       "type": "number",
-      "default": 15
+      "default": 15,
+      "description": "OpenFOAM: system/blockMeshDict \u2192 vertices (value computed by FluidForge). Domain extent downstream in body lengths."
     },
     "TunnelLateralFactor": {
       "type": "number",
-      "default": 5
+      "default": 5,
+      "description": "OpenFOAM: system/blockMeshDict \u2192 vertices (value computed by FluidForge). Lateral domain extent in body widths/heights."
     },
     "TunnelUpstreamFactor": {
       "type": "number",
-      "default": 5
+      "default": 5,
+      "description": "OpenFOAM: system/blockMeshDict \u2192 vertices (value computed by FluidForge). Domain extent upstream in body lengths."
     },
     "TurbulenceIntensity": {
       "type": "number",
-      "default": 0.05
+      "default": 0.05,
+      "description": "OpenFOAM: 0/k \u2192 boundaryField.\u003Cinlet\u003E; 0/omega \u2192 boundaryField.\u003Cinlet\u003E (value computed by FluidForge). Internal3D inlet: k and omega inlet values from I and the mixing length 0.07 * D_h."
     },
     "TurbulenceModel": {
       "type": "string",
-      "default": "kOmegaSST"
+      "default": "kOmegaSST",
+      "description": "OpenFOAM: constant/turbulenceProperties \u2192 RAS.RASModel (written 1:1). \u0027laminar\u0027 writes simulationType laminar instead."
     },
     "UsePotentialFoamInit": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "FluidForge only (no OpenFOAM keyword). Runs potentialFoam before the solver to initialise U."
     },
     "WallPatchName": {
       "type": "string",
-      "default": "wall"
+      "default": "wall",
+      "description": "OpenFOAM: constant/triSurface \u002B 0/* \u2192 patch name (written 1:1)."
     },
     "WriteInterval": {
       "type": "integer",
-      "default": 200
+      "default": 200,
+      "description": "OpenFOAM: system/controlDict \u2192 writeInterval (written 1:1). Clamped to [1, endTime]."
     },
     "YPlusWarnFactor": {
       "type": "number",
-      "default": 3
+      "default": 3,
+      "description": "FluidForge only (no OpenFOAM keyword). Warns when the achieved y\u002B exceeds TargetYPlus times this factor."
     }
   },
   "additionalProperties": false
