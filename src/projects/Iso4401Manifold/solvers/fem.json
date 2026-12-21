@@ -1,0 +1,56 @@
+{
+  // Iso4401Manifold -- CalculiX C3D10 validation (step fem_validate, preset Fem:StaticLinear:StandardFine).
+  // Numerics (mesh, element order, gates) come from the stage preset. Material Ti6Al4V_LPBF: E = 110 GPa, nu = 0.34,
+  // rho = 4430 kg/m3, R_p0.2 = 825 MPa. For PN210 in aluminium use "AlSi10Mg_LPBF_StressRelieved" and scale the pressures.
+  //
+  // Internal pressure = (system pressure + CFD pressure-drop allowance) x factor, on the fluid-wetted surfaces:
+  //   fluid_wetted_hp (P, A1, B1, A2, B2): proof (35 + 1.0) x 1.5 = 54.0 MPa, operating 35 + 1.0 = 36.0 MPa
+  //   fluid_wetted_lp (T):                 proof (3.0 + 0.5) x 1.5 = 5.25 MPa, operating 2.0 + 0.5 = 2.5 MPa
+  // Why a fixed allowance instead of LoadFromMetrics [P_PressureDrop] / [T_PressureDrop]: in a Level-2 Evaluate step the
+  // CalculiX stage only sees the metrics of its own step (WorkflowController.RunPipelineCore seeds artifacts, not the
+  // upstream candidate metrics), so LoadFromMetrics fails every candidate with FemLoadMetricMissing. The allowances are
+  // enforced upstream as constraints: P_PressureDrop <= 1.0e6 Pa (project.json, cfd_opt) and T_PressureDrop <= 0.5e6 Pa
+  // (ReturnT evaluator). With them the validation load is >= the SIMP load of solvers/fem_topopt.json (conservative).
+  //
+  // LC_OperatingAndInstall adds the valve clamping / switching load (2.5 kN per NG6 station on the ISO 4401 face) and
+  // a 25 N m line bending moment on the G3/8 P_in boss (distributing coupling at the centre of the outer boss face).
+  // Supports: the four M8 through holes (mount_bolt_0..3) fixed. Self-weight in every load case.
+  // Companion modal analysis (6 modes): first natural frequency must stay >= 500 Hz (FemValidate evaluator).
+  "$schema": "../../../../schemas/fem.schema.json",
+  "AnalysisType": "StaticLinear",
+  "Material": {
+    "Preset": "Ti6Al4V_LPBF"
+  },
+  "ComputeModalModes": 6,
+  "ExportVtu": true,
+  "TimeoutSeconds": 3600,
+  "LoadCases": [
+    {
+      "Name": "LC_ProofHighPressure",
+      "GravityMmS2": [0.0, 0.0, -9810.0],
+      "BoundaryConditions": [
+        { "Zone": "mount_bolt_0", "Type": "Fixed" },
+        { "Zone": "mount_bolt_1", "Type": "Fixed" },
+        { "Zone": "mount_bolt_2", "Type": "Fixed" },
+        { "Zone": "mount_bolt_3", "Type": "Fixed" },
+        { "Zone": "fluid_wetted_hp", "Type": "Pressure", "PressureMPa": 54.0 },
+        { "Zone": "fluid_wetted_lp", "Type": "Pressure", "PressureMPa": 5.25 }
+      ]
+    },
+    {
+      "Name": "LC_OperatingAndInstall",
+      "GravityMmS2": [0.0, 0.0, -9810.0],
+      "BoundaryConditions": [
+        { "Zone": "mount_bolt_0", "Type": "Fixed" },
+        { "Zone": "mount_bolt_1", "Type": "Fixed" },
+        { "Zone": "mount_bolt_2", "Type": "Fixed" },
+        { "Zone": "mount_bolt_3", "Type": "Fixed" },
+        { "Zone": "fluid_wetted_hp", "Type": "Pressure", "PressureMPa": 36.0 },
+        { "Zone": "fluid_wetted_lp", "Type": "Pressure", "PressureMPa": 2.5 },
+        { "Zone": "valve_pad_1", "Type": "TotalForce", "ForceN": [0.0, 0.0, -2500.0] },
+        { "Zone": "valve_pad_2", "Type": "TotalForce", "ForceN": [0.0, 0.0, -2500.0] },
+        { "Zone": "port_p_in", "Type": "Moment", "MomentNm": [0.0, 25.0, 0.0], "ReferencePointMm": [0.0, 50.0, 18.0] }
+      ]
+    }
+  ]
+}

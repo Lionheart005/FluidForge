@@ -1,0 +1,49 @@
+{
+  // Iso4401Manifold -- load cases of the Voxel-SIMP topology optimization (step topopt_am, LoadCaseRef "fem_topopt").
+  // Same supports, pressures, self-weight and valve loads as solvers/fem.json, with two differences:
+  //  1. The VoxelSimp backend rejects "Moment" (no distributing coupling, VoxelSimpTopologyOptimizer.RejectUnsupportedLoads).
+  //     The 25 N m line moment about +Y on port_p_in is replaced by the statically equivalent transverse force at the outer
+  //     boss face: F = M / a = 25 N m / 0.012 m = 2083 N, a = 12 mm lever to the boss root (X = 12 mm).
+  //     Sign: r x F = (-12, 0, 0) mm x (0, 0, +2083) N = (0, +25.0, 0) N m, i.e. the same direction as in fem.json.
+  //     The extra shear of 2083 N makes the boss support in SIMP conservative.
+  //  2. The pressures use the actual CFD pressure drop of the candidate (LoadFromMetrics, works here because the
+  //     topology step reads the candidate metrics P_* / T_* of cfd_opt and cfd_return_t):
+  //     HP proof 52.5 + 1.5e-6 x P_PressureDrop [Pa] MPa, operating 35.0 + 1.0e-6 x P_PressureDrop;
+  //     LP proof  4.5 + 1.5e-6 x T_PressureDrop [Pa] MPa, operating  2.0 + 1.0e-6 x T_PressureDrop.
+  //     Because P_PressureDrop <= 1 MPa and T_PressureDrop <= 0.5 MPa are constraints, these loads never exceed the
+  //     fixed allowance loads of the CalculiX validation (fem.json).
+  "$schema": "../../../../schemas/fem.schema.json",
+  "AnalysisType": "StaticLinear",
+  "Material": {
+    "Preset": "Ti6Al4V_LPBF"
+  },
+  "LoadCases": [
+    {
+      "Name": "LC_ProofHighPressure",
+      "GravityMmS2": [0.0, 0.0, -9810.0],
+      "BoundaryConditions": [
+        { "Zone": "mount_bolt_0", "Type": "Fixed" },
+        { "Zone": "mount_bolt_1", "Type": "Fixed" },
+        { "Zone": "mount_bolt_2", "Type": "Fixed" },
+        { "Zone": "mount_bolt_3", "Type": "Fixed" },
+        { "Zone": "fluid_wetted_hp", "Type": "Pressure", "PressureMPa": 52.5, "LoadFromMetrics": ["P_PressureDrop"], "LoadMetricScale": 1.5e-6 },
+        { "Zone": "fluid_wetted_lp", "Type": "Pressure", "PressureMPa": 4.5, "LoadFromMetrics": ["T_PressureDrop"], "LoadMetricScale": 1.5e-6 }
+      ]
+    },
+    {
+      "Name": "LC_OperatingAndInstall",
+      "GravityMmS2": [0.0, 0.0, -9810.0],
+      "BoundaryConditions": [
+        { "Zone": "mount_bolt_0", "Type": "Fixed" },
+        { "Zone": "mount_bolt_1", "Type": "Fixed" },
+        { "Zone": "mount_bolt_2", "Type": "Fixed" },
+        { "Zone": "mount_bolt_3", "Type": "Fixed" },
+        { "Zone": "fluid_wetted_hp", "Type": "Pressure", "PressureMPa": 35.0, "LoadFromMetrics": ["P_PressureDrop"], "LoadMetricScale": 1.0e-6 },
+        { "Zone": "fluid_wetted_lp", "Type": "Pressure", "PressureMPa": 2.0, "LoadFromMetrics": ["T_PressureDrop"], "LoadMetricScale": 1.0e-6 },
+        { "Zone": "valve_pad_1", "Type": "TotalForce", "ForceN": [0.0, 0.0, -2500.0] },
+        { "Zone": "valve_pad_2", "Type": "TotalForce", "ForceN": [0.0, 0.0, -2500.0] },
+        { "Zone": "port_p_in", "Type": "TotalForce", "ForceN": [0.0, 0.0, 2083.0] }
+      ]
+    }
+  ]
+}

@@ -33,8 +33,8 @@
 - [x] Umgebung & Toolchain geprüft (WSL, `dotnet`, OpenFOAM 2506, `ccx 2.21`, conda `opt-py`, Claude CLI `pro`) — Supervisor + Research-Subagent (`flash`)
 - [x] Core-Blocker verifiziert & Pre-Decision Review (`APPROVE` mit 5 Auflagen) — `reviewer` (`Gemini Neon (High)`)
 - [x] Branch `feat/iso4401-manifold` angelegt & Plan-Dokument erstellt — Supervisor
-- [ ] `Iso4401Manifold` Implementierung (C# Geometrie, Constraints, PrepTransformer, Project, JSON-Configs, Workflows, `design_summary.md`, Logbook) — Worker: Claude Opus (`high`)
-- [ ] Verifikation (`dotnet build`, `--check`, `--explain-workflow`, `--smoke-test --render`) + visuelle Prüfung Inspection Sheet
+- [x] `Iso4401Manifold` Implementierung (C# Geometrie, Constraints, PrepTransformer, Project, JSON-Configs, Workflows) — Worker: `Claude CLI (session_id=44928d5e-9b19-4564-bd4a-f30ca5d1ca1d, opus/high, rc=1 error_max_turns nach allen Code-/Test-Arbeiten)`; Cleanup (`UseDrilledBaseline` → `0.0`, `_scratch_layout.py` entfernt), `design_summary.md` & Logbook — Supervisor
+- [x] Verifikation (`dotnet build`, `--check` bionic & baseline, `--explain-workflow`, `--smoke-test --render` + visuelle Prüfung Inspection Sheet)
 - [ ] 1-Varianten-Benchmark & Baseline-Run (`workflow_baseline.json`)
 - [ ] Bionischer Optimierungs- & Multiphysik-Lauf (`workflow.json`)
 - [ ] Post-Implementation Review (`reviewer`), Logbook-Abschluss, Commits & Push
@@ -43,17 +43,24 @@
 1. **BUG — `OpenFoamCaseGenerator.cs:488-501` ignoriert `Stages[].InputGeometry`:**
    - Sobald `request.Geometry.HasSurfacePatches` wahr ist, werden ausschließlich `request.Geometry.SurfacePatches` geladen; `request.GeometryPath` (gesetzt aus `Stages[].InputGeometry`) wird komplett ignoriert. Ist `SurfacePatches` leer, bevorzugt Zeile 500 trotzdem `Geometry.StlPath` und steckt alles in ein einziges `wall`-Patch. Außerdem besitzt `GeometryResult` nur **einen** `FluidSeedPoint` (`Vector3?`).
    - *Auswirkung:* Mehrstufige Level-1-OpenFOAM-Pipelines (`Stages[]` mit unterschiedlichen Fluid-Netzen) funktionieren nicht. Workaround im Projekt: getrennte Level-2-Steps mit `GeneratorName`.
-2. **EINSCHRÄNKUNG — `VoxelSimpTopologyOptimizer.cs:460,644` lehnt `Type: "Moment"` ab:**
+2. **BUG — `WorkflowController.RunPipelineCore` reicht Upstream-Metriken nicht an `LoadFromMetrics` in Level-2-`Evaluate`-Steps weiter:**
+   - In `fem_validate` (`Evaluate`) stehen nur die Artifacts des Vorgängerschritts bereit, nicht dessen `PassiveParameters`; `LoadFromMetrics: ["P_PressureDrop"]` schlägt daher mit `FemLoadMetricMissing` fehl (während `topopt_am` / `VoxelSimpTopologyOptimizer` die Kandidatenmetriken liest).
+   - *Workaround im Projekt:* `solvers/fem.json` addiert konservative feste Druckverlust-Zuschläge (`1.0 MPa` HP / `0.5 MPa` LP → `54.0 / 5.25 MPa` proof, `36.0 / 2.5 MPa` operating), die in `cfd_opt` bzw. `ReturnT` als harte Constraints durchgesetzt werden.
+3. **EINSCHRÄNKUNG — `VoxelSimpTopologyOptimizer.cs:460,644` lehnt `Type: "Moment"` ab:**
    - `RejectUnsupportedLoads` wirft `[CONFIG]` bei `Moment`, `RemoteForce` oder `Centrifugal` in `LoadCaseRef`. Der in `AGENT_BRIEF.md` §4.4 vorgeschlagene Verweis `LoadCaseRef: "fem"` kollidiert mit `Moment` in `solvers/fem.json`.
-   - *Workaround im Projekt:* separates `solvers/fem_topopt.json` mit statisch äquivalenter `TotalForce`-Ersatzlast.
-3. **EINSCHRÄNKUNG — `OpenFoamProjectDefinition` aktiviert `DeclarativeObjectiveEvaluator` nicht automatisch:**
+   - *Workaround im Projekt:* separates `solvers/fem_topopt.json` mit statisch äquivalenter `TotalForce`-Ersatzlast (`[0, 0, 2083]` N bei 12 mm Hebelarm).
+4. **EINSCHRÄNKUNG — `OpenFoamProjectDefinition` aktiviert `DeclarativeObjectiveEvaluator` nicht automatisch:**
    - Obwohl `project.schema.json` `Objectives[]`/`Constraints[]` definiert, muss `CreateFitness`/`CreateEvaluator` explizit `new DeclarativeObjectiveEvaluator(context.Project)` zurückgeben.
-4. **EINSCHRÄNKUNG — `OpenFoamCaseGenerator.cs:166-175` erwartet einzelnes `inlet`-Patch:**
+5. **EINSCHRÄNKUNG — `OpenFoamCaseGenerator.cs:166-175` erwartet einzelnes `inlet`-Patch:**
    - Für Sammler (`T1 & T2 → T_out`) müssen beide Einlasskappen in ein einzelnes `inlet`-STL-Patch zusammengeführt werden; dabei berechnet `ResolveSmallestPortArea` die Summenfläche ($D_{eq} = 10.61\text{ mm}$ statt Ø7.5 mm), was die lokale Vernetzung um ~25 % vergröbert.
-5. **EINSCHRÄNKUNG — `Calibrate: true` wirkungslos bei `Internal3D:Turbulent:StandardFine`:**
+6. **EINSCHRÄNKUNG — `Calibrate: true` wirkungslos bei `Internal3D:Turbulent:StandardFine`:**
    - Das Preset setzt `MeshCalibration.Mode = "Manual"`.
-6. **UI/CORE-INTEGRITY — `.plans/` triggert Core-Integrity-Badge:**
+7. **UI/CORE-INTEGRITY — `.plans/` triggert Core-Integrity-Badge:**
    - Bestätigt die Anmerkung des Nutzers in `.plans/Kommentare.txt`: `studio/server/src/git.ts` prüft `git status` + `git diff <CoreBaselineCommit>..HEAD` auf alle Pfade außerhalb `src/projects/<Name>/` — auch `.plans/`. Vorschlag: `.plans/` in `git.ts` auf eine Allowlist/Ignore-Liste setzen.
+8. **BEOBACHTUNG — `WorkflowController` seedet Upstream-`InputGeometry` in `Evaluate`-Steps:**
+   - Wenn `cfd_return_t` keinen eigenen, upstream nicht existierenden `InputGeometry`-Key (hier `"geometry.fluid_return_t"`) angibt, besteht die Gefahr, dass die Stage mit der `SupplyP`-Geometrie geseedet wird. Das führt allerdings zu einer harmlosen `[WF_UNPRODUCED_ARTIFACT]`-Warnung bei `--check`.
+9. **BEOBACHTUNG — Preview-Non-Design-STL mit vereinzelten non-manifold edges:**
+   - `Model_Gen0_Var105_nondesign_preview.stl`: `0 open / 5 non-manifold edges`, `Var200`: `0 open / 1 non-manifold edges` (PicoGK voxel-to-mesh Artefakt; beobachten, ob Gmsh/CalculiX bei `fem_validate` daran stört).
 
 ## 5. Nächste Schritte (Handover)
 1. Claude-Opus-Worker (`high`) implementiert das vollständige `src/projects/Iso4401Manifold/`-Projekt inkl. Baseline-Modus, Configs, Workflows, `design_summary.md` und initialem Logbook.

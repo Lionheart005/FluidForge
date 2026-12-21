@@ -1,0 +1,13 @@
+{
+  // Iso4401Manifold -- OpenFOAM Solver & Mesher. Fluid overrides only; mesh/solver defaults come from Preset (docs/physics-presets.md).
+  // Hydraulic oil ISO VG 32 at ~60 degC: rho = 855 kg/m3, mu = 0.010 Pa s (nu ~ 11.7 cSt).
+  // 60 L/min total flow (both stations): U = 12.7 m/s and Re ~ 10,900 in the Ø10 mm G3/8 lines;
+  // 30 L/min per station branch: U = 11.3 m/s and Re ~ 7,300 in the Ø7.5 mm valve ports (fully turbulent RANS).
+  // Used by both CFD steps (SupplyP: P_in -> P1, P2; ReturnT: T1 + T2 -> T_out): same fluid, same total flow.
+  "$schema": "../../../../schemas/openfoam.schema.json",
+  "Density": 855.0,
+  "DynamicViscosity": 0.010,
+  "InletCondition": "VolumetricFlowRate",
+  "InletVolumetricFlowRate": 0.001,
+  "ExportVtk": true
+}

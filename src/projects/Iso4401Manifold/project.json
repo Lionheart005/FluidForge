@@ -1,0 +1,50 @@
+{
+  // Iso4401Manifold -- Project Settings (Single Source of Truth). See design_summary.md and docs/creating-a-project.md
+  // Bionic 2-station ISO 4401-03-02-0-05 (CETOP 3 / NG6) valve manifold, PN350, Ti6Al4V_LPBF, build space 130 x 82 x 68 mm.
+  "$schema": "../../../schemas/project.schema.json",
+  // 8 continuous routing parameters (all collision-free at the nominal point; 1499 of 1500 random designs satisfy the
+  // pre-solve clearances, the rest is rejected before meshing by Iso4401GeometryConstraints).
+  "BaseParameters": {
+    "SplitXOffset": 0.0,
+    "SplitYOffset": 0.0,
+    "SplitZ": 29.0,
+    "BendRadiusRatio": 1.0,
+    "InletTangentLength": 18.0,
+    "OutletTangentLength": 14.0,
+    "BranchDiameterRatio": 1.0,
+    "GalleryLayerOffsetZ": 7.0
+  },
+  "ParameterBounds": {
+    "SplitXOffset":        { "Min": -6.0, "Max": 6.0 },   // mm, P split point along X (0 = midway between P1 and P2)
+    "SplitYOffset":        { "Min": -1.5, "Max": 3.0 },   // mm, P split point along Y (base Y = 57 mm, behind the A/B row)
+    "SplitZ":              { "Min": 24.0, "Max": 34.0 },  // mm, height of the P split point
+    "BendRadiusRatio":     { "Min": 0.7,  "Max": 1.4 },   // -, Hermite tangent scale at the internal bends (larger = wider bends)
+    "InletTangentLength":  { "Min": 12.0, "Max": 26.0 },  // mm, tangent at the external G3/8 port side (P_in, T_out)
+    "OutletTangentLength": { "Min": 8.0,  "Max": 20.0 },  // mm, tangent at the valve port side (vertical approach to P, T)
+    "BranchDiameterRatio": { "Min": 0.9,  "Max": 1.2 },   // -, branch diameter / 7.5 mm (Ø6.75 ... Ø9.0 mm, >= 6.5 mm)
+    "GalleryLayerOffsetZ": { "Min": 4.0,  "Max": 10.0 }   // mm, vertical staggering: P trunk at Z = 20 - x, T collector at Z = 42 + x
+  },
+  // CFD objectives (step cfd_opt, stage CfdSupplyP, prefix P_). FlowImbalance is computed by FluidForge in percent:
+  // 100 * (max - min) / mean of the two outlet flows.
+  "Objectives": [
+    { "Name": "P_PressureDrop",  "Metric": "P_PressureDrop",  "Direction": "Minimize", "Weight": 0.65, "Unit": "Pa" },
+    { "Name": "P_FlowImbalance", "Metric": "P_FlowImbalance", "Direction": "Minimize", "Weight": 0.35, "Unit": "%" }
+  ],
+  // Only metrics that exist in cfd_opt. The structural limits (Fem_MinSafetyFactor >= 1.5, Fem_FirstNaturalFreqHz >= 500)
+  // are checked by the FemValidate evaluator; declared here they would mark every CFD variant infeasible.
+  // 1.0 MPa = CFD pressure-drop allowance that solvers/fem.json adds to the high-pressure lines (see design_summary.md).
+  "Constraints": [
+    { "Name": "P_PressureDropWithinFemAllowance", "Metric": "P_PressureDrop", "AtMost": 1000000.0, "Unit": "Pa" }
+  ],
+  // WallThicknessMm: non-design pressure shell around every channel (>= 3.0 mm, VoxelSimp VoxelSizeMm 1.5 needs 2 voxels)
+  // UseDrilledBaseline: 1 = 90 deg drilled reference block for every generator / prep (workflow_baseline.json does not need it)
+  // ExportSolidPreview: 1 = SupplyP also exports the non-design solid as geometry.solid (inspection sheet, a few s per variant)
+  // InspectDomain: 0 = smoke test / inspection show the SupplyP domain, 1 = the ReturnT domain (workflow steps unaffected)
+  "OptimizationTargets": {
+    "WallThicknessMm": 3.5,
+    "UseDrilledBaseline": 0.0,
+    "ExportSolidPreview": 1.0,
+    "InspectDomain": 0.0
+  },
+  "DimensionalParameters": []
+}

@@ -1,0 +1,16 @@
+{
+  // Iso4401Manifold -- Framework Settings. Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
+  "$schema": "../../../schemas/simulation.schema.json",
+  "Preset": "Internal3D:Turbulent:StandardFine",
+  "OptimizationAlgorithm": "BoTorch",
+  "ExternalOptimizer": {
+    "Acquisition": "qNEHVI",
+    "FallbackToBuiltInBayes": true
+  },
+  "BaseVoxelResolution": 0.4,
+  "AutoVoxelResolution": true,
+  // Optimizer budget belongs to the project (presets set accuracy only): 10 x 6 = 60 SupplyP variants + run 0.
+  "MaxIterations": 10,
+  "VariantsPerIteration": 6,
+  "MpiCores": 8
+}

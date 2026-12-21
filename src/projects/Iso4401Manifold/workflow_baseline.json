@@ -1,0 +1,84 @@
+{
+  // Iso4401Manifold -- run 0 reference: conventional 90 deg drilled block, same ISO 4401 interface, same external ports,
+  // same build space, same OpenFOAM and CalculiX pipeline, but no topology optimization (full compact block).
+  // Run with:  dotnet run --project src/FluidForge -- Iso4401Manifold --workflow workflow_baseline.json
+  // No project.json edit is needed: the Baseline* generators and the Iso4401BaselineSolidPrep transformer always build
+  // the drilled block (UseDrilledBaseline = 1 switches the bionic names to the drilled block as well).
+  // The drilled geometry does not depend on the design parameters: one CFD evaluation (run 0) is the result; the budget
+  // override 1 x 1 is the minimum the optimizer accepts (the extra variant repeats the same geometry).
+  "$schema": "../../../schemas/workflow.schema.json",
+  "WorkflowName": "Iso4401Manifold_DrilledBaseline",
+  "Steps": [
+    {
+      "Id": "cfd_baseline_p",
+      "Type": "Optimize",
+      "GeneratorName": "BaselineSupplyP",
+      "SimulationConfig": "simulation.json",
+      "SimulationOverrides": {
+        "MaxIterations": 1,
+        "VariantsPerIteration": 1,
+        "Storage": {
+          "KeepHeavyArtifacts": "ParetoAndTopK",
+          "KeepTopK": 3,
+          "KeepAllStls": true
+        }
+      },
+      "Stages": [
+        {
+          "Id": "CfdSupplyP",
+          "Solver": "OpenFoam",
+          "MetricPrefix": "P_",
+          "Gate": { "AbortOnStageFailure": true }
+        }
+      ]
+    },
+    {
+      "Id": "select_baseline",
+      "Type": "Select",
+      "InputStep": "cfd_baseline_p",
+      "Strategy": "TopK",
+      "Count": 1,
+      "FeasibleOnly": false
+    },
+    {
+      "Id": "cfd_baseline_t",
+      "Type": "Evaluate",
+      "InputStep": "select_baseline",
+      "GeneratorName": "BaselineReturnT",
+      "EvaluatorName": "ReturnT",
+      "PreserveArtifacts": true,
+      "Stages": [
+        {
+          "Id": "CfdReturnT",
+          "Solver": "OpenFoam",
+          "Preset": "Internal3D:Turbulent:StandardFine",
+          "MetricPrefix": "T_",
+          "InputGeometry": "geometry.fluid_return_t",
+          "Gate": { "AbortOnStageFailure": true }
+        }
+      ]
+    },
+    {
+      "Id": "prep_solid",
+      "Type": "Transform",
+      "InputStep": "cfd_baseline_t",
+      "Transformer": "Iso4401BaselineSolidPrep"
+    },
+    {
+      "Id": "fem_validate",
+      "Type": "Evaluate",
+      "InputStep": "prep_solid",
+      "EvaluatorName": "FemValidate",
+      "PreserveArtifacts": true,
+      "ComputeFinalRanking": true,
+      "Stages": [
+        {
+          "Id": "FemValidate",
+          "Solver": "CalculiX",
+          "Preset": "Fem:StaticLinear:StandardFine",
+          "InputGeometry": "geometry.solid"
+        }
+      ]
+    }
+  ]
+}

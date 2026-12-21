@@ -1,0 +1,124 @@
+{
+  // Iso4401Manifold -- 7-step Level-2 multi-physics workflow (bionic block)
+  // SupplyP CFD optimize -> ParetoSpread select -> ReturnT CFD -> TopoOptPrep -> Voxel-SIMP AM (45 deg) -> PicoGK reconstruct
+  // -> CalculiX C3D10 validation.
+  // Why two Level-2 CFD steps instead of one 2-stage Level-1 step: with surface patches the OpenFOAM case generator ignores
+  // Stages[].InputGeometry and a GeometryResult carries only one FluidSeedPoint, so each CFD domain (one single connected
+  // fluid volume) gets its own step and generator (GeneratorName SupplyP / ReturnT) and its own metric prefix (P_ / T_).
+  // CfdReturnT reads InputGeometry "geometry.fluid_return_t": a key the cfd_opt candidates do not carry. Otherwise every
+  // stage geometry would be "seeded" by the upstream artifacts and the step would re-mesh the SupplyP domain.
+  // Both CFD steps use solvers/openfoam.json (same oil, same 60 L/min), so no separate openfoam_return.json is needed.
+  "$schema": "../../../schemas/workflow.schema.json",
+  "WorkflowName": "Iso4401Manifold_Bionic_MultiPhysics",
+  "Steps": [
+    {
+      "Id": "cfd_opt",
+      "Type": "Optimize",
+      "GeneratorName": "SupplyP",
+      "SimulationConfig": "simulation.json",
+      "SimulationOverrides": {
+        "Storage": {
+          "KeepHeavyArtifacts": "ParetoAndTopK",
+          "KeepTopK": 3,
+          "KeepAllStls": true
+        }
+      },
+      "Stages": [
+        {
+          "Id": "CfdSupplyP",
+          "Solver": "OpenFoam",
+          "MetricPrefix": "P_",
+          "Gate": { "AbortOnStageFailure": true }
+        }
+      ]
+    },
+    {
+      "Id": "select_pareto",
+      "Type": "Select",
+      "InputStep": "cfd_opt",
+      "Strategy": "ParetoSpread",
+      "Count": 3,
+      "FeasibleOnly": true
+    },
+    {
+      "Id": "cfd_return_t",
+      "Type": "Evaluate",
+      "InputStep": "select_pareto",
+      "GeneratorName": "ReturnT",
+      "EvaluatorName": "ReturnT",
+      "PreserveArtifacts": true,
+      "Stages": [
+        {
+          "Id": "CfdReturnT",
+          "Solver": "OpenFoam",
+          "Preset": "Internal3D:Turbulent:StandardFine",
+          "MetricPrefix": "T_",
+          "InputGeometry": "geometry.fluid_return_t",
+          "Gate": { "AbortOnStageFailure": true }
+        }
+      ]
+    },
+    {
+      "Id": "prep_solid",
+      "Type": "Transform",
+      "InputStep": "cfd_return_t",
+      "Transformer": "Iso4401TopoOptPrep"
+    },
+    {
+      "Id": "topopt_am",
+      "Type": "TopologyOptimize",
+      "InputStep": "prep_solid",
+      "Backend": "VoxelSimpLangelaar",
+      "LoadCaseRef": "fem_topopt",
+      "TargetVolumeFraction": 0.30,
+      "MaxOverhangDeg": 45.0,
+      "BuildDirection": [0.0, 0.0, 1.0],
+      "NonDesignArtifact": "geometry.non_design",
+      "FluidVoidArtifact": "geometry.fluid_void",
+      "Options": {
+        // 1.5 mm voxels resolve the 3.5 mm non-design walls with >= 2 voxels (VoxelSizeGuard Error = production grade).
+        // TimeoutSeconds is a run budget, not a numerical setting.
+        "TimeoutSeconds": 3600,
+        "VoxelSizeMm": 1.5,
+        "VoxelSizeGuard": "Error",
+        "PenaltyExponent": 3.0,
+        "FilterRadiusMm": 3.5,
+        "OverhangStencil": "Cross5",
+        "EnableOverhangFilter": true,
+        "SupportNonDesignOverhangs": true,
+        "MaxIterations": 45,
+        "ConvergenceTol": 0.01
+      }
+    },
+    {
+      "Id": "reconstruct",
+      "Type": "Transform",
+      "InputStep": "topopt_am",
+      "Transformer": "PicoGkSimpReconstruct",
+      "Options": {
+        "SmoothMm": 0.4,
+        "PrintBedZ": 0.0,
+        "CutMinZMm": 0.0,
+        "DetectFloatingStarts": true,
+        "RepairFloatingStarts": true,
+        "FloatingStartMinHeightMm": 1.0
+      }
+    },
+    {
+      "Id": "fem_validate",
+      "Type": "Evaluate",
+      "InputStep": "reconstruct",
+      "EvaluatorName": "FemValidate",
+      "PreserveArtifacts": true,
+      "ComputeFinalRanking": true,
+      "Stages": [
+        {
+          "Id": "FemValidate",
+          "Solver": "CalculiX",
+          "Preset": "Fem:StaticLinear:StandardFine",
+          "InputGeometry": "geometry.solid"
+        }
+      ]
+    }
+  ]
+}
