@@ -1,0 +1,61 @@
+# Iso4401Manifold — Autonomous Plan, Architecture & Core-Issue Log
+
+## 1. Ziel & Kontext
+- **Auftrag:** Komplett autonomer End-to-End-Lauf für das FluidForge-Projekt `Iso4401Manifold` (bionischer 2-Stationen ISO 4401-03 / CETOP 3 / NG6 Hochdruck-Hydraulik-Ventilblock, PN350 in `Ti6Al4V_LPBF`, Bauraum `130 × 82 × 68 mm`) inkl. 1:1-Vergleich gegen konventionellen 90°-Bohrblock (`UseDrilledBaseline`).
+- **Startzeitpunkt:** 2026-12-21T23:45+01:00 (3-Tage-Wall-Clock-Limit: **2026-12-24T23:45+01:00**).
+- **Umgebung:** WSL Ubuntu-24.04, 16 CPU-Kerne, 23 GB RAM (+8 GB Swap), 922 GB frei, `.NET 9.0.321`, `OpenFOAM 2506`, `CalculiX 2.21`, conda `opt-py` (`numpy 2.4.6`, `scipy 1.17.1`, `torch 2.15.0+cpu`, `botorch 0.18.1`, `gpytorch 1.15.2`, `vtk 9.7.2`, `pyvista 0.49.3`, `trimesh 5.2.5`).
+- **Branch:** `feat/iso4401-manifold` (abgezweigt von `phase6-control-room`).
+- **Hinweis zu `AGENT_BRIEF.md`:** Der User-Auftrag überschreibt explizit die Übergabe-Pause („noch keinen langen Lauf starten“) für einen vollständigen autonomen Lauf und wünscht fortlaufende Commits + Push auf einen neuen Branch (ohne `.gitignore` oder Core-Dateien zu ändern: `git add -f src/projects/Iso4401Manifold/` ohne `.control-room/attachments/`).
+- **Strikte Core Integrity:** Keine Edits in `src/FluidForge/`, `schemas/`, `scripts/`, `studio/`, `tools/`, `tests/`, `src/projects/_Template*/` oder `TwoTierRing/`.
+
+## 2. Architektur & Entscheidungen (inkl. Reviewer-Konsens)
+- **Pre-Decision Review (`reviewer`, `Gemini Neon (High)`):** **`APPROVE`** (mit 5 verbindlichen Detail-Auflagen).
+- **Eigener parametrischer PicoGK+Spline-Builder** statt `VascularEngine` — für exakte ISO-4401-03-Koordinaten, 6 mm vertikale Einlaufstutzen, harte Keep-Outs (`F1..F4`, `G`, `mount_bolt_0..3`) und deterministische 3D-Kreuzungen.
+- **Level-2 DAG (`workflow.json`)** als Workaround für verifizierte Core-Blocker:
+  1. `cfd_opt` (`Optimize`, `GeneratorName: "SupplyP"`, `MetricPrefix: "P_"`, `Internal3D:Turbulent:StandardFine`, BoTorch `qNEHVI`, 8 kontinuierliche Parameter) — `P_in → P1 & P2`.
+  2. `select_pareto` (`Select`, `ParetoSpread`, `Count: 3`, `FeasibleOnly: true`).
+  3. `cfd_return_t` (`Evaluate`, `GeneratorName: "ReturnT"`, `MetricPrefix: "T_"`, `PreserveArtifacts: true`, `Internal3D:Turbulent:StandardFine`) — kombiniertes `inlet`-Patch `T1 ∪ T2` (`-Z`) → `outlet` `T_out`.
+  4. `prep_solid` (`Transform`, `Iso4401TopoOptPrep`) — komplettes 6-Kanal-`fluid_void`, `non_design` (`WallThicknessMm = 3.5 mm`, 2× 10 mm ISO-Platten, G-Bosses, 4× M8-Befestigungsaugen), `design_envelope`, `zones_manifest.json` (`mount_bolt_0..3`, `fluid_wetted_hp`, `fluid_wetted_lp`, `valve_pad_1`, `valve_pad_2`, `port_p_in`).
+  5. `topopt_am` (`TopologyOptimize`, `VoxelSimpLangelaar`, `LoadCaseRef: "fem_topopt"`, `TargetVolumeFraction: 0.30`, `MaxOverhangDeg: 45.0`, `BuildDirection: [0,0,1]`, `VoxelSizeMm: 1.5`, `VoxelSizeGuard: "Error"`, `TimeoutSeconds: 3600`, strikt seriell wegen ~11–14 GB RAM).
+  6. `reconstruct` (`Transform`, `PicoGkSimpReconstruct`, `SmoothMm: 0.4`, `PrintBedZ: 0.0`, `CutMinZMm: 0.0`, `DetectFloatingStarts: true`, `RepairFloatingStarts: true`).
+  7. `fem_validate` (`Evaluate`, `CalculiX`, `Fem:StaticLinear:StandardFine`, `solvers/fem.json`: `LC_ProofHighPressure` 52.5/4.5 MPa + `LC_OperatingAndInstall` 35/2 MPa + `valve_pad` + `Moment: 25 N·m` auf `port_p_in` + `ComputeModalModes: 6` + `ExportVtu: true`, `PreserveArtifacts: true`).
+- **5 verbindliche Reviewer-Auflagen:**
+  1. Getrennte `MetricPrefix` (`P_`, `T_`) + `PreserveArtifacts: true` (keine Metrik-Kollision für `LoadFromMetrics`).
+  2. Explizite sichere `FluidSeedPoint`s in `SupplyP` und `ReturnT` (Achse `P_in`/`T_out`).
+  3. **`WallThicknessMm = 3.5 mm`** (erhöht von 3.2 mm), damit `WallThicknessEstimator` P5 sicher `≥ 3.0 mm` misst und `VoxelSizeGuard: "Error"` grün bleibt.
+  4. **Moment-Ersatzlast in `solvers/fem_topopt.json`:** `25 N·m` auf `port_p_in` durch statisch äquivalente Querkraft (`TotalForce`) ersetzen, damit der `P_in`-Boss in SIMP gestützt wird.
+  5. **Leicht verrundete Tropfenspitze** (`R_crest ≈ 0.18 · R`) beim 45°-Tropfenquerschnitt gegen `snappyHexMesh`-Layer-Kollaps (`LayerCoverageGate: "Fail"`).
+- **Fluid & Volumenstrom:** `Density = 855.0 kg/m³`, `DynamicViscosity = 0.010 Pa·s`, `InletVolumetricFlowRate = 0.001 m³/s` (`60 L/min`: `Re ≈ 10,886` in Ø10 mm, `Re ≈ 7,258` in Ø7.5 mm — Warnung für Wandfunktionen in den Ø7.5-mm-Zweigen ehrlich dokumentieren).
+- **Baseline:** `workflow_baseline.json` + `UseDrilledBaseline = 1`: 90°-Bohrblock im selben Bauraum, identische ISO-4401-Schnittstellen, `SupplyP` + `ReturnT` CFD + Vollblock-CalculiX-Validation (ohne `topopt_am`).
+- **1-Varianten-Benchmark vor `10×6`:** Zuerst Baseline-Voll-Run und 1 bionische Variante messen (Laufzeit, Peak-RAM, Layer-Coverage, P5-Wandstärke), dann Budget für optimale Laufzeit innerhalb des 3-Tage-Fensters festlegen.
+
+## 3. Arbeitsstand
+- [x] Umgebung & Toolchain geprüft (WSL, `dotnet`, OpenFOAM 2506, `ccx 2.21`, conda `opt-py`, Claude CLI `pro`) — Supervisor + Research-Subagent (`flash`)
+- [x] Core-Blocker verifiziert & Pre-Decision Review (`APPROVE` mit 5 Auflagen) — `reviewer` (`Gemini Neon (High)`)
+- [x] Branch `feat/iso4401-manifold` angelegt & Plan-Dokument erstellt — Supervisor
+- [ ] `Iso4401Manifold` Implementierung (C# Geometrie, Constraints, PrepTransformer, Project, JSON-Configs, Workflows, `design_summary.md`, Logbook) — Worker: Claude Opus (`high`)
+- [ ] Verifikation (`dotnet build`, `--check`, `--explain-workflow`, `--smoke-test --render`) + visuelle Prüfung Inspection Sheet
+- [ ] 1-Varianten-Benchmark & Baseline-Run (`workflow_baseline.json`)
+- [ ] Bionischer Optimierungs- & Multiphysik-Lauf (`workflow.json`)
+- [ ] Post-Implementation Review (`reviewer`), Logbook-Abschluss, Commits & Push
+
+## 4. Gefundene Architektur-Fehler & Einschränkungen im FluidForge-Core (nicht im Core gepatched!)
+1. **BUG — `OpenFoamCaseGenerator.cs:488-501` ignoriert `Stages[].InputGeometry`:**
+   - Sobald `request.Geometry.HasSurfacePatches` wahr ist, werden ausschließlich `request.Geometry.SurfacePatches` geladen; `request.GeometryPath` (gesetzt aus `Stages[].InputGeometry`) wird komplett ignoriert. Ist `SurfacePatches` leer, bevorzugt Zeile 500 trotzdem `Geometry.StlPath` und steckt alles in ein einziges `wall`-Patch. Außerdem besitzt `GeometryResult` nur **einen** `FluidSeedPoint` (`Vector3?`).
+   - *Auswirkung:* Mehrstufige Level-1-OpenFOAM-Pipelines (`Stages[]` mit unterschiedlichen Fluid-Netzen) funktionieren nicht. Workaround im Projekt: getrennte Level-2-Steps mit `GeneratorName`.
+2. **EINSCHRÄNKUNG — `VoxelSimpTopologyOptimizer.cs:460,644` lehnt `Type: "Moment"` ab:**
+   - `RejectUnsupportedLoads` wirft `[CONFIG]` bei `Moment`, `RemoteForce` oder `Centrifugal` in `LoadCaseRef`. Der in `AGENT_BRIEF.md` §4.4 vorgeschlagene Verweis `LoadCaseRef: "fem"` kollidiert mit `Moment` in `solvers/fem.json`.
+   - *Workaround im Projekt:* separates `solvers/fem_topopt.json` mit statisch äquivalenter `TotalForce`-Ersatzlast.
+3. **EINSCHRÄNKUNG — `OpenFoamProjectDefinition` aktiviert `DeclarativeObjectiveEvaluator` nicht automatisch:**
+   - Obwohl `project.schema.json` `Objectives[]`/`Constraints[]` definiert, muss `CreateFitness`/`CreateEvaluator` explizit `new DeclarativeObjectiveEvaluator(context.Project)` zurückgeben.
+4. **EINSCHRÄNKUNG — `OpenFoamCaseGenerator.cs:166-175` erwartet einzelnes `inlet`-Patch:**
+   - Für Sammler (`T1 & T2 → T_out`) müssen beide Einlasskappen in ein einzelnes `inlet`-STL-Patch zusammengeführt werden; dabei berechnet `ResolveSmallestPortArea` die Summenfläche ($D_{eq} = 10.61\text{ mm}$ statt Ø7.5 mm), was die lokale Vernetzung um ~25 % vergröbert.
+5. **EINSCHRÄNKUNG — `Calibrate: true` wirkungslos bei `Internal3D:Turbulent:StandardFine`:**
+   - Das Preset setzt `MeshCalibration.Mode = "Manual"`.
+6. **UI/CORE-INTEGRITY — `.plans/` triggert Core-Integrity-Badge:**
+   - Bestätigt die Anmerkung des Nutzers in `.plans/Kommentare.txt`: `studio/server/src/git.ts` prüft `git status` + `git diff <CoreBaselineCommit>..HEAD` auf alle Pfade außerhalb `src/projects/<Name>/` — auch `.plans/`. Vorschlag: `.plans/` in `git.ts` auf eine Allowlist/Ignore-Liste setzen.
+
+## 5. Nächste Schritte (Handover)
+1. Claude-Opus-Worker (`high`) implementiert das vollständige `src/projects/Iso4401Manifold/`-Projekt inkl. Baseline-Modus, Configs, Workflows, `design_summary.md` und initialem Logbook.
+2. Supervisor prüft Diff, Build, `--check`, `--explain-workflow`, `--smoke-test --render` und Inspection Sheet visuell (`read_file`).
+3. Commit + Push auf `origin/feat/iso4401-manifold`, danach Benchmark-Run (Baseline + 1 bionische Variante).
