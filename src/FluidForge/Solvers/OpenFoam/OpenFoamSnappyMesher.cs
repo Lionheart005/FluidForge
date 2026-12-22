@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using FluidForge.Core;
+using FluidForge.Solvers.OpenFoam.Thermal;
 
 namespace FluidForge.Solvers.OpenFoam
 {
@@ -44,6 +45,10 @@ namespace FluidForge.Solvers.OpenFoam
 
             string caseDir = Path.Combine(request.WorkingDirectory, $"OpenFoamCase_{request.BaseSuffix}");
             CleanPreviousMeshArtifacts(caseDir);
+
+            // Phase 7C: conformal multi-region CHT mesh (blockMesh -> snappyHexMesh -> topoSet -> splitMeshRegions).
+            if (OpenFoamChtCaseWriter.IsEnabled(_options))
+                return GenerateChtMesh(request, caseDir);
 
             OpenFoamCaseInfo caseInfo = OpenFoamCaseGenerator.Generate(caseDir, request, _options);
             ReportChannelReynolds(request, caseInfo);
@@ -88,7 +93,7 @@ namespace FluidForge.Solvers.OpenFoam
                 }
             }
 
-            (OpenFoamMeshQualityReport report, OpenFoamMeshGateResult gate) = RunAndValidateCheckMesh(caseDir, snappyLog);
+            (OpenFoamMeshQualityReport report, OpenFoamMeshGateResult gate) = RunAndValidateCheckMesh(caseDir, snappyLog, caseInfo.WallPatchNames);
 
             // Too thin first layers collapse on branched geometry: retry with fewer, thicker layers (higher y+) instead of
             // losing the variant. The coverage gate itself is unchanged.
@@ -111,7 +116,7 @@ namespace FluidForge.Solvers.OpenFoam
                     CleanPreviousMeshArtifacts(caseDir);
                     caseInfo = OpenFoamCaseGenerator.Generate(caseDir, request, retryOptions);
                     snappyLog = RunSnappyHexMesh(caseDir, snappyCores);
-                    (report, gate) = RunAndValidateCheckMesh(caseDir, snappyLog);
+                    (report, gate) = RunAndValidateCheckMesh(caseDir, snappyLog, caseInfo.WallPatchNames);
                     boundaryLayerStage = 2;
                     layerRetryStage = rIdx + 1;
                     if (!FailedOnlyOnLayerCoverage(gate)) break;
@@ -129,7 +134,7 @@ namespace FluidForge.Solvers.OpenFoam
                     caseInfo = OpenFoamCaseGenerator.Generate(
                         caseDir, request with { RefinementFactor = request.RefinementFactor * scale }, _options);
                     snappyLog = RunSnappyHexMesh(caseDir, snappyCores);
-                    (report, gate) = RunAndValidateCheckMesh(caseDir, snappyLog);
+                    (report, gate) = RunAndValidateCheckMesh(caseDir, snappyLog, caseInfo.WallPatchNames);
                     boundaryLayerStage = 1;
                     if (gate.Passed) break;
                 }
@@ -166,6 +171,65 @@ namespace FluidForge.Solvers.OpenFoam
                     : string.Empty)
                 + ").");
 
+            return caseDir;
+        }
+
+        /// <summary>
+        /// CHT branch of <see cref="GenerateMesh"/>: writes the case (<see cref="OpenFoamCaseGenerator.Generate"/>), runs
+        /// <see cref="OpenFoamChtMesher.Run"/> (incl. <c>splitMeshRegions</c>, <c>checkMesh -allRegions</c> and the interface gate)
+        /// and then rewrites the CHT case so the <c>&lt;r1&gt;_to_&lt;r2&gt;</c> <c>mappedWall</c> patches and the real outer
+        /// <c>inlet</c>/<c>outlet</c> patches created by the split appear in <c>0/&lt;region&gt;/*</c> and <c>system/controlDict</c>.
+        /// </summary>
+        private string GenerateChtMesh(MeshRequest request, string caseDir)
+        {
+            // Stale region meshes of an earlier run would be discovered by the pre-mesh case writer.
+            foreach (Thermal.ChtRegionSpec region in _options.Cht?.Regions ?? new List<Thermal.ChtRegionSpec>())
+            {
+                if (string.IsNullOrWhiteSpace(region.Name)) continue;
+                string regionMesh = Path.Combine(caseDir, "constant", region.Name, "polyMesh");
+                if (Directory.Exists(regionMesh))
+                {
+                    try { Directory.Delete(regionMesh, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
+            }
+
+            OpenFoamCaseInfo caseInfo = OpenFoamCaseGenerator.Generate(caseDir, request, _options);
+            OpenFoamOptions effective = caseInfo.EffectiveOptions ?? _options;
+
+            if (!_versionReported)
+            {
+                string? version = OpenFoamProcessRunner.DetectOpenFoamVersion(_runner, _options, caseDir);
+                if (!string.IsNullOrWhiteSpace(version))
+                {
+                    _versionReported = true;
+                    RunInfoWriter.SetProgramVersion(request.WorkingDirectory, "OpenFOAM", version);
+                }
+            }
+
+            int mpiCores = Math.Max(1, request.Config.MpiCores);
+            int meshCores = _options.SerialSnappyMeshing ? 1 : mpiCores;
+            Thermal.ChtMeshResult mesh = Thermal.OpenFoamChtMesher.Run(caseDir, effective, _runner, meshCores);
+            if (!mesh.Success)
+                throw new MeshGenerationException($"OpenFOAM CHT mesh failed: {mesh.FailureReason}", "ChtInterface");
+
+            // Reviewer catch: rewrite AFTER splitMeshRegions so the generated 0/<region>/* and controlDict use the real
+            // post-split patches (mappedWall interfaces, outer inlet/outlet).
+            OpenFoamChtCaseWriter.WriteCase(caseDir, effective, maxSolverIterations: request.MaxSolverIterations);
+
+            _lastMetrics["MeshCells"] = mesh.TotalCells;
+            _lastMetrics["BoundaryLayerStage"] = 1f;
+            _lastMetrics["OpenFoam_LayerRetryStage"] = 0f;
+            _lastMetrics[ModelRecord.MeshFallbackKey] = 0f;
+            if (mesh.InterfaceAudit != null)
+            {
+                _lastMetrics[Thermal.OpenFoamChtPostProcessor.OrphanFacesKey] = mesh.InterfaceAudit.OrphanFaces;
+                _lastMetrics["Cht_InterfacePairs"] = mesh.InterfaceAudit.Pairs.Count;
+            }
+
+            File.WriteAllText(Path.Combine(caseDir, "case.foam"), string.Empty);
+            SimulationLog.Detail(
+                $"[OK] OpenFOAM CHT mesh generated ({mesh.TotalCells:N0} cells over {effective.Cht?.Regions.Count ?? 0} regions, "
+                + $"{mesh.InterfaceAudit?.Pairs.Count ?? 0} conformal interface pair(s), 0 orphan faces).");
             return caseDir;
         }
 
@@ -318,7 +382,8 @@ namespace FluidForge.Solvers.OpenFoam
 
         private (OpenFoamMeshQualityReport Report, OpenFoamMeshGateResult Gate) RunAndValidateCheckMesh(
             string caseDir,
-            string snappyLog)
+            string snappyLog,
+            IReadOnlyCollection<string>? wallPatchNames = null)
         {
             OpenFoamCommandResult checkRes = _runner.Run(caseDir, "checkMesh", _options, mpiCores: 1);
             if (checkRes.ExitCode != 0)
@@ -328,7 +393,8 @@ namespace FluidForge.Solvers.OpenFoam
             }
 
             string wallName = string.IsNullOrWhiteSpace(_options.WallPatchName) ? "wall" : _options.WallPatchName.Trim();
-            OpenFoamMeshQualityReport report = OpenFoamMeshQualityParser.Parse(checkRes.CombinedOutput, snappyLog, wallName);
+            IReadOnlyCollection<string> wallPatches = wallPatchNames is { Count: > 0 } ? wallPatchNames : new[] { wallName };
+            OpenFoamMeshQualityReport report = OpenFoamMeshQualityParser.Parse(checkRes.CombinedOutput, snappyLog, wallPatches);
             OpenFoamMeshGateResult gate = OpenFoamMeshQualityParser.EvaluateGates(report, _options);
             return (report, gate);
         }

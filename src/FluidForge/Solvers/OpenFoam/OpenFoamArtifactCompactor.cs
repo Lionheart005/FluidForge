@@ -245,13 +245,32 @@ namespace FluidForge.Solvers.OpenFoam
             return result;
         }
 
-        private static bool HasReconstructedFieldFiles(string timeDir)
+        /// <summary>
+        /// True when <paramref name="timeDir"/> holds at least one non-empty field file, either at the top level
+        /// (single-region case) or in an immediate region subdirectory <c>&lt;time&gt;/&lt;region&gt;/*</c>
+        /// (multi-region CHT case; <c>polyMesh</c> subdirectories are ignored).
+        /// </summary>
+        internal static bool HasReconstructedFieldFiles(string timeDir)
         {
             if (!Directory.Exists(timeDir)) return false;
             foreach (string file in Directory.EnumerateFiles(timeDir, "*", SearchOption.TopDirectoryOnly))
             {
                 if (new FileInfo(file).Length > 0)
                     return true;
+            }
+
+            foreach (string regionDir in Directory.EnumerateDirectories(timeDir))
+            {
+                string name = Path.GetFileName(regionDir);
+                if (string.Equals(name, "polyMesh", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "uniform", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                foreach (string file in Directory.EnumerateFiles(regionDir, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (new FileInfo(file).Length > 0)
+                        return true;
+                }
             }
             return false;
         }

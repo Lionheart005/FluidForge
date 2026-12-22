@@ -70,6 +70,7 @@ namespace FluidForge.Solvers.OpenFoam
             ArgumentException.ThrowIfNullOrWhiteSpace(meshPath);
             ArgumentNullException.ThrowIfNull(record);
             ArgumentNullException.ThrowIfNull(config);
+            OpenFoamChtCaseWriter.EnsureThermalAndChtExclusive(_options);
 
             string caseDir = Directory.Exists(meshPath)
                 ? meshPath
@@ -539,6 +540,16 @@ namespace FluidForge.Solvers.OpenFoam
             }
 
             OpenFoamCommandResult run = _runner.Run(caseDir, solverCmd, _options, mpiCores);
+            string logText = (run.StdOut ?? string.Empty) + "\n" + (run.StdErr ?? string.Empty);
+
+            // Divergence gate: FOAM FATAL ERROR / floating point exception / NaN in the solver log -> hard fail "Diverged".
+            ChtDivergenceCheck divergence = OpenFoamChtPostProcessor.DetectDivergence(logText);
+            if (divergence.DivergedOrNaN)
+            {
+                MarkFailed(record, $"chtMultiRegionSimpleFoam diverged (ExitCode {run.ExitCode}): {divergence.Reason}", "Diverged");
+                return;
+            }
+
             if (run.ExitCode != 0)
             {
                 MarkFailed(record, $"chtMultiRegionSimpleFoam failed (ExitCode {run.ExitCode})");
@@ -551,13 +562,12 @@ namespace FluidForge.Solvers.OpenFoam
             }
 
             // Parse per-region residuals from solver output for diagnostics.
-            string logText = (run.StdOut ?? string.Empty) + "\n" + (run.StdErr ?? string.Empty);
             var perRegionResiduals = OpenFoamChtPostProcessor.ParseMultiRegionResiduals(logText);
             foreach (var regionEntry in perRegionResiduals)
             {
                 foreach (var fieldEntry in regionEntry.Value)
                 {
-                    if (fieldEntry.Value.Count > 0)
+                    if (fieldEntry.Value.Count > 0 && double.IsFinite(fieldEntry.Value[^1]))
                         record.PassiveParameters[$"Cht_Res_{regionEntry.Key}_{fieldEntry.Key}"] = (float)fieldEntry.Value[^1];
                 }
             }
@@ -568,10 +578,46 @@ namespace FluidForge.Solvers.OpenFoam
             foreach (var kvp in metrics)
                 record.PassiveParameters[kvp.Key] = kvp.Value;
 
+            // Map ResultMetrics (e.g. TotalHeatTransfer -> Cht_TotalFluidQ_W, PressureDrop -> PressureDrop).
+            if (_options.ResultMetrics != null)
+            {
+                foreach (KeyValuePair<string, string> mapping in _options.ResultMetrics)
+                {
+                    string targetKey = (mapping.Key ?? string.Empty).Trim();
+                    string sourceKey = (mapping.Value ?? string.Empty).Trim();
+                    if (targetKey.Length > 0 && sourceKey.Length > 0 &&
+                        metrics.TryGetValue(sourceKey, out float mappedVal) && float.IsFinite(mappedVal))
+                    {
+                        record.PassiveParameters[targetKey] = mappedVal;
+                    }
+                }
+            }
+
             if (hasNonFinite)
             {
                 MarkFailed(record, "CHT post-processing encountered non-finite (NaN/Inf) values.", "Diverged");
                 return;
+            }
+
+            // Residual check against Cht.ResidualTarget. chtMultiRegionSimpleFoam stops by itself once every region meets
+            // its residualControl, so converged cases are unaffected. Residuals above the target only warn; a residual that
+            // is still above 1000 x target AND above 0.1 at endTime is clearly unconverged and fails the run
+            // (FailureReason "Unconverged") when TreatUnconvergedAsFailed is set (default).
+            ChtResidualCheck residuals = OpenFoamChtPostProcessor.EvaluateResiduals(
+                perRegionResiduals, _options.Cht?.ResidualTarget ?? 1e-5f);
+            record.PassiveParameters["OpenFoam_Converged"] = residuals.WithinTarget ? 1f : 0f;
+            if (double.IsFinite(residuals.WorstResidual))
+                record.PassiveParameters["Cht_WorstFinalResidual"] = (float)residuals.WorstResidual;
+            if (!residuals.WithinTarget)
+            {
+                string worst = $"{residuals.WorstField} = {residuals.WorstResidual.ToString("G3", CultureInfo.InvariantCulture)}";
+                string target = (_options.Cht?.ResidualTarget ?? 1e-5f).ToString("G3", CultureInfo.InvariantCulture);
+                if (residuals.StronglyExceeded && _options.TreatUnconvergedAsFailed)
+                {
+                    MarkFailed(record, $"CHT residuals strongly exceed Cht.ResidualTarget {target} at endTime (worst {worst}).", "Unconverged");
+                    return;
+                }
+                SimulationLog.Warning($"[CHT Residuals] Final residual {worst} is above Cht.ResidualTarget {target}.");
             }
 
             ChtGateVerdict verdict = OpenFoamChtPostProcessor.EvaluateGates(_options, metrics, audit.OrphanFaces);

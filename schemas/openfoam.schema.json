@@ -179,6 +179,11 @@
                 "default": "Auto",
                 "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 thermoType.equationOfState (value computed by FluidForge). Auto uses Boussinesq when EnableBuoyancy is true for liquids, else the preset default."
               },
+              "HydraulicDiameterM": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/k \u2192 internalField / boundaryField.\u003Cinlet\u003E.value; 0/\u003Cregion\u003E/omega \u2192 internalField / boundaryField.\u003Cinlet\u003E.value; 0/\u003Cregion\u003E/epsilon \u2192 internalField / boundaryField.\u003Cinlet\u003E.value (value computed by FluidForge). Sets lMix = 0.07 * D_h for the inlet k / omega / epsilon values of this fluid region; 0 falls back to OpenFoamOptions.HydraulicDiameter, else 0.02 m."
+              },
               "InletDirection": {
                 "type": "array",
                 "items": {
@@ -271,6 +276,11 @@
           "type": "number",
           "default": 1E-05,
           "description": "OpenFOAM: system/\u003Cregion\u003E/fvSolution \u2192 SIMPLE.residualControl (written 1:1). Written to SIMPLE.residualControl in system/\u003Cregion\u003E/fvSolution."
+        },
+        "SplitCellZonesOnly": {
+          "type": "boolean",
+          "default": true,
+          "description": "OpenFOAM: system/topoSetDict.background \u2192 actions (value computed by FluidForge). true: topoSet assigns all non-fluid cells to the background solid cellZone and splitMeshRegions runs with -cellZonesOnly; false: splitMeshRegions -cellZones."
         },
         "TurbulentPrandtl": {
           "type": "number",

@@ -143,6 +143,16 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         [NativeKey("constant/<region>/fvOptions", "heatSource.injectionRateSuSp.h")]
         public float VolumetricHeatSourceWm3 { get; set; } = 0f;
 
+        /// <summary>
+        /// Hydraulic diameter of this fluid region in meters for the inlet turbulence mixing length <c>lMix = 0.07 * D_h</c>
+        /// (<c>0</c> = fall back to <see cref="OpenFoamOptions.HydraulicDiameter"/>, else <c>0.02 m</c>).
+        /// </summary>
+        [Setting(SettingKind.Derived, "Sets lMix = 0.07 * D_h for the inlet k / omega / epsilon values of this fluid region; 0 falls back to OpenFoamOptions.HydraulicDiameter, else 0.02 m.")]
+        [NativeKey("0/<region>/k", "internalField / boundaryField.<inlet>.value")]
+        [NativeKey("0/<region>/omega", "internalField / boundaryField.<inlet>.value")]
+        [NativeKey("0/<region>/epsilon", "internalField / boundaryField.<inlet>.value")]
+        public float HydraulicDiameterM { get; set; } = 0f;
+
         /// <summary>Returns true if this region is a solid region.</summary>
         public bool IsSolid => string.Equals(Kind?.Trim(), "Solid", StringComparison.OrdinalIgnoreCase);
 
@@ -179,6 +189,15 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         /// <summary>Meshing workflow for the conformal multi-region domain: <c>SnappyHexMesh</c> (default) or <c>BlockMeshTopoSet</c>.</summary>
         [Setting(SettingKind.FluidForgeOnly, "Selects conformal multi-region meshing Dict generation: SnappyHexMesh (cellZoneInside inside) or BlockMeshTopoSet (structured topoSet cellZones).")]
         public string MeshingMode { get; set; } = "SnappyHexMesh";
+
+        /// <summary>
+        /// Splits regions strictly by <c>cellZone</c> (<c>splitMeshRegions -cellZonesOnly -overwrite</c>, default <c>true</c>).
+        /// The background solid region receives an explicit <c>cellZone</c> via <c>topoSet</c> (all cells minus the
+        /// fluid cellZones) so no unzoned cells remain. <c>false</c> keeps <c>splitMeshRegions -cellZones -overwrite</c>.
+        /// </summary>
+        [Setting(SettingKind.Derived, "true: topoSet assigns all non-fluid cells to the background solid cellZone and splitMeshRegions runs with -cellZonesOnly; false: splitMeshRegions -cellZones.")]
+        [NativeKey("system/topoSetDict.background", "actions")]
+        public bool SplitCellZonesOnly { get; set; } = true;
 
         /// <summary>List of fluid and solid regions defining the multi-region domain.</summary>
         [Setting(SettingKind.Derived, "Each entry defines a cellZone/region under fluid(...) or solid(...) in constant/regionProperties.")]

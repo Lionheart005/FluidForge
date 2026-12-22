@@ -42,7 +42,13 @@ namespace FluidForge.Solvers.OpenFoam
         float ReferenceAreaM2,
         IReadOnlyList<string> PatchNames,
         IReadOnlyList<string> OutletPatchNames,
-        OpenFoamMeshPlan? MeshPlan = null);
+        OpenFoamMeshPlan? MeshPlan = null,
+        IReadOnlyList<string>? WallPatchNames = null,
+        OpenFoamOptions? EffectiveOptions = null)
+    {
+        /// <summary>Fluid-side wall patches receiving boundary layers (falls back to the patches minus inlet/outlets).</summary>
+        public IReadOnlyList<string> ResolvedWallPatchNames => WallPatchNames is { Count: > 0 } ? WallPatchNames : new[] { "wall" };
+    }
 
     /// <summary>
     /// Generates ESI OpenFOAM <c>v2506</c>-compatible case directories (<c>0/</c>, <c>constant/</c>,
@@ -119,11 +125,16 @@ namespace FluidForge.Solvers.OpenFoam
             ArgumentException.ThrowIfNullOrWhiteSpace(caseDirectory);
             ArgumentNullException.ThrowIfNull(request);
             ArgumentNullException.ThrowIfNull(options);
+            OpenFoamChtCaseWriter.EnsureThermalAndChtExclusive(options);
 
             Directory.CreateDirectory(caseDirectory);
             Directory.CreateDirectory(Path.Combine(caseDirectory, "0"));
             Directory.CreateDirectory(Path.Combine(caseDirectory, "constant", "triSurface"));
             Directory.CreateDirectory(Path.Combine(caseDirectory, "system"));
+
+            // Phase 7C: multi-region CHT (chtMultiRegionSimpleFoam) uses its own region-STL / blockMesh / snappy pipeline.
+            if (OpenFoamChtCaseWriter.IsEnabled(options))
+                return GenerateCht(caseDirectory, request, options, record);
 
             bool isExternal = string.Equals(options.DomainMode?.Trim(), "External3D", StringComparison.OrdinalIgnoreCase);
 
@@ -206,7 +217,7 @@ namespace FluidForge.Solvers.OpenFoam
                     caseDirectory, options, patchNames, inletName, outletPrefix, inletDirection, inletAreaM2, nominalInletAreaM2);
                 OpenFoamThermalCaseWriter.WriteConstantDictionaries(caseDirectory, options);
                 OpenFoamThermalCaseWriter.WriteMetadata(caseDirectory, OpenFoamThermalCaseWriter.BuildMetadata(
-                    options, patchNames, inletName, outletPrefix, smallestPortAreaM2, inletAreaM2));
+                    options, patchNames, inletName, outletPrefix, smallestPortAreaM2, inletAreaM2, record));
             }
             else
             {
@@ -242,7 +253,8 @@ namespace FluidForge.Solvers.OpenFoam
                 referenceAreaM2,
                 patchNames,
                 outletPatchNames,
-                meshPlan);
+                meshPlan,
+                ResolveWallPatchNames(scaledPatches.Keys, inletName, outletPrefix, wallName, isExternal));
         }
 
         internal static float ResolveEffectiveSpeed(OpenFoamOptions options, float inletAreaM2)
@@ -2217,10 +2229,14 @@ namespace FluidForge.Solvers.OpenFoam
             sb.AppendLine($"    relativeSizes   {relSizesBool};");
             sb.AppendLine("    layers");
             sb.AppendLine("    {");
-            sb.AppendLine($"        \"{wallName}\"");
-            sb.AppendLine("        {");
-            sb.AppendLine($"            nSurfaceLayers {Math.Max(1, plan.EffectiveLayers)};");
-            sb.AppendLine("        }");
+            // Every fluid-side wall patch gets layers (multi-solid STLs: e.g. heated_walls AND adiabatic_walls).
+            foreach (string layerPatch in ResolveWallPatchNames(scaledPatches.Keys, inletName, outletPrefix, wallName, isExternal))
+            {
+                sb.AppendLine($"        \"{layerPatch}\"");
+                sb.AppendLine("        {");
+                sb.AppendLine($"            nSurfaceLayers {Math.Max(1, plan.EffectiveLayers)};");
+                sb.AppendLine("        }");
+            }
             sb.AppendLine("    }");
             sb.AppendLine($"    expansionRatio  {F(plan.EffectiveExpansionRatio)};");
             if (plan.UseRelativeLayerSizes)
@@ -2269,6 +2285,31 @@ namespace FluidForge.Solvers.OpenFoam
             AppendFoamFooter(sb);
 
             WriteDictionaryWithOverrides(caseDir, "system/snappyHexMeshDict", sb.ToString(), options);
+        }
+
+        /// <summary>
+        /// Fluid-side wall patches of an internal case: every surface patch except the inlet, the outlets
+        /// (<paramref name="outletPrefix"/>*) and slip patches. Falls back to <c>[wallName]</c> for external cases,
+        /// single-solid STLs, or when no other patch remains.
+        /// </summary>
+        internal static IReadOnlyList<string> ResolveWallPatchNames(
+            IEnumerable<string> patchNames,
+            string inletName,
+            string outletPrefix,
+            string wallName,
+            bool isExternal)
+        {
+            if (isExternal || patchNames == null)
+                return new[] { wallName };
+
+            List<string> walls = patchNames
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Where(p => !p.Equals(inletName, StringComparison.OrdinalIgnoreCase)
+                            && !p.StartsWith(outletPrefix, StringComparison.OrdinalIgnoreCase)
+                            && !IsSlipPatch(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return walls.Count > 0 ? walls : new[] { wallName };
         }
 
         private static void WriteCfMeshDict(string caseDir, OpenFoamOptions options, string wallName, OpenFoamMeshPlan plan)
@@ -2377,6 +2418,547 @@ namespace FluidForge.Solvers.OpenFoam
             AppendFoamFooter(sb);
 
             WriteDictionaryWithOverrides(caseDir, "system/decomposeParDict", sb.ToString(), options);
+        }
+
+        // ------------------------------------------------------------------ Phase 7C: multi-region CHT case generation
+
+        /// <summary>Faces of the CHT background box (blockMesh vertex order as in <see cref="WriteBlockMeshDict"/>).</summary>
+        private static readonly (string Name, string Face)[] ChtBoxFaces =
+        {
+            ("xmin", "(0 4 7 3)"),
+            ("xmax", "(1 2 6 5)"),
+            ("ymin", "(0 1 5 4)"),
+            ("ymax", "(3 7 6 2)"),
+            ("zmin", "(0 3 2 1)"),
+            ("zmax", "(4 5 6 7)")
+        };
+
+        /// <summary>
+        /// Phase 7C CHT branch of <see cref="Generate"/>: copies (and scales to meters) every region STL into
+        /// <c>constant/triSurface/</c>, fills missing <c>InsidePoint</c>s from <c>&lt;stem&gt;.seed.json</c>, writes a
+        /// background <c>blockMeshDict</c> flush with the overall region bounding box (outer <c>inlet</c>/<c>outlet</c>
+        /// patches survive <c>splitMeshRegions</c>), <c>surfaceFeatureExtractDict</c>, the conformal multi-region
+        /// <c>snappyHexMeshDict</c>, <c>decomposeParDict</c>, and the initial <c>chtMultiRegionSimpleFoam</c> case.
+        /// The resolved region set is returned as <see cref="OpenFoamCaseInfo.EffectiveOptions"/>.
+        /// </summary>
+        private static OpenFoamCaseInfo GenerateCht(
+            string caseDirectory,
+            MeshRequest request,
+            OpenFoamOptions options,
+            ModelRecord? record)
+        {
+            OpenFoamOptions effective = options.Clone();
+            OpenFoamChtOptions cht = effective.Cht ?? throw new InvalidOperationException("OpenFoamOptions.Cht is null.");
+            if (cht.Regions == null || cht.Regions.Count < 2)
+                throw new InvalidOperationException("OpenFoamChtOptions.Regions must contain at least 2 regions.");
+
+            float safeScaleFactor = request.ScaleFactor > 0f && float.IsFinite(request.ScaleFactor) ? request.ScaleFactor : 1.0f;
+            string meshUnit = request.Geometry?.MeshUnit ?? "mm";
+            float unitScale = string.Equals(meshUnit.Trim(), "m", StringComparison.OrdinalIgnoreCase) ? 1.0f : 0.001f;
+            float scaleToMeters = (1.0f / safeScaleFactor) * unitScale;
+
+            IReadOnlyList<string> searchDirs = CollectChtSourceDirectories(request, record);
+            int fluidCount = cht.Regions.Count(r => !r.IsSolid);
+            var regionTris = new Dictionary<string, IReadOnlyList<StlTriangle>>(StringComparer.OrdinalIgnoreCase);
+            var regionSources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string? firstTriSurface = null;
+
+            foreach (ChtRegionSpec region in cht.Regions)
+            {
+                if (string.IsNullOrWhiteSpace(region.SurfaceFile))
+                    continue; // background region (cells outside every region surface)
+
+                string? source = ResolveChtRegionStl(region, fluidCount, request, record, searchDirs);
+                if (source == null)
+                {
+                    string searched = searchDirs.Count > 0 ? string.Join(", ", searchDirs) : "(no geometry directory)";
+                    if (!region.IsSolid)
+                    {
+                        throw new FileNotFoundException(
+                            $"{OutputConventions.ConfigTag} CHT fluid region '{region.Name}': SurfaceFile '{region.SurfaceFile}' was not found "
+                            + $"(searched geometry artifacts 'geometry.{region.Name}', 'geometry.fluid_{region.Name}', 'geometry.fluid', 'geometry.primary' "
+                            + $"and the directories {searched}).",
+                            region.SurfaceFile);
+                    }
+
+                    SimulationLog.Warning(
+                        $"[OpenFOAM] CHT solid region '{region.Name}': SurfaceFile '{region.SurfaceFile}' not found (searched {searched}); "
+                        + "the region is meshed as background (all cells outside the other region surfaces).");
+                    region.SurfaceFile = string.Empty;
+                    continue;
+                }
+
+                IReadOnlyList<StlTriangle> tris = ScaleTriangles(ReadTrianglesAny(source), scaleToMeters);
+                if (tris.Count == 0)
+                    throw new InvalidOperationException($"CHT region '{region.Name}': surface '{source}' contains no triangles.");
+
+                string fileName = Path.GetFileName(region.SurfaceFile.Trim());
+                string target = Path.Combine(caseDirectory, "constant", "triSurface", fileName);
+                StlWriter.WriteAsciiMultiSolid(target, new Dictionary<string, IReadOnlyList<StlTriangle>> { [region.Name] = tris });
+                region.SurfaceFile = fileName;
+                firstTriSurface ??= target;
+                regionTris[region.Name] = tris;
+                regionSources[region.Name] = source;
+
+                if (!HasValidPoint(region.InsidePoint) && TryReadChtSeed(source, scaleToMeters) is Vector3 seed)
+                    region.InsidePoint = new[] { seed.X, seed.Y, seed.Z };
+            }
+
+            if (regionTris.Count == 0)
+                throw new InvalidOperationException("CHT case generation requires at least one region with a SurfaceFile.");
+
+            (Vector3 minBounds, Vector3 maxBounds) = ComputeBounds(regionTris);
+
+            // Background region: the region without SurfaceFile, otherwise the first solid (topoSet assigns it all non-fluid cells).
+            ChtRegionSpec? background = cht.Regions.FirstOrDefault(r => string.IsNullOrWhiteSpace(r.SurfaceFile))
+                                        ?? cht.Regions.FirstOrDefault(r => r.IsSolid);
+            Vector3 backgroundPoint = ResolveChtBackgroundPoint(
+                background, regionSources, request, record, searchDirs, scaleToMeters, minBounds, maxBounds);
+            if (background != null && string.IsNullOrWhiteSpace(background.SurfaceFile) && !HasValidPoint(background.InsidePoint))
+                background.InsidePoint = new[] { backgroundPoint.X, backgroundPoint.Y, backgroundPoint.Z };
+
+            IReadOnlyDictionary<int, string> facePatchNames = ResolveChtBoxPatchNames(cht, out IReadOnlySet<int> flowFaces);
+            float baseCellM = ResolveChtBaseCellSizeM(effective, request, record, minBounds, maxBounds);
+            WriteChtBlockMeshDict(caseDirectory, effective, minBounds, maxBounds, baseCellM, facePatchNames, flowFaces);
+            WriteChtSurfaceFeatureExtractDict(caseDirectory, effective, cht.Regions);
+
+            double[] bg = { backgroundPoint.X, backgroundPoint.Y, backgroundPoint.Z };
+            OpenFoamChtMesher.WriteSnappyHexMeshDict(
+                caseDirectory, effective, regionOverrides: null, backgroundLocationInMesh: bg,
+                domainMin: new double[] { minBounds.X, minBounds.Y, minBounds.Z },
+                domainMax: new double[] { maxBounds.X, maxBounds.Y, maxBounds.Z });
+
+            int mpiCores = Math.Max(1, request.Config?.MpiCores ?? 1);
+            WriteDecomposeParDict(caseDirectory, effective, mpiCores, maxBounds - minBounds);
+
+            Dictionary<string, double> volumes = ComputeChtRegionVolumes(cht, regionTris, background, minBounds, maxBounds);
+            OpenFoamChtCaseWriter.WriteCase(
+                caseDirectory, effective, maxSolverIterations: request.MaxSolverIterations, regionVolumesM3: volumes);
+
+            ChtRegionSpec firstFluid = cht.Regions.First(r => !r.IsSolid);
+            Vector3 inletDir = firstFluid.InletDirection is { Length: 3 } d ? new Vector3(d[0], d[1], d[2]) : Vector3.UnitX;
+            var outletNames = cht.Regions.Where(r => !r.IsSolid)
+                .SelectMany(r => r.OutletPatches ?? Array.Empty<string>())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return new OpenFoamCaseInfo(
+                caseDirectory,
+                firstTriSurface!,
+                backgroundPoint,
+                inletDir.LengthSquared() > 1e-12f ? Vector3.Normalize(inletDir) : Vector3.UnitX,
+                0f,
+                0f,
+                facePatchNames.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                outletNames,
+                MeshPlan: null,
+                WallPatchNames: null,
+                EffectiveOptions: effective);
+        }
+
+        private static bool HasValidPoint(float[]? p) => p is { Length: 3 } && p.All(float.IsFinite);
+
+        /// <summary>Directories searched for CHT region STLs: the stage/primary geometry and every <c>geometry.*</c> artifact.</summary>
+        private static IReadOnlyList<string> CollectChtSourceDirectories(MeshRequest request, ModelRecord? record)
+        {
+            var dirs = new List<string>();
+            void Add(string? path)
+            {
+                if (string.IsNullOrWhiteSpace(path)) return;
+                try
+                {
+                    string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
+                    if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) && !dirs.Contains(dir, StringComparer.Ordinal))
+                        dirs.Add(dir);
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    // ignore malformed paths
+                }
+            }
+
+            Add(request.GeometryPath);
+            Add(request.Geometry?.StlPath);
+            foreach (KeyValuePair<string, string> kvp in EnumerateGeometryArtifacts(request, record))
+                Add(kvp.Value);
+            return dirs;
+        }
+
+        private static IEnumerable<KeyValuePair<string, string>> EnumerateGeometryArtifacts(MeshRequest request, ModelRecord? record)
+        {
+            if (record?.Artifacts != null)
+            {
+                foreach (KeyValuePair<string, string> kvp in record.Artifacts)
+                    if (kvp.Key.StartsWith(OutputConventions.GeometryArtifactPrefix, StringComparison.OrdinalIgnoreCase))
+                        yield return kvp;
+            }
+            if (request.Geometry?.NamedGeometries != null)
+            {
+                foreach (KeyValuePair<string, string> kvp in request.Geometry.NamedGeometries)
+                    if (kvp.Key.StartsWith(OutputConventions.GeometryArtifactPrefix, StringComparison.OrdinalIgnoreCase))
+                        yield return kvp;
+            }
+        }
+
+        private static string? LookupGeometryArtifact(MeshRequest request, ModelRecord? record, string key)
+        {
+            if (record?.Artifacts != null && record.Artifacts.TryGetValue(key, out string? a) && !string.IsNullOrWhiteSpace(a) && File.Exists(a))
+                return a;
+            if (request.Geometry?.NamedGeometries != null && request.Geometry.NamedGeometries.TryGetValue(key, out string? n)
+                && !string.IsNullOrWhiteSpace(n) && File.Exists(n))
+                return n;
+            return null;
+        }
+
+        /// <summary>
+        /// Locates the source STL of a CHT region: an absolute <c>SurfaceFile</c>, a <c>geometry.*</c> artifact with the same file
+        /// name, the artifacts <c>geometry.&lt;region&gt;</c> / <c>geometry.solid</c> / <c>geometry.fluid_&lt;region&gt;</c> /
+        /// <c>geometry.fluid</c> / <c>geometry.primary</c> (single fluid only), then the geometry directories
+        /// (<c>&lt;dir&gt;/&lt;SurfaceFile&gt;</c> or <c>&lt;dir&gt;/*.&lt;SurfaceFile&gt;</c>).
+        /// </summary>
+        internal static string? ResolveChtRegionStl(
+            ChtRegionSpec region,
+            int fluidCount,
+            MeshRequest request,
+            ModelRecord? record,
+            IReadOnlyList<string> searchDirs)
+        {
+            string file = region.SurfaceFile.Trim();
+            if (Path.IsPathRooted(file) && File.Exists(file))
+                return file;
+
+            string fileName = Path.GetFileName(file);
+            foreach (KeyValuePair<string, string> kvp in EnumerateGeometryArtifacts(request, record))
+            {
+                if (!string.IsNullOrWhiteSpace(kvp.Value)
+                    && string.Equals(Path.GetFileName(kvp.Value), fileName, StringComparison.OrdinalIgnoreCase)
+                    && File.Exists(kvp.Value))
+                    return kvp.Value;
+            }
+
+            var keys = new List<string> { $"{OutputConventions.GeometryArtifactPrefix}{region.Name}" };
+            if (region.IsSolid)
+            {
+                keys.Add($"{OutputConventions.GeometryArtifactPrefix}solid");
+            }
+            else
+            {
+                keys.Add($"{OutputConventions.GeometryArtifactPrefix}fluid_{region.Name}");
+                if (fluidCount == 1)
+                {
+                    keys.Add($"{OutputConventions.GeometryArtifactPrefix}fluid");
+                    keys.Add(OutputConventions.PrimaryGeometryArtifactKey);
+                }
+            }
+            foreach (string key in keys)
+            {
+                string? hit = LookupGeometryArtifact(request, record, key);
+                if (hit != null) return hit;
+            }
+
+            foreach (string dir in searchDirs)
+            {
+                string direct = Path.Combine(dir, fileName);
+                if (File.Exists(direct)) return direct;
+            }
+            foreach (string dir in searchDirs)
+            {
+                string? suffixed = Directory.EnumerateFiles(dir, "*." + fileName)
+                    .OrderBy(p => p, StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (suffixed != null) return suffixed;
+            }
+            return null;
+        }
+
+        /// <summary>Reads <c>&lt;stem&gt;.seed.json</c> (<c>{"FluidSeedPoint": [x, y, z]}</c>) next to <paramref name="stlPath"/>, scaled to meters.</summary>
+        internal static Vector3? TryReadChtSeed(string stlPath, float scaleToMeters)
+        {
+            string seedJson = SidecarPath(stlPath, ".seed.json");
+            if (!File.Exists(seedJson)) return null;
+            return ReadSeedSidecar(seedJson) is Vector3 seed ? seed * scaleToMeters : null;
+        }
+
+        /// <summary>
+        /// <c>locationInMesh</c> of the background region: its <c>InsidePoint</c>, else its own / the <c>geometry.solid</c>
+        /// <c>.seed.json</c>, else a deterministic off-center point inside the domain bounding box (never <c>(0 0 0)</c> blindly).
+        /// </summary>
+        private static Vector3 ResolveChtBackgroundPoint(
+            ChtRegionSpec? background,
+            IReadOnlyDictionary<string, string> regionSources,
+            MeshRequest request,
+            ModelRecord? record,
+            IReadOnlyList<string> searchDirs,
+            float scaleToMeters,
+            Vector3 minBounds,
+            Vector3 maxBounds)
+        {
+            if (background != null && HasValidPoint(background.InsidePoint))
+                return new Vector3(background.InsidePoint[0], background.InsidePoint[1], background.InsidePoint[2]);
+
+            if (background != null && regionSources.TryGetValue(background.Name, out string? own)
+                && TryReadChtSeed(own, scaleToMeters) is Vector3 ownSeed)
+                return ownSeed;
+
+            if (background is { IsSolid: true })
+            {
+                string? solidStl = LookupGeometryArtifact(request, record, $"{OutputConventions.GeometryArtifactPrefix}solid");
+                if (solidStl != null && TryReadChtSeed(solidStl, scaleToMeters) is Vector3 solidSeed)
+                    return solidSeed;
+                foreach (string dir in searchDirs)
+                {
+                    string? sidecar = Directory.EnumerateFiles(dir, "*solid.seed.json").OrderBy(p => p, StringComparer.Ordinal).FirstOrDefault();
+                    if (sidecar != null && ReadSeedSidecar(sidecar) is Vector3 s)
+                        return s * scaleToMeters;
+                }
+            }
+
+            return ChtSafeBoxPoint(minBounds, maxBounds);
+        }
+
+        /// <summary>Deterministic point strictly inside the box, offset from center and cell-face planes by irrational fractions.</summary>
+        internal static Vector3 ChtSafeBoxPoint(Vector3 minBounds, Vector3 maxBounds)
+        {
+            Vector3 span = maxBounds - minBounds;
+            return minBounds + span * new Vector3(0.5123457f, 0.4871093f, 0.5317349f);
+        }
+
+        /// <summary>
+        /// Names the six background-box faces for <c>blockMesh</c>. A face that is the inlet (or outlet) of every fluid touching
+        /// it (flow axis = dominant <c>InletDirection</c> component) is named by the fluid's single explicit patch name or
+        /// <c>inlet</c> / <c>outlet</c>; a face shared by an inlet and an outlet (counterflow) keeps its axis name (e.g. <c>xmin</c>);
+        /// faces without flow keep their axis name. Fluids without explicit <c>InletPatches</c> / <c>OutletPatches</c> are assigned
+        /// the resulting names so the post-split case finds them. <paramref name="flowFaces"/> receives inlet/outlet faces.
+        /// </summary>
+        internal static IReadOnlyDictionary<int, string> ResolveChtBoxPatchNames(OpenFoamChtOptions cht, out IReadOnlySet<int> flowFaces)
+        {
+            var roles = new Dictionary<int, List<(ChtRegionSpec Fluid, bool IsInlet)>>();
+            void AddRole(int face, ChtRegionSpec fluid, bool isInlet)
+            {
+                if (!roles.TryGetValue(face, out var list))
+                    roles[face] = list = new List<(ChtRegionSpec Fluid, bool IsInlet)>();
+                list.Add((fluid, isInlet));
+            }
+
+            foreach (ChtRegionSpec fluid in cht.Regions.Where(r => !r.IsSolid))
+            {
+                float[] dir = fluid.InletDirection is { Length: 3 } d && d.All(float.IsFinite) ? d : new[] { 1f, 0f, 0f };
+                int axis = 0;
+                for (int i = 1; i < 3; i++)
+                    if (MathF.Abs(dir[i]) > MathF.Abs(dir[axis])) axis = i;
+                if (MathF.Abs(dir[axis]) < 1e-9f) axis = 0;
+                bool positive = dir[axis] >= 0f;
+                int inletFace = axis * 2 + (positive ? 0 : 1);
+                int outletFace = axis * 2 + (positive ? 1 : 0);
+                AddRole(inletFace, fluid, isInlet: true);
+                AddRole(outletFace, fluid, isInlet: false);
+            }
+
+            static string? Explicit(ChtRegionSpec f, bool inlet)
+            {
+                string[] list = (inlet ? f.InletPatches : f.OutletPatches) ?? Array.Empty<string>();
+                string[] clean = list.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToArray();
+                return clean.Length == 1 ? clean[0] : null;
+            }
+
+            var names = new Dictionary<int, string>();
+            var flow = new HashSet<int>();
+            for (int face = 0; face < ChtBoxFaces.Length; face++)
+            {
+                if (!roles.TryGetValue(face, out var entries) || entries.Count == 0)
+                {
+                    names[face] = ChtBoxFaces[face].Name;
+                    continue;
+                }
+
+                flow.Add(face);
+                bool sameRole = entries.All(e => e.IsInlet == entries[0].IsInlet);
+                var explicitNames = entries.Select(e => Explicit(e.Fluid, e.IsInlet)).ToList();
+                string name;
+                if (sameRole && explicitNames.All(n => n != null)
+                    && explicitNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
+                    name = explicitNames[0]!;
+                else if (sameRole && explicitNames.All(n => n == null))
+                    name = entries[0].IsInlet ? "inlet" : "outlet";
+                else
+                    name = ChtBoxFaces[face].Name;
+                names[face] = name;
+
+                foreach ((ChtRegionSpec fluid, bool isInlet) in entries)
+                {
+                    string[] current = ((isInlet ? fluid.InletPatches : fluid.OutletPatches) ?? Array.Empty<string>())
+                        .Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+                    if (current.Length > 0 && !current.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        SimulationLog.Warning(
+                            $"[OpenFOAM] CHT fluid region '{fluid.Name}': {(isInlet ? "InletPatches" : "OutletPatches")} [{string.Join(", ", current)}] "
+                            + $"do not exist on the generated background box; using the box face patch '{name}'.");
+                    }
+                    if (isInlet) fluid.InletPatches = new[] { name };
+                    else fluid.OutletPatches = new[] { name };
+                }
+            }
+
+            flowFaces = flow;
+            return names;
+        }
+
+        /// <summary>
+        /// Background cell size of the CHT box: <c>BaseCellSizeMm</c>, else <c>D_h / CellsPerCharacteristicLength * 2^levelMax</c>
+        /// (scaled by the mesh refinement factor) with <c>D_h</c> from the fluid regions, <c>HydraulicDiameter</c>, the geometry metric,
+        /// or the smallest box extent.
+        /// </summary>
+        internal static float ResolveChtBaseCellSizeM(
+            OpenFoamOptions options, MeshRequest request, ModelRecord? record, Vector3 minBounds, Vector3 maxBounds)
+        {
+            OpenFoamChtOptions cht = options.Cht ?? new OpenFoamChtOptions();
+            Vector3 span = maxBounds - minBounds;
+            float maxSpan = MathF.Max(span.X, MathF.Max(span.Y, span.Z));
+            float minSpan = MathF.Max(MathF.Min(span.X, MathF.Min(span.Y, span.Z)), 1e-6f);
+            float rf = MathF.Max(request.RefinementFactor, 0.05f);
+
+            if (options.BaseCellSizeMm > 0f)
+                return MathF.Max(options.BaseCellSizeMm * 0.001f * rf, 1e-6f);
+
+            float dh = cht.Regions.Where(r => !r.IsSolid && r.HydraulicDiameterM > 0f && float.IsFinite(r.HydraulicDiameterM))
+                .Select(r => r.HydraulicDiameterM)
+                .DefaultIfEmpty(0f)
+                .Min();
+            if (dh <= 0f && options.HydraulicDiameter > 0f) dh = options.HydraulicDiameter;
+            if (dh <= 0f)
+            {
+                double geomDh = OpenFoamThermalCaseWriter.ResolveCharacteristicLengthM(
+                    new OpenFoamOptions(), 0f, record);
+                if (geomDh > 0) dh = (float)geomDh;
+            }
+            if (dh <= 0f) dh = minSpan;
+
+            int levelMax = cht.Regions.Select(r => Math.Max(0, Math.Max(r.RefinementLevelMin, r.RefinementLevelMax))).DefaultIfEmpty(0).Max();
+            float nCells = options.CellsPerCharacteristicLength > 0f ? options.CellsPerCharacteristicLength : 20f;
+            float surfaceCell = dh / nCells * rf;
+            float baseCell = surfaceCell * MathF.Pow(2f, levelMax);
+            return Math.Clamp(baseCell, 1e-6f, MathF.Max(maxSpan / 4f, 1e-6f));
+        }
+
+        private static void WriteChtBlockMeshDict(
+            string caseDir,
+            OpenFoamOptions options,
+            Vector3 boxMin,
+            Vector3 boxMax,
+            float cellSizeM,
+            IReadOnlyDictionary<int, string> facePatchNames,
+            IReadOnlySet<int> flowFaces)
+        {
+            // Exact flush bounds (no padding): the fluid inlet/outlet faces coincide with the box faces, so the outer
+            // inlet/outlet patches exist after splitMeshRegions.
+            Vector3 span = boxMax - boxMin;
+            int nx = Math.Clamp((int)MathF.Ceiling(span.X / cellSizeM), 4, 1000);
+            int ny = Math.Clamp((int)MathF.Ceiling(span.Y / cellSizeM), 4, 1000);
+            int nz = Math.Clamp((int)MathF.Ceiling(span.Z / cellSizeM), 4, 1000);
+
+            var sb = new StringBuilder();
+            AppendFoamHeader(sb, "dictionary", "system", "blockMeshDict");
+            sb.AppendLine("scale   1;");
+            sb.AppendLine();
+            sb.AppendLine("vertices");
+            sb.AppendLine("(");
+            sb.AppendLine($"    ({F(boxMin.X)} {F(boxMin.Y)} {F(boxMin.Z)})");
+            sb.AppendLine($"    ({F(boxMax.X)} {F(boxMin.Y)} {F(boxMin.Z)})");
+            sb.AppendLine($"    ({F(boxMax.X)} {F(boxMax.Y)} {F(boxMin.Z)})");
+            sb.AppendLine($"    ({F(boxMin.X)} {F(boxMax.Y)} {F(boxMin.Z)})");
+            sb.AppendLine($"    ({F(boxMin.X)} {F(boxMin.Y)} {F(boxMax.Z)})");
+            sb.AppendLine($"    ({F(boxMax.X)} {F(boxMin.Y)} {F(boxMax.Z)})");
+            sb.AppendLine($"    ({F(boxMax.X)} {F(boxMax.Y)} {F(boxMax.Z)})");
+            sb.AppendLine($"    ({F(boxMin.X)} {F(boxMax.Y)} {F(boxMax.Z)})");
+            sb.AppendLine(");");
+            sb.AppendLine();
+            sb.AppendLine("blocks");
+            sb.AppendLine("(");
+            sb.AppendLine($"    hex (0 1 2 3 4 5 6 7) ({nx} {ny} {nz}) simpleGrading (1 1 1)");
+            sb.AppendLine(");");
+            sb.AppendLine();
+            sb.AppendLine("edges");
+            sb.AppendLine("(");
+            sb.AppendLine(");");
+            sb.AppendLine();
+            sb.AppendLine("boundary");
+            sb.AppendLine("(");
+            foreach (var group in Enumerable.Range(0, ChtBoxFaces.Length)
+                         .GroupBy(f => facePatchNames.TryGetValue(f, out string? n) ? n : ChtBoxFaces[f].Name, StringComparer.OrdinalIgnoreCase))
+            {
+                // Inlet/outlet faces are plain patches; all other outer faces are walls (wall functions need type wall).
+                bool isFlow = group.Any(flowFaces.Contains);
+                sb.AppendLine($"    {group.Key}");
+                sb.AppendLine("    {");
+                sb.AppendLine($"        type {(isFlow ? "patch" : "wall")};");
+                sb.AppendLine($"        faces ( {string.Join(" ", group.Select(f => ChtBoxFaces[f].Face))} );");
+                sb.AppendLine("    }");
+            }
+            sb.AppendLine(");");
+            sb.AppendLine();
+            sb.AppendLine("mergePatchPairs");
+            sb.AppendLine("(");
+            sb.AppendLine(");");
+            AppendFoamFooter(sb);
+
+            WriteDictionaryWithOverrides(caseDir, "system/blockMeshDict", sb.ToString(), options);
+        }
+
+        private static void WriteChtSurfaceFeatureExtractDict(string caseDir, OpenFoamOptions options, IReadOnlyList<ChtRegionSpec> regions)
+        {
+            var sb = new StringBuilder();
+            AppendFoamHeader(sb, "dictionary", "system", "surfaceFeatureExtractDict");
+            foreach (string file in regions
+                         .Where(r => !string.IsNullOrWhiteSpace(r.SurfaceFile))
+                         .Select(r => r.SurfaceFile.Trim())
+                         .Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                sb.AppendLine(file);
+                sb.AppendLine("{");
+                sb.AppendLine("    extractionMethod    extractFromSurface;");
+                sb.AppendLine("    extractFromSurfaceCoeffs");
+                sb.AppendLine("    {");
+                sb.AppendLine($"        includedAngle   {F(180.0f - Math.Clamp(options.FeatureAngleDeg, 5f, 175f))};");
+                sb.AppendLine("    }");
+                sb.AppendLine("    writeObj            no;");
+                sb.AppendLine("}");
+            }
+            AppendFoamFooter(sb);
+            WriteDictionaryWithOverrides(caseDir, "system/surfaceFeatureExtractDict", sb.ToString(), options);
+        }
+
+        /// <summary>
+        /// Region volumes in m³ for <c>cht_metadata.json</c>: closed region surfaces by the divergence theorem; the background
+        /// region (no surface, or the solid collecting all non-fluid cells with <c>SplitCellZonesOnly</c>) gets the box volume
+        /// minus all other region volumes.
+        /// </summary>
+        private static Dictionary<string, double> ComputeChtRegionVolumes(
+            OpenFoamChtOptions cht,
+            IReadOnlyDictionary<string, IReadOnlyList<StlTriangle>> regionTris,
+            ChtRegionSpec? background,
+            Vector3 minBounds,
+            Vector3 maxBounds)
+        {
+            var volumes = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kvp in regionTris)
+                volumes[kvp.Key] = Math.Abs(SignedVolume(kvp.Value));
+
+            if (background != null && (string.IsNullOrWhiteSpace(background.SurfaceFile) || cht.SplitCellZonesOnly))
+            {
+                Vector3 span = maxBounds - minBounds;
+                double box = (double)span.X * span.Y * span.Z;
+                double others = volumes.Where(kvp => !kvp.Key.Equals(background.Name, StringComparison.OrdinalIgnoreCase)).Sum(kvp => kvp.Value);
+                volumes[background.Name] = Math.Max(0.0, box - others);
+            }
+            return volumes;
+        }
+
+        internal static double SignedVolume(IReadOnlyList<StlTriangle> tris)
+        {
+            double v = 0.0;
+            foreach (StlTriangle t in tris)
+                v += Vector3.Dot(t.A, Vector3.Cross(t.B, t.C));
+            return v / 6.0;
         }
 
         /// <summary>

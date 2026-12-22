@@ -31,6 +31,15 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         public List<string> BasePatches { get; set; } = new();
         public List<string> CoupledPatches { get; set; } = new();
         public List<string> AdiabaticPatches { get; set; } = new();
+
+        /// <summary>Region volume in m³ (from the region STLs / background box; 0 = unknown).</summary>
+        public double VolumeM3 { get; set; }
+
+        /// <summary>Uniform volumetric heat source in W/m³ (solid regions; 0 = none).</summary>
+        public double VolumetricHeatSourceWm3 { get; set; }
+
+        /// <summary>Effective hydraulic diameter in m used for the inlet turbulence mixing length (fluid regions).</summary>
+        public double HydraulicDiameterM { get; set; }
     }
 
     /// <summary>
@@ -47,10 +56,40 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
 
         private static string F(double v) => v.ToString("G9", CultureInfo.InvariantCulture);
 
+        /// <summary>Message of the mutual-exclusion gate between Phase 7B (1-region) and Phase 7C (multi-region) heat transfer.</summary>
+        public const string ThermalChtExclusiveMessage = "Thermal (1-region) and Cht (multi-region) cannot be enabled simultaneously.";
+
+        /// <summary>Default hydraulic diameter in m for the inlet turbulence mixing length when nothing else is configured.</summary>
+        public const double DefaultHydraulicDiameterM = 0.02;
+
         /// <summary>Returns true when <see cref="OpenFoamOptions.Cht"/> is present and enabled.</summary>
         public static bool IsEnabled(OpenFoamOptions? options) => options?.Cht?.Enabled == true;
 
-        /// <summary>Resolves fluid properties for a fluid region via <see cref="ThermalMaterials"/> or <c>Custom*</c> fields.</summary>
+        /// <summary>Throws when both <see cref="OpenFoamOptions.Thermal"/> and <see cref="OpenFoamOptions.Cht"/> are enabled.</summary>
+        public static void EnsureThermalAndChtExclusive(OpenFoamOptions? options)
+        {
+            if (options?.Thermal?.Enabled == true && options.Cht?.Enabled == true)
+                throw new InvalidOperationException(ThermalChtExclusiveMessage);
+        }
+
+        /// <summary>
+        /// Hydraulic diameter of a fluid region in m: <see cref="ChtRegionSpec.HydraulicDiameterM"/>, else
+        /// <see cref="OpenFoamOptions.HydraulicDiameter"/>, else <see cref="DefaultHydraulicDiameterM"/>.
+        /// </summary>
+        public static double ResolveRegionHydraulicDiameterM(ChtRegionSpec region, OpenFoamOptions options)
+        {
+            if (region.HydraulicDiameterM > 0f && float.IsFinite(region.HydraulicDiameterM)) return region.HydraulicDiameterM;
+            if (options.HydraulicDiameter > 0f && float.IsFinite(options.HydraulicDiameter)) return options.HydraulicDiameter;
+            return DefaultHydraulicDiameterM;
+        }
+
+        private static bool IsPositiveFinite(double v) => v > 0.0 && double.IsFinite(v);
+
+        /// <summary>
+        /// Resolves fluid properties for a fluid region via <see cref="ThermalMaterials"/> or, for <c>Custom</c>, strictly from the
+        /// region's <c>Custom*</c> fields (density, viscosity, conductivity, specific heat and molar mass must be positive and finite;
+        /// no silent water defaults, consistent with Phase 7B).
+        /// </summary>
         public static FluidThermalProperties ResolveFluidMaterial(ChtRegionSpec region, OpenFoamOptions options)
         {
             ArgumentNullException.ThrowIfNull(region);
@@ -58,16 +97,26 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             if (!preset.Equals("Custom", StringComparison.OrdinalIgnoreCase))
                 return ThermalMaterials.GetFluid(preset);
 
-            double rho = region.CustomDensityKgM3 > 0f ? region.CustomDensityKgM3 : options.Density;
-            double mu = region.CustomDynamicViscosityPaS > 0f ? region.CustomDynamicViscosityPaS : options.DynamicViscosity;
-            double k = region.CustomThermalConductivityWmK > 0f ? region.CustomThermalConductivityWmK : 0.598;
-            double cp = region.CustomSpecificHeatJkgK > 0f ? region.CustomSpecificHeatJkgK : 4182.0;
-            double mw = region.CustomMolarMassKgKmol > 0f ? region.CustomMolarMassKgKmol : 18.015;
+            double rho = region.CustomDensityKgM3;
+            double mu = region.CustomDynamicViscosityPaS;
+            double k = region.CustomThermalConductivityWmK;
+            double cp = region.CustomSpecificHeatJkgK;
+            double mw = region.CustomMolarMassKgKmol;
+            if (!IsPositiveFinite(rho) || !IsPositiveFinite(mu) || !IsPositiveFinite(k) || !IsPositiveFinite(cp) || !IsPositiveFinite(mw))
+            {
+                throw new InvalidOperationException(
+                    $"{FluidForge.Core.OutputConventions.ConfigTag} Cht region '{region.Name}': MaterialPreset 'Custom' (fluid) needs positive, finite "
+                    + "CustomDensityKgM3, CustomDynamicViscosityPaS, CustomThermalConductivityWmK, CustomSpecificHeatJkgK and CustomMolarMassKgKmol "
+                    + $"(got rho={rho}, mu={mu}, k={k}, cp={cp}, M={mw}).");
+            }
             return new FluidThermalProperties(
                 "Custom", rho, mu, k, cp, mw, 2.07e-4, 293.15, "rhoConst", "Custom CHT fluid region");
         }
 
-        /// <summary>Resolves solid properties for a solid region via <see cref="ThermalMaterials"/> or <c>Custom*</c> fields.</summary>
+        /// <summary>
+        /// Resolves solid properties for a solid region via <see cref="ThermalMaterials"/> or, for <c>Custom</c>, strictly from the
+        /// region's <c>Custom*</c> fields (density, conductivity and specific heat must be positive and finite).
+        /// </summary>
         public static SolidThermalProperties ResolveSolidMaterial(ChtRegionSpec region)
         {
             ArgumentNullException.ThrowIfNull(region);
@@ -75,9 +124,15 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             if (!preset.Equals("Custom", StringComparison.OrdinalIgnoreCase))
                 return ThermalMaterials.GetSolid(preset);
 
-            double rho = region.CustomDensityKgM3 > 0f ? region.CustomDensityKgM3 : 2670.0;
-            double k = region.CustomThermalConductivityWmK > 0f ? region.CustomThermalConductivityWmK : 130.0;
-            double cp = region.CustomSpecificHeatJkgK > 0f ? region.CustomSpecificHeatJkgK : 910.0;
+            double rho = region.CustomDensityKgM3;
+            double k = region.CustomThermalConductivityWmK;
+            double cp = region.CustomSpecificHeatJkgK;
+            if (!IsPositiveFinite(rho) || !IsPositiveFinite(k) || !IsPositiveFinite(cp))
+            {
+                throw new InvalidOperationException(
+                    $"{FluidForge.Core.OutputConventions.ConfigTag} Cht region '{region.Name}': MaterialPreset 'Custom' (solid) needs positive, finite "
+                    + $"CustomDensityKgM3, CustomThermalConductivityWmK and CustomSpecificHeatJkgK (got rho={rho}, k={k}, cp={cp}).");
+            }
             return new SolidThermalProperties(
                 "Custom", rho, k, cp, "Custom CHT solid region");
         }
@@ -109,14 +164,20 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         /// <c>constant/</c>, <c>0/</c>, <c>system/</c>, and <c>cht_metadata.json</c>.
         /// If <c>constant/&lt;region&gt;/polyMesh/boundary</c> exists, real patch names (including
         /// <c>&lt;r1&gt;_to_&lt;r2&gt;</c> mappedWall patches) are discovered automatically.
+        /// <paramref name="maxSolverIterations"/> (&gt; 0) overrides <see cref="OpenFoamChtOptions.OuterIterations"/> as
+        /// <c>endTime</c>; <paramref name="regionVolumesM3"/> is stored in <c>cht_metadata.json</c> (volumes of an existing
+        /// metadata file are kept when not supplied, e.g. for the post-<c>splitMeshRegions</c> rewrite).
         /// </summary>
         public static ChtCaseMetadata WriteCase(
             string caseDir,
             OpenFoamOptions options,
-            IReadOnlyDictionary<string, IReadOnlyList<ChtBoundaryPatchInfo>>? regionPatchesOverride = null)
+            IReadOnlyDictionary<string, IReadOnlyList<ChtBoundaryPatchInfo>>? regionPatchesOverride = null,
+            int? maxSolverIterations = null,
+            IReadOnlyDictionary<string, double>? regionVolumesM3 = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(caseDir);
             ArgumentNullException.ThrowIfNull(options);
+            EnsureThermalAndChtExclusive(options);
 
             OpenFoamChtOptions cht = options.Cht ?? throw new InvalidOperationException("OpenFoamOptions.Cht is null.");
             if (cht.Regions == null || cht.Regions.Count < 2)
@@ -145,13 +206,37 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 }
             }
 
+            // Validate every material (strict Custom check) before any file is written.
+            foreach (ChtRegionSpec r in cht.Regions)
+            {
+                if (r.IsSolid) ResolveSolidMaterial(r);
+                else ResolveFluidMaterial(r, options);
+            }
+
+            // Region volumes: explicit, else carried over from an earlier cht_metadata.json of this case.
+            var previousVolumes = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (ChtRegionMetadata prev in ReadMetadata(caseDir)?.Regions ?? new List<ChtRegionMetadata>())
+                    if (IsPositiveFinite(prev.VolumeM3)) previousVolumes[prev.Name] = prev.VolumeM3;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+            {
+                // unreadable previous metadata: volumes stay unknown
+            }
+
             WriteRegionProperties(caseDir, options, fluids, solids);
             WriteGravity(caseDir, options, cht);
             WriteGlobalSystemStubs(caseDir, options);
 
+            var regionNames = cht.Regions.Select(x => x.Name).ToList();
             foreach (ChtRegionSpec r in cht.Regions)
             {
-                ChtRegionMetadata rMeta = BuildRegionMetadata(r, cht, options, discoveredByRegion[r.Name], fluids.Count);
+                ChtRegionMetadata rMeta = BuildRegionMetadata(r, cht, options, discoveredByRegion[r.Name], fluids.Count, regionNames);
+                if (regionVolumesM3 != null && regionVolumesM3.TryGetValue(r.Name, out double vol) && IsPositiveFinite(vol))
+                    rMeta.VolumeM3 = vol;
+                else if (previousVolumes.TryGetValue(r.Name, out double prevVol))
+                    rMeta.VolumeM3 = prevVol;
                 metadata.Regions.Add(rMeta);
 
                 if (r.IsSolid)
@@ -170,7 +255,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 }
             }
 
-            WriteControlDict(caseDir, options, cht, metadata);
+            WriteControlDict(caseDir, options, cht, metadata, maxSolverIterations);
             WriteMetadata(caseDir, metadata);
             return metadata;
         }
@@ -180,13 +265,16 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             OpenFoamChtOptions cht,
             OpenFoamOptions options,
             IReadOnlyList<ChtBoundaryPatchInfo> discovered,
-            int totalFluidCount)
+            int totalFluidCount,
+            IReadOnlyCollection<string> regionNames)
         {
             var meta = new ChtRegionMetadata
             {
                 Name = r.Name,
                 IsSolid = r.IsSolid,
-                InletTemperatureK = r.InletTemperatureK > 0f ? r.InletTemperatureK : cht.InitialTemperatureK
+                InletTemperatureK = r.InletTemperatureK > 0f ? r.InletTemperatureK : cht.InitialTemperatureK,
+                VolumetricHeatSourceWm3 = r.IsSolid && float.IsFinite(r.VolumetricHeatSourceWm3) ? r.VolumetricHeatSourceWm3 : 0.0,
+                HydraulicDiameterM = r.IsSolid ? 0.0 : ResolveRegionHydraulicDiameterM(r, options)
             };
 
             if (r.IsSolid)
@@ -209,9 +297,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
 
             // Coupled patches
             var coupled = discovered
-                .Where(p => p.Type.Contains("mapped", StringComparison.OrdinalIgnoreCase)
-                            || !string.IsNullOrEmpty(p.SampleRegion)
-                            || p.PatchName.Contains("_to_", StringComparison.Ordinal))
+                .Where(p => OpenFoamChtMesher.IsCoupledPatch(p, regionNames))
                 .Select(p => p.PatchName)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -587,7 +673,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     return "        type            calculated;\n        value           uniform 0;";
                 if (isLaminar)
                     return "        type            calculated;\n        value           uniform 0;";
-                return $"        type            compressible::alphatWallFunction;\n        Prt             {F(prt)};\n        value           uniform 0;";
+                // Same wall function as Phase 7B (thermal-sublayer aware Jayatilleke), on walls and coupled interfaces.
+                return $"        type            {OpenFoamThermalCaseWriter.AlphatWallFunction};\n        Prt             {F(prt)};\n        value           uniform 0;";
             });
 
             // 0/<fluid>/nut
@@ -604,7 +691,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 double uRef = Math.Max(uMag, 0.1);
                 double intensity = Math.Clamp(options.TurbulenceIntensity, 0.001f, 0.5f);
                 double kVal = 1.5 * Math.Pow(uRef * intensity, 2);
-                double dH = options.HydraulicDiameter > 0f ? options.HydraulicDiameter : 0.02;
+                double dH = ResolveRegionHydraulicDiameterM(r, options);
                 double lMix = 0.07 * dH;
                 double cMu = 0.09;
                 double epsVal = Math.Pow(cMu, 0.75) * Math.Pow(kVal, 1.5) / Math.Max(lMix, 1e-6);
@@ -764,6 +851,11 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             bool coupled = cht.EnableBuoyancy || !ResolveEquationOfState(r, cht, fluid).Equals("rhoConst", StringComparison.Ordinal);
             string hRelax = coupled ? "0.9" : "0.95";
 
+            // Turbulence convection: linearUpwind with SecondOrderTurbulence (as Phase 7B), else bounded upwind.
+            string Turb(string field) => options.SecondOrderTurbulence
+                ? $"bounded Gauss linearUpwind grad({field})"
+                : "bounded Gauss upwind";
+
             var sch = new StringBuilder();
             OpenFoamCaseGenerator.AppendFoamHeader(sch, "dictionary", $"system/{r.Name}", "fvSchemes");
             sch.AppendLine("ddtSchemes\n{\n    default         steadyState;\n}");
@@ -775,9 +867,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sch.AppendLine("    div(phi,h)      bounded Gauss linearUpwind grad(h);");
             sch.AppendLine("    div(phi,K)      bounded Gauss linearUpwind default;");
             sch.AppendLine("    div(phid,p)     bounded Gauss upwind;");
-            sch.AppendLine("    div(phi,k)      bounded Gauss upwind;");
-            sch.AppendLine("    div(phi,omega)  bounded Gauss upwind;");
-            sch.AppendLine("    div(phi,epsilon) bounded Gauss upwind;");
+            sch.AppendLine($"    div(phi,k)      {Turb("k")};");
+            sch.AppendLine($"    div(phi,omega)  {Turb("omega")};");
+            sch.AppendLine($"    div(phi,epsilon) {Turb("epsilon")};");
             sch.AppendLine("    div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;");
             sch.AppendLine("}");
             sch.AppendLine("laplacianSchemes\n{\n    default         Gauss linear limited 0.5;\n}");
@@ -885,10 +977,12 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             string caseDir,
             OpenFoamOptions options,
             OpenFoamChtOptions cht,
-            ChtCaseMetadata metadata)
+            ChtCaseMetadata metadata,
+            int? maxSolverIterations = null)
         {
-            int endTime = Math.Max(1, cht.OuterIterations);
+            int endTime = ResolveEndTime(cht, maxSolverIterations);
             int writeInterval = Math.Max(1, Math.Min(cht.WriteInterval, endTime));
+            int sampleInterval = ResolveSampleInterval(endTime);
 
             var sb = new StringBuilder();
             OpenFoamCaseGenerator.AppendFoamHeader(sb, "dictionary", "system", "controlDict");
@@ -920,27 +1014,34 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 {
                     if (r.InletPatches.Count > 0)
                     {
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_inletBulkT", r.Name, PatchSelector(r.InletPatches), "weightedAverage", "phi", "T");
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowIn", r.Name, PatchSelector(r.InletPatches), "sum", null, "phi");
+                        string inlets = PatchSelector(r.InletPatches);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_inletBulkT", r.Name, inlets, "weightedAverage", "phi", "T", sampleInterval);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowIn", r.Name, inlets, "sum", null, "phi", sampleInterval);
+                        WriteSurfaceFieldValue(sb, PressureInletFunction(r.Name), r.Name, inlets, "areaAverage", null, "p_rgh p", sampleInterval);
+                        WriteSurfaceFieldValue(sb, FlowInletFunction(r.Name), r.Name, inlets, "sum", null, "phi", sampleInterval);
                     }
                     if (r.OutletPatches.Count > 0)
                     {
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_outletBulkT", r.Name, PatchSelector(r.OutletPatches), "weightedAverage", "phi", "T");
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowOut", r.Name, PatchSelector(r.OutletPatches), "sum", null, "phi");
+                        string outlets = PatchSelector(r.OutletPatches);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_outletBulkT", r.Name, outlets, "weightedAverage", "phi", "T", sampleInterval);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowOut", r.Name, outlets, "sum", null, "phi", sampleInterval);
+                        WriteSurfaceFieldValue(sb, PressureOutletFunction(r.Name), r.Name, outlets, "areaAverage", null, "p_rgh p", sampleInterval);
+                        WriteSurfaceFieldValue(sb, FlowOutletFunction(r.Name), r.Name, outlets, "sum", null, "phi", sampleInterval);
                     }
                     if (r.CoupledPatches.Count > 0)
                     {
-                        WriteWallHeatFlux(sb, $"cht_{r.Name}_wallHeatFlux", r.Name, r.CoupledPatches);
+                        WriteWallHeatFlux(sb, $"cht_{r.Name}_wallHeatFlux", r.Name, r.CoupledPatches, sampleInterval);
                     }
+                    WriteYPlus(sb, YPlusFunction(r.Name), r.Name, sampleInterval);
                 }
                 else
                 {
-                    WriteVolFieldValue(sb, $"cht_{r.Name}_tempMax", r.Name, "max", "T");
-                    WriteVolFieldValue(sb, $"cht_{r.Name}_tempMin", r.Name, "min", "T");
+                    WriteVolFieldValue(sb, $"cht_{r.Name}_tempMax", r.Name, "max", "T", sampleInterval);
+                    WriteVolFieldValue(sb, $"cht_{r.Name}_tempMin", r.Name, "min", "T", sampleInterval);
                     var whfPatches = r.CoupledPatches.Concat(r.BasePatches).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if (whfPatches.Count > 0)
                     {
-                        WriteWallHeatFlux(sb, $"cht_{r.Name}_wallHeatFlux", r.Name, whfPatches);
+                        WriteWallHeatFlux(sb, $"cht_{r.Name}_wallHeatFlux", r.Name, whfPatches, sampleInterval);
                     }
                 }
             }
@@ -950,15 +1051,39 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "system/controlDict", sb.ToString(), options);
         }
 
+        /// <summary><c>endTime</c>: <paramref name="maxSolverIterations"/> when &gt; 0, else <see cref="OpenFoamChtOptions.OuterIterations"/>.</summary>
+        public static int ResolveEndTime(OpenFoamChtOptions cht, int? maxSolverIterations)
+            => maxSolverIterations is > 0 ? maxSolverIterations.Value : Math.Max(1, cht.OuterIterations);
+
+        /// <summary>
+        /// Function-object sampling interval in iterations (<c>max(1, min(10, endTime / 20))</c>) so the post-processor
+        /// has enough samples for its trailing-window mean.
+        /// </summary>
+        public static int ResolveSampleInterval(int endTime) => Math.Max(1, Math.Min(10, endTime / 20));
+
+        public static string PressureInletFunction(string region) => $"pressure_inlet_{region}";
+        public static string PressureOutletFunction(string region) => $"pressure_outlet_{region}";
+        public static string FlowInletFunction(string region) => $"flow_inlet_{region}";
+        public static string FlowOutletFunction(string region) => $"flow_outlet_{region}";
+        public static string YPlusFunction(string region) => $"yPlus_{region}";
+
+        private static void AppendSampling(StringBuilder sb, int sampleInterval)
+        {
+            sb.AppendLine("        executeControl  timeStep;");
+            sb.AppendLine($"        executeInterval {sampleInterval};");
+            sb.AppendLine("        writeControl    timeStep;");
+            sb.AppendLine($"        writeInterval   {sampleInterval};");
+        }
+
         private static void WriteSurfaceFieldValue(
-            StringBuilder sb, string name, string region, string patchSelector, string operation, string? weightField, string field)
+            StringBuilder sb, string name, string region, string patchSelector, string operation, string? weightField, string fields, int sampleInterval)
         {
             sb.AppendLine($"    {name}");
             sb.AppendLine("    {");
             sb.AppendLine("        type            surfaceFieldValue;");
             sb.AppendLine("        libs            (fieldFunctionObjects);");
             sb.AppendLine($"        region          {region};");
-            sb.AppendLine("        writeControl    writeTime;");
+            AppendSampling(sb, sampleInterval);
             sb.AppendLine("        log             false;");
             sb.AppendLine("        writeFields     false;");
             sb.AppendLine("        regionType      patch;");
@@ -966,18 +1091,18 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sb.AppendLine($"        operation       {operation};");
             if (weightField != null)
                 sb.AppendLine($"        weightField     {weightField};");
-            sb.AppendLine($"        fields          ({field});");
+            sb.AppendLine($"        fields          ({fields});");
             sb.AppendLine("    }");
         }
 
-        private static void WriteVolFieldValue(StringBuilder sb, string name, string region, string operation, string field)
+        private static void WriteVolFieldValue(StringBuilder sb, string name, string region, string operation, string field, int sampleInterval)
         {
             sb.AppendLine($"    {name}");
             sb.AppendLine("    {");
             sb.AppendLine("        type            volFieldValue;");
             sb.AppendLine("        libs            (fieldFunctionObjects);");
             sb.AppendLine($"        region          {region};");
-            sb.AppendLine("        writeControl    writeTime;");
+            AppendSampling(sb, sampleInterval);
             sb.AppendLine("        log             false;");
             sb.AppendLine("        writeFields     false;");
             sb.AppendLine("        regionType      all;");
@@ -986,17 +1111,30 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sb.AppendLine("    }");
         }
 
-        private static void WriteWallHeatFlux(StringBuilder sb, string name, string region, IReadOnlyList<string> patches)
+        private static void WriteWallHeatFlux(StringBuilder sb, string name, string region, IReadOnlyList<string> patches, int sampleInterval)
         {
             sb.AppendLine($"    {name}");
             sb.AppendLine("    {");
             sb.AppendLine("        type            wallHeatFlux;");
             sb.AppendLine("        libs            (fieldFunctionObjects);");
             sb.AppendLine($"        region          {region};");
-            sb.AppendLine("        executeControl  writeTime;");
-            sb.AppendLine("        writeControl    writeTime;");
+            AppendSampling(sb, sampleInterval);
             sb.AppendLine("        log             false;");
+            sb.AppendLine("        writeFields     false;");
             sb.AppendLine($"        patches         ({string.Join(" ", patches)});");
+            sb.AppendLine("    }");
+        }
+
+        private static void WriteYPlus(StringBuilder sb, string name, string region, int sampleInterval)
+        {
+            sb.AppendLine($"    {name}");
+            sb.AppendLine("    {");
+            sb.AppendLine("        type            yPlus;");
+            sb.AppendLine("        libs            (fieldFunctionObjects);");
+            sb.AppendLine($"        region          {region};");
+            AppendSampling(sb, sampleInterval);
+            sb.AppendLine("        log             false;");
+            sb.AppendLine("        writeFields     false;");
             sb.AppendLine("    }");
         }
 

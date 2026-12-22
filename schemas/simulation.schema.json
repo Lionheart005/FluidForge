@@ -324,6 +324,7 @@
         "Thermal:Convection:FastAndDirty",
         "Thermal:Convection:Medium",
         "Thermal:Convection:StandardFine",
+        "Thermal:CHT:FastAndDirty",
         "Thermal:CHT:Medium",
         "Thermal:CHT:StandardFine"
       ],

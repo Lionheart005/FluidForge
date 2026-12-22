@@ -116,7 +116,7 @@ namespace FluidForge.Tests
                     {
                         return new OpenFoamCommandResult(0,
                             "patch     faces    layers avg thickness[m]\n" +
-                            "wall      5000     5      0.0005  (96.0%)\n", "");
+                            "wall      5000     5      0.0005  96.0\n", "");
                     }
                     return new OpenFoamCommandResult(0, "", "");
                 });

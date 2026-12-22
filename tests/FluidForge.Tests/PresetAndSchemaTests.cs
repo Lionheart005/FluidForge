@@ -86,7 +86,7 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Matrix_Is_Complete_And_Validates_Against_Real_Types()
         {
-            Assert.Equal(17, SimulationPresets.All.Count);
+            Assert.Equal(18, SimulationPresets.All.Count);
 
             var expectedDomains = new[] { "External2D", "External3D", "Internal3D" };
             var expectedAccuracies = new[] { "FastAndDirty", "Medium", "StandardFine" };
@@ -192,7 +192,7 @@ namespace FluidForge.Tests
                 ConfigSchema.Validate(typeof(OpenFoamOptions), openFoam!, $"preset:{preset.Name}/openfoam");
             }
 
-            foreach (string accuracy in new[] { "Medium", "StandardFine" })
+            foreach (string accuracy in new[] { "FastAndDirty", "Medium", "StandardFine" })
             {
                 string name = $"Thermal:CHT:{accuracy}";
                 Assert.True(SimulationPresets.TryGet(name, out PresetDefinition? preset), $"Missing preset {name}");

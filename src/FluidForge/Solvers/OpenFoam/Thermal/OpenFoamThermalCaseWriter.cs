@@ -714,12 +714,13 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             string inletName,
             string outletPrefix,
             float smallestPortAreaM2,
-            float inletAreaM2)
+            float inletAreaM2,
+            ModelRecord? record = null)
         {
             OpenFoamThermalOptions t = options.Thermal ?? new OpenFoamThermalOptions();
             FluidThermalProperties fluid = ResolveFluid(options);
             ThermalPatchRoles roles = ClassifyPatches(patchNames, inletName, outletPrefix, t);
-            double length = ResolveCharacteristicLengthM(options, smallestPortAreaM2);
+            double length = ResolveCharacteristicLengthM(options, smallestPortAreaM2, record);
             return new ThermalCaseMetadata(
                 fluid, ResolveEquationOfState(t, fluid), ResolveWallThermalMode(t),
                 t.WallTemperatureK, t.WallHeatFluxWm2, t.InletTemperatureK,
@@ -728,15 +729,31 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
 
         /// <summary>
         /// Length for Nu and Re: <see cref="OpenFoamThermalOptions.CharacteristicLengthMm"/>, else
-        /// <see cref="OpenFoamOptions.HydraulicDiameter"/>, else the equivalent diameter <c>sqrt(4 A / pi)</c> of the smallest port.
+        /// <see cref="OpenFoamOptions.HydraulicDiameter"/>, else the geometry's hydraulic diameter
+        /// (<see cref="GeometryHydraulicDiameterKey"/> in mm from <paramref name="record"/>), else the equivalent diameter
+        /// <c>sqrt(4 A / pi)</c> of the smallest port.
         /// </summary>
-        public static double ResolveCharacteristicLengthM(OpenFoamOptions options, float smallestPortAreaM2)
+        public static double ResolveCharacteristicLengthM(OpenFoamOptions options, float smallestPortAreaM2, ModelRecord? record = null)
         {
             float mm = options.Thermal?.CharacteristicLengthMm ?? 0f;
             if (mm > 0f && float.IsFinite(mm)) return mm * 1e-3;
             if (options.HydraulicDiameter > 0f) return options.HydraulicDiameter;
+            if (record?.PassiveParameters != null)
+            {
+                foreach (string key in new[] { GeometryHydraulicDiameterKey, GeometryMetricHydraulicDiameterKey })
+                {
+                    if (record.PassiveParameters.TryGetValue(key, out float dhMm) && float.IsFinite(dhMm) && dhMm > 0f)
+                        return dhMm * 1e-3;
+                }
+            }
             return smallestPortAreaM2 > 1e-12f ? Math.Sqrt(4.0 * smallestPortAreaM2 / Math.PI) : 0.0;
         }
+
+        /// <summary>Record key (mm) of the geometry hydraulic diameter (preferred).</summary>
+        public const string GeometryHydraulicDiameterKey = "Geometry_HydraulicDiameterMm";
+
+        /// <summary>Record key (mm) under which geometry generators publish <c>AddMetric("HydraulicDiameterMm", ...)</c>.</summary>
+        public const string GeometryMetricHydraulicDiameterKey = "HydraulicDiameterMm";
 
         /// <summary>Writes <see cref="MetadataFileName"/> into <paramref name="caseDir"/>.</summary>
         public static void WriteMetadata(string caseDir, ThermalCaseMetadata metadata)

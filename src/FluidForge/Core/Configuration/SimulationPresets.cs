@@ -1008,6 +1008,65 @@ namespace FluidForge.Core
                 }),
 
             new(
+                name: "Thermal:CHT:FastAndDirty",
+                domain: "Thermal",
+                flowRegime: "CHT",
+                accuracy: "FastAndDirty",
+                description: ExplorationNote + "Fast multi-region conjugate heat transfer exploration (chtMultiRegionSimpleFoam) with manual 1.5x conformal mesh (10 cells/Dh), splitMeshRegions -cellZonesOnly (0 orphan faces), no prism layers, 500 outer iterations, residual target 1e-3, coupled energy balance gate Warn (10%), and verification off.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MeshRefinementFactor"] = 1.5f,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Manual",
+                        ["Tolerance"] = 0.05f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "Off"
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/openfoam.json"] = new JsonObject
+                    {
+                        ["DomainMode"] = "Internal3D",
+                        ["MesherBackend"] = "SnappyHexMesh",
+                        ["Application"] = "chtMultiRegionSimpleFoam",
+                        ["TurbulenceModel"] = "kOmegaSST",
+                        ["BaseCellSizeMm"] = 0.0f,
+                        ["CellsPerCharacteristicLength"] = 10.0f,
+                        ["SurfaceRefinementLevelMin"] = 1,
+                        ["SurfaceRefinementLevelMax"] = 1,
+                        // Multi-region baffle layers are fragile in OpenFOAM v2506; wall resolution comes from RefinementLevelMax.
+                        ["AddLayers"] = false,
+                        ["BoundaryLayerLayers"] = 0,
+                        ["TargetYPlus"] = 50.0f,
+                        ["ResidualTarget"] = 1e-3f,
+                        ["ResultMetrics"] = new JsonObject
+                        {
+                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W",
+                            ["PressureDrop"] = "PressureDrop"
+                        },
+                        ["Cht"] = new JsonObject
+                        {
+                            ["Enabled"] = true,
+                            ["MeshingMode"] = "SnappyHexMesh",
+                            ["TurbulentPrandtl"] = 0.85f,
+                            ["MaxInterfaceOrphanFaces"] = 0,
+                            ["MaxCoupledEnergyBalanceErrorPercent"] = 10.0f,
+                            ["CoupledEnergyBalanceGate"] = "Warn",
+                            ["OuterIterations"] = 500,
+                            ["WriteInterval"] = 100,
+                            ["ResidualTarget"] = 1e-3f
+                        }
+                    }
+                }),
+
+            new(
                 name: "Thermal:CHT:Medium",
                 domain: "Thermal",
                 flowRegime: "CHT",
@@ -1042,12 +1101,15 @@ namespace FluidForge.Core
                         ["CellsPerCharacteristicLength"] = 20.0f,
                         ["SurfaceRefinementLevelMin"] = 1,
                         ["SurfaceRefinementLevelMax"] = 2,
+                        // Multi-region baffle layers are fragile in OpenFOAM v2506; wall resolution comes from RefinementLevelMax.
+                        ["AddLayers"] = false,
                         ["BoundaryLayerLayers"] = 0,
                         ["TargetYPlus"] = 50.0f,
                         ["ResidualTarget"] = 1e-4f,
                         ["ResultMetrics"] = new JsonObject
                         {
-                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W"
+                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W",
+                            ["PressureDrop"] = "PressureDrop"
                         },
                         ["Cht"] = new JsonObject
                         {
@@ -1099,12 +1161,15 @@ namespace FluidForge.Core
                         ["CellsPerSmallestPort"] = 12.0f,
                         ["SurfaceRefinementLevelMin"] = 2,
                         ["SurfaceRefinementLevelMax"] = 2,
+                        // Multi-region baffle layers are fragile in OpenFOAM v2506; wall resolution comes from RefinementLevelMax.
+                        ["AddLayers"] = false,
                         ["BoundaryLayerLayers"] = 0,
                         ["TargetYPlus"] = 30.0f,
                         ["ResidualTarget"] = 5e-5f,
                         ["ResultMetrics"] = new JsonObject
                         {
-                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W"
+                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W",
+                            ["PressureDrop"] = "PressureDrop"
                         },
                         ["Cht"] = new JsonObject
                         {

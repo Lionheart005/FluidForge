@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using FluidForge.Core;
 
 namespace FluidForge.Solvers.OpenFoam.Thermal
 {
@@ -45,7 +46,14 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
     public sealed record ChtMeshResult(
         bool Success,
         ChtInterfaceAudit? InterfaceAudit,
-        string? FailureReason);
+        string? FailureReason)
+    {
+        /// <summary>Combined output of <c>checkMesh -allRegions</c> (empty when not reached).</summary>
+        public string CheckMeshLog { get; init; } = string.Empty;
+
+        /// <summary>Total cell count over all regions parsed from <c>checkMesh -allRegions</c>.</summary>
+        public int TotalCells { get; init; }
+    }
 
     /// <summary>
     /// Phase 7C: conformal multi-region meshing helpers for OpenFOAM v2506 <c>chtMultiRegionSimpleFoam</c>.
@@ -56,9 +64,118 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
     public static class OpenFoamChtMesher
     {
         public const string SplitMeshRegionsCommand = "splitMeshRegions -cellZones -overwrite";
+        public const string SplitMeshRegionsCellZonesOnlyCommand = "splitMeshRegions -cellZonesOnly -overwrite";
         public const string CheckMeshAllRegionsCommand = "checkMesh -allRegions";
 
+        /// <summary>Case-relative topoSet dictionary that gives the background region an explicit cellZone.</summary>
+        public const string BackgroundTopoSetDictRelativePath = "system/topoSetDict.background";
+        public const string BackgroundTopoSetCommand = "topoSet -dict " + BackgroundTopoSetDictRelativePath;
+
         private static string F(double v) => v.ToString("G9", CultureInfo.InvariantCulture);
+
+        /// <summary>Split command for <see cref="OpenFoamChtOptions.SplitCellZonesOnly"/>.</summary>
+        public static string ResolveSplitCommand(OpenFoamChtOptions? cht)
+            => (cht?.SplitCellZonesOnly ?? true) ? SplitMeshRegionsCellZonesOnlyCommand : SplitMeshRegionsCommand;
+
+        /// <summary>
+        /// Background region of the multi-region domain: the region without <c>SurfaceFile</c>, otherwise the first solid
+        /// (it collects every cell outside the other region cellZones).
+        /// </summary>
+        public static ChtRegionSpec? ResolveBackgroundRegion(IReadOnlyList<ChtRegionSpec> regions)
+            => regions.FirstOrDefault(r => string.IsNullOrWhiteSpace(r.SurfaceFile)) ?? regions.FirstOrDefault(r => r.IsSolid);
+
+        /// <summary>
+        /// True for a coupled interface patch: <c>type mappedWall</c> (any <c>mapped*</c> type) or a <c>sampleRegion</c> entry.
+        /// The <c>&lt;region&gt;_to_&lt;otherRegion&gt;</c> naming of <c>splitMeshRegions</c> is only a fallback when the type
+        /// carries no information (empty) and the suffix is a known region, so ordinary patch names containing <c>_to_</c>
+        /// are not misclassified.
+        /// </summary>
+        public static bool IsCoupledPatch(ChtBoundaryPatchInfo patch, IReadOnlyCollection<string> regionNames)
+        {
+            if (patch.Type.Contains("mapped", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrEmpty(patch.SampleRegion)) return true;
+            return string.IsNullOrWhiteSpace(patch.Type) && IsSplitInterfaceName(patch.Region, patch.PatchName, regionNames);
+        }
+
+        /// <summary>True when <paramref name="patchName"/> is exactly <c>&lt;region&gt;_to_&lt;otherKnownRegion&gt;</c>.</summary>
+        public static bool IsSplitInterfaceName(string region, string patchName, IReadOnlyCollection<string> regionNames)
+        {
+            string prefix = region + "_to_";
+            if (!patchName.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            string other = patchName.Substring(prefix.Length);
+            return other.Length > 0
+                   && !other.Equals(region, StringComparison.OrdinalIgnoreCase)
+                   && regionNames.Contains(other, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Writes <see cref="BackgroundTopoSetDictRelativePath"/>: selects every cell (<c>boxToCell</c> over the whole domain),
+        /// removes the cellZones of all other zoned regions (<c>zoneToCell</c>, <c>action delete</c>) and stores the remainder
+        /// as the background region's cellZone (<c>setToCellZone</c>), so <c>splitMeshRegions -cellZonesOnly</c> leaves no
+        /// unzoned cells. Returns <c>null</c> when no background region exists.
+        /// </summary>
+        public static string? WriteBackgroundCellZoneTopoSetDict(
+            string caseDir,
+            OpenFoamOptions options,
+            IReadOnlyList<ChtRegionSpec>? regionOverrides = null,
+            double[]? domainMin = null,
+            double[]? domainMax = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(caseDir);
+            ArgumentNullException.ThrowIfNull(options);
+
+            OpenFoamChtOptions cht = options.Cht ?? new OpenFoamChtOptions();
+            IReadOnlyList<ChtRegionSpec> regions = regionOverrides ?? cht.Regions;
+            ChtRegionSpec? background = ResolveBackgroundRegion(regions);
+            if (background == null) return null;
+
+            bool topoMode = string.Equals(cht.MeshingMode?.Trim(), "BlockMeshTopoSet", StringComparison.OrdinalIgnoreCase);
+            var zonedOthers = regions
+                .Where(r => !ReferenceEquals(r, background) && !r.Name.Equals(background.Name, StringComparison.OrdinalIgnoreCase))
+                .Where(r => topoMode || !string.IsNullOrWhiteSpace(r.SurfaceFile))
+                .Select(r => r.Name)
+                .ToList();
+
+            // Enlarged box: captures every cell regardless of snapping tolerance.
+            double[] lo = domainMin is { Length: 3 } ? domainMin : new[] { -1e6, -1e6, -1e6 };
+            double[] hi = domainMax is { Length: 3 } ? domainMax : new[] { 1e6, 1e6, 1e6 };
+            double pad = Math.Max(1e-6, 0.01 * Math.Max(hi[0] - lo[0], Math.Max(hi[1] - lo[1], hi[2] - lo[2])));
+
+            string setName = $"{background.Name}BackgroundSet";
+            var sb = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sb, "dictionary", "system", "topoSetDict.background");
+            sb.AppendLine("actions");
+            sb.AppendLine("(");
+            sb.AppendLine("    {");
+            sb.AppendLine($"        name    {setName};");
+            sb.AppendLine("        type    cellSet;");
+            sb.AppendLine("        action  new;");
+            sb.AppendLine("        source  boxToCell;");
+            sb.AppendLine($"        box     ({F(lo[0] - pad)} {F(lo[1] - pad)} {F(lo[2] - pad)}) ({F(hi[0] + pad)} {F(hi[1] + pad)} {F(hi[2] + pad)});");
+            sb.AppendLine("    }");
+            if (zonedOthers.Count > 0)
+            {
+                sb.AppendLine("    {");
+                sb.AppendLine($"        name    {setName};");
+                sb.AppendLine("        type    cellSet;");
+                sb.AppendLine("        action  delete;");
+                sb.AppendLine("        source  zoneToCell;");
+                sb.AppendLine($"        zones   ({string.Join(" ", zonedOthers)});");
+                sb.AppendLine("    }");
+            }
+            sb.AppendLine("    {");
+            sb.AppendLine($"        name    {background.Name};");
+            sb.AppendLine("        type    cellZoneSet;");
+            sb.AppendLine("        action  new;");
+            sb.AppendLine("        source  setToCellZone;");
+            sb.AppendLine($"        set     {setName};");
+            sb.AppendLine("    }");
+            sb.AppendLine(");");
+            OpenFoamCaseGenerator.AppendFoamFooter(sb);
+
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, BackgroundTopoSetDictRelativePath, sb.ToString(), options);
+            return Path.Combine(caseDir, BackgroundTopoSetDictRelativePath);
+        }
 
         /// <summary>
         /// Writes <c>system/snappyHexMeshDict</c> for a conformal multi-region domain using
@@ -69,7 +186,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             string caseDir,
             OpenFoamOptions options,
             IReadOnlyList<ChtRegionSpec>? regionOverrides = null,
-            double[]? backgroundLocationInMesh = null)
+            double[]? backgroundLocationInMesh = null,
+            double[]? domainMin = null,
+            double[]? domainMax = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(caseDir);
             ArgumentNullException.ThrowIfNull(options);
@@ -78,6 +197,13 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             IReadOnlyList<ChtRegionSpec> regions = regionOverrides ?? cht.Regions;
             if (regions.Count < 2)
                 throw new InvalidOperationException("CHT snappyHexMeshDict requires at least 2 regions.");
+
+            // -cellZonesOnly: the background region needs an explicit cellZone (topoSet after snappyHexMesh).
+            string bgTopo = Path.Combine(caseDir, BackgroundTopoSetDictRelativePath);
+            if (cht.SplitCellZonesOnly)
+                WriteBackgroundCellZoneTopoSetDict(caseDir, options, regions, domainMin, domainMax);
+            else if (File.Exists(bgTopo))
+                File.Delete(bgTopo);
 
             var sb = new StringBuilder();
             OpenFoamCaseGenerator.AppendFoamHeader(sb, "dictionary", "system", "snappyHexMeshDict");
@@ -372,9 +498,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 IReadOnlyList<ChtBoundaryPatchInfo> patches = ParseBoundaryFile(region, boundaryPath);
                 foreach (ChtBoundaryPatchInfo p in patches)
                 {
-                    bool isMapped = p.Type.Contains("mapped", StringComparison.OrdinalIgnoreCase);
-                    bool looksCoupled = !string.IsNullOrEmpty(p.SampleRegion) || p.PatchName.Contains("_to_", StringComparison.Ordinal);
-                    if (isMapped || looksCoupled)
+                    if (IsCoupledPatch(p, regionNames))
                         allCoupled.Add(p);
                 }
             }
@@ -448,9 +572,10 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         }
 
         /// <summary>
-        /// Executes the conformal CHT meshing pipeline: <c>blockMesh</c>, either <c>snappyHexMesh -overwrite</c>
-        /// or <c>topoSet</c>, <c>splitMeshRegions -cellZones -overwrite</c>, <c>checkMesh -allRegions</c>,
-        /// and the interface integrity gate.
+        /// Executes the conformal CHT meshing pipeline: <c>blockMesh</c>, <c>surfaceFeatureExtract</c> (if a dictionary
+        /// exists), either <c>snappyHexMesh -overwrite</c> or <c>topoSet</c>, the background-cellZone <c>topoSet</c>
+        /// (<see cref="OpenFoamChtOptions.SplitCellZonesOnly"/>, if generated), <c>splitMeshRegions -cellZonesOnly|-cellZones
+        /// -overwrite</c>, <c>checkMesh -allRegions</c>, and the interface integrity gate.
         /// </summary>
         public static ChtMeshResult Run(
             string caseDir,
@@ -472,13 +597,28 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     return new ChtMeshResult(false, null, $"blockMesh failed (exit code {bm.ExitCode}).");
             }
 
+            if (!useTopoSet && File.Exists(Path.Combine(caseDir, "system", "surfaceFeatureExtractDict")))
+            {
+                OpenFoamCommandResult fe = runner.Run(caseDir, "surfaceFeatureExtract", options, mpiCores: 1);
+                if (fe.ExitCode != 0)
+                    SimulationLog.Warning($"[OpenFOAM] CHT surfaceFeatureExtract exited with code {fe.ExitCode}; continuing (features are optional).");
+            }
+
             string meshCmd = useTopoSet ? "topoSet" : "snappyHexMesh -overwrite";
             int meshCores = !useTopoSet && mpiCores > 1 ? mpiCores : 1;
             OpenFoamCommandResult meshRes = runner.Run(caseDir, meshCmd, options, meshCores);
             if (meshRes.ExitCode != 0)
                 return new ChtMeshResult(false, null, $"{meshCmd} failed (exit code {meshRes.ExitCode}).");
 
-            OpenFoamCommandResult splitRes = runner.Run(caseDir, SplitMeshRegionsCommand, options, mpiCores: 1);
+            if (cht.SplitCellZonesOnly && File.Exists(Path.Combine(caseDir, BackgroundTopoSetDictRelativePath)))
+            {
+                OpenFoamCommandResult bgRes = runner.Run(caseDir, BackgroundTopoSetCommand, options, mpiCores: 1);
+                if (bgRes.ExitCode != 0)
+                    return new ChtMeshResult(false, null, $"{BackgroundTopoSetCommand} failed (exit code {bgRes.ExitCode}).");
+            }
+
+            string splitCmd = ResolveSplitCommand(cht);
+            OpenFoamCommandResult splitRes = runner.Run(caseDir, splitCmd, options, mpiCores: 1);
             if (splitRes.ExitCode != 0)
                 return new ChtMeshResult(false, null, $"splitMeshRegions failed (exit code {splitRes.ExitCode}).");
 
@@ -492,10 +632,30 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 string detail = audit.Problems.Count > 0
                     ? string.Join("; ", audit.Problems)
                     : $"OrphanFaces={audit.OrphanFaces} > MaxAllowed={audit.MaxAllowedOrphanFaces}";
-                return new ChtMeshResult(false, audit, $"Interface integrity gate failed: {detail}");
+                return new ChtMeshResult(false, audit, $"Interface integrity gate failed: {detail}")
+                {
+                    CheckMeshLog = checkRes.CombinedOutput
+                };
             }
 
-            return new ChtMeshResult(true, audit, null);
+            return new ChtMeshResult(true, audit, null)
+            {
+                CheckMeshLog = checkRes.CombinedOutput,
+                TotalCells = ParseTotalCells(checkRes.CombinedOutput)
+            };
+        }
+
+        /// <summary>Sum of <c>cells:</c> over all regions reported by <c>checkMesh -allRegions</c> (0 if none parsed).</summary>
+        public static int ParseTotalCells(string? checkMeshAllRegionsLog)
+        {
+            if (string.IsNullOrEmpty(checkMeshAllRegionsLog)) return 0;
+            long total = 0;
+            foreach (Match m in Regex.Matches(checkMeshAllRegionsLog, @"^\s*cells:\s+(\d+)", RegexOptions.Multiline | RegexOptions.CultureInvariant))
+            {
+                if (long.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long c))
+                    total += c;
+            }
+            return (int)Math.Min(int.MaxValue, total);
         }
 
         private static string StripFoamComments(string text)
