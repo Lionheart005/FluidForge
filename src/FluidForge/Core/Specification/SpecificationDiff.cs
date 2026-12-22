@@ -206,6 +206,9 @@ namespace FluidForge.Core.Specification
             {
                 a.TryGetValue(key, out string? x);
                 b.TryGetValue(key, out string? y);
+                // A JSON null leaf is flattened to the literal "(null)" (WorkflowValidator.FlattenLeafKeys); null-vs-null,
+                // empty-vs-null or absent-vs-null is no specification change.
+                if (IsNullOrEmptyValue(x) && IsNullOrEmptyValue(y)) continue;
                 if (x != null && y != null && WorkflowValueEquals(x, y)) continue;
                 if (x == null && y == null) continue;
                 string item = key.Replace("|", ": ");
@@ -213,6 +216,11 @@ namespace FluidForge.Core.Specification
                     x == null ? $"New {label} {item} = {y}" : y == null ? $"{Capital(label)} {item} removed (was {x})" : $"{Capital(label)} {item}: {x} → {y}");
             }
         }
+
+        private static bool IsNullOrEmptyValue(string? value)
+            => string.IsNullOrWhiteSpace(value)
+               || string.Equals(value.Trim(), "(null)", StringComparison.Ordinal)
+               || string.Equals(value.Trim(), "null", StringComparison.Ordinal);
 
         private static void CompareFloatMaps(SortedDictionary<string, float> a, SortedDictionary<string, float> b, List<SpecChange> changes)
         {

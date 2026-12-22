@@ -921,6 +921,10 @@ namespace FluidForge.Core.Workflow
         /// </summary>
         internal static bool JsonLeafValuesEqual(string a, string b)
         {
+            // A JSON null leaf is flattened to the literal "(null)", which is not parseable JSON: null equals null.
+            if (string.Equals(a, "(null)", StringComparison.Ordinal) && string.Equals(b, "(null)", StringComparison.Ordinal))
+                return true;
+
             JsonNode? na, nb;
             try
             {

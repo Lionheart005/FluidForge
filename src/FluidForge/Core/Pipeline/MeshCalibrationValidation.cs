@@ -32,6 +32,19 @@ namespace FluidForge.Core
 
             ValidateRankingSettings(config.MeshCalibration);
 
+            if (mode.Equals("Manual", StringComparison.OrdinalIgnoreCase) && config.Stages != null)
+            {
+                string[] calibrateStages = config.Stages.Where(s => s.Calibrate).Select(s => s.Id).ToArray();
+                if (calibrateStages.Length > 0)
+                {
+                    SimulationLog.Warning(
+                        $"{OutputConventions.ConfigTag} Stage(s) {string.Join(", ", calibrateStages.Select(id => $"'{id}'"))} set 'Calibrate': true, "
+                        + "but MeshCalibration.Mode is 'Manual': no mesh calibration runs at the start of the optimization and the fixed "
+                        + "MeshRefinementFactor is used. 'Calibrate' only selects the stage for the standalone --calibrate command; "
+                        + "set MeshCalibration.Mode to 'Auto' to calibrate automatically.");
+                }
+            }
+
             if (mode.Equals("Auto", StringComparison.OrdinalIgnoreCase))
             {
                 if (simulationReport != null
