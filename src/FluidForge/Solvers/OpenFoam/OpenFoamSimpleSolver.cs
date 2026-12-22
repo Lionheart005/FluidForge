@@ -531,6 +531,19 @@ namespace FluidForge.Solvers.OpenFoam
 
             if (mpiCores > 1)
             {
+                // decomposePar -allRegions reads system/<region>/decomposeParDict per region (no fallback to system/);
+                // replicate the case-level dictionary into every region directory.
+                string systemDir = Path.Combine(caseDir, "system");
+                string topDict = Path.Combine(systemDir, "decomposeParDict");
+                if (File.Exists(topDict) && Directory.Exists(systemDir))
+                {
+                    foreach (string regionDir in Directory.GetDirectories(systemDir))
+                    {
+                        if (File.Exists(Path.Combine(regionDir, "fvSolution")))
+                            File.Copy(topDict, Path.Combine(regionDir, "decomposeParDict"), overwrite: true);
+                    }
+                }
+
                 OpenFoamCommandResult decomp = _runner.Run(caseDir, "decomposePar -allRegions -force", _options, mpiCores: 1);
                 if (decomp.ExitCode != 0)
                 {

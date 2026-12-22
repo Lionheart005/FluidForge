@@ -635,9 +635,10 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 sb.AppendLine("        writeFields     false;");
                 sb.AppendLine("        log             false;");
                 sb.AppendLine("        regionType      patch;");
-                // OpenFOAM v2506 surfaceFieldValue reads `name` (wordRe regex for multiple patches), never `names`.
-                string patchSelector = patches.Count == 1 ? patches[0] : $"\"({string.Join("|", patches)})\"";
-                sb.AppendLine($"        name            {patchSelector};");
+                // OpenFOAM v2506 surfaceFieldValue reads `name` as keyType::LITERAL and `names` as wordRes for multiple patches.
+                sb.AppendLine($"        name            {patches[0]};");
+                if (patches.Count > 1)
+                    sb.AppendLine($"        names           ({string.Join(" ", patches)});");
                 sb.AppendLine($"        operation       {operation};");
                 if (weightField != null)
                     sb.AppendLine($"        weightField     {weightField};");
@@ -693,8 +694,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 sb.AppendLine("                type            surfaceFieldValue;");
                 sb.AppendLine("                libs            (fieldFunctionObjects);");
                 sb.AppendLine("                regionType      patch;");
-                string subSelector = list.Length == 1 ? list[0] : $"\"({string.Join("|", list)})\"";
-                sb.AppendLine($"                name            {subSelector};");
+                sb.AppendLine($"                name            {list[0]};");
+                if (list.Length > 1)
+                    sb.AppendLine($"                names           ({string.Join(" ", list)});");
                 sb.AppendLine("                operation       areaAverage;");
                 sb.AppendLine("                fields          (p_rgh);");
                 sb.AppendLine("                writeFields     false;");

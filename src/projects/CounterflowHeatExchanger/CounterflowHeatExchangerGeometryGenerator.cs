@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using FluidForge.Core;
 using FluidForge.Kernels.PicoGk.HeatExchanger;
+using FluidForge.Solvers.Common;
 using PicoGK;
 
 namespace FluidForge.Projects.CounterflowHeatExchanger
@@ -29,11 +30,11 @@ namespace FluidForge.Projects.CounterflowHeatExchanger
         public const float DefaultMinChannelGapMm = 1.4f;
         public const float DefaultMaxOverhangDeg = 45.0f;
 
-        /// <summary>Reference density of AlSi10Mg (g/mm^3) for passive mass reporting.</summary>
-        public const float AlSi10MgDensityGPerMm3 = 2.67e-3f;
+        /// <summary>Reference density of AlSi10Mg (g/mm^3) from <see cref="ThermalMaterials.AlSi10Mg"/> (kg/m^3 / 1e6).</summary>
+        public static float AlSi10MgDensityGPerMm3 => (float)(ThermalMaterials.AlSi10Mg.DensityKgM3 / 1.0e6);
 
-        /// <summary>Reference density of CuCrZr (g/mm^3) when SolidMaterialId == 1.</summary>
-        public const float CuCrZrDensityGPerMm3 = 8.90e-3f;
+        /// <summary>Reference density of CuCrZr (g/mm^3) from <see cref="ThermalMaterials.CuCrZr"/> when SolidMaterialId == 1.</summary>
+        public static float CuCrZrDensityGPerMm3 => (float)(ThermalMaterials.CuCrZr.DensityKgM3 / 1.0e6);
 
         private readonly float _defaultEnvX;
         private readonly float _envY;

@@ -290,7 +290,7 @@ The unit tests (about 1,700 of the 1,770+ tests) run in minutes on Windows and L
 2. **Failed simulations are excluded from IDW support points** — they would distort interpolation and do not count toward the minimum sample threshold. The same rule applies centrally in `SurrogateTrainingSet` for `Bayes`, which also excludes disqualified candidates (`Disqualified`).
 3. **The core knows no metric names** — even `RequiredMetrics` is passed to `WorkflowController` purely as `IReadOnlyCollection<string>`.
 4. **No silent project fallback in `Program.cs` or `sim-runner.sh`** — a typo in the project name aborts immediately rather than running the wrong component for hours.
-5. **The folder name is the sole source of the project name** — there is no `"ProjectName"` field in `project.json`.
+5. **The folder name is the sole source of the project name** — `project.json` should not contain a `"ProjectName"` field (the schema only tolerates it as an optional, runtime-populated value; none of the shipped projects set it).
 
 ### Outlook & Next Milestones
 The roadmap is summarized in the [README](../../README.md#roadmap--contributing); contribution rules are in [CONTRIBUTING](../../CONTRIBUTING.md).

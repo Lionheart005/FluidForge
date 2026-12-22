@@ -165,8 +165,10 @@ namespace FluidForge.Tests
             Assert.Contains("application     chtMultiRegionSimpleFoam;", controlDict);
             Assert.Contains("region          coolant;", controlDict);
             Assert.Contains("weightField     phi;", controlDict);
-            Assert.Contains("\"(in1|in2)\"", controlDict);
-            Assert.Contains("\"(out1|out2)\"", controlDict);
+            Assert.Contains("name            in1;", controlDict);
+            Assert.Contains("names           (in1 in2);", controlDict);
+            Assert.Contains("name            out1;", controlDict);
+            Assert.Contains("names           (out1 out2);", controlDict);
             Assert.Contains("wallHeatFlux", controlDict);
         }
 

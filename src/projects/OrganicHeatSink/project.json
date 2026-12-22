@@ -1,7 +1,6 @@
 {
   // OrganicHeatSink -- Phase 7B Showcase: StraightPlate baseline vs. GrowingLamellae organic fins
   "$schema": "../../../schemas/project.schema.json",
-  "ProjectName": "OrganicHeatSink",
   "BaseParameters": {
     "FinFamily": 1.0,
     "FinCount": 3.0,

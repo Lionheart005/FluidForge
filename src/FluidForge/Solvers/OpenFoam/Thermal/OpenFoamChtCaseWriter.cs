@@ -1005,28 +1005,23 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sb.AppendLine("functions");
             sb.AppendLine("{");
 
-            static string PatchSelector(IReadOnlyList<string> patches)
-                => patches.Count == 1 ? patches[0] : $"\"({string.Join("|", patches)})\"";
-
             foreach (ChtRegionMetadata r in metadata.Regions)
             {
                 if (!r.IsSolid)
                 {
                     if (r.InletPatches.Count > 0)
                     {
-                        string inlets = PatchSelector(r.InletPatches);
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_inletBulkT", r.Name, inlets, "weightedAverage", "phi", "T", sampleInterval);
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowIn", r.Name, inlets, "sum", null, "phi", sampleInterval);
-                        WriteSurfaceFieldValue(sb, PressureInletFunction(r.Name), r.Name, inlets, "areaAverage", null, "p_rgh p", sampleInterval);
-                        WriteSurfaceFieldValue(sb, FlowInletFunction(r.Name), r.Name, inlets, "sum", null, "phi", sampleInterval);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_inletBulkT", r.Name, r.InletPatches, "weightedAverage", "phi", "T", sampleInterval);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowIn", r.Name, r.InletPatches, "sum", null, "phi", sampleInterval);
+                        WriteSurfaceFieldValue(sb, PressureInletFunction(r.Name), r.Name, r.InletPatches, "areaAverage", null, "p_rgh p", sampleInterval);
+                        WriteSurfaceFieldValue(sb, FlowInletFunction(r.Name), r.Name, r.InletPatches, "sum", null, "phi", sampleInterval);
                     }
                     if (r.OutletPatches.Count > 0)
                     {
-                        string outlets = PatchSelector(r.OutletPatches);
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_outletBulkT", r.Name, outlets, "weightedAverage", "phi", "T", sampleInterval);
-                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowOut", r.Name, outlets, "sum", null, "phi", sampleInterval);
-                        WriteSurfaceFieldValue(sb, PressureOutletFunction(r.Name), r.Name, outlets, "areaAverage", null, "p_rgh p", sampleInterval);
-                        WriteSurfaceFieldValue(sb, FlowOutletFunction(r.Name), r.Name, outlets, "sum", null, "phi", sampleInterval);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_outletBulkT", r.Name, r.OutletPatches, "weightedAverage", "phi", "T", sampleInterval);
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowOut", r.Name, r.OutletPatches, "sum", null, "phi", sampleInterval);
+                        WriteSurfaceFieldValue(sb, PressureOutletFunction(r.Name), r.Name, r.OutletPatches, "areaAverage", null, "p_rgh p", sampleInterval);
+                        WriteSurfaceFieldValue(sb, FlowOutletFunction(r.Name), r.Name, r.OutletPatches, "sum", null, "phi", sampleInterval);
                     }
                     if (r.CoupledPatches.Count > 0)
                     {
@@ -1076,7 +1071,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         }
 
         private static void WriteSurfaceFieldValue(
-            StringBuilder sb, string name, string region, string patchSelector, string operation, string? weightField, string fields, int sampleInterval)
+            StringBuilder sb, string name, string region, IReadOnlyList<string> patches, string operation, string? weightField, string fields, int sampleInterval)
         {
             sb.AppendLine($"    {name}");
             sb.AppendLine("    {");
@@ -1087,7 +1082,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sb.AppendLine("        log             false;");
             sb.AppendLine("        writeFields     false;");
             sb.AppendLine("        regionType      patch;");
-            sb.AppendLine($"        name            {patchSelector};");
+            sb.AppendLine($"        name            {patches[0]};");
+            if (patches.Count > 1)
+                sb.AppendLine($"        names           ({string.Join(" ", patches)});");
             sb.AppendLine($"        operation       {operation};");
             if (weightField != null)
                 sb.AppendLine($"        weightField     {weightField};");

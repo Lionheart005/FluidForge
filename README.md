@@ -249,7 +249,7 @@ cd studio && npm install && npm run dev       # http://localhost:5173
 FluidForge is in an early, actively evolving stage with several known limitations:
 
 - **Compute time:** Full 3D CFD optimizations remain computationally demanding. Tiered presets and automatic mesh calibration ease the burden, but do not replace an adequate compute budget.
-- **Physical scope:** Steady-state, incompressible, isothermal flow and linear structural FEM (solid `C3D10`: static, linear buckling, modal). CFD → FEM coupling is one-way (scalar metrics via `LoadFromMetrics`, or the mapped wall-pressure field). Thermal and conjugate heat transfer (planned, Phase 7), transient flow, nonlinear materials and shell elements for large thin-walled parts are not implemented.
+- **Physical scope:** Steady-state, incompressible, isothermal flow and linear structural FEM (solid `C3D10`: static, linear buckling, modal). CFD → FEM coupling is one-way (scalar metrics via `LoadFromMetrics`, or the mapped wall-pressure field). Thermal convection (OpenFOAM `buoyantSimpleFoam`, Phase 7B) and conjugate heat transfer (`chtMultiRegionSimpleFoam`, Phase 7C; showcases `OrganicHeatSink` and `CounterflowHeatExchanger`) are implemented for steady state; transient flow, nonlinear materials and shell elements for large thin-walled parts are not implemented.
 - **Extreme geometries:** Near the boundaries of large search spaces, geometrically invalid or hard-to-mesh variants can still arise and must be caught cleanly.
 - **Problem formulation:** An optimizer always finds whatever the objective function and constraints reward — carefully defining boundary conditions and restrictions remains essential engineering work.
 - **Control Room trust boundary:** It makes changes visible (core, sign-off, approvals, results, machine overrides) and blocks launches until you acknowledge them, but it is tamper-evident, not tamper-proof: a process with your user rights can defeat it deliberately. See [what is protected — and what is not](docs/control-room.md#what-is-protected--and-what-is-not). A change card cannot yet re-evaluate a champion under the reference setup automatically.
@@ -263,8 +263,8 @@ Contributions, bug reports, critique, and ideas are warmly welcome — not only 
 
 **Roadmap**
 
-- **Phase 7 — Heat exchangers and thermal CFD:** an organic and technical fin / lamella geometry kernel and OpenFOAM
-  thermal simulation up to conjugate heat transfer.
+- **Phase 7 — Heat exchangers and thermal CFD (implemented):** an organic / TPMS / dual-fluid and technical fin / lamella
+  geometry kernel with printability gates, OpenFOAM 7B convection and 7C conjugate heat transfer.
 - **Extended FEM example:** a second public example focused on structural FEM workflows.
 - **Phase 8 — Modern-solver Core foundations & cost-aware multi-fidelity:** cost-aware `BoTorch` multi-fidelity
   orchestration (`WallTimeSeconds`), first-class PicoGK voxel/SDF and VTU field artifacts, verified `StandardFine`

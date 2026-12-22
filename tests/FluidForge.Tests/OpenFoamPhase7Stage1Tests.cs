@@ -235,12 +235,12 @@ namespace FluidForge.Tests
             // Warn: passes with a warning.
             OpenFoamMeshGateResult warn = Gate(tableWithoutWall, "Warn", "wall");
             Assert.True(warn.Passed);
-            Assert.Contains(warn.Warnings, w => w.Contains("could not be determined", StringComparison.Ordinal));
+            Assert.Contains(warn.Warnings!, w => w.Contains("could not be determined", StringComparison.Ordinal));
 
             // Off: nothing.
             OpenFoamMeshGateResult off = Gate(tableWithoutWall, "Off", "wall");
             Assert.True(off.Passed);
-            Assert.DoesNotContain(off.Warnings, w => w.Contains("could not be determined", StringComparison.Ordinal));
+            Assert.DoesNotContain(off.Warnings!, w => w.Contains("could not be determined", StringComparison.Ordinal));
 
             // Wall patch present with good coverage: no violation. No table at all (snappy ran without layers): old behaviour.
             const string goodTable =
@@ -622,7 +622,7 @@ namespace FluidForge.Tests
             int snappyIdx = commands.FindIndex(c => c.StartsWith("snappyHexMesh", StringComparison.Ordinal));
             int topoIdx = commands.IndexOf("topoSet -dict system/topoSetDict.background");
             int splitIdx = commands.IndexOf("splitMeshRegions -cellZonesOnly -overwrite");
-            Assert.True(commands.Contains("blockMesh"));
+            Assert.Contains("blockMesh", commands);
             Assert.True(snappyIdx >= 0, string.Join(" | ", commands));
             Assert.True(topoIdx > snappyIdx, string.Join(" | ", commands));
             Assert.True(splitIdx > topoIdx, string.Join(" | ", commands));

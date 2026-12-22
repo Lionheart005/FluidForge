@@ -482,7 +482,8 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 (PatchRole.Heated, _) => naming.HeatedWalls,
                 (PatchRole.Adiabatic, _) => naming.AdiabaticWalls,
                 (PatchRole.Interface, _) => naming.InterfaceWalls,
-                (_, string custom) => custom
+                (_, string custom) => custom,
+                _ => naming.AdiabaticWalls
             };
 
         private static (PatchRole? Role, string? Custom) Classify(StlTriangle t, HeatExchangerGeometry geometry, FluidDomain domain, FluidDomain? other, float vox)

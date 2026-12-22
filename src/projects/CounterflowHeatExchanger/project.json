@@ -1,7 +1,6 @@
 {
   // CounterflowHeatExchanger -- Phase 7C Showcase: Dual-Fluid AlternatingLayers Core + chtMultiRegionSimpleFoam
   "$schema": "../../../schemas/project.schema.json",
-  "ProjectName": "CounterflowHeatExchanger",
   "BaseParameters": {
     "FlowLengthMm": 48.0,
     "SeparatorThicknessMm": 2.0,
