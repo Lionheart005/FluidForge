@@ -72,13 +72,13 @@ namespace FluidForge.Projects.Iso4401Manifold
         public static SurfaceRemeshResult RemeshWeldSafe(
             string inputStlPath,
             string outputStlPath,
-            double targetEdgeMm = 1.6,
-            double maxErrorMm = 0.35,
+            double targetEdgeMm = 1.25,
+            double maxErrorMm = 0.25,
             double weldToleranceMm = 1e-6)
         {
             double[] ladder = { weldToleranceMm, 1e-5, 5e-5, 1e-4, 5e-4, 1e-3 };
             SurfaceRemeshResult last = null!;
-            foreach (int taubin in new[] { 1, 0 })
+            foreach (int taubin in new[] { 3, 2, 1, 0 })
             {
                 foreach (double tol in ladder)
                 {
@@ -87,7 +87,7 @@ namespace FluidForge.Projects.Iso4401Manifold
                         taubinIterations: taubin, maxVolumeRelError: 0.01, weldToleranceMm: tol);
                     if (r.Succeeded)
                     {
-                        Console.WriteLine($"[REMESH] Succeeded with weldToleranceMm={tol:G3}, taubin={taubin}.");
+                        Console.WriteLine($"[REMESH] Succeeded with weldToleranceMm={tol:G3}, taubin={taubin}, targetEdge={targetEdgeMm:G3}.");
                         return r;
                     }
                     last = r;
