@@ -390,6 +390,57 @@ DICPCG: Solving for h, Initial residual = 0.0008, Final residual = 1e-6, No Iter
             Assert.Equal(0.0008, res["solid"]["h"][0], 6);
         }
 
+        [Fact]
+        public void TwoFluid_Counterflow_Solid_Signed_Cancellation_Passes_When_Balanced_And_Fails_When_Leaking()
+        {
+            var cht = new OpenFoamChtOptions
+            {
+                Enabled = true,
+                CoupledEnergyBalanceGate = "Fail",
+                MaxCoupledEnergyBalanceErrorPercent = 2.0f,
+                Regions = new List<ChtRegionSpec>
+                {
+                    new() { Name = "hot", Kind = "Fluid", MaterialPreset = "Water_20C" },
+                    new() { Name = "cold", Kind = "Fluid", MaterialPreset = "Water_20C" },
+                    new() { Name = "solid", Kind = "Solid", MaterialPreset = "AlSi10Mg" }
+                }
+            };
+            var options = new OpenFoamOptions { Cht = cht };
+            double m = 100.0 / (4182.0 * 10.0); // exactly Q = 100 W at |dT| = 10 K
+            void Dat(string region, string obj, string file, string body)
+            {
+                string d = Path.Combine(_dir, "postProcessing", region, obj, "0");
+                Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(d, file), "# header\n" + body + "\n");
+            }
+            string qHeader = "# Time patch min max integral\n";
+            Dat("hot", "cht_hot_inletBulkT", "surfaceFieldValue.dat", "100\t343.15");
+            Dat("hot", "cht_hot_outletBulkT", "surfaceFieldValue.dat", "100\t333.15");
+            Dat("hot", "cht_hot_massFlowIn", "surfaceFieldValue.dat", $"100\t-{m:G10}");
+            Dat("hot", "cht_hot_wallHeatFlux", "wallHeatFlux.dat", qHeader + "100\thot_to_solid\t0\t0\t-100.0");
+            Dat("cold", "cht_cold_inletBulkT", "surfaceFieldValue.dat", "100\t293.15");
+            Dat("cold", "cht_cold_outletBulkT", "surfaceFieldValue.dat", "100\t303.15");
+            Dat("cold", "cht_cold_massFlowIn", "surfaceFieldValue.dat", $"100\t-{m:G10}");
+            Dat("cold", "cht_cold_wallHeatFlux", "wallHeatFlux.dat", qHeader + "100\tcold_to_solid\t0\t0\t100.0");
+            // Solid sees +100 W from hot and -100 W to cold (signed sum = 0, magnitude sum = 200 W).
+            Dat("solid", "cht_solid_wallHeatFlux", "wallHeatFlux.dat", qHeader + "100\tsolid_to_hot\t0\t0\t100.0\n100\tsolid_to_cold\t0\t0\t-100.0");
+
+            var metrics = new Dictionary<string, float>();
+            bool nonFinite = false;
+            OpenFoamChtPostProcessor.Evaluate(_dir, options, metrics, ref nonFinite);
+            Assert.False(nonFinite);
+            Assert.InRange(metrics[OpenFoamChtPostProcessor.TotalFluidQKey], 99.5f, 100.5f);
+            Assert.True(metrics[OpenFoamChtPostProcessor.EnergyBalanceErrorKey] < 0.5f);
+            Assert.True(OpenFoamChtPostProcessor.EvaluateGates(options, metrics, orphanFacesOverride: 0).Passed);
+
+            // Solid leaking 10 W out of 100 W must fail the coupled balance gate.
+            Dat("solid", "cht_solid_wallHeatFlux", "wallHeatFlux.dat", qHeader + "100\tsolid_to_hot\t0\t0\t100.0\n100\tsolid_to_cold\t0\t0\t-90.0");
+            var leakMetrics = new Dictionary<string, float>();
+            OpenFoamChtPostProcessor.Evaluate(_dir, options, leakMetrics, ref nonFinite);
+            Assert.True(leakMetrics[OpenFoamChtPostProcessor.EnergyBalanceErrorKey] > 4.0f);
+            Assert.False(OpenFoamChtPostProcessor.EvaluateGates(options, leakMetrics, orphanFacesOverride: 0).Passed);
+        }
+
         private static int CountOccurrences(string text, string pattern)
         {
             int count = 0, idx = 0;

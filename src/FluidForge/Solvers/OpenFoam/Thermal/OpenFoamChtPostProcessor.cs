@@ -99,6 +99,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             var fluidInterfaceQs = new List<double>();
             var solidInterfaceQs = new List<double>();
             var solidBaseQs = new List<double>();
+            var perFluidPairs = new List<(double FluidQ, double InterfaceQ)>();
+            var solidNetErrors = new List<double>();
 
             foreach (string region in fluidRegions)
             {
@@ -114,6 +116,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 if (tOut.HasValue) SetMetric(metrics, FluidOutletBulkTempKey(region), tOut.Value, ref hasNonFinite);
                 if (massFlow.HasValue) SetMetric(metrics, FluidMassFlowKey(region), massFlow.Value, ref hasNonFinite);
 
+                double? regionFluidQAbs = null;
                 if (tIn.HasValue && tOut.HasValue && massFlow.HasValue)
                 {
                     double qSigned = massFlow.Value * cp * (tOut.Value - tIn.Value);
@@ -121,6 +124,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     SetMetric(metrics, FluidQSignedKey(region), qSigned, ref hasNonFinite);
                     SetMetric(metrics, FluidQKey(region), qAbs, ref hasNonFinite);
                     fluidQsAbs.Add(qAbs);
+                    regionFluidQAbs = qAbs;
                 }
 
                 Dictionary<string, double>? whf = ReadLatestWallHeatFlux(postDir, region, $"cht_{region}_wallHeatFlux", ref hasNonFinite);
@@ -138,6 +142,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     double qIfAbs = Math.Abs(sumIf);
                     SetMetric(metrics, InterfaceQKey(region), qIfAbs, ref hasNonFinite);
                     fluidInterfaceQs.Add(qIfAbs);
+                    if (regionFluidQAbs.HasValue)
+                        perFluidPairs.Add((regionFluidQAbs.Value, qIfAbs));
                 }
             }
 
@@ -158,7 +164,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                         ? new HashSet<string>(rm2.BasePatches, StringComparer.OrdinalIgnoreCase)
                         : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                    double sumCoupled = 0.0;
+                    double sumSignedCoupled = 0.0;
+                    double sumAbsCoupled = 0.0;
                     double sumBase = 0.0;
                     bool hasCoupled = false;
                     bool hasBase = false;
@@ -166,7 +173,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     {
                         if (coupledSet.Contains(kvp.Key) || kvp.Key.Contains("_to_", StringComparison.Ordinal))
                         {
-                            sumCoupled += kvp.Value;
+                            sumSignedCoupled += kvp.Value;
+                            sumAbsCoupled += Math.Abs(kvp.Value);
                             hasCoupled = true;
                         }
                         else if (baseSet.Contains(kvp.Key) || baseSet.Count == 0)
@@ -178,9 +186,13 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
 
                     if (hasCoupled)
                     {
-                        double qIfAbs = Math.Abs(sumCoupled);
-                        SetMetric(metrics, InterfaceQKey(region), qIfAbs, ref hasNonFinite);
-                        solidInterfaceQs.Add(qIfAbs);
+                        // Use magnitude sum for pair comparison against fluid |Q_if| (2-fluid counterflow has +Q and -Q cancelling in signed sum).
+                        SetMetric(metrics, InterfaceQKey(region), sumAbsCoupled, ref hasNonFinite);
+                        solidInterfaceQs.Add(sumAbsCoupled);
+                        // Also check solid net conservation: sumSignedCoupled + sumBase ≈ 0.
+                        double netScale = Math.Max(Math.Max(0.5 * sumAbsCoupled, Math.Abs(sumBase)), 1e-12);
+                        if (sumAbsCoupled > 1e-12 || Math.Abs(sumBase) > 1e-12)
+                            solidNetErrors.Add(Math.Abs(sumSignedCoupled + sumBase) / netScale * 100.0);
                     }
                     if (hasBase)
                     {
@@ -210,16 +222,18 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 return Math.Abs(a - b) / denom * 100.0;
             }
 
-            // 1. Coupled fluid interface vs solid interface flux
+            // 1. Coupled fluid interface vs solid interface flux (|sum| on both sides)
             if (totalFluidInterfaceQ.HasValue && totalSolidInterfaceQ.HasValue)
             {
                 errors.Add(RelErrPct(totalFluidInterfaceQ.Value, totalSolidInterfaceQ.Value));
             }
-            // 2. Fluid enthalpy change vs fluid interface flux (single fluid)
-            if (fluidQsAbs.Count == 1 && totalFluidInterfaceQ.HasValue)
+            // 2. Per-fluid enthalpy change vs fluid interface flux
+            foreach ((double qFluid, double qIf) in perFluidPairs)
             {
-                errors.Add(RelErrPct(fluidQsAbs[0], totalFluidInterfaceQ.Value));
+                errors.Add(RelErrPct(qFluid, qIf));
             }
+            // 2b. Per-solid net conservation (sum signed coupled + base ≈ 0)
+            errors.AddRange(solidNetErrors);
             // 3. Solid base heat input vs fluid enthalpy change (single fluid + solid heated base)
             if (fluidQsAbs.Count == 1 && totalSolidBaseQ.HasValue && totalSolidBaseQ.Value > 0)
             {

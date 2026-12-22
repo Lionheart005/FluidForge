@@ -617,7 +617,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                         return $"        type            fixedValue;\n        value           uniform {F(kVal)};";
                     if (outletSet.Contains(p))
                         return $"        type            inletOutlet;\n        inletValue      uniform {F(kVal)};\n        value           uniform {F(kVal)};";
-                    return $"        type            kqRWallFunction;\n        value           uniform {F(kVal)};";
+                    return options.TargetYPlus <= 5f
+                        ? $"        type            kLowReWallFunction;\n        value           uniform {F(kVal)};"
+                        : $"        type            kqRWallFunction;\n        value           uniform {F(kVal)};";
                 });
 
                 if (useEpsilon)
@@ -641,7 +643,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                             return $"        type            fixedValue;\n        value           uniform {F(omegaVal)};";
                         if (outletSet.Contains(p))
                             return $"        type            inletOutlet;\n        inletValue      uniform {F(omegaVal)};\n        value           uniform {F(omegaVal)};";
-                        return $"        type            omegaWallFunction;\n        value           uniform {F(omegaVal)};";
+                        return $"        type            omegaWallFunction;\n        blending        binomial;\n        value           uniform {F(omegaVal)};";
                     });
                 }
             }
@@ -770,7 +772,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sch.AppendLine("{");
             sch.AppendLine("    default         none;");
             sch.AppendLine("    div(phi,U)      bounded Gauss linearUpwind grad(U);");
-            sch.AppendLine("    div(phi,h)      bounded Gauss upwind;");
+            sch.AppendLine("    div(phi,h)      bounded Gauss linearUpwind grad(h);");
             sch.AppendLine("    div(phi,K)      bounded Gauss linearUpwind default;");
             sch.AppendLine("    div(phid,p)     bounded Gauss upwind;");
             sch.AppendLine("    div(phi,k)      bounded Gauss upwind;");
