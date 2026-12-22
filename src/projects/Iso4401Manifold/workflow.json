@@ -1,7 +1,7 @@
 {
-  // Iso4401Manifold -- 7-step Level-2 multi-physics workflow (bionic block)
+  // Iso4401Manifold -- 9-step Level-2 multi-physics workflow (bionic block)
   // SupplyP CFD optimize -> ParetoSpread select -> ReturnT CFD -> TopoOptPrep -> Voxel-SIMP AM (45 deg) -> PicoGK reconstruct
-  // -> CalculiX C3D10 validation.
+  // -> weld-safe STL remesh (Iso4401FemRemesh) -> CalculiX C3D10 static validation -> CalculiX SPOOLES modal check (6 modes).
   // Why two Level-2 CFD steps instead of one 2-stage Level-1 step: with surface patches the OpenFOAM case generator ignores
   // Stages[].InputGeometry and a GeometryResult carries only one FluidSeedPoint, so each CFD domain (one single connected
   // fluid volume) gets its own step and generator (GeneratorName SupplyP / ReturnT) and its own metric prefix (P_ / T_).

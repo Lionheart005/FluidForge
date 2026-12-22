@@ -36,8 +36,36 @@
 - [x] `Iso4401Manifold` Implementierung (C# Geometrie, Constraints, PrepTransformer, Project, JSON-Configs, Workflows) — Worker: `Claude CLI (session_id=44928d5e-9b19-4564-bd4a-f30ca5d1ca1d, opus/high, rc=1 error_max_turns nach allen Code-/Test-Arbeiten)`; Cleanup (`UseDrilledBaseline` → `0.0`, `_scratch_layout.py` entfernt), `design_summary.md` & Logbook — Supervisor
 - [x] Verifikation (`dotnet build`, `--check` bionic & baseline, `--explain-workflow`, `--smoke-test --render` + visuelle Prüfung Inspection Sheet)
 - [x] 1-Varianten-Benchmark & Baseline-Run (`workflow_baseline.json`) — vollständig inkl. CFD + Static C3D10 + Modal SPOOLES!
-- [ ] Bionischer Optimierungs- & Multiphysik-Lauf (`workflow.json`, `10×6` BoTorch `qNEHVI` → `select_pareto(3)` → `cfd_return_t` → `prep_solid` → `topopt_am` → `reconstruct` → `remesh_fem` → `fem_validate` → `fem_modal`)
-- [ ] Post-Implementation Review (`reviewer`), Logbook-Abschluss, Commits & Push
+- [x] Bionischer Optimierungs- & Multiphysik-Lauf (`workflow.json`, 9 Schritte: `10×6` BoTorch `qNEHVI` → `select_pareto(3)` → `cfd_return_t` → `prep_solid` → `topopt_am` → `reconstruct` → `remesh_fem` → `fem_validate` → `fem_modal`) — **3/3 `Feasible=True`, `ResultGrade=Final`, ~13 h Laufzeit (59 h vor 3-Tage-Limit!)**
+- [x] Post-Implementation Review (`reviewer`, `Gemini Neon (High)` → **`APPROVE`** mit 4 Doku-Auflagen, alle umgesetzt)
+- [x] Finale Doku (`design_summary.md`, `logbook/status.md`, `logbook/entries.jsonl`, `media/iso4401_*.png`), Commits & Push
+
+## 3b. Finale Ergebnisse — Baseline (90°-Bohrblock) vs. 3/3 Bionische Pareto-Champions
+| Metrik | Baseline (`Gen1_Var1`) | `Gen9_Var3` (Min ΔP) | `Gen5_Var4` (Mid) | `Gen7_Var3` (Min Imb) |
+| :--- | ---: | ---: | ---: | ---: |
+| `P_PressureDrop` [kPa] | 188.8–197.6 | **59.69 (−69%)** | **70.47 (−64%)** | 89.78 (−54%) |
+| `P_FlowImbalance` [%] | 39.5–40.8 | 27.35 (−32%) | **10.70 (−73%)** | **1.47 (−96%)** |
+| `T_PressureDrop` [kPa] | 194.8 | **121.66 (−38%)** | 155.24 (−20%) | 202.77 (+4%) |
+| `P+T` Gesamt [kPa] | 383.6–392.4 | **181.35 (−53%)** | 225.71 (−42%) | 292.54 (−25%) |
+| Masse `C3D10` [kg] | 2.851 | **1.293 (−54.7%)** | **1.294 (−54.6%)** | **1.289 (−54.8%)** |
+| Proof `54.0/5.25 MPa` [MPa / SF] | 205.3 / 4.02 | **212.3 / 3.89** | 232.8 / 3.54 | 246.1 / 3.35 |
+| Op `36.0/2.5 MPa + loads` [MPa / SF] | 138.1 / 5.97 | **152.9 / 5.40** | 210.2 / 3.93 | 190.0 / 4.34 |
+| `VonMisesP99` [MPa] | 89.9 | 99.5 | 99.2 | 99.2 |
+| `f1` Modal `SPOOLES` [Hz] | 4,306 | **4,443 (+3.2%)** | **4,454 (+3.4%)** | **4,398 (+2.2%)** |
+| Voxel-Overhang `45°` [%] | n/a | 0.227 | 0.222 | 0.219 |
+| STL-Overhang `>45°` [%] / [mm²] | n/a | 8.82 / 5,821 | 9.09 / 6,143 | 8.59 / 5,943 |
+| Grayness [%] (`Converged=0`) | n/a | 18.1 | 18.8 (1 Floating-Start repariert) | 19.8 |
+| `TopoOpt_VoxelSizeGuardViolated` | n/a | 0 | 0 | 0 |
+| `P`/`T` Layer-Coverage [%] | 97.7 / 97.0 | 98.9 / 97.9 | 99.3 / 97.9 | 98.8 / 97.0 |
+| `P_YPlus_Med` / `T_YPlus_Med` | 6.47 / 7.03 | 6.00 / 7.08 | 6.46 / 7.79 | 6.85 / 8.67 |
+
+*Hinweis (`reviewer`):* `fem_modal` überschreibt mit `ComputeFinalRanking: true` `ParetoOptimal` und `case.fem`/`field.fem.vtu` auf den `C3D4`-Modal-Case; statische `C3D10`-Rankings/VTUs liegen in `results/Iso4401Manifold/workflow/fem_validate/`. PicoGK `0.4 mm` Voxelisierung schrumpft Port-Kappen um ~11 % (`39.34` vs `44.18 mm²`, symmetrisch für Baseline & Bionik). Alle 3 Champions kleben an `SplitXOffset = -6`, `SplitZ = 34`, `OutletTangentLength = 8` (2/3 auch `SplitYOffset = -1.5`).
+
+## 3c. Worker-Nachweis
+- Discovery/Spec-Check: Research-Subagent (`flash`)
+- Pre-Decision & Post-Implementation Peer Review: `reviewer` (`Gemini Neon (High)`) — beide `APPROVE`
+- Implementierung `Iso4401Manifold`: `Claude CLI (session_id=44928d5e-9b19-4564-bd4a-f30ca5d1ca1d, opus/high, Subscription, rc=1 error_max_turns nach allen Code-/Smoke-Test-Arbeiten)`
+- Remesh-/Modal-Fixes, Dokumentation, Visualisierung, Git-Commits & Lauf-Orchestrierung: Supervisor
 
 ## 4. Gefundene Architektur-Fehler & Einschränkungen im FluidForge-Core (nicht im Core gepatched!)
 1. **BUG — `OpenFoamCaseGenerator.cs:488-501` ignoriert `Stages[].InputGeometry`:**
@@ -89,7 +117,11 @@
   - `LC_OperatingAndInstall` (`36.0 / 2.5 MPa + 2×2.5 kN + 25 N·m`): `max_disp = 0.00710 mm`, `max_vm = 138.15 MPa`, **`SF = 5.972`**.
 - `FemModal` (`282,372` `C3D4`-Elemente, `SPOOLES`, `176,451` Gl., `81 s`): **`f1 = 4,305.8 Hz`**, `f2 = 5,907.7 Hz`, `f3 = 6,113.3 Hz`, `f4 = 8,050.9 Hz`, `f5 = 8,890.9 Hz`, `f6 = 10,059.6 Hz` (Soll `>= 500 Hz`).
 
-## 5. Nächste Schritte (Handover)
-1. Claude-Opus-Worker (`high`) implementiert das vollständige `src/projects/Iso4401Manifold/`-Projekt inkl. Baseline-Modus, Configs, Workflows, `design_summary.md` und initialem Logbook.
-2. Supervisor prüft Diff, Build, `--check`, `--explain-workflow`, `--smoke-test --render` und Inspection Sheet visuell (`read_file`).
-3. Commit + Push auf `origin/feat/iso4401-manifold`, danach Benchmark-Run (Baseline + 1 bionische Variante).
+## 5. Nächste Schritte (Handover / Optional `v2`)
+1. **Lauf abgeschlossen** — alle 3 bionischen Pareto-Champions (`Gen9_Var3`, `Gen5_Var4`, `Gen7_Var3`) und die 90°-Bohrblock-Baseline (`baseline_workflow/`) sind vollständig validiert.
+2. **Optionale Verbesserungen für einen `v2`-Lauf:**
+   - Aktive Box-Bounds erweitern: `SplitXOffset < -6`, `SplitZ > 34`, `OutletTangentLength < 8`, `SplitYOffset < -1.5`.
+   - `fem_modal` **vor** `fem_validate` einreihen, damit `case.fem`/`field.fem.vtu` und das finale Ranking auf dem `C3D10`-Statik-Case liegen.
+   - `topopt_am`: `MaxIterations: 60–80` mit β-Continuation, um `Grayness` (`18–20 %`) und STL-Overhang (`8.6–9.1 %`) weiter zu senken.
+   - Optional Verbraucherkanäle `A1/B1/A2/B2` als eigene CFD-Evaluierung ergänzen.
+3. **Core-Fixes (separater PR außerhalb dieses Projekt-Runs):** Siehe alle 18 Einträge in §4 (höchste Priorität: Bug #1 `OpenFoamCaseGenerator`, #2 `LoadFromMetrics`, #10 `StlSurfaceRemesher` Weld-Toleranz, #11 stilles `rc=0`, #17 `CalculixDeckGenerator` `*FREQUENCY, SOLVER=SPOOLES`, #18 `PicoGkSimpReconstruct` Schnittkanten).
