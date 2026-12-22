@@ -533,7 +533,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "system/fvSchemes", sb.ToString(), options);
         }
 
-        /// <summary>Thermal <c>system/fvSolution</c> (<c>p_rgh</c> GAMG, SIMPLE with energy residual control, stable relaxation).</summary>
+        /// <summary>Thermal <c>system/fvSolution</c> (<c>p_rgh</c> PCG/DIC, <c>U/h/turb</c> PBiCGStab/DILU, SIMPLE with energy residual control).</summary>
         public static void WriteFvSolution(string caseDir, OpenFoamOptions options)
         {
             OpenFoamThermalOptions t = options.Thermal ?? new OpenFoamThermalOptions();
@@ -635,9 +635,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 sb.AppendLine("        writeFields     false;");
                 sb.AppendLine("        log             false;");
                 sb.AppendLine("        regionType      patch;");
-                sb.AppendLine($"        name            {patches[0]};");
-                if (patches.Count > 1)
-                    sb.AppendLine($"        names           ({string.Join(" ", patches)});");
+                // OpenFOAM v2506 surfaceFieldValue reads `name` (wordRe regex for multiple patches), never `names`.
+                string patchSelector = patches.Count == 1 ? patches[0] : $"\"({string.Join("|", patches)})\"";
+                sb.AppendLine($"        name            {patchSelector};");
                 sb.AppendLine($"        operation       {operation};");
                 if (weightField != null)
                     sb.AppendLine($"        weightField     {weightField};");
@@ -693,9 +693,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 sb.AppendLine("                type            surfaceFieldValue;");
                 sb.AppendLine("                libs            (fieldFunctionObjects);");
                 sb.AppendLine("                regionType      patch;");
-                sb.AppendLine($"                name            {list[0]};");
-                if (list.Length > 1)
-                    sb.AppendLine($"                names           ({patches});");
+                string subSelector = list.Length == 1 ? list[0] : $"\"({string.Join("|", list)})\"";
+                sb.AppendLine($"                name            {subSelector};");
                 sb.AppendLine("                operation       areaAverage;");
                 sb.AppendLine("                fields          (p_rgh);");
                 sb.AppendLine("                writeFields     false;");

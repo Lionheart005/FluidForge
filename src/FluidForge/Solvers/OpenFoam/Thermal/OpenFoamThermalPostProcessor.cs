@@ -198,7 +198,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 mode == "Isothermal" ? wallTempSetK : (maxWallK ?? double.NaN),
                 heatedArea ?? 0.0, lengthM, fluid, massFlow ?? 0.0, inletAreaM2,
                 metrics.TryGetValue("PressureDrop", out float dp) ? dp : double.NaN,
-                t.ReferenceNusselt, t.ReferenceFrictionFactor);
+                t.ReferenceNusselt, t.ReferenceFrictionFactor,
+                isIsoflux: mode == "ConstantHeatFlux");
 
             void Emit(string key, double? value)
             {
@@ -255,7 +256,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             double inletAreaM2,
             double pressureDropPa,
             double referenceNusselt,
-            double referenceFrictionFactor)
+            double referenceFrictionFactor,
+            bool isIsoflux = false)
         {
             double? dT = null, r = null, h = null, nu = null, re = null, st = null, j = null, f = null, pec = null;
 
@@ -267,16 +269,25 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             double dRef = sign * (wallPeakK - tInK);
             if (heatOk && double.IsFinite(dRef) && dRef > 0) r = dRef / q;
 
-            double a = sign * dTin, b = sign * (wallRefK - tOutK);
-            double? lm = null;
-            if (double.IsFinite(a) && a > 0)
+            double? effectiveDt = null;
+            if (isIsoflux)
             {
-                if (double.IsFinite(b) && b > 0 && Math.Abs(a - b) > 1e-9 * a)
-                    lm = (a - b) / Math.Log(a / b);
-                else
-                    lm = a; // equal ends or log-mean undefined (b <= 0): fall back to Delta T_in
+                // Constant heat flux: exact arithmetic mean wall-to-bulk difference (LMTD fails when T_out >= T_w_mean).
+                double dMean = sign * (wallRefK - 0.5 * (tInK + tOutK));
+                if (double.IsFinite(dMean) && dMean > 0) effectiveDt = dMean;
             }
-            if (lm is > 0 && double.IsFinite(lm.Value)) dT = lm;
+            else
+            {
+                double a = sign * dTin, b = sign * (wallRefK - tOutK);
+                if (double.IsFinite(a) && a > 0)
+                {
+                    if (double.IsFinite(b) && b > 0 && Math.Abs(a - b) > 1e-9 * a)
+                        effectiveDt = (a - b) / Math.Log(a / b);
+                    else
+                        effectiveDt = a; // equal ends or log-mean undefined (b <= 0): fall back to Delta T_in
+                }
+            }
+            if (effectiveDt is > 0 && double.IsFinite(effectiveDt.Value)) dT = effectiveDt;
 
             if (heatOk && dT.HasValue && heatedAreaM2 > 0 && double.IsFinite(heatedAreaM2))
             {
