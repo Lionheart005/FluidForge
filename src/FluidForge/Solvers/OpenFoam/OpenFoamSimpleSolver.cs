@@ -80,6 +80,13 @@ namespace FluidForge.Solvers.OpenFoam
             Directory.CreateDirectory(caseDir);
             File.WriteAllText(Path.Combine(caseDir, "case.foam"), string.Empty);
 
+            // Phase 7C: multi-region CHT dispatch (chtMultiRegionSimpleFoam).
+            if (OpenFoamChtCaseWriter.IsEnabled(_options))
+            {
+                SolveCht(caseDir, record, config);
+                return;
+            }
+
             int mpiCores = Math.Max(1, config.MpiCores);
             string solverName = string.IsNullOrWhiteSpace(_options.Application) ? "simpleFoam" : _options.Application.Trim();
             int maxEndTime = ReadEndTimeBudget(caseDir, _options.EndTime);
@@ -502,6 +509,86 @@ namespace FluidForge.Solvers.OpenFoam
                 RegexOptions.CultureInvariant);
 
             File.WriteAllText(fvSolutionPath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+
+        private void SolveCht(string caseDir, ModelRecord record, SimulationConfig config)
+        {
+            // Enforce strict conformal interface integrity before running chtMultiRegionSimpleFoam.
+            ChtInterfaceAudit audit = OpenFoamChtMesher.VerifyInterfaces(caseDir, _options, requireAtLeastOneInterface: true);
+            record.PassiveParameters[OpenFoamChtPostProcessor.OrphanFacesKey] = audit.OrphanFaces;
+            if (!audit.Passed)
+            {
+                string detail = audit.Problems.Count > 0 ? string.Join("; ", audit.Problems) : $"OrphanFaces={audit.OrphanFaces}";
+                MarkFailed(record, $"CHT interface integrity gate failed: {detail}", "ChtInterface");
+                return;
+            }
+
+            int mpiCores = Math.Max(1, config.MpiCores);
+            string solverCmd = mpiCores > 1
+                ? OpenFoamProcessRunner.BuildParallelToolCommand(OpenFoamChtCaseWriter.SolverApplication, null, _options, mpiCores)
+                : OpenFoamChtCaseWriter.SolverApplication;
+
+            if (mpiCores > 1)
+            {
+                OpenFoamCommandResult decomp = _runner.Run(caseDir, "decomposePar -allRegions -force", _options, mpiCores: 1);
+                if (decomp.ExitCode != 0)
+                {
+                    MarkFailed(record, $"decomposePar -allRegions failed (ExitCode {decomp.ExitCode})");
+                    return;
+                }
+            }
+
+            OpenFoamCommandResult run = _runner.Run(caseDir, solverCmd, _options, mpiCores);
+            if (run.ExitCode != 0)
+            {
+                MarkFailed(record, $"chtMultiRegionSimpleFoam failed (ExitCode {run.ExitCode})");
+                return;
+            }
+
+            if (mpiCores > 1)
+            {
+                _runner.Run(caseDir, "reconstructPar -allRegions -latestTime", _options, mpiCores: 1);
+            }
+
+            // Parse per-region residuals from solver output for diagnostics.
+            string logText = (run.StdOut ?? string.Empty) + "\n" + (run.StdErr ?? string.Empty);
+            var perRegionResiduals = OpenFoamChtPostProcessor.ParseMultiRegionResiduals(logText);
+            foreach (var regionEntry in perRegionResiduals)
+            {
+                foreach (var fieldEntry in regionEntry.Value)
+                {
+                    if (fieldEntry.Value.Count > 0)
+                        record.PassiveParameters[$"Cht_Res_{regionEntry.Key}_{fieldEntry.Key}"] = (float)fieldEntry.Value[^1];
+                }
+            }
+
+            var metrics = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            bool hasNonFinite = false;
+            OpenFoamChtPostProcessor.Evaluate(caseDir, _options, metrics, ref hasNonFinite);
+            foreach (var kvp in metrics)
+                record.PassiveParameters[kvp.Key] = kvp.Value;
+
+            if (hasNonFinite)
+            {
+                MarkFailed(record, "CHT post-processing encountered non-finite (NaN/Inf) values.", "Diverged");
+                return;
+            }
+
+            ChtGateVerdict verdict = OpenFoamChtPostProcessor.EvaluateGates(_options, metrics, audit.OrphanFaces);
+            if (!verdict.EnergyBalanceWithinLimit && verdict.EnergyBalanceErrorPercent.HasValue)
+            {
+                SimulationLog.Warning(
+                    $"[CHT EnergyBalance] Error {verdict.EnergyBalanceErrorPercent.Value.ToString("0.00", CultureInfo.InvariantCulture)}% "
+                    + $"exceeds Cht.MaxCoupledEnergyBalanceErrorPercent ({(_options.Cht?.MaxCoupledEnergyBalanceErrorPercent ?? 2.0f).ToString("0.00", CultureInfo.InvariantCulture)}%)"
+                    + (verdict.EnergyBalanceOk ? " (gate Warn/Off)." : "."));
+            }
+
+            if (!verdict.Passed)
+            {
+                string reason = verdict.Problems.Count > 0 ? string.Join("; ", verdict.Problems) : "CHT gate failed.";
+                string code = !verdict.InterfaceOk ? "ChtInterface" : "EnergyBalance";
+                MarkFailed(record, reason, code);
+            }
         }
 
         private static void MarkFailed(ModelRecord record, string reason, string? reasonCode = null)

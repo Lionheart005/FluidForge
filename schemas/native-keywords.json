@@ -123,6 +123,22 @@
         "FormerNames": [],
         "Description": "OpenFOAM: system/blockMeshDict \u2192 blocks (cell counts) (value computed by FluidForge). Auto sizing: minimum surface cells across the smallest port."
       },
+      "Cht": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "system/controlDict",
+            "Key": "application"
+          },
+          {
+            "File": "constant/regionProperties",
+            "Key": "regions"
+          }
+        ],
+        "Note": "Sub-object (see the solvers/openfoam.json (Cht) section); Enabled switches the case to chtMultiRegionSimpleFoam with conformal splitMeshRegions interfaces.",
+        "FormerNames": [],
+        "Description": "OpenFOAM: system/controlDict \u2192 application; constant/regionProperties \u2192 regions (value computed by FluidForge). Sub-object (see the solvers/openfoam.json (Cht) section); Enabled switches the case to chtMultiRegionSimpleFoam with conformal splitMeshRegions interfaces."
+      },
       "ConvergenceCheckInterval": {
         "Kind": "FluidForgeOnly",
         "Native": [],

@@ -474,6 +474,7 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `CustomDictionaryOverrides` | `Dictionary<string, Dictionary<string, string>>` | `{}` | Per-dictionary key overrides (e.g. `{"system/fvSolution": {"nNonOrthogonalCorrectors": "2"}}`). |
 | `ResultMetrics` | `Dictionary<string, string>` | `{"PressureDrop": "PressureDrop"}` | Maps output metric names in `PassiveParameters` to post-processed keys (e.g. `PressureDrop` or `Drag`/`Lift`). A layer that sets it **replaces** the default entirely (no merge). In `External3D`, `PressureDrop` never takes part in convergence/drift checks. |
 | `Thermal` | `OpenFoamThermalOptions?` | `null` | Optional single-region convective heat transfer (`buoyantSimpleFoam`, Phase 7B). `null` or `Enabled = false` leaves the isothermal `simpleFoam` setup unchanged. See section 6.1. |
+| `Cht` | `OpenFoamChtOptions?` | `null` | Optional multi-region conjugate heat transfer (`chtMultiRegionSimpleFoam`, Phase 7C). `null` or `Enabled = false` leaves single-region cases unchanged. See section 6.2. |
 
 ### 6.1 `Thermal` (`OpenFoamThermalOptions`)
 
@@ -501,6 +502,27 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `CustomSpecificHeatJkgK` | `float` | `4182` | Specific heat capacity in J/(kg·K) for `FluidPreset = "Custom"`. |
 | `CustomMolarMassKgKmol` | `float` | `18.015` | Molar mass in kg/kmol for `FluidPreset = "Custom"`. |
 | `CustomThermalExpansion1PerK` | `float` | `2.07e-4` | Thermal expansion coefficient `beta` in 1/K for `FluidPreset = "Custom"` with `Boussinesq`. |
+
+### 6.2 `Cht` (`OpenFoamChtOptions`)
+
+Multi-region conjugate heat transfer with OpenFOAM v2506 `chtMultiRegionSimpleFoam`. Uses a single conformal domain split with `splitMeshRegions -cellZones -overwrite` and `compressible::turbulentTemperatureCoupledBaffleMixed` interfaces.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Enabled` | `bool` | `false` | Enables `chtMultiRegionSimpleFoam` multi-region CHT case generation and solving. |
+| `MeshingMode` | `string` | `"SnappyHexMesh"` | Conformal meshing workflow: `"SnappyHexMesh"` (`cellZoneInside inside`) or `"BlockMeshTopoSet"`. |
+| `Regions` | `ChtRegionSpec[]` | `[]` | Fluid and solid regions (`Name`, `Kind`, `MaterialPreset` from `ThermalMaterials`, `SurfaceFile`, `InsidePoint`, `RefinementLevelMin`, `RefinementLevelMax`, `CustomThermalConductivityWmK`, `CustomSpecificHeatJkgK`, `CustomDensityKgM3`, `CustomDynamicViscosityPaS`, `CustomMolarMassKgKmol`, `InletPatches`, `OutletPatches`, `InletTemperatureK`, `InletVelocityMs`, `VolumetricFlowRate`, `InletDirection`, `TurbulenceModel`, `EquationOfState`, `BasePatches`, `AdiabaticPatches`, `BaseHeatFluxWm2`, `BaseTemperatureK`, `VolumetricHeatSourceWm3`). |
+| `ReferencePressurePa` | `float` | `101325` | Absolute reference/outlet pressure in Pa. |
+| `InitialTemperatureK` | `float` | `293.15` | Global initial uniform temperature in K. |
+| `EnableBuoyancy` | `bool` | `false` | Enables gravity across fluid regions (`false` writes `g = (0 0 0)`). |
+| `Gravity` | `float[]` | `[0, 0, -9.81]` | Gravity vector in m/s² when `EnableBuoyancy` is `true`. |
+| `TurbulentPrandtl` | `float` | `0.85` | Turbulent Prandtl number `Prt` for turbulent fluid regions. |
+| `MaxInterfaceOrphanFaces` | `int` | `0` | Hard gate: maximum allowed unmatched/orphan coupled interface faces (`0` = strictly conformal). |
+| `MaxCoupledEnergyBalanceErrorPercent` | `float` | `2.0` | Maximum allowed coupled solid-fluid energy balance error in %. |
+| `CoupledEnergyBalanceGate` | `string` | `"Fail"` | Coupled energy balance gate switch: `"Fail"`, `"Warn"`, or `"Off"`. |
+| `OuterIterations` | `int` | `1500` | Outer SIMPLE iterations (`system/controlDict endTime`). |
+| `WriteInterval` | `int` | `100` | Output write interval (`system/controlDict writeInterval`). |
+| `ResidualTarget` | `float` | `1e-5` | Per-region `SIMPLE.residualControl` target. |
 
 > **OpenFOAM `PressureDrop` (Internal3D):** the metric is the **mass-flux weighted total pressure drop** `p0_in - sum(w_i * p0_out_i) / sum(w_i)` with `p0 = rho * (p + |U|^2 / 2)`, where `p` and `|U|^2` are `weightedAverage` (weight `phi`) patch averages written by the generated `totalPressure_<patch>` function objects (outlets weighted by their mean flux). It therefore does not depend on the velocity profile. The former area-mean definition (kinetic term from `|<U>|^2`) is still reported as `PressureDropAreaMean`; if the mass-flux data are missing (older cases), `PressureDrop` falls back to it with a warning. `ReynoldsNumber` uses `HydraulicDiameter` if set, otherwise the hydraulic diameter the auto-mesher derived from the inlet (`HydraulicDiameterM`), otherwise `ReferenceLength`.
 

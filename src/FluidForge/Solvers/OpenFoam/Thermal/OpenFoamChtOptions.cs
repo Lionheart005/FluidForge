@@ -1,0 +1,251 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using FluidForge.Core;
+
+namespace FluidForge.Solvers.OpenFoam.Thermal
+{
+    /// <summary>
+    /// Definition of one region (fluid or solid) in a multi-region conjugate heat transfer (CHT) case
+    /// solved with OpenFOAM v2506 <c>chtMultiRegionSimpleFoam</c>.
+    /// </summary>
+    [NativeTool("OpenFOAM")]
+    public sealed class ChtRegionSpec
+    {
+        /// <summary>Unique OpenFOAM region name (used for <c>cellZone</c>, <c>constant/&lt;name&gt;</c>, <c>0/&lt;name&gt;</c>, <c>system/&lt;name&gt;</c>).</summary>
+        [Setting(SettingKind.Native, "OpenFOAM region and cellZone name written to constant/regionProperties.")]
+        [NativeKey("constant/regionProperties", "regions")]
+        public string Name { get; set; } = string.Empty;
+
+        /// <summary>Region physics type: <c>Fluid</c> or <c>Solid</c>.</summary>
+        [Setting(SettingKind.Derived, "Fluid -> heRhoThermo + flow/turbulence fields under fluid(...); Solid -> heSolidThermo + T/p under solid(...).")]
+        [NativeKey("constant/regionProperties", "regions")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "thermoType.type")]
+        public string Kind { get; set; } = "Fluid";
+
+        /// <summary>
+        /// Material preset name from <c>ThermalMaterials</c>: for fluids <c>Water_20C</c>, <c>Air_20C</c>,
+        /// <c>WaterGlycol_50_50</c>, <c>Oil_ISO32</c>; for solids <c>AlSi10Mg</c>, <c>CuCrZr</c>,
+        /// <c>Steel_316L</c>, <c>Ti6Al4V</c>, <c>GraphitePolymer</c>; or <c>Custom</c> using the <c>Custom*</c> properties.
+        /// </summary>
+        [Setting(SettingKind.Derived, "Resolved via ThermalMaterials (Solvers.Common); Custom reads the Custom* properties of this region.")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "mixture")]
+        public string MaterialPreset { get; set; } = "Water_20C";
+
+        /// <summary>Optional closed STL/OBJ surface file in <c>constant/triSurface/</c> defining this region's cellZone for <c>snappyHexMesh</c>.</summary>
+        [Setting(SettingKind.Native, "triSurfaceMesh file name under constant/triSurface/ used with cellZoneInside inside.")]
+        [NativeKey("system/snappyHexMeshDict", "geometry / castellatedMeshControls.refinementSurfaces")]
+        public string SurfaceFile { get; set; } = string.Empty;
+
+        /// <summary>Optional seed point inside this region in meters (used in <c>locationsInMesh</c> if provided).</summary>
+        [Setting(SettingKind.Native, "Optional (x y z) location inside the region for snappyHexMesh castellatedMeshControls.locationsInMesh.")]
+        [NativeKey("system/snappyHexMeshDict", "castellatedMeshControls.locationsInMesh")]
+        public float[] InsidePoint { get; set; } = Array.Empty<float>();
+
+        /// <summary>Minimum surface refinement level for this region in <c>snappyHexMeshDict</c>.</summary>
+        [Setting(SettingKind.Native, "First value of refinementSurfaces.<region>.level.")]
+        [NativeKey("system/snappyHexMeshDict", "castellatedMeshControls.refinementSurfaces.<region>.level")]
+        public int RefinementLevelMin { get; set; } = 1;
+
+        /// <summary>Maximum surface refinement level for this region in <c>snappyHexMeshDict</c>.</summary>
+        [Setting(SettingKind.Native, "Second value of refinementSurfaces.<region>.level.")]
+        [NativeKey("system/snappyHexMeshDict", "castellatedMeshControls.refinementSurfaces.<region>.level")]
+        public int RefinementLevelMax { get; set; } = 2;
+
+        /// <summary>Custom thermal conductivity in W/(m·K) (used when <see cref="MaterialPreset"/> is <c>Custom</c>).</summary>
+        [Setting(SettingKind.Derived, "Custom solid: written as transport.kappa; custom fluid: written as Pr = mu*cp/k.")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "mixture.transport.kappa / Pr")]
+        public float CustomThermalConductivityWmK { get; set; } = 0f;
+
+        /// <summary>Custom specific heat capacity in J/(kg·K) (used when <see cref="MaterialPreset"/> is <c>Custom</c>).</summary>
+        [Setting(SettingKind.Native, "Custom material only: specific heat capacity Cp.")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "mixture.thermodynamics.Cp")]
+        public float CustomSpecificHeatJkgK { get; set; } = 0f;
+
+        /// <summary>Custom density in kg/m³ (used when <see cref="MaterialPreset"/> is <c>Custom</c>).</summary>
+        [Setting(SettingKind.Native, "Custom material only: rho / rho0.")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "mixture.equationOfState.rho")]
+        public float CustomDensityKgM3 { get; set; } = 0f;
+
+        /// <summary>Custom dynamic viscosity in Pa·s (fluid <c>Custom</c> only).</summary>
+        [Setting(SettingKind.Native, "Custom fluid only: dynamic viscosity mu.")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "mixture.transport.mu")]
+        public float CustomDynamicViscosityPaS { get; set; } = 0f;
+
+        /// <summary>Custom molar mass in kg/kmol (used when <see cref="MaterialPreset"/> is <c>Custom</c>).</summary>
+        [Setting(SettingKind.Native, "Custom material only: specie molWeight.")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "mixture.specie.molWeight")]
+        public float CustomMolarMassKgKmol { get; set; } = 28.96f;
+
+        /// <summary>Inlet patch names for a fluid region (empty defaults to <c>["inlet"]</c> for single-fluid cases or <c>["&lt;name&gt;_inlet"]</c>).</summary>
+        [Setting(SettingKind.Native, "Inlet patches receiving InletTemperatureK and InletVelocityMs / VolumetricFlowRate.")]
+        [NativeKey("0/<region>/T", "boundaryField.<inlet>")]
+        [NativeKey("0/<region>/U", "boundaryField.<inlet>")]
+        public string[] InletPatches { get; set; } = Array.Empty<string>();
+
+        /// <summary>Outlet patch names for a fluid region (empty defaults to <c>["outlet"]</c> or <c>["&lt;name&gt;_outlet"]</c>).</summary>
+        [Setting(SettingKind.Native, "Outlet patches with fixedValue p_rgh = ReferencePressurePa and inletOutlet T/U.")]
+        [NativeKey("0/<region>/p_rgh", "boundaryField.<outlet>")]
+        public string[] OutletPatches { get; set; } = Array.Empty<string>();
+
+        /// <summary>Inlet fluid temperature in K (default 293.15 K).</summary>
+        [Setting(SettingKind.Native, "Fixed inlet temperature and outlet backflow value for this fluid region.")]
+        [NativeKey("0/<region>/T", "boundaryField.<inlet>.value")]
+        public float InletTemperatureK { get; set; } = 293.15f;
+
+        /// <summary>Uniform inlet velocity magnitude in m/s (fluid region; takes precedence over <see cref="VolumetricFlowRate"/> when &gt; 0).</summary>
+        [Setting(SettingKind.Derived, "Multiplied by normalized InletDirection for fixedValue U on the inlet patch.")]
+        [NativeKey("0/<region>/U", "boundaryField.<inlet>.value")]
+        public float InletVelocityMs { get; set; } = 0f;
+
+        /// <summary>Inlet volumetric flow rate in m³/s (fluid region; used with <c>flowRateInletVelocity</c> when <see cref="InletVelocityMs"/> &lt;= 0 and &gt; 0).</summary>
+        [Setting(SettingKind.Native, "Used with flowRateInletVelocity when InletVelocityMs <= 0.")]
+        [NativeKey("0/<region>/U", "boundaryField.<inlet>.volumetricFlowRate")]
+        public float VolumetricFlowRate { get; set; } = 0f;
+
+        /// <summary>Inlet flow direction vector (normalized when written to <c>0/&lt;region&gt;/U</c>).</summary>
+        [Setting(SettingKind.Derived, "Normalized direction vector for fixedValue inlet velocity.")]
+        [NativeKey("0/<region>/U", "boundaryField.<inlet>.value")]
+        public float[] InletDirection { get; set; } = { 1f, 0f, 0f };
+
+        /// <summary>Fluid turbulence model override (empty inherits <see cref="OpenFoamOptions.TurbulenceModel"/>; e.g. <c>laminar</c>, <c>kOmegaSST</c>, <c>kEpsilon</c>).</summary>
+        [Setting(SettingKind.Native, "Empty inherits OpenFoamOptions.TurbulenceModel; 'laminar' writes simulationType laminar.")]
+        [NativeKey("constant/<region>/turbulenceProperties", "RAS.RASModel")]
+        public string TurbulenceModel { get; set; } = string.Empty;
+
+        /// <summary>Fluid equation of state override (<c>Auto</c>, <c>rhoConst</c>, <c>Boussinesq</c>, <c>perfectGas</c>).</summary>
+        [Setting(SettingKind.Derived, "Auto uses Boussinesq when EnableBuoyancy is true for liquids, else the preset default.")]
+        [NativeKey("constant/<region>/thermophysicalProperties", "thermoType.equationOfState")]
+        public string EquationOfState { get; set; } = "Auto";
+
+        /// <summary>External wall patch names of a solid region receiving <see cref="BaseTemperatureK"/> or <see cref="BaseHeatFluxWm2"/> (empty defaults to <c>["base"]</c>).</summary>
+        [Setting(SettingKind.Native, "Heated/controlled external boundary patches on this solid region.")]
+        [NativeKey("0/<region>/T", "boundaryField.<base>")]
+        public string[] BasePatches { get; set; } = Array.Empty<string>();
+
+        /// <summary>Adiabatic external wall patches for this region (<c>zeroGradient</c> temperature).</summary>
+        [Setting(SettingKind.Native, "External wall patches with zeroGradient temperature.")]
+        [NativeKey("0/<region>/T", "boundaryField.<adiabatic>")]
+        public string[] AdiabaticPatches { get; set; } = Array.Empty<string>();
+
+        /// <summary>Solid base heat flux in W/m² (positive = into the solid; used when <see cref="BaseTemperatureK"/> &lt;= 0 and != 0).</summary>
+        [Setting(SettingKind.Native, "Written as externalWallHeatFluxTemperature (mode flux, kappaMethod solidThermo) when BaseTemperatureK <= 0.")]
+        [NativeKey("0/<region>/T", "boundaryField.<base>.q")]
+        public float BaseHeatFluxWm2 { get; set; } = 0f;
+
+        /// <summary>Solid base fixed temperature in K (takes precedence over <see cref="BaseHeatFluxWm2"/> when &gt; 0).</summary>
+        [Setting(SettingKind.Native, "Written as fixedValue uniform <T> on BasePatches when > 0.")]
+        [NativeKey("0/<region>/T", "boundaryField.<base>.value")]
+        public float BaseTemperatureK { get; set; } = 0f;
+
+        /// <summary>Optional uniform volumetric heat source in W/m³ inside a solid region (written to <c>constant/&lt;region&gt;/fvOptions</c> when != 0).</summary>
+        [Setting(SettingKind.Derived, "Writes scalarSemiImplicitSource (specific rate = Q_vol) to constant/<region>/fvOptions when != 0.")]
+        [NativeKey("constant/<region>/fvOptions", "heatSource.injectionRateSuSp.h")]
+        public float VolumetricHeatSourceWm3 { get; set; } = 0f;
+
+        /// <summary>Returns true if this region is a solid region.</summary>
+        public bool IsSolid => string.Equals(Kind?.Trim(), "Solid", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Deep copy.</summary>
+        public ChtRegionSpec Clone()
+        {
+            var copy = (ChtRegionSpec)MemberwiseClone();
+            copy.InsidePoint = InsidePoint != null ? (float[])InsidePoint.Clone() : Array.Empty<float>();
+            copy.InletPatches = InletPatches != null ? (string[])InletPatches.Clone() : Array.Empty<string>();
+            copy.OutletPatches = OutletPatches != null ? (string[])OutletPatches.Clone() : Array.Empty<string>();
+            copy.InletDirection = InletDirection != null ? (float[])InletDirection.Clone() : new[] { 1f, 0f, 0f };
+            copy.BasePatches = BasePatches != null ? (string[])BasePatches.Clone() : Array.Empty<string>();
+            copy.AdiabaticPatches = AdiabaticPatches != null ? (string[])AdiabaticPatches.Clone() : Array.Empty<string>();
+            return copy;
+        }
+    }
+
+    /// <summary>
+    /// Phase 7C: multi-region conjugate heat transfer (CHT) solved with OpenFOAM v2506 <c>chtMultiRegionSimpleFoam</c>.
+    /// Uses a single conformal domain split with <c>splitMeshRegions -cellZones -overwrite</c> and coupled
+    /// <c>compressible::turbulentTemperatureCoupledBaffleMixed</c> interfaces.
+    /// Nested under <see cref="OpenFoamOptions.Cht"/> in <c>solvers/openfoam.json</c>; <c>null</c> or
+    /// <see cref="Enabled"/> = <c>false</c> leaves existing single-region cases completely unchanged.
+    /// </summary>
+    [NativeTool("OpenFOAM")]
+    public sealed class OpenFoamChtOptions
+    {
+        /// <summary>Enables multi-region CHT with <c>chtMultiRegionSimpleFoam</c> (default <c>false</c>).</summary>
+        [Setting(SettingKind.Derived, "true: application chtMultiRegionSimpleFoam, writes regionProperties, per-region constant/0/system dicts, and runs splitMeshRegions -cellZones.")]
+        [NativeKey("system/controlDict", "application")]
+        [NativeKey("constant/regionProperties", "regions")]
+        public bool Enabled { get; set; } = false;
+
+        /// <summary>Meshing workflow for the conformal multi-region domain: <c>SnappyHexMesh</c> (default) or <c>BlockMeshTopoSet</c>.</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Selects conformal multi-region meshing Dict generation: SnappyHexMesh (cellZoneInside inside) or BlockMeshTopoSet (structured topoSet cellZones).")]
+        public string MeshingMode { get; set; } = "SnappyHexMesh";
+
+        /// <summary>List of fluid and solid regions defining the multi-region domain.</summary>
+        [Setting(SettingKind.Derived, "Each entry defines a cellZone/region under fluid(...) or solid(...) in constant/regionProperties.")]
+        [NativeKey("constant/regionProperties", "regions")]
+        public List<ChtRegionSpec> Regions { get; set; } = new();
+
+        /// <summary>Absolute reference/outlet pressure in Pa (default 101325); <c>p_rgh</c> and <c>p</c> are in Pa.</summary>
+        [Setting(SettingKind.Native, "Absolute pressure in Pa for outlet p_rgh and initial p/p_rgh fields across regions.")]
+        [NativeKey("0/<region>/p_rgh", "internalField / boundaryField.<outlet>.value")]
+        [NativeKey("0/<region>/p", "internalField")]
+        public float ReferencePressurePa { get; set; } = 101325f;
+
+        /// <summary>Global initial temperature in K used for internal fields and coupled interface initialization (default 293.15 K).</summary>
+        [Setting(SettingKind.Native, "Initial uniform temperature T across solid and fluid regions unless overridden by region InletTemperatureK.")]
+        [NativeKey("0/<region>/T", "internalField")]
+        public float InitialTemperatureK { get; set; } = 293.15f;
+
+        /// <summary>Enables gravity / buoyancy across fluid regions (<c>false</c> writes <c>g = (0 0 0)</c>).</summary>
+        [Setting(SettingKind.Derived, "false writes value (0 0 0) to constant/g; true writes Gravity.")]
+        [NativeKey("constant/g", "value")]
+        public bool EnableBuoyancy { get; set; } = false;
+
+        /// <summary>Gravity vector in m/s² when <see cref="EnableBuoyancy"/> is <c>true</c> (default <c>[0, 0, -9.81]</c>).</summary>
+        [Setting(SettingKind.Derived, "Written to constant/g only when EnableBuoyancy is true.")]
+        [NativeKey("constant/g", "value")]
+        public float[] Gravity { get; set; } = { 0f, 0f, -9.81f };
+
+        /// <summary>Turbulent Prandtl number <c>Prt</c> for turbulent fluid regions (default 0.85).</summary>
+        [Setting(SettingKind.Native, "Written to RAS turbulence coefficients and alphat wall functions of turbulent fluid regions.")]
+        [NativeKey("constant/<fluid>/turbulenceProperties", "RAS.<model>Coeffs.Prt")]
+        [NativeKey("0/<fluid>/alphat", "boundaryField.<wall>.Prt")]
+        public float TurbulentPrandtl { get; set; } = 0.85f;
+
+        /// <summary>Maximum permitted orphan/unmatched coupled interface faces after <c>splitMeshRegions</c> (hard gate, default <c>0</c>).</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gate: fails the run if mismatched or one-sided coupled mappedWall faces exceed this count (0 = strictly conformal).")]
+        public int MaxInterfaceOrphanFaces { get; set; } = 0;
+
+        /// <summary>Maximum permitted coupled solid–fluid energy balance error in percent (default <c>2.0</c>).</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gate: coupled solid-fluid energy balance error above this fails (Fail) or warns (Warn).")]
+        public float MaxCoupledEnergyBalanceErrorPercent { get; set; } = 2.0f;
+
+        /// <summary>Coupled energy balance gate switch: <c>Fail</c> (default), <c>Warn</c> or <c>Off</c>.</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gate switch for MaxCoupledEnergyBalanceErrorPercent (Off / Warn / Fail).")]
+        public string CoupledEnergyBalanceGate { get; set; } = "Fail";
+
+        /// <summary>Number of outer SIMPLE iterations for <c>chtMultiRegionSimpleFoam</c> (<c>system/controlDict endTime</c>).</summary>
+        [Setting(SettingKind.Native, "Written to system/controlDict endTime when Cht.Enabled is true.")]
+        [NativeKey("system/controlDict", "endTime")]
+        public int OuterIterations { get; set; } = 1500;
+
+        /// <summary>Output write interval in iterations (<c>system/controlDict writeInterval</c>).</summary>
+        [Setting(SettingKind.Native, "Written to system/controlDict writeInterval when Cht.Enabled is true.")]
+        [NativeKey("system/controlDict", "writeInterval")]
+        public int WriteInterval { get; set; } = 100;
+
+        /// <summary>Per-region SIMPLE residual target (default <c>1e-5</c>).</summary>
+        [Setting(SettingKind.Native, "Written to SIMPLE.residualControl in system/<region>/fvSolution.")]
+        [NativeKey("system/<region>/fvSolution", "SIMPLE.residualControl")]
+        public float ResidualTarget { get; set; } = 1e-5f;
+
+        /// <summary>Deep copy.</summary>
+        public OpenFoamChtOptions Clone()
+        {
+            var copy = (OpenFoamChtOptions)MemberwiseClone();
+            copy.Regions = Regions != null ? Regions.Select(r => r.Clone()).ToList() : new List<ChtRegionSpec>();
+            copy.Gravity = Gravity != null ? (float[])Gravity.Clone() : new[] { 0f, 0f, -9.81f };
+            return copy;
+        }
+    }
+}
