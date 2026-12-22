@@ -20,6 +20,7 @@ namespace FluidForge.Projects.Iso4401Manifold
         public const string BaselineReturnTGenerator = "BaselineReturnT";
         public const string ReturnTEvaluator = "ReturnT";
         public const string FemValidateEvaluator = "FemValidate";
+        public const string FemModalEvaluator = "FemModal";
 
         /// <inheritdoc />
         public override string Name => "Iso4401Manifold";
@@ -59,7 +60,7 @@ namespace FluidForge.Projects.Iso4401Manifold
         };
 
         /// <inheritdoc />
-        public IReadOnlyCollection<string> RegisteredEvaluators => new[] { ReturnTEvaluator, FemValidateEvaluator };
+        public IReadOnlyCollection<string> RegisteredEvaluators => new[] { ReturnTEvaluator, FemValidateEvaluator, FemModalEvaluator };
 
         /// <inheritdoc />
         public IGeometryGenerator? CreateGenerator(string name, ProjectContext context)
@@ -89,6 +90,7 @@ namespace FluidForge.Projects.Iso4401Manifold
         {
             if (Is(name, ReturnTEvaluator)) return new Iso4401ReturnTEvaluator(context.Project);
             if (Is(name, FemValidateEvaluator)) return new Iso4401FemValidateEvaluator(context.Project);
+            if (Is(name, FemModalEvaluator)) return new Iso4401FemModalEvaluator(context.Project);
             return null;
         }
 

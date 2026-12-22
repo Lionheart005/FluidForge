@@ -116,12 +116,29 @@
       "InputStep": "remesh_fem",
       "EvaluatorName": "FemValidate",
       "PreserveArtifacts": true,
-      "ComputeFinalRanking": true,
+      "ComputeFinalRanking": false,
       "Stages": [
         {
           "Id": "FemValidate",
           "Solver": "CalculiX",
           "Preset": "Fem:StaticLinear:StandardFine",
+          "InputGeometry": "geometry.solid"
+        }
+      ]
+    },
+    {
+      "Id": "fem_modal",
+      "Type": "Evaluate",
+      "InputStep": "fem_validate",
+      "EvaluatorName": "FemModal",
+      "PreserveArtifacts": true,
+      "ComputeFinalRanking": true,
+      "Stages": [
+        {
+          "Id": "FemModal",
+          "Solver": "CalculiX",
+          "Preset": "Fem:StaticLinear:StandardFine",
+          "SolverConfigFile": "fem_modal",
           "InputGeometry": "geometry.solid"
         }
       ]

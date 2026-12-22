@@ -1,0 +1,28 @@
+{
+  // Iso4401Manifold -- CalculiX *FREQUENCY modal check (step fem_modal, SolverConfigFile "fem_modal").
+  // Runs separately from solvers/fem.json because ccx 2.21 cannot run *FREQUENCY with ITERATIVE CHOLESKY and SPOOLES on
+  // the 1.84M-equation C3D10 static mesh would exceed 23 GB RAM. Linear C3D4 with moderate sizing yields ~120-250k
+  // equations (fast and accurate for global stiffness / first 6 eigenfrequencies, >= 500 Hz constraint in FemModal).
+  "$schema": "../../../../schemas/fem.schema.json",
+  "AnalysisType": "Frequency",
+  "Material": {
+    "Preset": "Ti6Al4V_LPBF"
+  },
+  "EquationSolver": "Spooles",
+  "EigenModesCount": 6,
+  "ElementOrder": 1,
+  "ElementsPerCharacteristicLength": 24,
+  "ElementsThroughThickness": 1.0,
+  "CurvatureElementsPerCircle": 8,
+  "OptimizeNetgen": false,
+  "MeshConvergenceCheck": false,
+  "MaxElements": 500000,
+  "ExportVtu": true,
+  "TimeoutSeconds": 1800,
+  "BoundaryConditions": [
+    { "Zone": "mount_bolt_0", "Type": "Fixed" },
+    { "Zone": "mount_bolt_1", "Type": "Fixed" },
+    { "Zone": "mount_bolt_2", "Type": "Fixed" },
+    { "Zone": "mount_bolt_3", "Type": "Fixed" }
+  ]
+}

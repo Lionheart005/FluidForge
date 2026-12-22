@@ -74,6 +74,17 @@
     - `Fem:StaticLinear:StandardFine` setzt `OptimizeNetgen: true` (`-optimize_netgen`). Gmsh 4.12.1 beendet das Meshing nach 17 min mit `Error: Netgen optimizer is not compiled in this version of Gmsh`, was einen identischen 17-min-Retry ohne Netgen auslöst. Workaround im Projekt: `"OptimizeNetgen": false` in `solvers/fem.json`.
 15. **SKALIERUNG — `CurvatureElementsPerCircle: 48` sprengt `MaxElements = 2M` auf dem 640k-mm³-Bohrblock:**
     - Bei Ø5.5–7.5-mm-Bohrungen werden 20.2 % aller Oberflächen-Dreiecke auf `h_min = 0.573 mm` und 40.8 % auf `≤ 1.0 mm` gepinnt → `6.21M` `C3D10`-Elemente (`20.8M` im Konvergenzschritt). Workaround im Projekt (`SpecChange v3`): `CurvatureElementsPerCircle: 12`, `ElementsThroughThickness: 1.5`, `MeshConvergenceCheck: false` (`ElementOrder: 2` / `C3D10` bleibt erhalten, faire 1:1-Diskretisierung für Baseline & Bionik).
+16. **BUG — `--resume` berücksichtigt Änderungen in `solvers/fem.json` nicht im `ConfigHash`:**
+    - Nach Änderung von `solvers/fem.json` (`v3`) übersprang `--resume` den Schritt `fem_validate` als `already completed`.
+17. **BUG — `CalculixDeckGenerator.cs:95,537` (`EigenSolverSuffix`) emittiert `*FREQUENCY` ohne `SOLVER=SPOOLES` bei `IterativeCholesky`:**
+    - Bei `> 300k` Gleichungen wählt `EquationSolver: "Auto"` `ITERATIVE CHOLESKY` für `*STATIC`. Der angehängte `*FREQUENCY`-Step erbt diesen Solver und crasht CalculiX (`*ERROR reading *FREQUENCY: the default solver ITERATIVECHOLESKY cannot be used for frequency calculations`). Workaround im Projekt (`SpecChange v4`): `ComputeModalModes: 0` in `solvers/fem.json` + separater `fem_modal`-Step mit `solvers/fem_modal.json` (`AnalysisType: "Frequency"`, `EquationSolver: "Spooles"`, `ElementOrder: 1` / `C3D4`, `EigenModesCount: 6`).
+
+## Zwischenergebnis Baseline Run 0 (90°-Bohrblock, vor Modal-Split)
+- `SupplyP`: `361,430` Zellen, `97.8%` Layer-Coverage, `MassErr = 0.000%`, `P_PressureDrop = 197,648 Pa` (Run 0) / `188,849 Pa` (`Gen1_Var1`), **`P_FlowImbalance = 39.5%`**, `Re = 12,099`.
+- `ReturnT`: `247,731` Zellen, `97.0%` Layer-Coverage, `MassErr = 0.000%`, `T_PressureDrop = 194,789 Pa`.
+- `FemValidate` (`414,205` `C3D10`-Elemente, `1.84M` Gl., Gmsh `21 s`, ccx `12.5 min`, `V = 643,494 mm³`, **`m = 2.851 kg`**):
+  - `LC_ProofHighPressure` (`54.0 / 5.25 MPa`): `max_disp = 0.00911 mm`, `max_vm = 207.52 MPa`, **`SF = 3.98`** (Soll `>= 1.50`).
+  - `LC_OperatingAndInstall` (`36.0 / 2.5 MPa + 2×2.5 kN + 25 N·m`): `max_disp = 0.00711 mm`, `max_vm = 139.62 MPa`, **`SF = 5.91`**.
 
 ## 5. Nächste Schritte (Handover)
 1. Claude-Opus-Worker (`high`) implementiert das vollständige `src/projects/Iso4401Manifold/`-Projekt inkl. Baseline-Modus, Configs, Workflows, `design_summary.md` und initialem Logbook.

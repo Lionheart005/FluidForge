@@ -71,11 +71,10 @@ namespace FluidForge.Projects.Iso4401Manifold
             bool ok = Iso4401Requirements.TryMetric(record, out float mass, "FemValidate_Fem_MassKg", "Fem_MassKg", "FemValidate_MassKg");
             ok &= Iso4401Requirements.TryMetric(record, out float vm, "FemValidate_Fem_MaxVonMisesMPa", "Fem_MaxVonMisesMPa", "FemValidate_MaxVonMisesMPa");
             ok &= Iso4401Requirements.TryMetric(record, out float sf, "FemValidate_Fem_MinSafetyFactor", "Fem_MinSafetyFactor", "FemValidate_MinSafetyFactor");
-            ok &= Iso4401Requirements.TryMetric(record, out float f1, "FemValidate_Fem_FirstNaturalFreqHz", "Fem_FirstNaturalFreqHz", "FemValidate_FirstNaturalFreqHz");
             if (!ok)
                 return new EvaluationOutcome { ScalarFitnessOverride = DefaultFailedFitness };
 
-            return new EvaluationOutcome
+            var outcome = new EvaluationOutcome
             {
                 Objectives =
                 {
@@ -84,9 +83,50 @@ namespace FluidForge.Projects.Iso4401Manifold
                 },
                 Constraints =
                 {
-                    ConstraintEvaluation.AtLeast("Fem_MinSafetyFactor", sf, Iso4401Requirements.MinSafetyFactor),
-                    ConstraintEvaluation.AtLeast("Fem_FirstNaturalFreqHz", f1, Iso4401Requirements.MinFirstNaturalFreqHz)
+                    ConstraintEvaluation.AtLeast("Fem_MinSafetyFactor", sf, Iso4401Requirements.MinSafetyFactor)
                 }
+            };
+
+            if (Iso4401Requirements.TryMetric(record, out float f1, "FemValidate_Fem_FirstNaturalFreqHz", "Fem_FirstNaturalFreqHz", "FemValidate_FirstNaturalFreqHz"))
+                outcome.Constraints.Add(ConstraintEvaluation.AtLeast("Fem_FirstNaturalFreqHz", f1, Iso4401Requirements.MinFirstNaturalFreqHz));
+
+            return outcome;
+        }
+    }
+
+    /// <summary>
+    /// Evaluator of the <c>fem_modal</c> step (EvaluatorName <c>FemModal</c>, CalculiX <c>*FREQUENCY</c> with SPOOLES):
+    /// maximizes first natural frequency and checks <c>Fem_FirstNaturalFreqHz &gt;= 500 Hz</c>.
+    /// </summary>
+    public sealed class Iso4401FemModalEvaluator : ObjectiveEvaluatorBase
+    {
+        private static readonly string[] Comparison =
+        {
+            "FemModal_Fem_FirstNaturalFreqHz", "FemModal_Fem_ModeFreqHz_2", "FemModal_Fem_ModeFreqHz_3", "FemModal_Fem_MassKg"
+        };
+
+        public Iso4401FemModalEvaluator(ProjectConfig project)
+        {
+            ArgumentNullException.ThrowIfNull(project);
+        }
+
+        /// <inheritdoc />
+        public override IReadOnlyCollection<string> RequiredMetrics => Array.Empty<string>();
+
+        /// <inheritdoc />
+        public override IReadOnlyCollection<string> RawComparisonMetrics => Comparison;
+
+        /// <inheritdoc />
+        public override EvaluationOutcome EvaluateObjectives(ModelRecord record, SimulationConfig config)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+            if (!Iso4401Requirements.TryMetric(record, out float f1, "FemModal_Fem_FirstNaturalFreqHz", "Fem_FirstNaturalFreqHz"))
+                return new EvaluationOutcome { ScalarFitnessOverride = DefaultFailedFitness };
+
+            return new EvaluationOutcome
+            {
+                Objectives = { new ObjectiveValue("FirstNaturalFreqHz", f1, OptimizationDirection.Maximize, 1.0f) },
+                Constraints = { ConstraintEvaluation.AtLeast("Fem_FirstNaturalFreqHz", f1, Iso4401Requirements.MinFirstNaturalFreqHz) }
             };
         }
     }

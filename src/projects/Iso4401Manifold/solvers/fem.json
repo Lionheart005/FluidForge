@@ -21,7 +21,10 @@
   "Material": {
     "Preset": "Ti6Al4V_LPBF"
   },
-  "ComputeModalModes": 6,
+  // Companion modal analysis runs in the separate fem_modal step (solvers/fem_modal.json, AnalysisType Frequency,
+  // EquationSolver Spooles): CalculixDeckGenerator emits bare *FREQUENCY when static steps pick IterativeCholesky (>300k eqs),
+  // which crashes ccx 2.21. Splitting static (C3D10 + IterativeCholesky) and modal (C3D4 + SPOOLES) keeps both inside 23 GB RAM.
+  "ComputeModalModes": 0,
   "ExportVtu": true,
   "TimeoutSeconds": 3600,
   // Ubuntu/Debian gmsh 4.12.1 is built without Netgen (OptimizeNetgen=true errors after meshing and triggers a full
