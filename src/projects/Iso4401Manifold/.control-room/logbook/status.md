@@ -1,19 +1,19 @@
 ## Current goal
 
-Build, verify, and autonomously run the 2-station ISO 4401-03 (CETOP 3 / NG6) bionic manifold (`Iso4401Manifold`, PN350, `Ti6Al4V_LPBF`) end-to-end against its 90°-drilled reference block (`workflow_baseline.json`).
+Complete the autonomous bionic `Iso4401Manifold` optimization (`10 × 6` BoTorch `qNEHVI` → `ReturnT` → `VoxelSimpLangelaar` 45° → `CalculiX` static + modal) and compare against Run 0 (90°-drilled block).
 
 ## What is being tested and why
 
-Both Level-2 workflows (`workflow.json` bionic 7-step DAG and `workflow_baseline.json` 5-step drilled reference) passed `--check`, `--explain-workflow`, and `--smoke-test --render`. Next is Run 0 (`workflow_baseline.json`) to benchmark runtime, memory, layer coverage, and baseline CFD/FEM numbers.
+Full 9-step Level-2 bionic workflow (`workflow.json`, `SpecVersion v4`) starting from a clean `results/Iso4401Manifold/workflow/` folder. Expected runtime ~18–22 h (well within the 72 h cap).
 
 ## Last result
 
-Smoke tests passed: bionic `SupplyP` 6/6 valid, 8/8 effective (`Vol = 10,621 mm³`, `Open = 0`, `NonMan = 0`, structural preview `137,870 mm³`, wall P01 `3.496 mm`); bionic `ReturnT` 6/6 valid, 8/8 effective (`7,694 mm³`); drilled `SupplyP`/`ReturnT` 6/6 valid (`13,130`/`10,690 mm³`). Both workflows validated with 0 errors (`ResultGrade: Final`).
+Run 0 baseline (`workflow_baseline.json`) completed end-to-end: `P_PressureDrop = 188.8–197.6 kPa`, `P_FlowImbalance = 39.5–40.8%`, `T_PressureDrop = 194.8 kPa`, `Mass = 2.851 kg`, `Proof = 205.3 MPa (SF = 4.02)`, `Op = 138.1 MPa (SF = 5.97)`, `f1 = 4,306 Hz` (all gates green).
 
 ## Next step
 
-Commit `src/projects/Iso4401Manifold/` to branch `feat/iso4401-manifold`, push, and launch the baseline Run 0 (`workflow_baseline.json`).
+Monitor the first 3–4 bionic `SupplyP` CFD variants (~1 h watchdog) for mesh quality, layer coverage, and convergence; then let the full workflow finish.
 
 ## Questions for you
 
-None (autonomous run authorised by engineer with 3-day wall-clock cap).
+None (autonomous run in progress; 3-day limit 2026-12-24T23:45+01:00).

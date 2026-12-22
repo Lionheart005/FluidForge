@@ -35,8 +35,8 @@
 - [x] Branch `feat/iso4401-manifold` angelegt & Plan-Dokument erstellt — Supervisor
 - [x] `Iso4401Manifold` Implementierung (C# Geometrie, Constraints, PrepTransformer, Project, JSON-Configs, Workflows) — Worker: `Claude CLI (session_id=44928d5e-9b19-4564-bd4a-f30ca5d1ca1d, opus/high, rc=1 error_max_turns nach allen Code-/Test-Arbeiten)`; Cleanup (`UseDrilledBaseline` → `0.0`, `_scratch_layout.py` entfernt), `design_summary.md` & Logbook — Supervisor
 - [x] Verifikation (`dotnet build`, `--check` bionic & baseline, `--explain-workflow`, `--smoke-test --render` + visuelle Prüfung Inspection Sheet)
-- [ ] 1-Varianten-Benchmark & Baseline-Run (`workflow_baseline.json`)
-- [ ] Bionischer Optimierungs- & Multiphysik-Lauf (`workflow.json`)
+- [x] 1-Varianten-Benchmark & Baseline-Run (`workflow_baseline.json`) — vollständig inkl. CFD + Static C3D10 + Modal SPOOLES!
+- [ ] Bionischer Optimierungs- & Multiphysik-Lauf (`workflow.json`, `10×6` BoTorch `qNEHVI` → `select_pareto(3)` → `cfd_return_t` → `prep_solid` → `topopt_am` → `reconstruct` → `remesh_fem` → `fem_validate` → `fem_modal`)
 - [ ] Post-Implementation Review (`reviewer`), Logbook-Abschluss, Commits & Push
 
 ## 4. Gefundene Architektur-Fehler & Einschränkungen im FluidForge-Core (nicht im Core gepatched!)
@@ -79,12 +79,13 @@
 17. **BUG — `CalculixDeckGenerator.cs:95,537` (`EigenSolverSuffix`) emittiert `*FREQUENCY` ohne `SOLVER=SPOOLES` bei `IterativeCholesky`:**
     - Bei `> 300k` Gleichungen wählt `EquationSolver: "Auto"` `ITERATIVE CHOLESKY` für `*STATIC`. Der angehängte `*FREQUENCY`-Step erbt diesen Solver und crasht CalculiX (`*ERROR reading *FREQUENCY: the default solver ITERATIVECHOLESKY cannot be used for frequency calculations`). Workaround im Projekt (`SpecChange v4`): `ComputeModalModes: 0` in `solvers/fem.json` + separater `fem_modal`-Step mit `solvers/fem_modal.json` (`AnalysisType: "Frequency"`, `EquationSolver: "Spooles"`, `ElementOrder: 1` / `C3D4`, `EigenModesCount: 6`).
 
-## Zwischenergebnis Baseline Run 0 (90°-Bohrblock, vor Modal-Split)
-- `SupplyP`: `361,430` Zellen, `97.8%` Layer-Coverage, `MassErr = 0.000%`, `P_PressureDrop = 197,648 Pa` (Run 0) / `188,849 Pa` (`Gen1_Var1`), **`P_FlowImbalance = 39.5%`**, `Re = 12,099`.
-- `ReturnT`: `247,731` Zellen, `97.0%` Layer-Coverage, `MassErr = 0.000%`, `T_PressureDrop = 194,789 Pa`.
-- `FemValidate` (`414,205` `C3D10`-Elemente, `1.84M` Gl., Gmsh `21 s`, ccx `12.5 min`, `V = 643,494 mm³`, **`m = 2.851 kg`**):
-  - `LC_ProofHighPressure` (`54.0 / 5.25 MPa`): `max_disp = 0.00911 mm`, `max_vm = 207.52 MPa`, **`SF = 3.98`** (Soll `>= 1.50`).
-  - `LC_OperatingAndInstall` (`36.0 / 2.5 MPa + 2×2.5 kN + 25 N·m`): `max_disp = 0.00711 mm`, `max_vm = 139.62 MPa`, **`SF = 5.91`**.
+## Zwischenergebnis Baseline Run 0 (90°-Bohrblock, vollständig abgeschlossen & archiviert unter `results/Iso4401Manifold/baseline_workflow/`)
+- `SupplyP`: `361,430` Zellen, `97.7–97.8%` Layer-Coverage, `MassErr = 0.000%`, `P_PressureDrop = 197,648 Pa` (Run 0) / `188,849 Pa` (`Gen1_Var1`, `±1.1–1.5%`), **`P_FlowImbalance = 39.50–40.76%`** (`40.1/59.9%` Split!), `Re = 12,099`.
+- `ReturnT`: `247,731` Zellen, `97.0%` Layer-Coverage, `MassErr = 0.000%`, `T_PressureDrop = 194,789 Pa` (`±2.0%`), `Re = 11,456`.
+- `FemValidate` (`413,893` `C3D10`-Elemente, `1.84M` Gl., Gmsh `21 s`, ccx `12.5 min`, `EqErr = 1.78e-6`, `EnErr = 3.42e-7`, `SolverWarnings = 0`, **`m = 2.851 kg`**):
+  - `LC_ProofHighPressure` (`54.0 / 5.25 MPa`): `max_disp = 0.00910 mm`, `max_vm = 205.31 MPa`, **`SF = 4.018`** (Soll `>= 1.50`).
+  - `LC_OperatingAndInstall` (`36.0 / 2.5 MPa + 2×2.5 kN + 25 N·m`): `max_disp = 0.00710 mm`, `max_vm = 138.15 MPa`, **`SF = 5.972`**.
+- `FemModal` (`282,372` `C3D4`-Elemente, `SPOOLES`, `176,451` Gl., `81 s`): **`f1 = 4,305.8 Hz`**, `f2 = 5,907.7 Hz`, `f3 = 6,113.3 Hz`, `f4 = 8,050.9 Hz`, `f5 = 8,890.9 Hz`, `f6 = 10,059.6 Hz` (Soll `>= 500 Hz`).
 
 ## 5. Nächste Schritte (Handover)
 1. Claude-Opus-Worker (`high`) implementiert das vollständige `src/projects/Iso4401Manifold/`-Projekt inkl. Baseline-Modus, Configs, Workflows, `design_summary.md` und initialem Logbook.
