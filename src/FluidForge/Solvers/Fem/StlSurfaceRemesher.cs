@@ -117,10 +117,9 @@ namespace FluidForge.Solvers.Fem
             double effectiveMaxErr = maxErrorMm is double me && me > 0.0 && double.IsFinite(me)
                 ? me
                 : 0.25 * targetEdgeMm;
-            double invWeld = 1.0 / Math.Max(1e-9, weldToleranceMm);
-
-            // 1. Deterministic vertex welding & face array construction
-            MeshState mesh = BuildMesh(triangles, invWeld);
+            // 1. Deterministic vertex welding & face array construction (adaptive: a finer tolerance is used when the
+            //    requested one collapses valid micro edges into non-manifold edges, see ISO4401 bug #10)
+            MeshState mesh = BuildMeshAdaptive(triangles, weldToleranceMm, out _);
             if (mesh.AliveFaceCount < 4)
             {
                 return new SurfaceRemeshResult(
@@ -717,6 +716,52 @@ namespace FluidForge.Solvers.Fem
             }
 
             public static long PackHalfEdge(int u, int v) => ((long)u << 32) | (uint)v;
+        }
+
+        /// <summary>Finer weld tolerances (mm) tried when the requested tolerance does not give a closed 2-manifold.</summary>
+        internal static readonly double[] FinerWeldToleranceLadderMm = { 1e-6, 1e-7 };
+
+        /// <summary>
+        /// Weld tolerance (mm) that <see cref="Remesh(IReadOnlyList{StlTriangle}, string, double, double?, int, double, double)"/>
+        /// actually uses for <paramref name="triangles"/>: <paramref name="requestedToleranceMm"/> when it yields a watertight
+        /// 2-manifold (or when no finer tolerance does), otherwise the first finer tolerance from
+        /// <see cref="FinerWeldToleranceLadderMm"/> that does.
+        /// </summary>
+        internal static double ResolveWeldToleranceMm(IReadOnlyList<StlTriangle> triangles, double requestedToleranceMm)
+        {
+            BuildMeshAdaptive(triangles, requestedToleranceMm, out double used);
+            return used;
+        }
+
+        /// <summary>
+        /// Welds with <paramref name="requestedToleranceMm"/>; if that welded mesh is not a closed 2-manifold, tries each finer
+        /// tolerance of <see cref="FinerWeldToleranceLadderMm"/> (below the requested one) and keeps the first that is.
+        /// PicoGK STLs can contain valid edges shorter than the default 1e-5 mm (e.g. 5.7e-6 mm); quantizing those away
+        /// collapses triangles and creates artificial non-manifold edges. If no finer tolerance helps, the original
+        /// welding result is kept unchanged (its micro-hole sealing / non-manifold handling then applies as before).
+        /// </summary>
+        private static MeshState BuildMeshAdaptive(IReadOnlyList<StlTriangle> triangles, double requestedToleranceMm, out double usedToleranceMm)
+        {
+            usedToleranceMm = Math.Max(1e-9, requestedToleranceMm);
+            MeshState primary = BuildMesh(triangles, 1.0 / usedToleranceMm);
+            if (primary.AliveFaceCount < 4 || primary.VerifyWatertightManifold())
+                return primary;
+
+            foreach (double candidateTol in FinerWeldToleranceLadderMm)
+            {
+                if (candidateTol >= usedToleranceMm) continue;
+                MeshState candidate = BuildMesh(triangles, 1.0 / candidateTol);
+                if (candidate.AliveFaceCount >= 4 && candidate.VerifyWatertightManifold())
+                {
+                    SimulationLog.Detail(
+                        FormattableString.Invariant($"[FEM] Surface remesher: weld tolerance {usedToleranceMm:G3} mm produced a non-manifold/open surface; ")
+                        + FormattableString.Invariant($"using {candidateTol:G3} mm, which gives a closed 2-manifold ({candidate.AliveFaceCount} facets)."));
+                    usedToleranceMm = candidateTol;
+                    return candidate;
+                }
+            }
+
+            return primary;
         }
 
         private static MeshState BuildMesh(IReadOnlyList<StlTriangle> triangles, double invWeld)

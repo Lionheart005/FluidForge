@@ -245,6 +245,9 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
                         $"{OutputConventions.ErrorTag} SimpReconstructionTransformer produced an empty solid for candidate '{input.CandidateId}'.");
                 }
 
+                // 8b. Close microscopic open seams (~1e-4 mm) left by the planar half-space cuts / sliver filter (ISO4401 bug #18)
+                CloseExportedSeams(outputStlPath, input.CandidateId);
+
                 // 9. Preserve all upstream artifacts & metrics and attach reconstructed solid
                 CandidateRecord output = input.Clone();
                 output.Artifacts[SolidGeometryArtifactKey] = outputStlPath;
@@ -267,6 +270,115 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
             finally
             {
                 solid.Dispose();
+            }
+        }
+
+        /// <summary>Weld tolerances (mm) tried in ascending order to close open seams of the exported STL.</summary>
+        internal static readonly double[] SeamWeldToleranceLadderMm = { 1e-6, 1e-5, 1e-4, 5e-4, 1e-3 };
+
+        /// <summary>Outcome of <see cref="TryCloseSeams"/>.</summary>
+        internal readonly record struct SeamWeldResult(
+            IReadOnlyList<StlTriangle> Triangles,
+            double? ToleranceMm,
+            int OpenEdgesBefore,
+            int NonManifoldEdgesBefore,
+            int OpenEdgesAfter,
+            int NonManifoldEdgesAfter)
+        {
+            /// <summary>True when the input already was closed or a ladder tolerance closed it.</summary>
+            public bool IsClosed => OpenEdgesAfter == 0 && NonManifoldEdgesAfter == 0;
+            /// <summary>True when <see cref="Triangles"/> differs from the input (a ladder tolerance was applied).</summary>
+            public bool Changed => ToleranceMm.HasValue;
+        }
+
+        /// <summary>
+        /// If <paramref name="triangles"/> has open edges, welds vertices with each tolerance of
+        /// <see cref="SeamWeldToleranceLadderMm"/> (smallest first) and returns the first result with
+        /// <c>openEdges == 0 &amp;&amp; nonManifoldEdges == 0</c>. Returns the input unchanged when it already has no open
+        /// edges or when no tolerance closes it (then <see cref="SeamWeldResult.ToleranceMm"/> is null and the "after"
+        /// counts equal the "before" counts).
+        /// </summary>
+        internal static SeamWeldResult TryCloseSeams(IReadOnlyList<StlTriangle> triangles)
+        {
+            ArgumentNullException.ThrowIfNull(triangles);
+            (int open0, int nonManifold0) = MeshMetrics.CountBoundaryAndNonManifoldEdges(triangles);
+            if (open0 == 0)
+                return new SeamWeldResult(triangles, null, open0, nonManifold0, open0, nonManifold0);
+
+            foreach (double tol in SeamWeldToleranceLadderMm)
+            {
+                List<StlTriangle> welded = WeldVertices(triangles, tol);
+                (int open, int nonManifold) = MeshMetrics.CountBoundaryAndNonManifoldEdges(welded);
+                if (open == 0 && nonManifold == 0 && welded.Count >= 4)
+                    return new SeamWeldResult(welded, tol, open0, nonManifold0, 0, 0);
+            }
+
+            return new SeamWeldResult(triangles, null, open0, nonManifold0, open0, nonManifold0);
+        }
+
+        /// <summary>
+        /// Snaps every vertex to the first-seen representative within <paramref name="toleranceMm"/> (Euclidean, searched in
+        /// the 27 neighbouring grid cells, so welding does not depend on grid alignment) and drops triangles that collapse.
+        /// Deterministic for a given input order.
+        /// </summary>
+        internal static List<StlTriangle> WeldVertices(IReadOnlyList<StlTriangle> triangles, double toleranceMm)
+        {
+            double inv = 1.0 / Math.Max(1e-12, toleranceMm);
+            double tolSq = toleranceMm * toleranceMm;
+            var cells = new Dictionary<(long, long, long), List<Vector3>>(triangles.Count);
+
+            Vector3 Snap(Vector3 p)
+            {
+                long cx = (long)Math.Floor(p.X * inv), cy = (long)Math.Floor(p.Y * inv), cz = (long)Math.Floor(p.Z * inv);
+                for (long dx = -1; dx <= 1; dx++)
+                for (long dy = -1; dy <= 1; dy++)
+                for (long dz = -1; dz <= 1; dz++)
+                {
+                    if (!cells.TryGetValue((cx + dx, cy + dy, cz + dz), out List<Vector3>? reps)) continue;
+                    foreach (Vector3 r in reps)
+                    {
+                        double ddx = r.X - (double)p.X, ddy = r.Y - (double)p.Y, ddz = r.Z - (double)p.Z;
+                        if (ddx * ddx + ddy * ddy + ddz * ddz <= tolSq)
+                            return r;
+                    }
+                }
+
+                if (!cells.TryGetValue((cx, cy, cz), out List<Vector3>? own))
+                {
+                    own = new List<Vector3>(1);
+                    cells.Add((cx, cy, cz), own);
+                }
+                own.Add(p);
+                return p;
+            }
+
+            var result = new List<StlTriangle>(triangles.Count);
+            foreach (StlTriangle t in triangles)
+            {
+                Vector3 a = Snap(t.A), b = Snap(t.B), c = Snap(t.C);
+                if (a == b || b == c || c == a) continue;
+                result.Add(new StlTriangle(a, b, c));
+            }
+            return result;
+        }
+
+        private static void CloseExportedSeams(string stlPath, string? candidateId)
+        {
+            IReadOnlyList<StlTriangle> exported = StlWriter.ReadTriangles(stlPath);
+            SeamWeldResult seams = TryCloseSeams(exported);
+            if (seams.Changed)
+            {
+                StlWriter.WriteBinary(stlPath, seams.Triangles);
+                SimulationLog.Detail(
+                    FormattableString.Invariant($"[SIMP] Reconstructed solid '{candidateId}': closed {seams.OpenEdgesBefore} open seam edge(s) ")
+                    + FormattableString.Invariant($"by welding with {seams.ToleranceMm!.Value:G3} mm."));
+            }
+            else if (!seams.IsClosed)
+            {
+                SimulationLog.Warning(
+                    FormattableString.Invariant($"[SIMP] Reconstructed solid '{candidateId}' still has {seams.OpenEdgesAfter} open and ")
+                    + FormattableString.Invariant($"{seams.NonManifoldEdgesAfter} non-manifold edge(s) after the weld ladder ")
+                    + FormattableString.Invariant($"(up to {SeamWeldToleranceLadderMm[^1]:G3} mm); downstream meshing may fail."));
             }
         }
 

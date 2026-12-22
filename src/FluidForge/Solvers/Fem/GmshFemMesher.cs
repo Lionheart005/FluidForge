@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -373,6 +374,154 @@ namespace FluidForge.Solvers.Fem
                && targetElementSizeMm > 0.0
                && facetCount > 4.0 * surfaceAreaMm2 / (0.433 * targetElementSizeMm * targetElementSizeMm);
 
+        /// <summary>Lowest <see cref="FemOptions.CurvatureElementsPerCircle"/> the element-budget throttle goes down to.</summary>
+        public const int MinThrottledCurvatureElementsPerCircle = 12;
+
+        /// <summary>
+        /// Pre-Gmsh estimate of the element count with a curvature size field: the bulk estimate
+        /// <see cref="EstimateElementCount"/> plus, per refined facet of area A with field size s &lt; h, the extra elements of
+        /// a graded layer from s up to h, ∫ A dd / s(d)³ with s(d) = s + d ≈ C · A · (1/s² − 1/h²) / 2.
+        /// </summary>
+        internal static long EstimateCurvatureRefinedElementCount(
+            IReadOnlyList<StlTriangle> surface, CurvatureSizeField.Result field, double volumeMm3, double hTargetMm)
+        {
+            long bulk = EstimateElementCount(volumeMm3, hTargetMm);
+            if (field.RefinedVertexCount == 0 || bulk == long.MaxValue) return bulk;
+
+            double invH2 = 1.0 / (hTargetMm * hTargetMm);
+            double extra = 0.0;
+            for (int i = 0; i < surface.Count; i++)
+            {
+                float[] s = field.VertexSizes[i];
+                double sMean = (s[0] + s[1] + s[2]) / 3.0;
+                if (!(sMean > 0) || sMean >= 0.999 * hTargetMm) continue;
+                StlTriangle t = surface[i];
+                double area = 0.5 * Vector3.Cross(t.B - t.A, t.C - t.A).Length();
+                extra += 0.5 * ElementCountConstant * area * (1.0 / (sMean * sMean) - invH2);
+            }
+            double total = bulk + extra;
+            return total >= long.MaxValue ? long.MaxValue : (long)Math.Ceiling(total);
+        }
+
+        /// <summary>
+        /// ISO4401 bug #15: on large blocks with many bores, 48 elements per circle can push the mesh far above
+        /// <see cref="FemOptions.MaxElements"/>, and budget scaling then coarsens the whole part. With
+        /// <see cref="ElementBudgetPolicy.ScaleToFit"/>, the curvature resolution is lowered step-wise (to at least
+        /// <see cref="MinThrottledCurvatureElementsPerCircle"/>) until the estimate fits; small parts keep the preset value.
+        /// </summary>
+        internal int ResolveCurvatureElementsPerCircle(IReadOnlyList<StlTriangle> surface, double volumeMm3, double hTargetMm, double hMinMm)
+        {
+            int configured = _options.CurvatureElementsPerCircle;
+            if (configured <= MinThrottledCurvatureElementsPerCircle
+                || _options.ElementBudgetPolicy != ElementBudgetPolicy.ScaleToFit
+                || _options.MaxElements <= 0
+                || surface.Count == 0
+                || !(hMinMm > 0) || !(hTargetMm > 0))
+                return configured;
+
+            // Cheap upper bound first (whole surface at h_min): small parts never pay for the extra field evaluation.
+            double areaMm2 = 0.0;
+            foreach (StlTriangle t in surface)
+                areaMm2 += 0.5 * Vector3.Cross(t.B - t.A, t.C - t.A).Length();
+            double upperBound = EstimateElementCount(volumeMm3, hTargetMm)
+                + 0.5 * ElementCountConstant * areaMm2 * (1.0 / (hMinMm * hMinMm) - 1.0 / (hTargetMm * hTargetMm));
+            if (upperBound <= _options.MaxElements)
+                return configured;
+
+            long estimate = EstimateCurvatureRefinedElementCount(
+                surface, CurvatureSizeField.Compute(surface, hTargetMm, hMinMm, configured), volumeMm3, hTargetMm);
+            if (estimate <= _options.MaxElements)
+                return configured;
+
+            long budget = (long)(BudgetFillFraction * _options.MaxElements);
+            int chosen = configured;
+            long chosenEstimate = estimate;
+            foreach (double fraction in new[] { 0.75, 0.5, 1.0 / 3.0, 0.0 })
+            {
+                int candidate = Math.Max(MinThrottledCurvatureElementsPerCircle, (int)Math.Round(configured * fraction));
+                if (candidate >= chosen) continue;
+                chosen = candidate;
+                chosenEstimate = EstimateCurvatureRefinedElementCount(
+                    surface, CurvatureSizeField.Compute(surface, hTargetMm, hMinMm, candidate), volumeMm3, hTargetMm);
+                if (chosenEstimate <= budget) break;
+            }
+
+            SimulationLog.Warning(
+                FormattableString.Invariant($"{OutputConventions.MeshTag} Curvature refinement with CurvatureElementsPerCircle = {configured} would give ~{estimate:N0} elements ")
+                + FormattableString.Invariant($"(MaxElements = {_options.MaxElements:N0}); throttled to {chosen} per circle (~{chosenEstimate:N0} elements, ")
+                + FormattableString.Invariant($"floor {MinThrottledCurvatureElementsPerCircle}). Recorded as CurvatureElementsPerCircleUsed/Throttled in mesh_meta.json; ")
+                + "raise MaxElements to keep the preset curvature resolution.");
+            return chosen;
+        }
+
+        /// <summary>Per-process cache: Gmsh executable path -> whether it was built with Netgen (ISO4401 bug #14).</summary>
+        private static readonly ConcurrentDictionary<string, bool> NetgenSupportCache = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Tiny Gmsh model (one tetrahedron of edge 1, h = 0.5) used to probe for <c>-optimize_netgen</c> support in well
+        /// under a second, instead of discovering a Netgen-less build only after a full (possibly 17 min) volume mesh.
+        /// </summary>
+        internal const string NetgenProbeGeo =
+            "Point(1) = {0, 0, 0, 0.5};\nPoint(2) = {1, 0, 0, 0.5};\nPoint(3) = {0, 1, 0, 0.5};\nPoint(4) = {0, 0, 1, 0.5};\n"
+            + "Line(1) = {1, 2};\nLine(2) = {2, 3};\nLine(3) = {3, 1};\nLine(4) = {1, 4};\nLine(5) = {2, 4};\nLine(6) = {3, 4};\n"
+            + "Curve Loop(1) = {1, 2, 3};\nPlane Surface(1) = {1};\n"
+            + "Curve Loop(2) = {1, 5, -4};\nPlane Surface(2) = {2};\n"
+            + "Curve Loop(3) = {2, 6, -5};\nPlane Surface(3) = {3};\n"
+            + "Curve Loop(4) = {3, 4, -6};\nPlane Surface(4) = {4};\n"
+            + "Surface Loop(1) = {1, 2, 3, 4};\nVolume(1) = {1};\n"
+            + "Mesh.OptimizeNetgen = 1;\n";
+
+        /// <summary>
+        /// Whether <paramref name="gmshExe"/> supports Netgen optimization, probed once per executable path and process.
+        /// Only definitive answers are cached; an inconclusive probe (Gmsh missing, timeout, unrelated error) returns true,
+        /// so the reactive "Netgen not compiled" fallback in <see cref="RunGmshVolumeMeshing"/> still applies.
+        /// </summary>
+        internal static bool IsNetgenSupported(string gmshExe, IFemCommandRunner runner)
+        {
+            if (NetgenSupportCache.TryGetValue(gmshExe, out bool cached))
+                return cached;
+
+            bool? probed = ProbeNetgenSupport(gmshExe, runner);
+            if (probed is not bool supported)
+                return true;
+
+            supported = NetgenSupportCache.GetOrAdd(gmshExe, supported);
+            if (!supported)
+            {
+                SimulationLog.Detail(
+                    $"{OutputConventions.MeshTag} Gmsh '{gmshExe}' has no Netgen (probe); using Gmsh's built-in -optimize instead of -optimize_netgen.");
+            }
+            return supported;
+        }
+
+        /// <summary>Clears the per-process Netgen probe cache (tests only).</summary>
+        internal static void ResetNetgenSupportCache() => NetgenSupportCache.Clear();
+
+        /// <summary>Runs the mini-model probe; true/false when definitive, null when inconclusive.</summary>
+        internal static bool? ProbeNetgenSupport(string gmshExe, IFemCommandRunner runner)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "fluidforge_netgen_probe_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "probe.geo"), NetgenProbeGeo);
+                FemCommandResult res = runner.Run(gmshExe, "\"probe.geo\" -3 -optimize_netgen -format msh2 -o \"probe.msh\"", dir, null, 30);
+                if (IsNetgenUnavailable(res))
+                    return false;
+                if (res.ExitCode == 0 && !res.TimedOut)
+                    return true;
+                return null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
         /// <summary>
         /// Meshes one case directory with the WP2 retry ladder:
         /// (a) preset settings -> (b) other 3D algorithm, OptimizeThreshold 0.3, smoothing -> (c) 0.7 × h -> fail.
@@ -425,11 +574,13 @@ namespace FluidForge.Solvers.Fem
             // Skip for large pre-remeshed Direct Surface Loop STLs (> 5k facets): Gmsh keeps those surface triangles
             // fixed, so an h_min = h/4 interior background field would only create flat pancake tets behind fixed facets.
             bool skipCurvatureField = preRemeshed && surface.Count > 5_000;
+            int curvatureElementsPerCircle = _options.CurvatureElementsPerCircle;
             if (!skipCurvatureField)
             {
+                curvatureElementsPerCircle = ResolveCurvatureElementsPerCircle(surface, stats.VolumeMm3, attempts[0].TargetMm, attempts[0].MinMm);
                 for (int i = 0; i < attempts.Count; i++)
                 {
-                    CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, _options.CurvatureElementsPerCircle);
+                    CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, curvatureElementsPerCircle);
                     if (field.RefinedVertexCount == 0) continue;
                     string posName = $"size_field_{attempts[i].Label}.pos";
                     CurvatureSizeField.WritePos(Path.Combine(caseDir, posName), surface, field);
@@ -484,6 +635,8 @@ namespace FluidForge.Solvers.Fem
                 meta.MeshAttempts = i + 1;
                 meta.UsedSurfaceRemesh = preRemeshed || fallbackRemeshed;
                 meta.SurfaceRemeshMaxDevMm = fallbackRemeshed ? fallbackRemeshMaxDevMm : preRemeshMaxDevMm;
+                meta.CurvatureElementsPerCircleUsed = skipCurvatureField ? 0 : Math.Max(0, curvatureElementsPerCircle);
+                meta.CurvatureElementsPerCircleThrottled = !skipCurvatureField && curvatureElementsPerCircle < _options.CurvatureElementsPerCircle;
                 return (meta, quality, usedResample);
             }
 
@@ -860,6 +1013,14 @@ namespace FluidForge.Solvers.Fem
 
             string stlFileName = Path.GetFileName(stlPath);
             string mshFileName = Path.GetFileName(mshPath);
+
+            // ISO4401 bug #14: probe Netgen support once per Gmsh path (cached per process) before the first real run.
+            // Only with the real process runner; injected test runners keep the reactive fallback below.
+            if (_options.OptimizeNetgen && !_netgenUnavailable && _runner is ProcessFemCommandRunner
+                && !IsNetgenSupported(gmshExe, _runner))
+            {
+                _netgenUnavailable = true;
+            }
 
             bool useNetgen = _options.OptimizeNetgen && !_netgenUnavailable;
             bool skipClassify = (_options.SecondOrderLinear && _options.CurvatureElementsPerCircle <= 0)

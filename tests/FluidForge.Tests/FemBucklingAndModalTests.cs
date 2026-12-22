@@ -171,7 +171,7 @@ namespace FluidForge.Tests
             string inp = CalculixDeckGenerator.Generate(dir, "mesh.inp", opts, MakeSyntheticMeta(), FemEquationSolver.IterativeCholesky);
             string text = File.ReadAllText(inp);
 
-            Assert.Contains("*FREQUENCY\n8\n", text.Replace("\r\n", "\n"));
+            Assert.Contains("*FREQUENCY, SOLVER=SPOOLES\n8\n", text.Replace("\r\n", "\n"));
             Assert.DoesNotContain("ITERATIVE CHOLESKY", text, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("*STATIC", text, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("*BOUNDARY", text);
@@ -190,7 +190,7 @@ namespace FluidForge.Tests
             string text = File.ReadAllText(inp).Replace("\r\n", "\n");
 
             Assert.Contains("*STATIC, SOLVER=ITERATIVE CHOLESKY\n", text);
-            Assert.Contains("*BUCKLE\n4\n", text);
+            Assert.Contains("*BUCKLE, SOLVER=SPOOLES\n4\n", text);
             Assert.DoesNotContain("*BUCKLE, SOLVER=ITERATIVE", text, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("*EL PRINT, ELSET=EALL, TOTALS=ONLY\nELSE, EVOL", text);
             Assert.Contains("RF\n", text);

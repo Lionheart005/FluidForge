@@ -134,7 +134,8 @@ namespace FluidForge.Solvers.OpenFoam
             string inletName = string.IsNullOrWhiteSpace(options.InletPatchName) ? "inlet" : options.InletPatchName.Trim();
             string outletPrefix = string.IsNullOrWhiteSpace(options.OutletPatchPrefix) ? "outlet" : options.OutletPatchPrefix.Trim();
 
-            var scaledPatches = LoadAndScalePatches(request, options, scaleToMeters, isExternal, wallName, out bool bodyCutBySymmetry);
+            StageGeometrySource geometrySource = ResolveStageGeometrySource(request, isExternal);
+            var scaledPatches = LoadAndScalePatches(geometrySource, options, scaleToMeters, isExternal, wallName, out bool bodyCutBySymmetry);
             string triSurfacePath = Path.Combine(caseDirectory, "constant", "triSurface", "geometry.stl");
             StlWriter.WriteAsciiMultiSolid(triSurfacePath, scaledPatches);
 
@@ -144,7 +145,7 @@ namespace FluidForge.Solvers.OpenFoam
             SymmetryAxis symAxis = isExternal ? StlHalfClipper.ParseConfigValue(options.SymmetryPlane) : SymmetryAxis.None;
 
             Vector3 locationInMesh = ResolveLocationInMesh(
-                request, options, isExternal, scaleToMeters, scaledPatches, minBounds, maxBounds, symAxis);
+                geometrySource, options, isExternal, scaleToMeters, scaledPatches, minBounds, maxBounds, symAxis);
 
             List<string> patchNames = scaledPatches.Keys.ToList();
             List<string> outletPatchNames = patchNames
@@ -474,8 +475,230 @@ namespace FluidForge.Solvers.OpenFoam
             return (MaxLayers, MaxRatio);
         }
 
+        /// <summary>
+        /// Geometry the case is built from (ISO4401 bug #1): either the primary <see cref="GeometryResult"/> or a
+        /// stage-specific <c>Stages[].InputGeometry</c> STL with optional sidecar patches / seed point.
+        /// </summary>
+        internal sealed record StageGeometrySource(
+            string? StlPath,
+            IReadOnlyDictionary<string, string>? SurfacePatches,
+            Vector3? FluidSeedPoint,
+            bool IsStageOverride,
+            string Description);
+
+        /// <summary>
+        /// Resolves which geometry the case uses.
+        /// <list type="number">
+        /// <item>No stage override (<see cref="MeshRequest.GeometryPath"/> empty or equal to <see cref="GeometryResult.StlPath"/>,
+        /// or no <see cref="GeometryResult.StlPath"/> at all): unchanged legacy behaviour — the primary
+        /// <see cref="GeometryResult.SurfacePatches"/> (internal flows) or the primary STL, and <see cref="GeometryResult.FluidSeedPoint"/>.</item>
+        /// <item>Stage override (<see cref="MeshRequest.GeometryPath"/> is an existing STL different from
+        /// <see cref="GeometryResult.StlPath"/>): the stage STL wins. Patches come from the sidecar
+        /// <c>&lt;stem&gt;.patches.json</c> next to it (flat <c>{"inlet": "a.stl", ...}</c> or
+        /// <c>{"Patches": {...}, "FluidSeedPoint": [x, y, z]}</c>; relative paths are resolved against the STL folder), else
+        /// from the named solids of an ASCII multi-solid stage STL (≥ 2 solids). The seed point comes from
+        /// <c>&lt;stem&gt;.seed.json</c> (<c>[x, y, z]</c> or <c>{"FluidSeedPoint": [x, y, z]}</c>, geometry units), else from
+        /// the patches sidecar, else from <see cref="GeometryResult.FluidSeedPoint"/>, else the bounding-box centre.</item>
+        /// <item>Fallback: an internal-flow stage STL without patch information while the primary geometry has patches
+        /// cannot provide inlet/outlet patches; the primary patches are kept and a warning names the expected sidecar.
+        /// Without primary patches (or for External3D) the stage STL is meshed as the single wall surface.</item>
+        /// </list>
+        /// </summary>
+        internal static StageGeometrySource ResolveStageGeometrySource(MeshRequest request, bool isExternal)
+        {
+            GeometryResult? geometry = request.Geometry;
+            string? primaryStl = geometry?.StlPath;
+            string? stagePath = request.GeometryPath;
+            IReadOnlyDictionary<string, string>? primaryPatches =
+                !isExternal && geometry != null && geometry.HasSurfacePatches ? geometry.SurfacePatches : null;
+
+            bool isOverride = !string.IsNullOrWhiteSpace(stagePath)
+                && !string.IsNullOrWhiteSpace(primaryStl)
+                && File.Exists(stagePath)
+                && !SamePath(stagePath, primaryStl);
+
+            if (!isOverride)
+            {
+                string? stl = !string.IsNullOrWhiteSpace(primaryStl) ? primaryStl : stagePath;
+                return new StageGeometrySource(stl, primaryPatches, geometry?.FluidSeedPoint, false, "primary geometry");
+            }
+
+            string stageStl = stagePath!;
+            Dictionary<string, string>? sidecarPatches = null;
+            Vector3? sidecarSeed = null;
+            if (!isExternal)
+            {
+                string patchesJson = SidecarPath(stageStl, ".patches.json");
+                if (File.Exists(patchesJson))
+                    (sidecarPatches, sidecarSeed) = ReadPatchesSidecar(patchesJson);
+            }
+
+            string seedJson = SidecarPath(stageStl, ".seed.json");
+            if (File.Exists(seedJson) && ReadSeedSidecar(seedJson) is Vector3 explicitSeed)
+                sidecarSeed = explicitSeed;
+
+            Vector3? seed = sidecarSeed ?? geometry?.FluidSeedPoint;
+
+            if (sidecarPatches is { Count: > 0 })
+                return new StageGeometrySource(stageStl, sidecarPatches, seed, true, $"stage geometry '{stageStl}' with patches sidecar");
+
+            if (!isExternal && IsMultiSolidStl(stageStl))
+                return new StageGeometrySource(stageStl, null, seed, true, $"stage geometry '{stageStl}' (multi-solid patches)");
+
+            if (primaryPatches != null)
+            {
+                SimulationLog.Warning(
+                    $"[OpenFOAM] Stage InputGeometry '{stageStl}' differs from the primary geometry but has no patch information "
+                    + $"('{Path.GetFileName(SidecarPath(stageStl, ".patches.json"))}' or a multi-solid ASCII STL); "
+                    + "using the primary geometry's surface patches instead.");
+                return new StageGeometrySource(primaryStl, primaryPatches, geometry?.FluidSeedPoint, false, "primary patches (stage fallback)");
+            }
+
+            return new StageGeometrySource(stageStl, null, seed, true, $"stage geometry '{stageStl}'");
+        }
+
+        private static bool SamePath(string a, string b)
+        {
+            try
+            {
+                return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            }
+            catch (Exception)
+            {
+                return string.Equals(a, b, StringComparison.Ordinal);
+            }
+        }
+
+        private static string SidecarPath(string stlPath, string suffix)
+            => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(stlPath)) ?? string.Empty,
+                Path.GetFileNameWithoutExtension(stlPath) + suffix);
+
+        private static (Dictionary<string, string>? Patches, Vector3? Seed) ReadPatchesSidecar(string jsonPath)
+        {
+            try
+            {
+                if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(jsonPath)) is not System.Text.Json.Nodes.JsonObject root)
+                    return (null, null);
+
+                System.Text.Json.Nodes.JsonObject patchObject = root;
+                Vector3? seed = null;
+                foreach (var kvp in root)
+                {
+                    if (kvp.Key.Equals("Patches", StringComparison.OrdinalIgnoreCase) && kvp.Value is System.Text.Json.Nodes.JsonObject nested)
+                        patchObject = nested;
+                    else if (kvp.Key.Equals("FluidSeedPoint", StringComparison.OrdinalIgnoreCase))
+                        seed = ParseVector(kvp.Value);
+                }
+
+                string baseDir = Path.GetDirectoryName(Path.GetFullPath(jsonPath)) ?? string.Empty;
+                var patches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kvp in patchObject)
+                {
+                    if (kvp.Key.Equals("FluidSeedPoint", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (kvp.Value is System.Text.Json.Nodes.JsonValue v && v.TryGetValue(out string? rel) && !string.IsNullOrWhiteSpace(rel))
+                        patches[kvp.Key.Trim()] = Path.IsPathRooted(rel) ? rel : Path.Combine(baseDir, rel);
+                }
+                return (patches, seed);
+            }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+            {
+                SimulationLog.Warning($"[OpenFOAM] Ignoring unreadable patches sidecar '{jsonPath}': {ex.Message}");
+                return (null, null);
+            }
+        }
+
+        private static Vector3? ReadSeedSidecar(string jsonPath)
+        {
+            try
+            {
+                System.Text.Json.Nodes.JsonNode? root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(jsonPath));
+                if (root is System.Text.Json.Nodes.JsonObject obj)
+                {
+                    foreach (var kvp in obj)
+                        if (kvp.Key.Equals("FluidSeedPoint", StringComparison.OrdinalIgnoreCase))
+                            return ParseVector(kvp.Value);
+                    return null;
+                }
+                return ParseVector(root);
+            }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+            {
+                SimulationLog.Warning($"[OpenFOAM] Ignoring unreadable seed sidecar '{jsonPath}': {ex.Message}");
+                return null;
+            }
+        }
+
+        private static Vector3? ParseVector(System.Text.Json.Nodes.JsonNode? node)
+        {
+            if (node is not System.Text.Json.Nodes.JsonArray arr || arr.Count != 3) return null;
+            var c = new float[3];
+            for (int i = 0; i < 3; i++)
+            {
+                if (arr[i] is not System.Text.Json.Nodes.JsonValue v || !v.TryGetValue(out double d) || !double.IsFinite(d))
+                    return null;
+                c[i] = (float)d;
+            }
+            return new Vector3(c[0], c[1], c[2]);
+        }
+
+        private static bool IsMultiSolidStl(string stlPath)
+        {
+            try
+            {
+                return File.Exists(stlPath)
+                    && IsLikelyAsciiStl(stlPath)
+                    && StlWriter.ReadAsciiSolidNames(stlPath)
+                        .Where(n => !string.IsNullOrWhiteSpace(n))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Count() >= 2;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Triangles of each named <c>solid</c> block of an ASCII multi-solid STL (same-named blocks are merged).</summary>
+        private static Dictionary<string, List<StlTriangle>> ReadAsciiSolids(string stlPath)
+        {
+            var solids = new Dictionary<string, List<StlTriangle>>(StringComparer.OrdinalIgnoreCase);
+            List<StlTriangle>? current = null;
+            var verts = new List<Vector3>(3);
+            foreach (string rawLine in File.ReadLines(stlPath))
+            {
+                string line = rawLine.Trim();
+                if (line.StartsWith("solid", StringComparison.OrdinalIgnoreCase) && (line.Length == 5 || char.IsWhiteSpace(line[5])))
+                {
+                    string name = line.Length > 5 ? line.Substring(5).Trim() : string.Empty;
+                    if (string.IsNullOrWhiteSpace(name)) name = "wall";
+                    if (!solids.TryGetValue(name, out current))
+                        solids[name] = current = new List<StlTriangle>();
+                    verts.Clear();
+                    continue;
+                }
+                if (current == null || !line.StartsWith("vertex", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string[] parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 4 &&
+                    float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) &&
+                    float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float y) &&
+                    float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
+                {
+                    verts.Add(new Vector3(x, y, z));
+                    if (verts.Count == 3)
+                    {
+                        current.Add(new StlTriangle(verts[0], verts[1], verts[2]));
+                        verts.Clear();
+                    }
+                }
+            }
+            return solids.Where(kvp => kvp.Value.Count > 0).ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
+        }
+
         private static Dictionary<string, IReadOnlyList<StlTriangle>> LoadAndScalePatches(
-            MeshRequest request,
+            StageGeometrySource source,
             OpenFoamOptions options,
             float scaleToMeters,
             bool isExternal,
@@ -485,9 +708,12 @@ namespace FluidForge.Solvers.OpenFoam
             var result = new Dictionary<string, IReadOnlyList<StlTriangle>>(StringComparer.OrdinalIgnoreCase);
             bodyCutBySymmetry = false;
 
-            if (!isExternal && request.Geometry != null && request.Geometry.HasSurfacePatches)
+            if (source.IsStageOverride)
+                SimulationLog.Detail($"[OpenFOAM] Case geometry: {source.Description}.");
+
+            if (!isExternal && source.SurfacePatches is { Count: > 0 } patches)
             {
-                foreach (KeyValuePair<string, string> kvp in request.Geometry.SurfacePatches)
+                foreach (KeyValuePair<string, string> kvp in patches)
                 {
                     IReadOnlyList<StlTriangle> raw = ReadTrianglesAny(kvp.Value);
                     result[kvp.Key.Trim()] = ScaleTriangles(raw, scaleToMeters);
@@ -495,9 +721,15 @@ namespace FluidForge.Solvers.OpenFoam
                 return result;
             }
 
-            string stlPath = !string.IsNullOrWhiteSpace(request.Geometry?.StlPath)
-                ? request.Geometry.StlPath
-                : request.GeometryPath;
+            if (!isExternal && source.IsStageOverride && !string.IsNullOrWhiteSpace(source.StlPath) && IsMultiSolidStl(source.StlPath))
+            {
+                foreach (KeyValuePair<string, List<StlTriangle>> kvp in ReadAsciiSolids(source.StlPath))
+                    result[kvp.Key] = ScaleTriangles(kvp.Value, scaleToMeters);
+                if (result.Count > 0)
+                    return result;
+            }
+
+            string? stlPath = source.StlPath;
 
             if (string.IsNullOrWhiteSpace(stlPath) || !File.Exists(stlPath))
                 throw new FileNotFoundException($"Geometry STL file not found for OpenFOAM case: '{stlPath}'.", stlPath);
@@ -620,7 +852,7 @@ namespace FluidForge.Solvers.OpenFoam
         }
 
         private static Vector3 ResolveLocationInMesh(
-            MeshRequest request,
+            StageGeometrySource source,
             OpenFoamOptions options,
             bool isExternal,
             float scaleToMeters,
@@ -629,7 +861,7 @@ namespace FluidForge.Solvers.OpenFoam
             Vector3 bodyMax,
             SymmetryAxis symAxis)
         {
-            if (!isExternal && request.Geometry?.FluidSeedPoint is Vector3 seed)
+            if (!isExternal && source.FluidSeedPoint is Vector3 seed)
             {
                 return seed * scaleToMeters;
             }
@@ -729,8 +961,15 @@ namespace FluidForge.Solvers.OpenFoam
         /// <summary>
         /// Smallest nominal area (m²) of inlet and outlets; the meshed patch area replaces a missing or implausible nominal value.
         /// Basis of <see cref="OpenFoamOptions.CellsPerSmallestPort"/>.
+        /// <para>
+        /// ISO4401 bug #5: a patch can merge several separate openings (e.g. collector <c>inlet</c> = caps T1 + T2). Such a
+        /// patch is split into edge-connected triangle components (shared vertices, tolerance 1e-6 × patch diagonal) and the
+        /// smallest component area is used instead of the summed patch area (the nominal <c>PortArea_&lt;port&gt;</c>
+        /// metric describes the whole patch and is then not used). Components below
+        /// <see cref="MinPortComponentAreaFraction"/> of the patch area are treated as stray facets and ignored.
+        /// </para>
         /// </summary>
-        private static float ResolveSmallestPortArea(
+        internal static float ResolveSmallestPortArea(
             GeometryResult? geometry,
             string inletName,
             IEnumerable<string> outletPatchNames,
@@ -741,11 +980,93 @@ namespace FluidForge.Solvers.OpenFoam
             foreach (string port in outletPatchNames.Prepend(inletName))
             {
                 float patch = ComputePatchArea(patches, port);
-                float nominal = ResolveNominalInletArea(geometry, port, patch, scaleToMeters);
-                float area = nominal > 0f ? nominal : patch;
+                float area;
+                IReadOnlyList<double> components = patches.TryGetValue(port, out IReadOnlyList<StlTriangle>? tris)
+                    ? ComputeConnectedComponentAreas(tris)
+                    : Array.Empty<double>();
+                if (components.Count > 1)
+                {
+                    area = (float)components.Min();
+                }
+                else
+                {
+                    float nominal = ResolveNominalInletArea(geometry, port, patch, scaleToMeters);
+                    area = nominal > 0f ? nominal : patch;
+                }
                 if (area > 1e-12f) smallest = MathF.Min(smallest, area);
             }
             return float.IsFinite(smallest) ? smallest : 0f;
+        }
+
+        /// <summary>Components smaller than this fraction of the whole patch area are ignored by <see cref="ComputeConnectedComponentAreas"/>.</summary>
+        internal const double MinPortComponentAreaFraction = 1e-3;
+
+        /// <summary>
+        /// Areas of the edge-connected triangle components of a patch (vertices welded with 1e-6 × patch bounding-box
+        /// diagonal), sorted ascending; components below <see cref="MinPortComponentAreaFraction"/> of the total are dropped.
+        /// </summary>
+        internal static IReadOnlyList<double> ComputeConnectedComponentAreas(IReadOnlyList<StlTriangle> tris)
+        {
+            if (tris == null || tris.Count == 0) return Array.Empty<double>();
+
+            Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+            foreach (StlTriangle t in tris)
+            {
+                min = Vector3.Min(min, Vector3.Min(t.A, Vector3.Min(t.B, t.C)));
+                max = Vector3.Max(max, Vector3.Max(t.A, Vector3.Max(t.B, t.C)));
+            }
+            double tol = Math.Max(1e-6 * Vector3.Distance(min, max), 1e-12);
+            double inv = 1.0 / tol;
+
+            var vertexIds = new Dictionary<(long, long, long), int>(tris.Count * 3);
+            var parent = new List<int>(tris.Count * 3);
+            int Find(int x)
+            {
+                while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+                return x;
+            }
+            int Id(Vector3 p)
+            {
+                var key = ((long)Math.Round(p.X * inv), (long)Math.Round(p.Y * inv), (long)Math.Round(p.Z * inv));
+                if (!vertexIds.TryGetValue(key, out int id))
+                {
+                    id = parent.Count;
+                    vertexIds[key] = id;
+                    parent.Add(id);
+                }
+                return id;
+            }
+            void Union(int a, int b)
+            {
+                int ra = Find(a), rb = Find(b);
+                if (ra != rb) parent[Math.Max(ra, rb)] = Math.Min(ra, rb);
+            }
+
+            var triVertex = new int[tris.Count];
+            for (int i = 0; i < tris.Count; i++)
+            {
+                StlTriangle t = tris[i];
+                int a = Id(t.A), b = Id(t.B), c = Id(t.C);
+                Union(a, b);
+                Union(b, c);
+                triVertex[i] = a;
+            }
+
+            var areas = new Dictionary<int, double>();
+            double total = 0.0;
+            for (int i = 0; i < tris.Count; i++)
+            {
+                StlTriangle t = tris[i];
+                double area = 0.5 * Vector3.Cross(t.B - t.A, t.C - t.A).Length();
+                total += area;
+                int root = Find(triVertex[i]);
+                areas[root] = areas.TryGetValue(root, out double acc) ? acc + area : area;
+            }
+
+            return areas.Values
+                .Where(a => a > MinPortComponentAreaFraction * total)
+                .OrderBy(a => a)
+                .ToList();
         }
 
         private static float ComputePatchArea(IReadOnlyDictionary<string, IReadOnlyList<StlTriangle>> patches, string patchName)

@@ -271,7 +271,9 @@ namespace FluidForge.Solvers.Su2
 
             if (options.MeshSizeFromCurvature)
             {
-                geoLines.Add("Mesh.MeshSizeFromCurvature = 1;");
+                // Gmsh reads this value as "elements per 2*Pi radians" — 1 would mean a single element per full
+                // circle (SI-11); use the same CurvatureElements resolution as the structured-wall branch.
+                geoLines.Add($"Mesh.MeshSizeFromCurvature = {(options.CurvatureElements > 0 ? options.CurvatureElements : 20)};");
                 geoLines.Add($"Mesh.MeshSizeMin = {F(sizeMin * curvMinFactor)};");
                 geoLines.Add($"Mesh.MeshSizeMax = {F(sizeMax)};");
             }
