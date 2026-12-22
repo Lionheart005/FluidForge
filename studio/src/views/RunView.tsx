@@ -5,8 +5,14 @@ import { WrittenValues } from "../components/NativeKeys";
 import { api, fileUrl, fmt, pct, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { Plot, STATUS_STYLE } from "../components/Plot";
+import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import { StlViewer } from "../components/StlViewer";
 import { Button, ConfirmDialog, ErrorLine, KV, Marker, outcomeLabel, outcomeTone, Panel, Unit, type Tone } from "../ui";
+
+const TABLE_H = { min: 160, max: 1400 };
+const DRAWER_W = { min: 280, max: 640 };
+const WIDE_MIN = 900;
+const HANDLE = 5;
 
 const statusTone = (s: VariantRow["status"]): Tone => (s === "Valid" ? "ok" : s === "Failed" ? "bad" : s === "Infeasible" ? "warn" : s === "Baseline" ? "accent" : "neutral");
 
@@ -23,6 +29,14 @@ export function RunView({ ctx }: { ctx: AppCtx }) {
 
   const data = run.data;
   const sel = data?.rows.find(r => r.id === selected) ?? null;
+
+  // Resizable splits (persisted in localStorage, clamped). Below WIDE_MIN the previous fixed layout is used.
+  const vw = useViewportWidth();
+  const wide = vw >= WIDE_MIN;
+  const tableH = useStoredSize("ff.layout.run.tableHeight", 480, TABLE_H.min, TABLE_H.max);
+  const drawerW = useStoredSize("ff.layout.run.drawerWidth", () => Math.round(clampSize(window.innerWidth * 0.26, 300, 400)), DRAWER_W.min, DRAWER_W.max);
+  const drawerMax = Math.max(DRAWER_W.min, Math.min(DRAWER_W.max, vw - 148 - 300 - HANDLE - 360));
+  const drawerPx = wide ? clampSize(drawerW.size, DRAWER_W.min, drawerMax) : Math.round(clampSize(vw * 0.26, 300, 400));
 
   return (
     <div className="flex min-h-full flex-col gap-px bg-border" data-testid="run-view">
@@ -49,8 +63,11 @@ export function RunView({ ctx }: { ctx: AppCtx }) {
             <Panel title="Failures & constraint margins" bodyClass="p-1"><Failures data={data} /></Panel>
           </div>
           <OutcomePanel data={data} />
-          <div className={`grid gap-px bg-border ${sel ? "grid-cols-[minmax(0,1fr)_clamp(300px,26vw,400px)]" : "grid-cols-1"}`}>
-            <VariantTable data={data} selected={selected} onSelect={setSelected} />
+          {/* Vertical split: plots above, table below (drag the bar; the table height is kept). Horizontal split: table | drawer. */}
+          {wide && <ResizeHandle direction="row" grow={-1} size={tableH.size} min={TABLE_H.min} max={TABLE_H.max} onChange={tableH.set} onReset={tableH.reset} label="Resize variant table height" />}
+          <div className="grid bg-border" style={{ gridTemplateColumns: sel ? `minmax(0,1fr) ${wide ? `${HANDLE}px ` : ""}${drawerPx}px` : "minmax(0,1fr)", gridTemplateRows: wide ? "minmax(0,1fr)" : undefined, height: wide ? tableH.size : undefined }}>
+            <VariantTable data={data} selected={selected} onSelect={setSelected} fill={wide} />
+            {sel && wide && <ResizeHandle direction="col" grow={-1} size={drawerPx} min={DRAWER_W.min} max={drawerMax} onChange={drawerW.set} onReset={drawerW.reset} label="Resize variant drawer" />}
             {sel && <VariantDrawer ctx={ctx} data={data} row={sel} onClose={() => setSelected(null)} />}
           </div>
         </>
@@ -69,7 +86,8 @@ function SyncAndControls({ ctx, live, setLive, onSynced }: { ctx: AppCtx; live: 
   const [ack, setAck] = useState(false);
   const control = ctx.overview?.control;
   // Amber findings ("attention") are shown but do not block; changed paths and red findings need the acknowledgement.
-  const red = ctx.integrity?.status !== "verified" && ctx.integrity?.status !== "attention";
+  // Breaches the engineer accepted locally (Config view) do not need the extra acknowledgement; red findings still do.
+  const red = ctx.integrity?.launchBlocked ?? (ctx.integrity?.status !== "verified" && ctx.integrity?.status !== "attention");
 
   const sync = async () => {
     setBusy("sync"); setMsg(null);
@@ -273,7 +291,7 @@ function OutcomePanel({ data }: { data: RunData }) {
 
 const helper = createColumnHelper<VariantRow>();
 
-function VariantTable({ data, selected, onSelect }: { data: RunData; selected: string | null; onSelect: (id: string) => void }) {
+function VariantTable({ data, selected, onSelect, fill }: { data: RunData; selected: string | null; onSelect: (id: string) => void; fill: boolean }) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [filter, setFilter] = useState<string>("All");
   const columns = useMemo(() => [
@@ -301,7 +319,7 @@ function VariantTable({ data, selected, onSelect }: { data: RunData; selected: s
   };
 
   return (
-    <Panel title={`All evaluations (${rows.length})`} bodyClass="p-0 overflow-auto max-h-[560px]" actions={
+    <Panel title={`All evaluations (${rows.length})`} className={fill ? "h-full" : ""} bodyClass={fill ? "p-0 overflow-auto" : "p-0 overflow-auto max-h-[560px]"} actions={
       <>
         <select aria-label="Status filter" value={filter} onChange={e => setFilter(e.target.value)} className="h-6 text-xs">
           {["All", "Valid", "Infeasible", "Failed", "Baseline"].map(s => <option key={s}>{s}</option>)}

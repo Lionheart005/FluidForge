@@ -1,8 +1,12 @@
 import type { LockCheck, RunData } from "../../shared/types";
 import { fileUrl, fmt, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
+import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import { IntegrityPanel, LockPanel, PresetTable } from "../components/TrustPanels";
 import { KV, Markdown, Marker, Panel } from "../ui";
+
+const SIDE = { min: 320, max: 800 };
+const HANDLE = 5;
 
 interface PreFlight {
   designSummary: string | null;
@@ -19,9 +23,16 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
   const lock = useApi<LockCheck>(`/api/projects/${p}/lock-check${qs({ dir: runDir, source: ctx.source === "local" ? null : ctx.source })}`);
   const s = pf.data?.inspection.summary;
 
+  // Two columns from 1600 px on (as before); the right column is resizable and the width is remembered.
+  const vw = useViewportWidth();
+  const twoCols = vw >= 1600;
+  const side = useStoredSize("ff.layout.preflight.sideWidth", 440, SIDE.min, SIDE.max);
+  const sideMax = Math.max(SIDE.min, Math.min(SIDE.max, vw - 148 - 300 - HANDLE - 420));
+  const sidePx = clampSize(side.size, SIDE.min, sideMax);
+
   return (
-    <div className="grid grid-cols-1 min-[1600px]:grid-cols-[minmax(0,1fr)_440px] gap-px bg-border" data-testid="preflight-view">
-      <div className="space-y-px bg-border">
+    <div className={`grid gap-px bg-border ${twoCols ? "" : "grid-cols-1"}`} style={twoCols ? { gridTemplateColumns: `minmax(0,1fr) ${HANDLE}px ${sidePx}px` } : undefined} data-testid="preflight-view">
+      <div className="min-w-0 space-y-px bg-border">
         <Panel title="Engineering inspection sheet" actions={<span className="mono text-xs text-fg-2">{pf.data?.inspection.renderedUtc ? `rendered ${pf.data.inspection.renderedUtc.replace("T", " ").slice(0, 16)}` : ""}</span>} bodyClass="p-0">
           {pf.data?.inspection.sheet ? (
             <a href={fileUrl(ctx.project, pf.data.inspection.sheet)} target="_blank" rel="noreferrer" title="Open full resolution">
@@ -41,7 +52,8 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
         )}
         <PresetTable run={run.data} lock={lock.data} />
       </div>
-      <div className="space-y-px bg-border">
+      {twoCols && <ResizeHandle direction="col" grow={-1} size={sidePx} min={SIDE.min} max={sideMax} onChange={side.set} onReset={side.reset} label="Resize side column" />}
+      <div className="min-w-0 space-y-px bg-border">
         <IntegrityPanel integrity={ctx.integrity} compact />
         <LockPanel check={lock.data} />
         <Panel title="Measured geometry (inspection-summary.json)">

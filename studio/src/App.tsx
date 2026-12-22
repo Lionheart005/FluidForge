@@ -6,18 +6,29 @@ import { BriefView } from "./views/BriefView";
 import { PreFlightView } from "./views/PreFlightView";
 import { PipelineView } from "./views/PipelineView";
 import { RunView } from "./views/RunView";
+import { ResultsView } from "./views/ResultsView";
 import { ConfigView } from "./views/ConfigView";
 import { LogbookDock } from "./views/LogbookDock";
 import { NewProjectPanel } from "./components/NewProjectPanel";
+import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "./components/ResizeHandle";
 
-export type ViewId = "brief" | "preflight" | "pipeline" | "run" | "config";
+export type ViewId = "brief" | "preflight" | "pipeline" | "run" | "results" | "config";
 export const VIEWS: { id: ViewId; label: string }[] = [
   { id: "brief", label: "Brief" },
   { id: "preflight", label: "Pre-Flight" },
   { id: "pipeline", label: "Pipeline" },
   { id: "run", label: "Run" },
+  { id: "results", label: "Results" },
   { id: "config", label: "Config" }
 ];
+
+/** Resizable columns (px): navigation 120–260, logbook dock 240–560. Below WIDE_MIN the fixed defaults apply, without handles. */
+const NAV = { min: 120, max: 260, def: 148 };
+const DOCK = { min: 240, max: 560 };
+const MAIN_MIN = 360;
+const WIDE_MIN = 900;
+const HANDLE = 5;
+const defaultDock = () => Math.round(clampSize(window.innerWidth * 0.22, 300, 400));
 
 export interface Overview {
   project: string;
@@ -92,6 +103,16 @@ export function App() {
   const [tick, setTick] = useState(0);
   const [creating, setCreating] = useState(false);
   const [draftIntent, setDraftIntent] = useState<Record<string, string>>({});
+  const vw = useViewportWidth();
+  const wide = vw >= WIDE_MIN;
+  const navSize = useStoredSize("ff.layout.navWidth", NAV.def, NAV.min, NAV.max);
+  const dockSize = useStoredSize("ff.layout.dockWidth", defaultDock, DOCK.min, DOCK.max);
+  // The main view always keeps at least MAIN_MIN px: the dock gives way first, then the navigation.
+  const navPx = wide ? navSize.size : NAV.def;
+  const dockMax = Math.max(DOCK.min, Math.min(DOCK.max, vw - navPx - 2 * HANDLE - MAIN_MIN));
+  const dockPx = wide ? clampSize(dockSize.size, DOCK.min, dockMax) : defaultDock();
+  const navMax = Math.max(NAV.min, Math.min(NAV.max, vw - (dockOpen ? dockPx + HANDLE : 0) - HANDLE - MAIN_MIN));
+  const columns = [`${navPx}px`, ...(wide ? [`${HANDLE}px`] : []), "minmax(0,1fr)", ...(dockOpen ? [...(wide ? [`${HANDLE}px`] : []), `${dockPx}px`] : [])].join(" ");
 
   useEffect(() => {
     if (!project && projects.data?.length) setProject(projects.data[0].name);
@@ -110,7 +131,7 @@ export function App() {
     if (anchor) window.setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ block: "start" }), 60);
   }, []);
 
-  // Keyboard navigation: 1-5 switch views, L toggles the logbook (ignored while typing).
+  // Keyboard navigation: 1-6 switch views, L toggles the logbook (ignored while typing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
@@ -129,6 +150,11 @@ export function App() {
 
   const ov = overview.data;
   const integ = integrity.data;
+  // Every breach accepted locally and nothing else red: the badge turns amber "Accepted (N)"; the raw git status stays
+  // visible in its tooltip and in the Config view.
+  const accepted = integ?.status === "modified" && integ.launchBlocked === false;
+  const badgeTone = accepted ? "warn" : integ?.status === "verified" ? "ok" : integ?.status === "attention" ? "warn" : integ?.status === "modified" ? "bad" : "neutral";
+  const badgeText = accepted ? `Accepted (${integ?.acknowledgedCount ?? 0})` : integ?.message ?? "Core integrity: checking…";
 
   return (
     <div className="grid h-full grid-rows-[44px_1fr] overflow-hidden">
@@ -172,11 +198,12 @@ export function App() {
           <button
             data-testid="integrity-badge"
             onClick={() => go("config", "integrity")}
-            className={`flex h-7 max-w-[420px] items-center gap-2 border px-2.5 text-sm ${integ?.status === "verified" ? "border-ok/60 text-ok" : integ?.status === "attention" ? "border-warn/70 text-warn" : integ?.status === "modified" ? "border-bad bg-bad/10 text-bad" : "border-border text-fg-2"}`}
-            title={integ?.baselineNote}
+            data-accepted={accepted ? "true" : "false"}
+            className={`flex h-7 max-w-[420px] items-center gap-2 border px-2.5 text-sm ${badgeTone === "ok" ? "border-ok/60 text-ok" : badgeTone === "warn" ? "border-warn/70 text-warn" : badgeTone === "bad" ? "border-bad bg-bad/10 text-bad" : "border-border text-fg-2"}`}
+            title={accepted ? `${integ?.message}\nAll ${integ?.acknowledgedCount} path(s) were accepted locally by you; the git status is unchanged (details in Config).\n${integ?.baselineNote ?? ""}` : integ?.baselineNote}
           >
-            <span aria-hidden className={`inline-block h-2 w-2 ${integ?.status === "verified" ? "bg-ok" : integ?.status === "attention" ? "bg-warn" : integ?.status === "modified" ? "bg-bad" : "bg-fg-3"}`} />
-            <span className="mono truncate">{integ?.message ?? "Core integrity: checking…"}</span>
+            <span aria-hidden className={`inline-block h-2 w-2 ${badgeTone === "ok" ? "bg-ok" : badgeTone === "warn" ? "bg-warn" : badgeTone === "bad" ? "bg-bad" : "bg-fg-3"}`} />
+            <span className="mono truncate">{badgeText}</span>
           </button>
           <button onClick={() => setDockOpen(o => !o)} className="h-7 border border-border px-2 text-sm text-fg-2 hover:text-fg" aria-pressed={dockOpen} title="Toggle the Agent Logbook (L)">
             Logbook
@@ -184,9 +211,9 @@ export function App() {
         </div>
       </header>
 
-      <div className={`grid min-h-0 ${dockOpen ? "grid-cols-[148px_minmax(0,1fr)_clamp(300px,22vw,400px)]" : "grid-cols-[148px_minmax(0,1fr)]"}`}>
+      <div className="grid min-h-0" style={{ gridTemplateColumns: columns }}>
         {/* ---------------------------------------------------------------- navigation */}
-        <nav className="flex flex-col border-r border-border bg-panel py-2" aria-label="Views">
+        <nav className={`flex min-w-0 flex-col bg-panel py-2 ${wide ? "" : "border-r border-border"}`} aria-label="Views">
           {VIEWS.map((v, i) => (
             <button
               key={v.id}
@@ -205,8 +232,10 @@ export function App() {
           </div>
         </nav>
 
+        {wide && <ResizeHandle direction="col" grow={1} size={navPx} min={NAV.min} max={navMax} onChange={navSize.set} onReset={navSize.reset} label="Resize navigation" />}
+
         {/* ---------------------------------------------------------------- main view */}
-        <main className="min-h-0 overflow-auto" data-testid={`view-${view}`}>
+        <main className="min-h-0 min-w-0 overflow-auto" data-testid={`view-${view}`}>
           {projects.error && <div className="p-4 text-bad">{projects.error}</div>}
           {creating && <NewProjectPanel onCancel={() => setCreating(false)} onCreated={(name, intent) => {
             setDraftIntent(d => ({ ...d, [name]: intent })); setCreating(false); setSource("local"); setProject(name); setView("brief"); projects.reload();
@@ -215,10 +244,12 @@ export function App() {
           {!creating && ctx && view === "preflight" && <PreFlightView ctx={ctx} />}
           {!creating && ctx && view === "pipeline" && <PipelineView ctx={ctx} />}
           {!creating && ctx && view === "run" && <RunView ctx={ctx} />}
+          {!creating && ctx && view === "results" && <ResultsView ctx={ctx} />}
           {!creating && ctx && view === "config" && <ConfigView ctx={ctx} />}
           {!creating && !ctx && !projects.error && <div className="p-4 text-fg-2">No project yet. Use <b>New project</b> to create one from a template.</div>}
         </main>
 
+        {dockOpen && wide && <ResizeHandle direction="col" grow={-1} size={dockPx} min={DOCK.min} max={dockMax} onChange={dockSize.set} onReset={dockSize.reset} label="Resize logbook" />}
         {dockOpen && ctx && <LogbookDock ctx={ctx} onVisited={async () => { await api(`/api/projects/${encodeURIComponent(ctx.project)}/visit`, { method: "POST" }); refresh(); }} />}
       </div>
     </div>

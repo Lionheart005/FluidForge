@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { ProjectBrief, RunData, SyncStatus } from "../../shared/types.js";
+import type { ProjectBrief, ResultsImage, ResultsSummary, ResultsWorkflowStep, RunData, SyncStatus } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
 import { ATTACHMENT_TYPES, attachmentChanges, attachmentPath, deleteAttachmentFile, storeAttachment } from "./attachments.js";
 import { checkLock, emptyBrief, lockHash, persistBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
@@ -11,7 +11,7 @@ import { headCommit } from "./git.js";
 import { adoptIntoRegister } from "./register.js";
 import { acceptResults } from "./resultWatch.js";
 import { acceptOtherProjects } from "./localChanges.js";
-import { trustReport } from "./trust.js";
+import { isScope, MAX_NOTE_LENGTH, setAck, trustReport } from "./trust.js";
 import { buildLogbook } from "./logbook.js";
 import { recordDecision, type Decision } from "./approvals.js";
 import { applyOperational, approveCandidates, previewOperational, readOperational } from "./operational.js";
@@ -35,6 +35,171 @@ const CONTENT_TYPES: Record<string, string> = {
   ".csv": "text/csv; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ico": "image/x-icon"
 };
+
+// ---- Results tab: AI results overview + raster images -----------------------------------------------------------------------
+
+/** Raster images only. SVG is deliberately NOT served here (it can carry script). */
+const RESULT_IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+const MAX_RESULT_IMAGES = 40;
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_SUMMARY_BYTES = 512 * 1024;
+const MAX_IMAGE_SCAN = 5000;
+const SKIP_IMAGE_DIRS = new Set(["thumbnails", "native-values", "node_modules", ".git"]);
+
+const toRel = (cfg: StudioConfig, p: string) => path.relative(cfg.repoRoot, p).replace(/\\/g, "/");
+const asString = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const realOrNull = (p: string): string | null => { try { return fs.realpathSync(p); } catch { return null; } };
+
+/** The file as a real regular file whose resolved path (symlinks followed) stays below the resolved `root`; else null. */
+function regularFileInside(root: string, file: string): fs.Stats | null {
+  const realRoot = realOrNull(root);
+  const realFile = realOrNull(file);
+  if (!realRoot || !realFile || !realFile.startsWith(realRoot + path.sep)) return null;
+  try { const st = fs.statSync(realFile); return st.isFile() ? st : null; } catch { return null; }
+}
+
+/** Magic bytes: a text file renamed to .png is not served as an image. */
+function matchesImageType(buf: Buffer, ext: string): boolean {
+  if (ext === ".png") return buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (ext === ".jpg" || ext === ".jpeg") return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (ext === ".webp") return buf.length >= 12 && buf.subarray(0, 4).toString("latin1") === "RIFF" && buf.subarray(8, 12).toString("latin1") === "WEBP";
+  return false;
+}
+
+function readCapped(file: string, size: number, cap: number): { text: string; truncated: boolean } | null {
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(Math.min(size, cap));
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      return { text: buf.subarray(0, n).toString("utf8").replace(/^\uFEFF/, ""), truncated: size > cap };
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+}
+
+function seconds(from: unknown, to: unknown): number | null {
+  const a = typeof from === "string" ? Date.parse(from) : NaN;
+  const b = typeof to === "string" ? Date.parse(to) : NaN;
+  return Number.isFinite(a) && Number.isFinite(b) && b >= a ? Math.round((b - a) / 1000) : null;
+}
+
+/** Image files below `dir` (recursive, no symlinks, no thumbnail folders), `scanned` counts every candidate seen. */
+function collectImages(dir: string, ref: (rel: string) => string, area: ResultsImage["area"], recursive: boolean, out: ResultsImage[], state: { scanned: number }): void {
+  const walk = (d: string, rel: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)); } catch { return; }
+    for (const e of entries) {
+      if (state.scanned >= MAX_IMAGE_SCAN) return;
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) continue; // never follow links while listing
+      if (e.isDirectory()) { if (recursive && depth < 6 && !SKIP_IMAGE_DIRS.has(e.name)) walk(path.join(d, e.name), relPath, depth + 1); continue; }
+      if (!e.isFile() || !RESULT_IMAGE_TYPES[path.extname(e.name).toLowerCase()]) continue;
+      state.scanned++;
+      try {
+        const st = fs.statSync(path.join(d, e.name));
+        out.push({ ref: ref(relPath), name: e.name, area, sizeBytes: st.size, updatedAt: st.mtime.toISOString() });
+      } catch { /* vanished while listing */ }
+    }
+  };
+  walk(dir, "", 0);
+}
+
+/**
+ * Facts for the Results tab, all read from files that exist already (never computed by an LLM): the project summary
+ * markdown, workflow-state.json, results.csv, spec-history.json, summary.json and the result images. Every part is
+ * tolerant: a missing or unreadable file only leaves that part empty.
+ */
+function buildResultsSummary(cfg: StudioConfig, project: string, source: string): ResultsSummary {
+  const projDir = projectDir(cfg, project);
+  const root = resultsRoot(cfg, project, source);
+
+  // Summary markdown, clearly prioritised: design_summary.md of the project, then of the results folder, then
+  // results_summary.md and summary.md (results folder before project folder).
+  const candidates: { file: string; base: string }[] = [
+    { file: path.join(projDir, "design_summary.md"), base: projDir },
+    { file: path.join(root, "design_summary.md"), base: root },
+    { file: path.join(root, "results_summary.md"), base: root },
+    { file: path.join(projDir, "results_summary.md"), base: projDir },
+    { file: path.join(root, "summary.md"), base: root },
+    { file: path.join(projDir, "summary.md"), base: projDir }
+  ];
+  let summary: ResultsSummary["summary"] = null;
+  const otherSummaries: ResultsSummary["otherSummaries"] = [];
+  for (const c of candidates) {
+    const st = regularFileInside(c.base, c.file);
+    if (!st) continue;
+    if (!summary) {
+      const read = readCapped(c.file, st.size, MAX_SUMMARY_BYTES);
+      if (read && read.text.trim().length > 0) { summary = { sourcePath: toRel(cfg, c.file), updatedAt: st.mtime.toISOString(), markdown: read.text, truncated: read.truncated }; continue; }
+    }
+    otherSummaries.push({ sourcePath: toRel(cfg, c.file), updatedAt: st.mtime.toISOString() });
+  }
+
+  // Workflow steps and durations.
+  const wsFile = path.join(root, "workflow-state.json");
+  const ws = readJson<Record<string, unknown>>(wsFile);
+  const workflow: ResultsSummary["workflow"] = ws && typeof ws === "object" ? {
+    sourcePath: toRel(cfg, wsFile),
+    name: asString(ws.WorkflowName), overallStatus: asString(ws.OverallStatus),
+    startedUtc: asString(ws.StartedUtc), updatedUtc: asString(ws.UpdatedUtc),
+    totalDurationSec: seconds(ws.StartedUtc, ws.UpdatedUtc),
+    steps: (Array.isArray(ws.Steps) ? ws.Steps : []).filter((s): s is Record<string, unknown> => !!s && typeof s === "object").map((s): ResultsWorkflowStep => ({
+      id: asString(s.StepId) ?? "?", type: asString(s.StepType), status: asString(s.Status) ?? "Unknown",
+      durationSec: seconds(s.StartedUtc, s.FinishedUtc), startedUtc: asString(s.StartedUtc), finishedUtc: asString(s.FinishedUtc),
+      inputCount: asNumber(s.InputCandidateCount), outputCount: asNumber(s.OutputCandidateCount), error: asString(s.ErrorMessage)
+    }))
+  } : null;
+
+  // results.csv (first result directory that has one) and spec-history.json.
+  let run: ResultsSummary["metrics"]["run"] = null;
+  let spec: ResultsSummary["metrics"]["spec"] = null;
+  try {
+    const primary = listRunDirs(root).find(d => d.hasResults);
+    if (!primary) throw new Error("no result directory with results.csv");
+    const data = loadRunData(cfg, project, source, primary.id);
+    const rows = data.rows;
+    if (rows.length > 0) {
+      const valid = rows.filter(r => r.status === "Valid");
+      const best = valid.filter(r => r.fitness != null).sort((a, b) => (b.fitness as number) - (a.fitness as number))[0] ?? null;
+      run = {
+        sourcePath: toRel(cfg, path.join(root, data.dir.relPath, "results.csv")),
+        evaluations: rows.length, valid: valid.length, feasible: rows.filter(r => r.feasible).length, failed: rows.filter(r => r.status === "Failed").length,
+        bestFitness: best?.fitness ?? null, bestId: best?.id ?? null
+      };
+    }
+    const sh = data.specHistory as { CurrentVersion?: unknown; Outcome?: { Classification?: unknown } | null; Versions?: unknown } | null;
+    if (sh && typeof sh === "object") {
+      spec = {
+        sourcePath: toRel(cfg, path.join(root, data.dir.relPath, "spec-history.json")),
+        currentVersion: asString(sh.CurrentVersion), outcome: asString(sh.Outcome?.Classification), versions: Array.isArray(sh.Versions) ? sh.Versions.length : null
+      };
+    }
+  } catch { /* no result directory or unreadable files: leave both parts empty */ }
+
+  // summary.json: top-level scalar entries only (the file has no fixed schema).
+  const sjFile = path.join(root, "summary.json");
+  const sj = readJson<Record<string, unknown>>(sjFile);
+  const summaryJson: ResultsSummary["metrics"]["summaryJson"] = sj && typeof sj === "object" && !Array.isArray(sj)
+    ? { sourcePath: toRel(cfg, sjFile), entries: Object.entries(sj).filter(([, v]) => ["string", "number", "boolean"].includes(typeof v)).slice(0, 16).map(([key, v]) => ({ key, value: String(v) })) }
+    : null;
+
+  // Images: <project>/media/*.{png,jpg,jpeg,webp} first, then results/<project>/**.
+  const found: ResultsImage[] = [];
+  const state = { scanned: 0 };
+  collectImages(path.join(projDir, "media"), rel => `media/${rel}`, "media", false, found, state);
+  const mediaCount = found.length;
+  collectImages(root, rel => `results/${rel}`, "results", true, found, state);
+  const media = found.slice(0, mediaCount).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.ref.localeCompare(b.ref));
+  const results = found.slice(mediaCount).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.ref.localeCompare(b.ref));
+  const all = [...media, ...results];
+
+  return {
+    project, summary, otherSummaries, workflow, metrics: { run, spec, summaryJson },
+    images: all.slice(0, MAX_RESULT_IMAGES), imagesTruncated: all.length > MAX_RESULT_IMAGES || state.scanned >= MAX_IMAGE_SCAN,
+    hasResultsDir: exists(root)
+  };
+}
 
 /** Builds the Control Room HTTP API. All state lives in the repository files; the API is a thin, testable layer. */
 export function createApp(cfg: StudioConfig) {
@@ -66,7 +231,7 @@ export function createApp(cfg: StudioConfig) {
   }));
 
   app.post("/api/projects", async c => {
-    const body = (await c.req.json().catch(() => ({}))) as { name?: string; template?: string };
+    const body = (await c.req.json().catch(() => ({}))) as { name?: string; template?: string; private?: boolean };
     return c.json(await createProject(cfg, body), 201);
   });
 
@@ -133,6 +298,35 @@ export function createApp(cfg: StudioConfig) {
   app.get("/api/projects/:p/integrity", async c => {
     const p = c.req.param("p");
     projectDir(cfg, p);
+    return c.json(await trustReport(cfg, p));
+  });
+
+  // Local acknowledgement of one Core Integrity breach ("accepted / intact"). Stored outside the repository (stateDir) and
+  // bound to the fingerprint of the exact state the client saw: when the file, its diff or the commit changes, the
+  // acknowledgement lapses. Reopening (accepted: false) needs no fingerprint.
+  app.post("/api/projects/:p/integrity/ack", async c => {
+    const p = c.req.param("p");
+    projectDir(cfg, p);
+    const body = (await c.req.json().catch(() => null)) as { path?: unknown; scope?: unknown; fingerprint?: unknown; accepted?: unknown; note?: unknown } | null;
+    if (!body || typeof body.path !== "string" || body.path.length === 0 || body.path.length > 1024 || body.path.includes("\0"))
+      throw new HttpError(400, "path (string) is required.");
+    if (!isScope(body.scope)) throw new HttpError(400, "scope must be 'workingTree' or 'committedSinceBaseline'.");
+    if (typeof body.accepted !== "boolean") throw new HttpError(400, "accepted (boolean) is required.");
+    if (body.note != null && (typeof body.note !== "string" || body.note.length > MAX_NOTE_LENGTH)) throw new HttpError(400, `note must be a string of at most ${MAX_NOTE_LENGTH} characters.`);
+    const note = typeof body.note === "string" ? body.note.trim() : "";
+    const wanted = body.path.replace(/\\/g, "/");
+
+    if (body.accepted) {
+      if (typeof body.fingerprint !== "string" || body.fingerprint.length === 0) throw new HttpError(400, "fingerprint (string) is required to accept.");
+      const report = await trustReport(cfg, p);
+      const entry = [...report.modified, ...report.committedSinceBaseline].find(m => m.scope === body.scope && m.path.replace(/\\/g, "/") === wanted);
+      if (!entry) throw new HttpError(404, `${body.path} is not a current breach (${body.scope}); nothing to accept.`);
+      if (!entry.fingerprint) throw new HttpError(409, "Too many changed paths: this one cannot be accepted individually. Review the changes first.");
+      if (entry.fingerprint !== body.fingerprint) throw new HttpError(409, `${body.path} changed since you reviewed it. Reload the integrity report and review it again.`);
+      setAck(cfg, p, { path: entry.path, scope: body.scope, fingerprint: entry.fingerprint, accepted: true, note });
+    } else {
+      setAck(cfg, p, { path: wanted, scope: body.scope, accepted: false });
+    }
     return c.json(await trustReport(cfg, p));
   });
 
@@ -281,8 +475,13 @@ export function createApp(cfg: StudioConfig) {
     const p = c.req.param("p");
     const body = (await c.req.json()) as { target: "local" | "server"; server?: string; resume?: boolean; acknowledgeCoreModified?: boolean };
     const integrity = await trustReport(cfg, p);
-    if (integrity.status !== "verified" && integrity.status !== "attention" && !body.acknowledgeCoreModified)
-      throw new HttpError(409, `${integrity.message}. Review the listed paths and acknowledge explicitly to launch anyway.`);
+    // `launchBlocked` is false for verified / attention and when every breach was accepted locally (trust.ts) and nothing
+    // else is red; `status` and `message` stay the raw git result either way.
+    const blocked = integrity.launchBlocked ?? (integrity.status !== "verified" && integrity.status !== "attention");
+    if (blocked && !body.acknowledgeCoreModified) {
+      const stale = [...integrity.modified, ...integrity.committedSinceBaseline].filter(m => m.ackStale).length;
+      throw new HttpError(409, `${integrity.message}. Review the listed paths and acknowledge explicitly to launch anyway.${stale > 0 ? ` ${stale} earlier acceptance(s) lapsed because the file or commit changed.` : ""}`);
+    }
     return c.json(await startRun(cfg, p, { target: body.target === "server" ? "server" : "local", server: body.server, resume: !!body.resume }));
   });
 
@@ -351,6 +550,43 @@ export function createApp(cfg: StudioConfig) {
     const p = c.req.param("p");
     const body = (await c.req.json()) as { fingerprint: string; specVersion?: string; decision: Decision; by?: string; note?: string };
     return c.json(recordDecision(cfg, schemas, p, body));
+  });
+
+  // ---- Results tab: AI results overview and result images -----------------------------------------------------------
+  app.get("/api/projects/:p/results/summary", c => {
+    const p = c.req.param("p");
+    return c.json(buildResultsSummary(cfg, p, src(c)));
+  });
+
+  // Raster images only (.png .jpg .jpeg .webp; never .svg), from exactly two roots: <project>/media/ and the results
+  // folder of the selected source. `path` = "media/<file>" or "results/<relative path>"; lexical traversal -> 403,
+  // symlink escape (resolved path outside the root) -> 403, wrong type -> 400, missing -> 404.
+  app.get("/api/projects/:p/results/image", c => {
+    const p = c.req.param("p");
+    const projDir = projectDir(cfg, p);
+    const raw = c.req.query("path") ?? "";
+    if (!raw || raw.length > 1024 || raw.includes("\0")) throw new HttpError(400, "path is required.");
+    const ref = raw.replace(/\\/g, "/");
+    const ext = path.extname(ref).toLowerCase();
+    if (!RESULT_IMAGE_TYPES[ext]) throw new HttpError(400, "Only .png, .jpg, .jpeg and .webp images are served.");
+    const m = /^(media|results)\/(.+)$/.exec(ref);
+    if (!m) throw new HttpError(400, "path must start with media/ or results/.");
+    const root = m[1] === "media" ? path.join(projDir, "media") : resultsRoot(cfg, p, src(c));
+    const file = safeJoin(root, m[2]);
+    if (!file) throw new HttpError(403, "Path escapes the allowed folder.");
+    const realRoot = realOrNull(root);
+    const realFile = realOrNull(file);
+    if (!realRoot || !realFile) throw new HttpError(404, "Not found.");
+    if (!realFile.startsWith(realRoot + path.sep)) throw new HttpError(403, "Path escapes the allowed folder.");
+    const st = regularFileInside(root, file);
+    if (!st) throw new HttpError(404, "Not found.");
+    if (st.size > MAX_IMAGE_BYTES) throw new HttpError(413, "Image too large to serve.");
+    const data = fs.readFileSync(realFile);
+    if (!matchesImageType(data, ext)) throw new HttpError(400, "File content does not match its image type.");
+    return new Response(new Uint8Array(data), { headers: {
+      "Content-Type": RESULT_IMAGE_TYPES[ext], "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox", "Content-Disposition": `inline; filename="${path.basename(file).replace(/["\r\n]/g, "_")}"`
+    } });
   });
 
   // ---- files (results of a source, or project files such as logbook media) ----------------------------------------

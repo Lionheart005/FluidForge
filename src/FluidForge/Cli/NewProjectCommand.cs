@@ -24,6 +24,9 @@ namespace FluidForge.Cli
         public const string Flag = "--new-project";
         public const string TemplateFlag = "--template";
 
+        /// <summary>SI-10: create the project in the optional <c>src/projects-private/</c> root instead of <c>src/projects/</c>.</summary>
+        public const string PrivateFlag = "--private";
+
         /// <summary>A template folder and the placeholder word its files use.</summary>
         public sealed record Template(string Key, string Folder, string Placeholder, string Description);
 
@@ -54,21 +57,28 @@ namespace FluidForge.Cli
             string? name = Value(args, Flag);
             string templateKey = Value(args, TemplateFlag) ?? "3D";
             if (string.IsNullOrWhiteSpace(name))
-                throw new ArgumentException($"Usage: FluidForge {Flag} <Name> [{TemplateFlag} {string.Join("|", Templates.Select(t => t.Key))}]");
+                throw new ArgumentException($"Usage: FluidForge {Flag} <Name> [{TemplateFlag} {string.Join("|", Templates.Select(t => t.Key))}] [{PrivateFlag}]");
 
             string projectsRoot = ProjectPaths.ResolveProjectsRoot()
                 ?? throw new DirectoryNotFoundException("src/projects/ was not found (run from the repository).");
+            bool isPrivate = args.Any(a => a.Trim().Equals(PrivateFlag, StringComparison.OrdinalIgnoreCase));
 
-            Result result = Create(projectsRoot, name, templateKey);
-            Console.WriteLine($"{OutputConventions.SystemTag} Created src/projects/{name}/ from {result.Template.Folder} ({result.Template.Description}).");
+            Result result = Create(projectsRoot, name, templateKey, isPrivate);
+            string rootName = isPrivate ? ProjectPaths.PrivateProjectsDirectoryName : ProjectPaths.ProjectsDirectoryName;
+            Console.WriteLine($"{OutputConventions.SystemTag} Created src/{rootName}/{name}/ from {result.Template.Folder} ({result.Template.Description}).");
             foreach (string file in result.RenamedFiles) Console.WriteLine($"    {file}");
             Console.WriteLine($"    {result.Replacements} occurrence(s) of the placeholder replaced.");
-            Console.WriteLine(NextSteps(name, result.Template));
+            Console.WriteLine(NextSteps(name, result.Template, rootName));
             return 0;
         }
 
-        /// <summary>Copies the template and substitutes the name. Throws without touching anything if the name is not usable.</summary>
-        public static Result Create(string projectsRoot, string name, string templateKey)
+        /// <summary>
+        /// Copies the template and substitutes the name. Throws without touching anything if the name is not usable.
+        /// The templates always come from <paramref name="projectsRoot"/> (<c>src/projects/</c>); with
+        /// <paramref name="isPrivate"/> the new folder is created in the sibling <c>src/projects-private/</c> (SI-10).
+        /// A name that already exists in EITHER root is refused.
+        /// </summary>
+        public static Result Create(string projectsRoot, string name, string templateKey, bool isPrivate = false)
         {
             Template template = Templates.FirstOrDefault(t => t.Key.Equals(templateKey, StringComparison.OrdinalIgnoreCase))
                 ?? throw new ArgumentException($"Unknown template '{templateKey}'. Choose one of: {string.Join(", ", Templates.Select(t => t.Key))}.");
@@ -86,12 +96,19 @@ namespace FluidForge.Cli
 
             // Case-insensitive: Linux is case-sensitive, Windows is not; two folders differing only in case would
             // collide on the other platform.
-            string? existing = Directory.GetDirectories(projectsRoot).Select(Path.GetFileName)
-                .FirstOrDefault(d => string.Equals(d, name, StringComparison.OrdinalIgnoreCase));
-            if (existing != null)
-                throw new InvalidOperationException($"src/projects/{existing}/ already exists. Nothing is overwritten -- choose another name.");
+            // The name must be unique across BOTH roots (SI-10), otherwise ProjectPaths would fail fast later.
+            string privateRoot = ProjectPaths.PrivateRootPathFor(projectsRoot);
+            foreach ((string root, string label) in new[] { (projectsRoot, ProjectPaths.ProjectsDirectoryName), (privateRoot, ProjectPaths.PrivateProjectsDirectoryName) })
+            {
+                if (!Directory.Exists(root)) continue;
+                string? existing = Directory.GetDirectories(root).Select(Path.GetFileName)
+                    .FirstOrDefault(d => string.Equals(d, name, StringComparison.OrdinalIgnoreCase));
+                if (existing != null)
+                    throw new InvalidOperationException($"src/{label}/{existing}/ already exists. Nothing is overwritten -- choose another name.");
+            }
 
-            string target = Path.Combine(projectsRoot, name);
+            string targetRoot = isPrivate ? privateRoot : projectsRoot;
+            string target = Path.Combine(targetRoot, name);
             var renamed = new List<string>();
             int replacements = 0;
             try
@@ -170,8 +187,9 @@ namespace FluidForge.Cli
             return null;
         }
 
-        private static string NextSteps(string name, Template template)
+        private static string NextSteps(string name, Template template, string rootName = ProjectPaths.ProjectsDirectoryName)
         {
+            string dir = $"src/{rootName}/{name}";
             string verify =
                 "    Verify:\n"
                 + "      dotnet build FluidForge.sln\n"
@@ -182,15 +200,15 @@ namespace FluidForge.Cli
                 + $"    The template stays untouched; results go to results/{name}/. The folder is local (gitignored).";
             if (template.Key == "Vascular3D")
                 return "\nNext steps (docs/vascular-routing.md):\n"
-                    + $"    1. Problem     src/projects/{name}/{name}Problem.cs -- ports, keep-in space, keep-out obstacles\n"
-                    + $"    2. Parameters  src/projects/{name}/project.json -- DNA bounds, cross-section profile, wall thickness\n"
-                    + $"    3. Fluid       src/projects/{name}/solvers/openfoam.json -- fluid properties, inlet flow rate\n"
+                    + $"    1. Problem     {dir}/{name}Problem.cs -- ports, keep-in space, keep-out obstacles\n"
+                    + $"    2. Parameters  {dir}/project.json -- DNA bounds, cross-section profile, wall thickness\n"
+                    + $"    3. Fluid       {dir}/solvers/openfoam.json -- fluid properties, inlet flow rate\n"
                     + verify;
             return "\nNext steps (docs/creating-a-project.md):\n"
-                + $"    1. Geometry    src/projects/{name}/{name}GeometryGenerator.cs -- replace the placeholder geometry\n"
-                + $"    2. Fitness     src/projects/{name}/{name}FitnessCalculator.cs -- FluidForge MAXIMIZES fitness\n"
-                + $"    3. Parameters  src/projects/{name}/project.json -- start values, bounds, optimization targets\n"
-                + $"    4. Presets     src/projects/{name}/simulation.json and solvers/*.json -- only what differs from the preset\n"
+                + $"    1. Geometry    {dir}/{name}GeometryGenerator.cs -- replace the placeholder geometry\n"
+                + $"    2. Fitness     {dir}/{name}FitnessCalculator.cs -- FluidForge MAXIMIZES fitness\n"
+                + $"    3. Parameters  {dir}/project.json -- start values, bounds, optimization targets\n"
+                + $"    4. Presets     {dir}/simulation.json and solvers/*.json -- only what differs from the preset\n"
                 + verify;
         }
     }

@@ -14,13 +14,49 @@ export function isValidProjectName(name: string): boolean {
 /** Template folders (src/projects/_Template*) are public and read-only in the Control Room (K3). */
 export const TEMPLATE_PREFIX = "_Template";
 
-export function projectDir(cfg: StudioConfig, name: string): string {
+export const PUBLIC_ROOT_REL = "src/projects";
+export const PRIVATE_ROOT_REL = "src/projects-private";
+
+/** One project folder of either root (SI-10). `rel` is the repository-relative prefix with trailing slash. */
+export interface ProjectEntry { name: string; dir: string; root: "public" | "private"; rel: string }
+
+/** Project folders of both roots (`src/projects/`, optional `src/projects-private/`); a clash is left to the caller. */
+export function projectEntries(cfg: StudioConfig): ProjectEntry[] {
+  const of = (rootDir: string, root: ProjectEntry["root"], relRoot: string) =>
+    listDirs(rootDir)
+      .filter(name => !name.startsWith(TEMPLATE_PREFIX) && isValidProjectName(name) && !["bin", "obj"].includes(name))
+      .map(name => ({ name, dir: path.join(rootDir, name), root, rel: `${relRoot}/${name}/` }));
+  return [...of(cfg.projectsDir, "public", PUBLIC_ROOT_REL), ...of(cfg.privateProjectsDir, "private", PRIVATE_ROOT_REL)];
+}
+
+function collisionError(names: string[]): HttpError {
+  return new HttpError(409, `Project name collision: ${names.join(", ")} exists in both ${PUBLIC_ROOT_REL}/ and ${PRIVATE_ROOT_REL}/. `
+    + "Rename or remove one of the folders; a project name must be unique across both roots.");
+}
+
+/** Where a project lives: the private root when its folder exists there, otherwise the public one (also for new names). */
+export function locateProject(cfg: StudioConfig, name: string): { dir: string; root: "public" | "private"; rel: string } {
   if (name.startsWith(TEMPLATE_PREFIX))
     throw new HttpError(409, `${name} is a template and read-only: brief, sign-off and launch would write into the public template. Create a project from it with "New project".`);
   if (!isValidProjectName(name)) throw new HttpError(400, `Invalid project name '${name}'.`);
-  const dir = safeJoin(cfg.projectsDir, name);
+  const lc = name.toLowerCase();
+  const inPublic = listDirs(cfg.projectsDir).filter(d => d.toLowerCase() === lc);
+  const inPrivate = listDirs(cfg.privateProjectsDir).filter(d => d.toLowerCase() === lc);
+  if (inPublic.length > 0 && inPrivate.length > 0) throw collisionError([name]);
+  const privateRoot = inPrivate.length > 0;
+  const rootDir = privateRoot ? cfg.privateProjectsDir : cfg.projectsDir;
+  const dir = safeJoin(rootDir, privateRoot ? (inPrivate.includes(name) ? name : inPrivate[0]) : name);
   if (!dir) throw new HttpError(400, "Invalid project path.");
-  return dir;
+  return { dir, root: privateRoot ? "private" : "public", rel: `${privateRoot ? PRIVATE_ROOT_REL : PUBLIC_ROOT_REL}/${path.basename(dir)}/` };
+}
+
+export function projectDir(cfg: StudioConfig, name: string): string {
+  return locateProject(cfg, name).dir;
+}
+
+/** Repository-relative folder of a project (`src/projects/<Name>/` or `src/projects-private/<Name>/`). */
+export function projectRelPrefix(cfg: StudioConfig, name: string): string {
+  return locateProject(cfg, name).rel;
 }
 
 export function controlRoomDir(cfg: StudioConfig, name: string): string {
@@ -39,10 +75,13 @@ export function syncedServers(cfg: StudioConfig, project: string): string[] {
 
 /** Projects only: templates are offered by "New project", not as something to brief or launch. */
 export function listProjects(cfg: StudioConfig): ProjectSummary[] {
-  return listDirs(cfg.projectsDir)
-    .filter(name => !name.startsWith(TEMPLATE_PREFIX) && isValidProjectName(name) && !["bin", "obj"].includes(name))
-    .map(name => {
-      const dir = path.join(cfg.projectsDir, name);
+  const entries = projectEntries(cfg);
+  const seen = new Set<string>();
+  const clashes = new Set<string>();
+  for (const e of entries) { const k = e.name.toLowerCase(); if (seen.has(k)) clashes.add(e.name); seen.add(k); }
+  if (clashes.size > 0) throw collisionError([...clashes].sort());
+  return entries
+    .map(({ name, dir }) => {
       const cr = path.join(dir, CONTROL_ROOM);
       return {
         name,

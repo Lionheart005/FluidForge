@@ -57,6 +57,11 @@ export function fileUrl(project: string, rel: string, source = "local", scope: "
   return `/api/projects/${encodeURIComponent(project)}/file${qs({ rel, source: source === "local" ? null : source, scope: scope === "project" ? "project" : null })}`;
 }
 
+/** Result image (Results tab): `ref` is `media/<file>` or `results/<path>` as listed by `/results/summary`. */
+export function resultImageUrl(project: string, ref: string, source = "local"): string {
+  return `/api/projects/${encodeURIComponent(project)}/results/image${qs({ path: ref, source: source === "local" ? null : source })}`;
+}
+
 export function fmt(v: number | null | undefined, digits = 4): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const a = Math.abs(v);

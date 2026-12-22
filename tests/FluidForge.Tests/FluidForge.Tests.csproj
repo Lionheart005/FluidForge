@@ -60,6 +60,9 @@
   <ItemGroup>
     <Compile Include="..\..\src\projects\*\Tests\**\*.cs"
              Exclude="..\..\src\projects\*\Tests\**\bin\**;..\..\src\projects\*\Tests\**\obj\**" />
+    <!-- SI-10: the same for the optional second root src/projects-private/ (matches nothing when it does not exist). -->
+    <Compile Include="..\..\src\projects-private\*\Tests\**\*.cs"
+             Exclude="..\..\src\projects-private\*\Tests\**\bin\**;..\..\src\projects-private\*\Tests\**\obj\**" />
   </ItemGroup>
 
   <ItemGroup>

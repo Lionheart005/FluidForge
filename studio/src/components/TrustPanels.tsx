@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { IntegrityReport, LockCheck, NativeMap, PresetDiffEntry, RunData } from "../../shared/types";
+import type { IntegrityReport, LockCheck, ModifiedPath, NativeMap, PresetDiffEntry, RunData } from "../../shared/types";
 import { api } from "../api";
 import { Button, ConfirmDialog, KV, Marker, Panel, type Tone } from "../ui";
 import { findNative, findWritten, NativeCell } from "./NativeKeys";
@@ -14,6 +14,8 @@ export const integrityTone = (status: IntegrityReport["status"] | undefined): To
 export function IntegrityPanel({ integrity, compact = false, project, onChanged }: { integrity: IntegrityReport | null; compact?: boolean; project?: string; onChanged?: () => void }) {
   const [confirmAdopt, setConfirmAdopt] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   if (!integrity) return <Panel title="Core integrity" id="integrity"><span className="text-fg-2">Checking…</span></Panel>;
   const all = [...integrity.modified, ...integrity.committedSinceBaseline];
   const findings = integrity.findings ?? [];
@@ -24,11 +26,37 @@ export function IntegrityPanel({ integrity, compact = false, project, onChanged 
     try { await api(`/api/projects/${encodeURIComponent(project ?? "")}/register/adopt`, { method: "POST" }); onChanged?.(); }
     catch (e) { setError((e as Error).message); }
   };
+  const pathKey = (m: ModifiedPath) => `${m.scope ?? "workingTree"}|${m.path}`;
+  /** Accept (with an optional note) or reopen one breach; the server binds the acceptance to the state we are looking at. */
+  const toggleAck = async (m: ModifiedPath, accepted: boolean) => {
+    if (!project || !m.scope) return;
+    const key = pathKey(m);
+    setBusyKey(key); setError(null);
+    try {
+      await api(`/api/projects/${encodeURIComponent(project)}/integrity/ack`, {
+        method: "POST",
+        json: { path: m.path, scope: m.scope, fingerprint: m.fingerprint, accepted, note: accepted ? (notes[key] ?? "").trim() || undefined : undefined }
+      });
+      onChanged?.();
+    } catch (e) { setError((e as Error).message); onChanged?.(); }
+    finally { setBusyKey(null); }
+  };
+  const acceptedCount = integrity.acknowledgedCount ?? 0;
+  const openCount = integrity.unacknowledgedCount ?? all.length;
   return (
     <Panel title="Core integrity (independent git check)" id="integrity" actions={<span className="mono text-xs text-fg-2">{integrity.checkedAt.replace("T", " ").replace("Z", " UTC")}</span>}>
       <div className="mb-2 text-sm">
         <Marker strong tone={integrityTone(integrity.status)} label={integrity.message} />
       </div>
+      {all.length > 0 && (
+        <div className="mb-2 text-sm" data-testid="integrity-ack-summary">
+          <Marker tone={openCount === 0 ? "warn" : "bad"} label={
+            openCount === 0
+              ? <span>Accepted ({acceptedCount}) <span className="text-fg-2">· all {all.length} path{all.length === 1 ? "" : "s"} accepted locally by you; the git status above is unchanged</span></span>
+              : <span>{acceptedCount} of {all.length} accepted <span className="text-fg-2">· {openCount} still need a review</span></span>
+          } />
+        </div>
+      )}
       {findings.length > 0 && (
         <ul className="mb-2 space-y-1 text-sm" data-testid="trust-findings">
           {findings.slice(0, compact ? 4 : 200).map((f, i) => (
@@ -59,15 +87,41 @@ export function IntegrityPanel({ integrity, compact = false, project, onChanged 
       <p className="mb-2 text-xs text-fg-2">{integrity.baselineNote}</p>
       {all.length > 0 && (
         <table className="w-full text-sm" data-testid="integrity-paths">
-          <thead className="text-left text-xs text-fg-2"><tr><th className="w-24 font-normal">Change</th><th className="w-28 font-normal">Area</th><th className="font-normal">Path</th></tr></thead>
+          <thead className="text-left text-xs text-fg-2"><tr>
+            {!compact && project && <th className="w-24 font-normal" title="Accept this exact change as intact. The acceptance lapses when the file or the commit changes.">Accepted</th>}
+            <th className="w-24 font-normal">Change</th><th className="w-28 font-normal">Area</th><th className="font-normal">Path</th>
+          </tr></thead>
           <tbody>
-            {all.slice(0, compact ? 8 : 400).map(m => (
-              <tr key={m.code + m.path} className="border-t border-border/60">
-                <td className="mono text-bad">{m.code}</td>
-                <td className="mono">{m.area}</td>
-                <td className="mono break-all">{m.path}</td>
-              </tr>
-            ))}
+            {all.slice(0, compact ? 8 : 400).map(m => {
+              const key = pathKey(m);
+              return (
+                <tr key={key} className="border-t border-border/60 align-top" data-acknowledged={m.acknowledged ? "true" : "false"}>
+                  {!compact && project && (
+                    <td className="py-0.5">
+                      <label className="inline-flex items-center gap-1.5 text-xs text-fg-2">
+                        <input type="checkbox" checked={!!m.acknowledged} disabled={busyKey === key || !m.fingerprint || !m.scope}
+                          aria-label={`${m.acknowledged ? "Reopen" : "Accept as intact"}: ${m.path}`}
+                          title={!m.fingerprint ? "Too many changed paths: review them instead of ticking them off." : m.acknowledged ? "Accepted by you; untick to reopen" : "Accept this exact change as intact (local, outside the repository)"}
+                          onChange={e => toggleAck(m, e.target.checked)} />
+                        {m.acknowledged ? "accepted" : "open"}
+                      </label>
+                    </td>
+                  )}
+                  <td className={`mono ${m.acknowledged ? "text-warn" : "text-bad"}`}>{m.code}</td>
+                  <td className="mono">{m.area}</td>
+                  <td className="mono break-all">
+                    {m.path}
+                    {compact && m.acknowledged && <span className="ml-2 text-xs text-warn">accepted</span>}
+                    {m.ackStale && <div className="text-xs text-warn">An earlier acceptance lapsed: the file or the commit changed since.</div>}
+                    {m.acknowledged && m.ackNote && <div className="font-sans text-xs text-fg-2">Note: {m.ackNote}{m.acceptedAt ? ` · ${m.acceptedAt.replace("T", " ").replace("Z", " UTC")}` : ""}</div>}
+                    {!compact && project && !m.acknowledged && m.fingerprint && (
+                      <input className="mt-0.5 block w-full max-w-[420px] font-sans text-xs" placeholder="Optional note for the acceptance" maxLength={500}
+                        aria-label={`Note for ${m.path}`} value={notes[key] ?? ""} onChange={e => setNotes(n => ({ ...n, [key]: e.target.value }))} />
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
