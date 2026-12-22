@@ -84,6 +84,10 @@ namespace FluidForge.Solvers.OpenFoam
                 // Phase 7B: heat transfer metrics (bulk temperatures, wall heat flux, energy balance, h, Nu, j, PEC).
                 if (OpenFoamThermalCaseWriter.IsEnabled(options))
                     OpenFoamThermalPostProcessor.Evaluate(caseDirectory, options, metrics, series, ref hasNonFinite);
+
+                // Phase 7C: multi-region CHT metrics and coupled solid-fluid energy balance.
+                if (OpenFoamChtCaseWriter.IsEnabled(options))
+                    OpenFoamChtPostProcessor.Evaluate(caseDirectory, options, metrics, ref hasNonFinite);
             }
 
             (float? ypMed, float? ypP95, float? ypMax) = EvaluateYPlus(postDir);

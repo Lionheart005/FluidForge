@@ -1,0 +1,1015 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using FluidForge.Solvers.Common;
+
+namespace FluidForge.Solvers.OpenFoam.Thermal
+{
+    /// <summary>Serialized metadata written to <c>cht_metadata.json</c> for deterministic post-processing.</summary>
+    public sealed class ChtCaseMetadata
+    {
+        public List<ChtRegionMetadata> Regions { get; set; } = new();
+    }
+
+    /// <summary>Per-region metadata inside <see cref="ChtCaseMetadata"/>.</summary>
+    public sealed class ChtRegionMetadata
+    {
+        public string Name { get; set; } = string.Empty;
+        public bool IsSolid { get; set; }
+        public string MaterialName { get; set; } = string.Empty;
+        public double DensityKgM3 { get; set; }
+        public double SpecificHeatJkgK { get; set; }
+        public double ThermalConductivityWmK { get; set; }
+        public double DynamicViscosityPaS { get; set; }
+        public double InletTemperatureK { get; set; }
+        public List<string> InletPatches { get; set; } = new();
+        public List<string> OutletPatches { get; set; } = new();
+        public List<string> BasePatches { get; set; } = new();
+        public List<string> CoupledPatches { get; set; } = new();
+        public List<string> AdiabaticPatches { get; set; } = new();
+    }
+
+    /// <summary>
+    /// Phase 7C: writes a complete OpenFOAM v2506 <c>chtMultiRegionSimpleFoam</c> case using
+    /// <c>ThermalMaterials</c> (<c>Solvers.Common</c>), conformal coupled interfaces
+    /// (<c>compressible::turbulentTemperatureCoupledBaffleMixed</c>), stable <c>PCG/DIC</c> +
+    /// <c>PBiCGStab/DILU</c> linear solvers, and mass-flux-weighted (<c>weightField phi</c>) function objects.
+    /// </summary>
+    public static class OpenFoamChtCaseWriter
+    {
+        public const string SolverApplication = "chtMultiRegionSimpleFoam";
+        public const string CoupledBcType = "compressible::turbulentTemperatureCoupledBaffleMixed";
+        public const string MetadataFileName = "cht_metadata.json";
+
+        private static string F(double v) => v.ToString("G9", CultureInfo.InvariantCulture);
+
+        /// <summary>Returns true when <see cref="OpenFoamOptions.Cht"/> is present and enabled.</summary>
+        public static bool IsEnabled(OpenFoamOptions? options) => options?.Cht?.Enabled == true;
+
+        /// <summary>Resolves fluid properties for a fluid region via <see cref="ThermalMaterials"/> or <c>Custom*</c> fields.</summary>
+        public static FluidThermalProperties ResolveFluidMaterial(ChtRegionSpec region, OpenFoamOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(region);
+            string preset = (region.MaterialPreset ?? "Water_20C").Trim();
+            if (!preset.Equals("Custom", StringComparison.OrdinalIgnoreCase))
+                return ThermalMaterials.GetFluid(preset);
+
+            double rho = region.CustomDensityKgM3 > 0f ? region.CustomDensityKgM3 : options.Density;
+            double mu = region.CustomDynamicViscosityPaS > 0f ? region.CustomDynamicViscosityPaS : options.DynamicViscosity;
+            double k = region.CustomThermalConductivityWmK > 0f ? region.CustomThermalConductivityWmK : 0.598;
+            double cp = region.CustomSpecificHeatJkgK > 0f ? region.CustomSpecificHeatJkgK : 4182.0;
+            double mw = region.CustomMolarMassKgKmol > 0f ? region.CustomMolarMassKgKmol : 18.015;
+            return new FluidThermalProperties(
+                "Custom", rho, mu, k, cp, mw, 2.07e-4, 293.15, "rhoConst", "Custom CHT fluid region");
+        }
+
+        /// <summary>Resolves solid properties for a solid region via <see cref="ThermalMaterials"/> or <c>Custom*</c> fields.</summary>
+        public static SolidThermalProperties ResolveSolidMaterial(ChtRegionSpec region)
+        {
+            ArgumentNullException.ThrowIfNull(region);
+            string preset = (region.MaterialPreset ?? "AlSi10Mg").Trim();
+            if (!preset.Equals("Custom", StringComparison.OrdinalIgnoreCase))
+                return ThermalMaterials.GetSolid(preset);
+
+            double rho = region.CustomDensityKgM3 > 0f ? region.CustomDensityKgM3 : 2670.0;
+            double k = region.CustomThermalConductivityWmK > 0f ? region.CustomThermalConductivityWmK : 130.0;
+            double cp = region.CustomSpecificHeatJkgK > 0f ? region.CustomSpecificHeatJkgK : 910.0;
+            return new SolidThermalProperties(
+                "Custom", rho, k, cp, "Custom CHT solid region");
+        }
+
+        /// <summary>Resolves the fluid equation of state to <c>rhoConst</c>, <c>Boussinesq</c> or <c>perfectGas</c>.</summary>
+        public static string ResolveEquationOfState(ChtRegionSpec region, OpenFoamChtOptions cht, FluidThermalProperties fluid)
+        {
+            string requested = (region.EquationOfState ?? "Auto").Trim();
+            if (requested.Equals("rhoConst", StringComparison.OrdinalIgnoreCase)) return "rhoConst";
+            if (requested.Equals("Boussinesq", StringComparison.OrdinalIgnoreCase)) return "Boussinesq";
+            if (requested.Equals("perfectGas", StringComparison.OrdinalIgnoreCase)) return "perfectGas";
+
+            if (cht.EnableBuoyancy && fluid.DefaultEquationOfState.Equals("rhoConst", StringComparison.OrdinalIgnoreCase))
+                return "Boussinesq";
+            return fluid.DefaultEquationOfState;
+        }
+
+        /// <summary>Resolves the turbulence model string for a fluid region.</summary>
+        public static string ResolveTurbulenceModel(ChtRegionSpec region, OpenFoamOptions options)
+        {
+            string model = string.IsNullOrWhiteSpace(region.TurbulenceModel)
+                ? options.TurbulenceModel
+                : region.TurbulenceModel;
+            return string.IsNullOrWhiteSpace(model) ? "kOmegaSST" : model.Trim();
+        }
+
+        /// <summary>
+        /// Writes the full <c>chtMultiRegionSimpleFoam</c> case files for <paramref name="options"/>:
+        /// <c>constant/</c>, <c>0/</c>, <c>system/</c>, and <c>cht_metadata.json</c>.
+        /// If <c>constant/&lt;region&gt;/polyMesh/boundary</c> exists, real patch names (including
+        /// <c>&lt;r1&gt;_to_&lt;r2&gt;</c> mappedWall patches) are discovered automatically.
+        /// </summary>
+        public static ChtCaseMetadata WriteCase(
+            string caseDir,
+            OpenFoamOptions options,
+            IReadOnlyDictionary<string, IReadOnlyList<ChtBoundaryPatchInfo>>? regionPatchesOverride = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(caseDir);
+            ArgumentNullException.ThrowIfNull(options);
+
+            OpenFoamChtOptions cht = options.Cht ?? throw new InvalidOperationException("OpenFoamOptions.Cht is null.");
+            if (cht.Regions == null || cht.Regions.Count < 2)
+                throw new InvalidOperationException("OpenFoamChtOptions.Regions must contain at least 2 regions.");
+
+            var fluids = cht.Regions.Where(r => !r.IsSolid).ToList();
+            var solids = cht.Regions.Where(r => r.IsSolid).ToList();
+            if (fluids.Count == 0 || solids.Count == 0)
+                throw new InvalidOperationException("CHT case requires at least one Fluid and one Solid region.");
+
+            // Discover or synthesize patch lists per region.
+            var metadata = new ChtCaseMetadata();
+            var discoveredByRegion = new Dictionary<string, IReadOnlyList<ChtBoundaryPatchInfo>>(StringComparer.OrdinalIgnoreCase);
+            foreach (ChtRegionSpec r in cht.Regions)
+            {
+                if (regionPatchesOverride != null && regionPatchesOverride.TryGetValue(r.Name, out var ov))
+                {
+                    discoveredByRegion[r.Name] = ov;
+                }
+                else
+                {
+                    string bp = Path.Combine(caseDir, "constant", r.Name, "polyMesh", "boundary");
+                    discoveredByRegion[r.Name] = File.Exists(bp)
+                        ? OpenFoamChtMesher.ParseBoundaryFile(r.Name, bp)
+                        : Array.Empty<ChtBoundaryPatchInfo>();
+                }
+            }
+
+            WriteRegionProperties(caseDir, options, fluids, solids);
+            WriteGravity(caseDir, options, cht);
+            WriteGlobalSystemStubs(caseDir, options);
+
+            foreach (ChtRegionSpec r in cht.Regions)
+            {
+                ChtRegionMetadata rMeta = BuildRegionMetadata(r, cht, options, discoveredByRegion[r.Name], fluids.Count);
+                metadata.Regions.Add(rMeta);
+
+                if (r.IsSolid)
+                {
+                    SolidThermalProperties solid = ResolveSolidMaterial(r);
+                    WriteSolidConstantFiles(caseDir, options, r, solid);
+                    WriteSolidZeroFields(caseDir, options, cht, r, rMeta, discoveredByRegion[r.Name]);
+                    WriteSolidSystemFiles(caseDir, options, cht, r);
+                }
+                else
+                {
+                    FluidThermalProperties fluid = ResolveFluidMaterial(r, options);
+                    WriteFluidConstantFiles(caseDir, options, cht, r, fluid);
+                    WriteFluidZeroFields(caseDir, options, cht, r, rMeta, fluid, discoveredByRegion[r.Name]);
+                    WriteFluidSystemFiles(caseDir, options, cht, r, fluid);
+                }
+            }
+
+            WriteControlDict(caseDir, options, cht, metadata);
+            WriteMetadata(caseDir, metadata);
+            return metadata;
+        }
+
+        private static ChtRegionMetadata BuildRegionMetadata(
+            ChtRegionSpec r,
+            OpenFoamChtOptions cht,
+            OpenFoamOptions options,
+            IReadOnlyList<ChtBoundaryPatchInfo> discovered,
+            int totalFluidCount)
+        {
+            var meta = new ChtRegionMetadata
+            {
+                Name = r.Name,
+                IsSolid = r.IsSolid,
+                InletTemperatureK = r.InletTemperatureK > 0f ? r.InletTemperatureK : cht.InitialTemperatureK
+            };
+
+            if (r.IsSolid)
+            {
+                SolidThermalProperties s = ResolveSolidMaterial(r);
+                meta.MaterialName = s.Name;
+                meta.DensityKgM3 = s.DensityKgM3;
+                meta.SpecificHeatJkgK = s.SpecificHeatJkgK;
+                meta.ThermalConductivityWmK = s.ThermalConductivityWmK;
+            }
+            else
+            {
+                FluidThermalProperties f = ResolveFluidMaterial(r, options);
+                meta.MaterialName = f.Name;
+                meta.DensityKgM3 = f.DensityKgM3;
+                meta.SpecificHeatJkgK = f.SpecificHeatJkgK;
+                meta.ThermalConductivityWmK = f.ThermalConductivityWmK;
+                meta.DynamicViscosityPaS = f.DynamicViscosityPaS;
+            }
+
+            // Coupled patches
+            var coupled = discovered
+                .Where(p => p.Type.Contains("mapped", StringComparison.OrdinalIgnoreCase)
+                            || !string.IsNullOrEmpty(p.SampleRegion)
+                            || p.PatchName.Contains("_to_", StringComparison.Ordinal))
+                .Select(p => p.PatchName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (coupled.Count == 0 && discovered.Count == 0)
+            {
+                // Pre-mesh default synthesis for documentation/unit tests: pair every opposite-kind region.
+                foreach (ChtRegionSpec other in cht.Regions)
+                {
+                    if (!string.Equals(other.Name, r.Name, StringComparison.OrdinalIgnoreCase) && other.IsSolid != r.IsSolid)
+                        coupled.Add($"{r.Name}_to_{other.Name}");
+                }
+            }
+            meta.CoupledPatches = coupled;
+
+            var coupledSet = new HashSet<string>(coupled, StringComparer.OrdinalIgnoreCase);
+            var adiabatic = (r.AdiabaticPatches ?? Array.Empty<string>())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            meta.AdiabaticPatches = adiabatic;
+
+            if (r.IsSolid)
+            {
+                var basePatches = (r.BasePatches ?? Array.Empty<string>())
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (basePatches.Count == 0 && (r.BaseTemperatureK > 0f || Math.Abs(r.BaseHeatFluxWm2) > 0f))
+                    basePatches.Add("base");
+                meta.BasePatches = basePatches;
+            }
+            else
+            {
+                var inlets = (r.InletPatches ?? Array.Empty<string>())
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var outlets = (r.OutletPatches ?? Array.Empty<string>())
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (inlets.Count == 0)
+                {
+                    if (discovered.Count > 0)
+                    {
+                        inlets = discovered
+                            .Where(p => !coupledSet.Contains(p.PatchName)
+                                        && !p.Type.Equals("empty", StringComparison.OrdinalIgnoreCase)
+                                        && p.PatchName.Contains("inlet", StringComparison.OrdinalIgnoreCase))
+                            .Select(p => p.PatchName)
+                            .ToList();
+                    }
+                    else
+                    {
+                        inlets.Add(totalFluidCount > 1 ? $"{r.Name}_inlet" : "inlet");
+                    }
+                }
+
+                if (outlets.Count == 0)
+                {
+                    if (discovered.Count > 0)
+                    {
+                        outlets = discovered
+                            .Where(p => !coupledSet.Contains(p.PatchName)
+                                        && !p.Type.Equals("empty", StringComparison.OrdinalIgnoreCase)
+                                        && p.PatchName.Contains("outlet", StringComparison.OrdinalIgnoreCase))
+                            .Select(p => p.PatchName)
+                            .ToList();
+                    }
+                    else
+                    {
+                        outlets.Add(totalFluidCount > 1 ? $"{r.Name}_outlet" : "outlet");
+                    }
+                }
+
+                meta.InletPatches = inlets;
+                meta.OutletPatches = outlets;
+            }
+
+            return meta;
+        }
+
+        private static void WriteRegionProperties(
+            string caseDir,
+            OpenFoamOptions options,
+            IReadOnlyList<ChtRegionSpec> fluids,
+            IReadOnlyList<ChtRegionSpec> solids)
+        {
+            var sb = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sb, "dictionary", "constant", "regionProperties");
+            sb.AppendLine("regions");
+            sb.AppendLine("(");
+            sb.AppendLine($"    fluid ({string.Join(" ", fluids.Select(r => r.Name))})");
+            sb.AppendLine($"    solid ({string.Join(" ", solids.Select(r => r.Name))})");
+            sb.AppendLine(");");
+            OpenFoamCaseGenerator.AppendFoamFooter(sb);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "constant/regionProperties", sb.ToString(), options);
+        }
+
+        private static void WriteGravity(string caseDir, OpenFoamOptions options, OpenFoamChtOptions cht)
+        {
+            double gx = 0, gy = 0, gz = 0;
+            if (cht.EnableBuoyancy && cht.Gravity != null && cht.Gravity.Length == 3)
+            {
+                gx = cht.Gravity[0];
+                gy = cht.Gravity[1];
+                gz = cht.Gravity[2];
+            }
+
+            var sb = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sb, "uniformDimensionedVectorField", "constant", "g");
+            sb.AppendLine("dimensions      [0 1 -2 0 0 0 0];");
+            sb.AppendLine($"value           ({F(gx)} {F(gy)} {F(gz)});");
+            OpenFoamCaseGenerator.AppendFoamFooter(sb);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "constant/g", sb.ToString(), options);
+        }
+
+        private static void WriteFluidConstantFiles(
+            string caseDir,
+            OpenFoamOptions options,
+            OpenFoamChtOptions cht,
+            ChtRegionSpec r,
+            FluidThermalProperties fluid)
+        {
+            string eos = ResolveEquationOfState(r, cht, fluid);
+            var tp = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(tp, "dictionary", $"constant/{r.Name}", "thermophysicalProperties");
+            tp.AppendLine("thermoType");
+            tp.AppendLine("{");
+            tp.AppendLine("    type            heRhoThermo;");
+            tp.AppendLine("    mixture         pureMixture;");
+            tp.AppendLine("    transport       const;");
+            tp.AppendLine("    thermo          hConst;");
+            tp.AppendLine($"    equationOfState {eos};");
+            tp.AppendLine("    specie          specie;");
+            tp.AppendLine("    energy          sensibleEnthalpy;");
+            tp.AppendLine("}");
+            tp.AppendLine();
+            tp.AppendLine("mixture");
+            tp.AppendLine("{");
+            tp.AppendLine("    specie");
+            tp.AppendLine("    {");
+            tp.AppendLine($"        molWeight       {F(fluid.MolarMassKgKmol)};");
+            tp.AppendLine("    }");
+            tp.AppendLine("    thermodynamics");
+            tp.AppendLine("    {");
+            tp.AppendLine($"        Cp              {F(fluid.SpecificHeatJkgK)};");
+            tp.AppendLine("        Hf              0;");
+            tp.AppendLine("    }");
+            tp.AppendLine("    transport");
+            tp.AppendLine("    {");
+            tp.AppendLine($"        mu              {F(fluid.DynamicViscosityPaS)};");
+            tp.AppendLine($"        Pr              {F(fluid.PrandtlNumber)};");
+            tp.AppendLine("    }");
+            if (eos.Equals("rhoConst", StringComparison.Ordinal))
+            {
+                tp.AppendLine("    equationOfState");
+                tp.AppendLine("    {");
+                tp.AppendLine($"        rho             {F(fluid.DensityKgM3)};");
+                tp.AppendLine("    }");
+            }
+            else if (eos.Equals("Boussinesq", StringComparison.Ordinal))
+            {
+                double t0 = r.InletTemperatureK > 0f ? r.InletTemperatureK : fluid.ReferenceTemperatureK;
+                tp.AppendLine("    equationOfState");
+                tp.AppendLine("    {");
+                tp.AppendLine($"        rho0            {F(fluid.DensityKgM3)};");
+                tp.AppendLine($"        T0              {F(t0)};");
+                tp.AppendLine($"        beta            {F(fluid.ThermalExpansion1PerK)};");
+                tp.AppendLine("    }");
+            }
+            tp.AppendLine("}");
+            OpenFoamCaseGenerator.AppendFoamFooter(tp);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"constant/{r.Name}/thermophysicalProperties", tp.ToString(), options);
+
+            string model = ResolveTurbulenceModel(r, options);
+            bool isLaminar = model.Equals("laminar", StringComparison.OrdinalIgnoreCase);
+            var turb = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(turb, "dictionary", $"constant/{r.Name}", "turbulenceProperties");
+            if (isLaminar)
+            {
+                turb.AppendLine("simulationType  laminar;");
+            }
+            else
+            {
+                double prt = cht.TurbulentPrandtl > 0f ? cht.TurbulentPrandtl : 0.85;
+                turb.AppendLine("simulationType  RAS;");
+                turb.AppendLine("RAS");
+                turb.AppendLine("{");
+                turb.AppendLine($"    RASModel        {model};");
+                turb.AppendLine("    turbulence      on;");
+                turb.AppendLine("    printCoeffs     on;");
+                turb.AppendLine($"    {model}Coeffs");
+                turb.AppendLine("    {");
+                turb.AppendLine($"        Prt             {F(prt)};");
+                turb.AppendLine("    }");
+                turb.AppendLine("}");
+            }
+            OpenFoamCaseGenerator.AppendFoamFooter(turb);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"constant/{r.Name}/turbulenceProperties", turb.ToString(), options);
+        }
+
+        private static void WriteSolidConstantFiles(
+            string caseDir,
+            OpenFoamOptions options,
+            ChtRegionSpec r,
+            SolidThermalProperties solid)
+        {
+            var tp = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(tp, "dictionary", $"constant/{r.Name}", "thermophysicalProperties");
+            tp.AppendLine("thermoType");
+            tp.AppendLine("{");
+            tp.AppendLine("    type            heSolidThermo;");
+            tp.AppendLine("    mixture         pureMixture;");
+            tp.AppendLine("    transport       constIso;");
+            tp.AppendLine("    thermo          hConst;");
+            tp.AppendLine("    equationOfState rhoConst;");
+            tp.AppendLine("    specie          specie;");
+            tp.AppendLine("    energy          sensibleEnthalpy;");
+            tp.AppendLine("}");
+            tp.AppendLine();
+            tp.AppendLine("mixture");
+            tp.AppendLine("{");
+            tp.AppendLine("    specie");
+            tp.AppendLine("    {");
+            tp.AppendLine("        nMoles          1;");
+            tp.AppendLine("        molWeight       26.98;");
+            tp.AppendLine("    }");
+            tp.AppendLine("    thermodynamics");
+            tp.AppendLine("    {");
+            tp.AppendLine("        Hf              0;");
+            tp.AppendLine("        Sf              0;");
+            tp.AppendLine($"        Cp              {F(solid.SpecificHeatJkgK)};");
+            tp.AppendLine("    }");
+            tp.AppendLine("    transport");
+            tp.AppendLine("    {");
+            tp.AppendLine($"        kappa           {F(solid.ThermalConductivityWmK)};");
+            tp.AppendLine("    }");
+            tp.AppendLine("    equationOfState");
+            tp.AppendLine("    {");
+            tp.AppendLine($"        rho             {F(solid.DensityKgM3)};");
+            tp.AppendLine("    }");
+            tp.AppendLine("}");
+            OpenFoamCaseGenerator.AppendFoamFooter(tp);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"constant/{r.Name}/thermophysicalProperties", tp.ToString(), options);
+
+            if (Math.Abs(r.VolumetricHeatSourceWm3) > 0f)
+            {
+                var fo = new StringBuilder();
+                OpenFoamCaseGenerator.AppendFoamHeader(fo, "dictionary", $"constant/{r.Name}", "fvOptions");
+                fo.AppendLine("heatSource");
+                fo.AppendLine("{");
+                fo.AppendLine("    type            scalarSemiImplicitSource;");
+                fo.AppendLine("    active          true;");
+                fo.AppendLine("    scalarSemiImplicitSourceCoeffs");
+                fo.AppendLine("    {");
+                fo.AppendLine("        selectionMode   all;");
+                fo.AppendLine("        volumeMode      specific;");
+                fo.AppendLine("        injectionRateSuSp");
+                fo.AppendLine("        {");
+                fo.AppendLine($"            h               ({F(r.VolumetricHeatSourceWm3)} 0);");
+                fo.AppendLine("        }");
+                fo.AppendLine("    }");
+                fo.AppendLine("}");
+                OpenFoamCaseGenerator.AppendFoamFooter(fo);
+                OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"constant/{r.Name}/fvOptions", fo.ToString(), options);
+            }
+        }
+
+        private static void WriteFluidZeroFields(
+            string caseDir,
+            OpenFoamOptions options,
+            OpenFoamChtOptions cht,
+            ChtRegionSpec r,
+            ChtRegionMetadata meta,
+            FluidThermalProperties fluid,
+            IReadOnlyList<ChtBoundaryPatchInfo> discovered)
+        {
+            double t0 = meta.InletTemperatureK;
+            double p0 = cht.ReferencePressurePa > 0f ? cht.ReferencePressurePa : 101325.0;
+            string model = ResolveTurbulenceModel(r, options);
+            bool isLaminar = model.Equals("laminar", StringComparison.OrdinalIgnoreCase);
+            bool useEpsilon = model.Contains("Epsilon", StringComparison.OrdinalIgnoreCase);
+            double prt = cht.TurbulentPrandtl > 0f ? cht.TurbulentPrandtl : 0.85;
+
+            var emptyPatches = new HashSet<string>(
+                discovered.Where(p => p.Type.Equals("empty", StringComparison.OrdinalIgnoreCase)).Select(p => p.PatchName),
+                StringComparer.OrdinalIgnoreCase);
+            var coupledSet = new HashSet<string>(meta.CoupledPatches, StringComparer.OrdinalIgnoreCase);
+            var inletSet = new HashSet<string>(meta.InletPatches, StringComparer.OrdinalIgnoreCase);
+            var outletSet = new HashSet<string>(meta.OutletPatches, StringComparer.OrdinalIgnoreCase);
+
+            var allPatchNames = new List<string>();
+            if (discovered.Count > 0)
+            {
+                allPatchNames.AddRange(discovered.Select(p => p.PatchName));
+            }
+            else
+            {
+                allPatchNames.AddRange(meta.InletPatches);
+                allPatchNames.AddRange(meta.OutletPatches);
+                allPatchNames.AddRange(meta.CoupledPatches);
+                allPatchNames.AddRange(meta.AdiabaticPatches);
+            }
+            allPatchNames = allPatchNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            // Unit inlet velocity vector
+            double dx = 1, dy = 0, dz = 0;
+            if (r.InletDirection != null && r.InletDirection.Length == 3)
+            {
+                double len = Math.Sqrt(r.InletDirection[0] * r.InletDirection[0] + r.InletDirection[1] * r.InletDirection[1] + r.InletDirection[2] * r.InletDirection[2]);
+                if (len > 1e-12)
+                {
+                    dx = r.InletDirection[0] / len;
+                    dy = r.InletDirection[1] / len;
+                    dz = r.InletDirection[2] / len;
+                }
+            }
+            double uMag = r.InletVelocityMs > 0f ? r.InletVelocityMs : 0.0;
+            string uVec = $"({F(uMag * dx)} {F(uMag * dy)} {F(uMag * dz)})";
+
+            // 0/<fluid>/T
+            WriteField(caseDir, options, $"0/{r.Name}/T", "volScalarField", "T", "[0 0 0 1 0 0 0]", $"uniform {F(t0)}", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                if (coupledSet.Contains(p))
+                    return $"        type            {CoupledBcType};\n        Tnbr            T;\n        kappaMethod     fluidThermo;\n        value           uniform {F(t0)};";
+                if (inletSet.Contains(p))
+                    return $"        type            fixedValue;\n        value           uniform {F(t0)};";
+                if (outletSet.Contains(p))
+                    return $"        type            inletOutlet;\n        inletValue      uniform {F(t0)};\n        value           uniform {F(t0)};";
+                return "        type            zeroGradient;";
+            });
+
+            // 0/<fluid>/p_rgh
+            WriteField(caseDir, options, $"0/{r.Name}/p_rgh", "volScalarField", "p_rgh", "[1 -1 -2 0 0 0 0]", $"uniform {F(p0)}", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                if (outletSet.Contains(p))
+                    return $"        type            fixedValue;\n        value           uniform {F(p0)};";
+                return $"        type            fixedFluxPressure;\n        value           uniform {F(p0)};";
+            });
+
+            // 0/<fluid>/p
+            WriteField(caseDir, options, $"0/{r.Name}/p", "volScalarField", "p", "[1 -1 -2 0 0 0 0]", $"uniform {F(p0)}", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                return $"        type            calculated;\n        value           uniform {F(p0)};";
+            });
+
+            // 0/<fluid>/U
+            WriteField(caseDir, options, $"0/{r.Name}/U", "volVectorField", "U", "[0 1 -1 0 0 0 0]", $"uniform {uVec}", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                if (inletSet.Contains(p))
+                {
+                    if (r.InletVelocityMs <= 0f && r.VolumetricFlowRate > 0f)
+                        return $"        type            flowRateInletVelocity;\n        volumetricFlowRate constant {F(r.VolumetricFlowRate)};\n        value           uniform (0 0 0);";
+                    return $"        type            fixedValue;\n        value           uniform {uVec};";
+                }
+                if (outletSet.Contains(p))
+                    return "        type            inletOutlet;\n        inletValue      uniform (0 0 0);\n        value           uniform (0 0 0);";
+                return "        type            noSlip;";
+            });
+
+            // 0/<fluid>/alphat
+            WriteField(caseDir, options, $"0/{r.Name}/alphat", "volScalarField", "alphat", "[1 -1 -1 0 0 0 0]", "uniform 0", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                if (inletSet.Contains(p) || outletSet.Contains(p))
+                    return "        type            calculated;\n        value           uniform 0;";
+                if (isLaminar)
+                    return "        type            calculated;\n        value           uniform 0;";
+                return $"        type            compressible::alphatWallFunction;\n        Prt             {F(prt)};\n        value           uniform 0;";
+            });
+
+            // 0/<fluid>/nut
+            WriteField(caseDir, options, $"0/{r.Name}/nut", "volScalarField", "nut", "[0 2 -1 0 0 0 0]", "uniform 0", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                if (inletSet.Contains(p) || outletSet.Contains(p) || isLaminar)
+                    return "        type            calculated;\n        value           uniform 0;";
+                return "        type            nutkWallFunction;\n        value           uniform 0;";
+            });
+
+            if (!isLaminar)
+            {
+                double uRef = Math.Max(uMag, 0.1);
+                double intensity = Math.Clamp(options.TurbulenceIntensity, 0.001f, 0.5f);
+                double kVal = 1.5 * Math.Pow(uRef * intensity, 2);
+                double dH = options.HydraulicDiameter > 0f ? options.HydraulicDiameter : 0.02;
+                double lMix = 0.07 * dH;
+                double cMu = 0.09;
+                double epsVal = Math.Pow(cMu, 0.75) * Math.Pow(kVal, 1.5) / Math.Max(lMix, 1e-6);
+                double omegaVal = Math.Sqrt(kVal) / Math.Max(Math.Pow(cMu, 0.25) * lMix, 1e-6);
+
+                WriteField(caseDir, options, $"0/{r.Name}/k", "volScalarField", "k", "[0 2 -2 0 0 0 0]", $"uniform {F(kVal)}", allPatchNames, p =>
+                {
+                    if (emptyPatches.Contains(p)) return "        type            empty;";
+                    if (inletSet.Contains(p))
+                        return $"        type            fixedValue;\n        value           uniform {F(kVal)};";
+                    if (outletSet.Contains(p))
+                        return $"        type            inletOutlet;\n        inletValue      uniform {F(kVal)};\n        value           uniform {F(kVal)};";
+                    return $"        type            kqRWallFunction;\n        value           uniform {F(kVal)};";
+                });
+
+                if (useEpsilon)
+                {
+                    WriteField(caseDir, options, $"0/{r.Name}/epsilon", "volScalarField", "epsilon", "[0 2 -3 0 0 0 0]", $"uniform {F(epsVal)}", allPatchNames, p =>
+                    {
+                        if (emptyPatches.Contains(p)) return "        type            empty;";
+                        if (inletSet.Contains(p))
+                            return $"        type            fixedValue;\n        value           uniform {F(epsVal)};";
+                        if (outletSet.Contains(p))
+                            return $"        type            inletOutlet;\n        inletValue      uniform {F(epsVal)};\n        value           uniform {F(epsVal)};";
+                        return $"        type            epsilonWallFunction;\n        value           uniform {F(epsVal)};";
+                    });
+                }
+                else
+                {
+                    WriteField(caseDir, options, $"0/{r.Name}/omega", "volScalarField", "omega", "[0 0 -1 0 0 0 0]", $"uniform {F(omegaVal)}", allPatchNames, p =>
+                    {
+                        if (emptyPatches.Contains(p)) return "        type            empty;";
+                        if (inletSet.Contains(p))
+                            return $"        type            fixedValue;\n        value           uniform {F(omegaVal)};";
+                        if (outletSet.Contains(p))
+                            return $"        type            inletOutlet;\n        inletValue      uniform {F(omegaVal)};\n        value           uniform {F(omegaVal)};";
+                        return $"        type            omegaWallFunction;\n        value           uniform {F(omegaVal)};";
+                    });
+                }
+            }
+        }
+
+        private static void WriteSolidZeroFields(
+            string caseDir,
+            OpenFoamOptions options,
+            OpenFoamChtOptions cht,
+            ChtRegionSpec r,
+            ChtRegionMetadata meta,
+            IReadOnlyList<ChtBoundaryPatchInfo> discovered)
+        {
+            double t0 = r.BaseTemperatureK > 0f ? r.BaseTemperatureK : cht.InitialTemperatureK;
+            double p0 = cht.ReferencePressurePa > 0f ? cht.ReferencePressurePa : 101325.0;
+
+            var emptyPatches = new HashSet<string>(
+                discovered.Where(p => p.Type.Equals("empty", StringComparison.OrdinalIgnoreCase)).Select(p => p.PatchName),
+                StringComparer.OrdinalIgnoreCase);
+            var coupledSet = new HashSet<string>(meta.CoupledPatches, StringComparer.OrdinalIgnoreCase);
+            var baseSet = new HashSet<string>(meta.BasePatches, StringComparer.OrdinalIgnoreCase);
+
+            var allPatchNames = new List<string>();
+            if (discovered.Count > 0)
+            {
+                allPatchNames.AddRange(discovered.Select(p => p.PatchName));
+            }
+            else
+            {
+                allPatchNames.AddRange(meta.BasePatches);
+                allPatchNames.AddRange(meta.CoupledPatches);
+                allPatchNames.AddRange(meta.AdiabaticPatches);
+            }
+            allPatchNames = allPatchNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            WriteField(caseDir, options, $"0/{r.Name}/T", "volScalarField", "T", "[0 0 0 1 0 0 0]", $"uniform {F(cht.InitialTemperatureK)}", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                if (coupledSet.Contains(p))
+                    return $"        type            {CoupledBcType};\n        Tnbr            T;\n        kappaMethod     solidThermo;\n        value           uniform {F(cht.InitialTemperatureK)};";
+                if (baseSet.Contains(p))
+                {
+                    if (r.BaseTemperatureK > 0f)
+                        return $"        type            fixedValue;\n        value           uniform {F(r.BaseTemperatureK)};";
+                    if (Math.Abs(r.BaseHeatFluxWm2) > 0f)
+                        return $"        type            externalWallHeatFluxTemperature;\n        kappaMethod     solidThermo;\n        mode            flux;\n        q               uniform {F(r.BaseHeatFluxWm2)};\n        Ta              uniform {F(t0)};\n        value           uniform {F(cht.InitialTemperatureK)};";
+                }
+                return "        type            zeroGradient;";
+            });
+
+            WriteField(caseDir, options, $"0/{r.Name}/p", "volScalarField", "p", "[1 -1 -2 0 0 0 0]", $"uniform {F(p0)}", allPatchNames, p =>
+            {
+                if (emptyPatches.Contains(p)) return "        type            empty;";
+                return $"        type            calculated;\n        value           uniform {F(p0)};";
+            });
+        }
+
+        private static void WriteField(
+            string caseDir,
+            OpenFoamOptions options,
+            string relPath,
+            string foamClass,
+            string objName,
+            string dimensions,
+            string internalField,
+            IReadOnlyList<string> patches,
+            Func<string, string> bcBody)
+        {
+            var sb = new StringBuilder();
+            string location = Path.GetDirectoryName(relPath)?.Replace('\\', '/') ?? "0";
+            OpenFoamCaseGenerator.AppendFoamHeader(sb, foamClass, location, objName);
+            sb.AppendLine($"dimensions      {dimensions};");
+            sb.AppendLine();
+            sb.AppendLine($"internalField   {internalField};");
+            sb.AppendLine();
+            sb.AppendLine("boundaryField");
+            sb.AppendLine("{");
+            sb.AppendLine("    #includeEtc \"caseDicts/setConstraintTypes\"");
+            foreach (string p in patches)
+            {
+                sb.AppendLine($"    {p}");
+                sb.AppendLine("    {");
+                sb.AppendLine(bcBody(p));
+                sb.AppendLine("    }");
+            }
+            sb.AppendLine("}");
+            OpenFoamCaseGenerator.AppendFoamFooter(sb);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, relPath, sb.ToString(), options);
+        }
+
+        private static void WriteGlobalSystemStubs(string caseDir, OpenFoamOptions options)
+        {
+            var sch = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sch, "dictionary", "system", "fvSchemes");
+            sch.AppendLine("ddtSchemes {}");
+            sch.AppendLine("gradSchemes {}");
+            sch.AppendLine("divSchemes {}");
+            sch.AppendLine("laplacianSchemes {}");
+            sch.AppendLine("interpolationSchemes {}");
+            sch.AppendLine("snGradSchemes {}");
+            OpenFoamCaseGenerator.AppendFoamFooter(sch);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "system/fvSchemes", sch.ToString(), options);
+
+            var sol = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sol, "dictionary", "system", "fvSolution");
+            OpenFoamCaseGenerator.AppendFoamFooter(sol);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "system/fvSolution", sol.ToString(), options);
+        }
+
+        private static void WriteFluidSystemFiles(
+            string caseDir,
+            OpenFoamOptions options,
+            OpenFoamChtOptions cht,
+            ChtRegionSpec r,
+            FluidThermalProperties fluid)
+        {
+            string res = F(Math.Max(cht.ResidualTarget, 1e-8f));
+            bool coupled = cht.EnableBuoyancy || !ResolveEquationOfState(r, cht, fluid).Equals("rhoConst", StringComparison.Ordinal);
+            string hRelax = coupled ? "0.9" : "0.95";
+
+            var sch = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sch, "dictionary", $"system/{r.Name}", "fvSchemes");
+            sch.AppendLine("ddtSchemes\n{\n    default         steadyState;\n}");
+            sch.AppendLine("gradSchemes\n{\n    default         Gauss linear;\n}");
+            sch.AppendLine("divSchemes");
+            sch.AppendLine("{");
+            sch.AppendLine("    default         none;");
+            sch.AppendLine("    div(phi,U)      bounded Gauss linearUpwind grad(U);");
+            sch.AppendLine("    div(phi,h)      bounded Gauss upwind;");
+            sch.AppendLine("    div(phi,K)      bounded Gauss linearUpwind default;");
+            sch.AppendLine("    div(phid,p)     bounded Gauss upwind;");
+            sch.AppendLine("    div(phi,k)      bounded Gauss upwind;");
+            sch.AppendLine("    div(phi,omega)  bounded Gauss upwind;");
+            sch.AppendLine("    div(phi,epsilon) bounded Gauss upwind;");
+            sch.AppendLine("    div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;");
+            sch.AppendLine("}");
+            sch.AppendLine("laplacianSchemes\n{\n    default         Gauss linear limited 0.5;\n}");
+            sch.AppendLine("interpolationSchemes\n{\n    default         linear;\n}");
+            sch.AppendLine("snGradSchemes\n{\n    default         limited 0.5;\n}");
+            sch.AppendLine("fluxRequired\n{\n    default         no;\n    p_rgh           ;\n}");
+            sch.AppendLine("wallDist\n{\n    method          meshWave;\n}");
+            OpenFoamCaseGenerator.AppendFoamFooter(sch);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"system/{r.Name}/fvSchemes", sch.ToString(), options);
+
+            var sol = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sol, "dictionary", $"system/{r.Name}", "fvSolution");
+            sol.AppendLine("solvers");
+            sol.AppendLine("{");
+            sol.AppendLine("    rho");
+            sol.AppendLine("    {");
+            sol.AppendLine("        solver          PCG;");
+            sol.AppendLine("        preconditioner  DIC;");
+            sol.AppendLine("        tolerance       1e-7;");
+            sol.AppendLine("        relTol          0;");
+            sol.AppendLine("    }");
+            sol.AppendLine("    p_rgh");
+            sol.AppendLine("    {");
+            sol.AppendLine("        solver          PCG;");
+            sol.AppendLine("        preconditioner  DIC;");
+            sol.AppendLine("        tolerance       1e-7;");
+            sol.AppendLine("        relTol          0.01;");
+            sol.AppendLine("        maxIter         500;");
+            sol.AppendLine("    }");
+            sol.AppendLine("    \"(U|h|e|k|omega|epsilon)\"");
+            sol.AppendLine("    {");
+            sol.AppendLine("        solver          PBiCGStab;");
+            sol.AppendLine("        preconditioner  DILU;");
+            sol.AppendLine("        tolerance       1e-9;");
+            sol.AppendLine("        relTol          0.05;");
+            sol.AppendLine("    }");
+            sol.AppendLine("}");
+            sol.AppendLine("SIMPLE");
+            sol.AppendLine("{");
+            sol.AppendLine("    momentumPredictor yes;");
+            sol.AppendLine("    nNonOrthogonalCorrectors 1;");
+            sol.AppendLine("    residualControl");
+            sol.AppendLine("    {");
+            sol.AppendLine($"        p_rgh           {res};");
+            sol.AppendLine($"        U               {res};");
+            sol.AppendLine($"        \"(h|e)\"         {res};");
+            sol.AppendLine($"        \"(k|omega|epsilon)\" {res};");
+            sol.AppendLine("    }");
+            sol.AppendLine("}");
+            sol.AppendLine("relaxationFactors");
+            sol.AppendLine("{");
+            sol.AppendLine("    fields\n    {\n        rho             1;\n        p_rgh           0.3;\n    }");
+            sol.AppendLine($"    equations\n    {{\n        U               0.7;\n        \"(h|e)\"         {hRelax};\n        \"(k|omega|epsilon)\" 0.7;\n    }}");
+            sol.AppendLine("}");
+            OpenFoamCaseGenerator.AppendFoamFooter(sol);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"system/{r.Name}/fvSolution", sol.ToString(), options);
+        }
+
+        private static void WriteSolidSystemFiles(
+            string caseDir,
+            OpenFoamOptions options,
+            OpenFoamChtOptions cht,
+            ChtRegionSpec r)
+        {
+            string res = F(Math.Max(cht.ResidualTarget, 1e-8f));
+
+            var sch = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sch, "dictionary", $"system/{r.Name}", "fvSchemes");
+            sch.AppendLine("ddtSchemes\n{\n    default         steadyState;\n}");
+            sch.AppendLine("gradSchemes\n{\n    default         Gauss linear;\n}");
+            sch.AppendLine("divSchemes\n{\n    default         Gauss linear;\n}");
+            sch.AppendLine("laplacianSchemes\n{\n    default         Gauss linear limited 0.5;\n}");
+            sch.AppendLine("interpolationSchemes\n{\n    default         linear;\n}");
+            sch.AppendLine("snGradSchemes\n{\n    default         limited 0.5;\n}");
+            OpenFoamCaseGenerator.AppendFoamFooter(sch);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"system/{r.Name}/fvSchemes", sch.ToString(), options);
+
+            var sol = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sol, "dictionary", $"system/{r.Name}", "fvSolution");
+            sol.AppendLine("solvers");
+            sol.AppendLine("{");
+            sol.AppendLine("    h");
+            sol.AppendLine("    {");
+            sol.AppendLine("        solver          PCG;");
+            sol.AppendLine("        preconditioner  DIC;");
+            sol.AppendLine("        tolerance       1e-9;");
+            sol.AppendLine("        relTol          0.01;");
+            sol.AppendLine("        maxIter         500;");
+            sol.AppendLine("    }");
+            sol.AppendLine("}");
+            sol.AppendLine("SIMPLE");
+            sol.AppendLine("{");
+            sol.AppendLine("    nNonOrthogonalCorrectors 1;");
+            sol.AppendLine("    residualControl");
+            sol.AppendLine("    {");
+            sol.AppendLine($"        \"(h|e)\"         {res};");
+            sol.AppendLine("    }");
+            sol.AppendLine("}");
+            sol.AppendLine("relaxationFactors\n{\n    fields {}\n    equations\n    {\n        h               1;\n    }\n}");
+            OpenFoamCaseGenerator.AppendFoamFooter(sol);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"system/{r.Name}/fvSolution", sol.ToString(), options);
+        }
+
+        private static void WriteControlDict(
+            string caseDir,
+            OpenFoamOptions options,
+            OpenFoamChtOptions cht,
+            ChtCaseMetadata metadata)
+        {
+            int endTime = Math.Max(1, cht.OuterIterations);
+            int writeInterval = Math.Max(1, Math.Min(cht.WriteInterval, endTime));
+
+            var sb = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sb, "dictionary", "system", "controlDict");
+            sb.AppendLine($"application     {SolverApplication};");
+            sb.AppendLine("startFrom       startTime;");
+            sb.AppendLine("startTime       0;");
+            sb.AppendLine("stopAt          endTime;");
+            sb.AppendLine($"endTime         {endTime};");
+            sb.AppendLine("deltaT          1;");
+            sb.AppendLine("writeControl    timeStep;");
+            sb.AppendLine($"writeInterval   {writeInterval};");
+            sb.AppendLine("purgeWrite      3;");
+            sb.AppendLine("writeFormat     ascii;");
+            sb.AppendLine("writePrecision  8;");
+            sb.AppendLine("writeCompression off;");
+            sb.AppendLine("timeFormat      general;");
+            sb.AppendLine("timePrecision   8;");
+            sb.AppendLine("runTimeModifiable true;");
+            sb.AppendLine();
+            sb.AppendLine("functions");
+            sb.AppendLine("{");
+
+            static string PatchSelector(IReadOnlyList<string> patches)
+                => patches.Count == 1 ? patches[0] : $"\"({string.Join("|", patches)})\"";
+
+            foreach (ChtRegionMetadata r in metadata.Regions)
+            {
+                if (!r.IsSolid)
+                {
+                    if (r.InletPatches.Count > 0)
+                    {
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_inletBulkT", r.Name, PatchSelector(r.InletPatches), "weightedAverage", "phi", "T");
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowIn", r.Name, PatchSelector(r.InletPatches), "sum", null, "phi");
+                    }
+                    if (r.OutletPatches.Count > 0)
+                    {
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_outletBulkT", r.Name, PatchSelector(r.OutletPatches), "weightedAverage", "phi", "T");
+                        WriteSurfaceFieldValue(sb, $"cht_{r.Name}_massFlowOut", r.Name, PatchSelector(r.OutletPatches), "sum", null, "phi");
+                    }
+                    if (r.CoupledPatches.Count > 0)
+                    {
+                        WriteWallHeatFlux(sb, $"cht_{r.Name}_wallHeatFlux", r.Name, r.CoupledPatches);
+                    }
+                }
+                else
+                {
+                    WriteVolFieldValue(sb, $"cht_{r.Name}_tempMax", r.Name, "max", "T");
+                    WriteVolFieldValue(sb, $"cht_{r.Name}_tempMin", r.Name, "min", "T");
+                    var whfPatches = r.CoupledPatches.Concat(r.BasePatches).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (whfPatches.Count > 0)
+                    {
+                        WriteWallHeatFlux(sb, $"cht_{r.Name}_wallHeatFlux", r.Name, whfPatches);
+                    }
+                }
+            }
+
+            sb.AppendLine("}");
+            OpenFoamCaseGenerator.AppendFoamFooter(sb);
+            OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "system/controlDict", sb.ToString(), options);
+        }
+
+        private static void WriteSurfaceFieldValue(
+            StringBuilder sb, string name, string region, string patchSelector, string operation, string? weightField, string field)
+        {
+            sb.AppendLine($"    {name}");
+            sb.AppendLine("    {");
+            sb.AppendLine("        type            surfaceFieldValue;");
+            sb.AppendLine("        libs            (fieldFunctionObjects);");
+            sb.AppendLine($"        region          {region};");
+            sb.AppendLine("        writeControl    writeTime;");
+            sb.AppendLine("        log             false;");
+            sb.AppendLine("        writeFields     false;");
+            sb.AppendLine("        regionType      patch;");
+            sb.AppendLine($"        name            {patchSelector};");
+            sb.AppendLine($"        operation       {operation};");
+            if (weightField != null)
+                sb.AppendLine($"        weightField     {weightField};");
+            sb.AppendLine($"        fields          ({field});");
+            sb.AppendLine("    }");
+        }
+
+        private static void WriteVolFieldValue(StringBuilder sb, string name, string region, string operation, string field)
+        {
+            sb.AppendLine($"    {name}");
+            sb.AppendLine("    {");
+            sb.AppendLine("        type            volFieldValue;");
+            sb.AppendLine("        libs            (fieldFunctionObjects);");
+            sb.AppendLine($"        region          {region};");
+            sb.AppendLine("        writeControl    writeTime;");
+            sb.AppendLine("        log             false;");
+            sb.AppendLine("        writeFields     false;");
+            sb.AppendLine("        regionType      all;");
+            sb.AppendLine($"        operation       {operation};");
+            sb.AppendLine($"        fields          ({field});");
+            sb.AppendLine("    }");
+        }
+
+        private static void WriteWallHeatFlux(StringBuilder sb, string name, string region, IReadOnlyList<string> patches)
+        {
+            sb.AppendLine($"    {name}");
+            sb.AppendLine("    {");
+            sb.AppendLine("        type            wallHeatFlux;");
+            sb.AppendLine("        libs            (fieldFunctionObjects);");
+            sb.AppendLine($"        region          {region};");
+            sb.AppendLine("        executeControl  writeTime;");
+            sb.AppendLine("        writeControl    writeTime;");
+            sb.AppendLine("        log             false;");
+            sb.AppendLine($"        patches         ({string.Join(" ", patches)});");
+            sb.AppendLine("    }");
+        }
+
+        public static void WriteMetadata(string caseDir, ChtCaseMetadata metadata)
+        {
+            string path = Path.Combine(caseDir, MetadataFileName);
+            string json = JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(path, json + Environment.NewLine);
+        }
+
+        public static ChtCaseMetadata? ReadMetadata(string caseDir)
+        {
+            string path = Path.Combine(caseDir, MetadataFileName);
+            if (!File.Exists(path)) return null;
+            return JsonSerializer.Deserialize<ChtCaseMetadata>(File.ReadAllText(path));
+        }
+    }
+}

@@ -105,8 +105,7 @@ namespace FluidForge.Core
     {
         private static readonly IReadOnlyList<PresetDefinition> Catalog = BuildCatalog();
         private static readonly Dictionary<string, PresetDefinition> ByName = BuildLookup(Catalog);
-        private static readonly Dictionary<string, PresetDefinition> ByLegacyName =
-            Catalog.ToDictionary(p => p.LegacyName, StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, PresetDefinition> ByLegacyName = BuildLegacyLookup(Catalog);
         private static readonly ConcurrentDictionary<string, bool> ReportedLegacyNames = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, string> Shorthands = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -228,6 +227,14 @@ namespace FluidForge.Core
             var dict = new Dictionary<string, PresetDefinition>(StringComparer.OrdinalIgnoreCase);
             foreach (PresetDefinition item in items)
                 dict[item.Name] = item;
+            return dict;
+        }
+
+        private static Dictionary<string, PresetDefinition> BuildLegacyLookup(IReadOnlyList<PresetDefinition> items)
+        {
+            var dict = new Dictionary<string, PresetDefinition>(StringComparer.OrdinalIgnoreCase);
+            foreach (PresetDefinition item in items)
+                dict.TryAdd(item.LegacyName, item);
             return dict;
         }
 
@@ -996,6 +1003,120 @@ namespace FluidForge.Core
                             ["TurbulentPrandtl"] = 0.85f,
                             ["MaxEnergyBalanceErrorPercent"] = 2.0f,
                             ["EnergyBalanceGate"] = "Fail"
+                        }
+                    }
+                }),
+
+            new(
+                name: "Thermal:CHT:Medium",
+                domain: "Thermal",
+                flowRegime: "CHT",
+                accuracy: "Medium",
+                description: ExplorationNote + "Balanced multi-region conjugate heat transfer (chtMultiRegionSimpleFoam) with conformal splitMeshRegions interfaces (0 orphan faces), PCG/DIC + PBiCGStab/DILU, coupled solid-fluid energy balance gate (<= 2%), auto mesh calibration (5%), and Top-3 verification.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Auto",
+                        ["Tolerance"] = 0.05f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "FinalTopN",
+                        ["TopN"] = 3,
+                        ["RefinementSteps"] = 1
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/openfoam.json"] = new JsonObject
+                    {
+                        ["DomainMode"] = "Internal3D",
+                        ["MesherBackend"] = "SnappyHexMesh",
+                        ["Application"] = "chtMultiRegionSimpleFoam",
+                        ["TurbulenceModel"] = "kOmegaSST",
+                        ["BaseCellSizeMm"] = 0.0f,
+                        ["CellsPerCharacteristicLength"] = 20.0f,
+                        ["SurfaceRefinementLevelMin"] = 1,
+                        ["SurfaceRefinementLevelMax"] = 2,
+                        ["BoundaryLayerLayers"] = 0,
+                        ["TargetYPlus"] = 50.0f,
+                        ["ResidualTarget"] = 1e-4f,
+                        ["ResultMetrics"] = new JsonObject
+                        {
+                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W"
+                        },
+                        ["Cht"] = new JsonObject
+                        {
+                            ["Enabled"] = true,
+                            ["MeshingMode"] = "SnappyHexMesh",
+                            ["TurbulentPrandtl"] = 0.85f,
+                            ["MaxInterfaceOrphanFaces"] = 0,
+                            ["MaxCoupledEnergyBalanceErrorPercent"] = 2.0f,
+                            ["CoupledEnergyBalanceGate"] = "Fail",
+                            ["OuterIterations"] = 2000,
+                            ["WriteInterval"] = 100,
+                            ["ResidualTarget"] = 1e-4f
+                        }
+                    }
+                }),
+
+            new(
+                name: "Thermal:CHT:StandardFine",
+                domain: "Thermal",
+                flowRegime: "CHT",
+                accuracy: "StandardFine",
+                description: ProductionNote + "High-accuracy multi-region conjugate heat transfer (chtMultiRegionSimpleFoam) with manual fine 1.0x conformal mesh, splitMeshRegions (0 orphan faces), PCG/DIC + PBiCGStab/DILU, coupled solid-fluid energy balance gate (<= 2%), up to 4000 outer iterations, calibration & verification off.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MeshRefinementFactor"] = 1.0f,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Manual",
+                        ["Tolerance"] = 0.02f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "Off"
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/openfoam.json"] = new JsonObject
+                    {
+                        ["DomainMode"] = "Internal3D",
+                        ["MesherBackend"] = "SnappyHexMesh",
+                        ["Application"] = "chtMultiRegionSimpleFoam",
+                        ["TurbulenceModel"] = "kOmegaSST",
+                        ["BaseCellSizeMm"] = 0.0f,
+                        ["CellsPerCharacteristicLength"] = 32.0f,
+                        ["CellsPerSmallestPort"] = 12.0f,
+                        ["SurfaceRefinementLevelMin"] = 2,
+                        ["SurfaceRefinementLevelMax"] = 2,
+                        ["BoundaryLayerLayers"] = 0,
+                        ["TargetYPlus"] = 30.0f,
+                        ["ResidualTarget"] = 5e-5f,
+                        ["ResultMetrics"] = new JsonObject
+                        {
+                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W"
+                        },
+                        ["Cht"] = new JsonObject
+                        {
+                            ["Enabled"] = true,
+                            ["MeshingMode"] = "SnappyHexMesh",
+                            ["TurbulentPrandtl"] = 0.85f,
+                            ["MaxInterfaceOrphanFaces"] = 0,
+                            ["MaxCoupledEnergyBalanceErrorPercent"] = 2.0f,
+                            ["CoupledEnergyBalanceGate"] = "Fail",
+                            ["OuterIterations"] = 4000,
+                            ["WriteInterval"] = 200,
+                            ["ResidualTarget"] = 5e-5f
                         }
                     }
                 })

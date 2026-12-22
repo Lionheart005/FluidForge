@@ -510,6 +510,17 @@ namespace FluidForge.Solvers.OpenFoam
         [NativeKey("constant/thermophysicalProperties", "thermoType / mixture")]
         public OpenFoamThermalOptions? Thermal { get; set; }
 
+        // --- Multi-region conjugate heat transfer (Phase 7C) ---
+
+        /// <summary>
+        /// Optional multi-region conjugate heat transfer (<c>chtMultiRegionSimpleFoam</c>). <c>null</c> (default) or
+        /// <c>Enabled = false</c> keeps single-region cases completely unchanged.
+        /// </summary>
+        [Setting(SettingKind.Derived, "Sub-object (see the solvers/openfoam.json (Cht) section); Enabled switches the case to chtMultiRegionSimpleFoam with conformal splitMeshRegions interfaces.")]
+        [NativeKey("system/controlDict", "application")]
+        [NativeKey("constant/regionProperties", "regions")]
+        public OpenFoamChtOptions? Cht { get; set; }
+
         // --- ICalibrationSolverOptions ---
 
         /// <inheritdoc />
@@ -524,6 +535,7 @@ namespace FluidForge.Solvers.OpenFoam
         {
             var copy = (OpenFoamOptions)MemberwiseClone();
             copy.Thermal = Thermal?.Clone();
+            copy.Cht = Cht?.Clone();
             copy.InletDirection = InletDirection != null ? (float[])InletDirection.Clone() : Array.Empty<float>();
             copy.ResultMetrics = ResultMetrics != null
                 ? new Dictionary<string, string>(ResultMetrics, StringComparer.OrdinalIgnoreCase)

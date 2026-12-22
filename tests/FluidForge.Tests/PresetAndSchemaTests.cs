@@ -86,7 +86,7 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Matrix_Is_Complete_And_Validates_Against_Real_Types()
         {
-            Assert.Equal(15, SimulationPresets.All.Count);
+            Assert.Equal(17, SimulationPresets.All.Count);
 
             var expectedDomains = new[] { "External2D", "External3D", "Internal3D" };
             var expectedAccuracies = new[] { "FastAndDirty", "Medium", "StandardFine" };
@@ -191,6 +191,29 @@ namespace FluidForge.Tests
                 Assert.NotNull(openFoam);
                 ConfigSchema.Validate(typeof(OpenFoamOptions), openFoam!, $"preset:{preset.Name}/openfoam");
             }
+
+            foreach (string accuracy in new[] { "Medium", "StandardFine" })
+            {
+                string name = $"Thermal:CHT:{accuracy}";
+                Assert.True(SimulationPresets.TryGet(name, out PresetDefinition? preset), $"Missing preset {name}");
+                Assert.NotNull(preset);
+                Assert.Equal("Thermal", preset!.Domain);
+                Assert.Equal("CHT", preset.FlowRegime);
+                Assert.Equal(accuracy, preset.Accuracy);
+                Assert.False(preset.IsPlaceholder);
+
+                ConfigSchema.Validate(typeof(SimulationConfig), preset.SimulationOverrides, $"preset:{preset.Name}");
+
+                string? calMode = preset.SimulationOverrides["MeshCalibration"]?["Mode"]?.GetValue<string>();
+                if (string.Equals(calMode, "Auto", StringComparison.OrdinalIgnoreCase))
+                    Assert.Null(preset.SimulationOverrides["MeshRefinementFactor"]);
+                else if (string.Equals(calMode, "Manual", StringComparison.OrdinalIgnoreCase))
+                    Assert.NotNull(preset.SimulationOverrides["MeshRefinementFactor"]);
+
+                JsonObject? openFoam = preset.GetSolverOverrides("solvers/openfoam.json");
+                Assert.NotNull(openFoam);
+                ConfigSchema.Validate(typeof(OpenFoamOptions), openFoam!, $"preset:{preset.Name}/openfoam");
+            }
         }
 
         [Fact]
@@ -247,12 +270,17 @@ namespace FluidForge.Tests
             try
             {
                 Console.SetOut(buffer);
+                var seenLegacy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (PresetDefinition preset in SimulationPresets.All)
                 {
                     Assert.Equal($"{preset.Domain}:{preset.FlowRegime}:{preset.Accuracy}", preset.Name);
-                    Assert.Same(preset, SimulationPresets.Resolve(preset.LegacyName));
-                    Assert.Same(preset, SimulationPresets.Resolve(preset.LegacyName.ToLowerInvariant()));
                     Assert.Same(preset, SimulationPresets.Resolve(preset.Name));
+                    // New multi-regime presets (e.g. Thermal:CHT:*) share Domain:Accuracy with the original preset.
+                    if (seenLegacy.Add(preset.LegacyName))
+                    {
+                        Assert.Same(preset, SimulationPresets.Resolve(preset.LegacyName));
+                        Assert.Same(preset, SimulationPresets.Resolve(preset.LegacyName.ToLowerInvariant()));
+                    }
                 }
             }
             finally

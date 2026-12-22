@@ -65,6 +65,227 @@
       "default": 0,
       "description": "OpenFOAM: system/blockMeshDict \u2192 blocks (cell counts) (value computed by FluidForge). Auto sizing: minimum surface cells across the smallest port."
     },
+    "Cht": {
+      "type": "object",
+      "properties": {
+        "CoupledEnergyBalanceGate": {
+          "type": "string",
+          "default": "Fail",
+          "description": "FluidForge only (no OpenFOAM keyword). Gate switch for MaxCoupledEnergyBalanceErrorPercent (Off / Warn / Fail)."
+        },
+        "EnableBuoyancy": {
+          "type": "boolean",
+          "default": false,
+          "description": "OpenFOAM: constant/g \u2192 value (value computed by FluidForge). false writes value (0 0 0) to constant/g; true writes Gravity."
+        },
+        "Enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "OpenFOAM: system/controlDict \u2192 application; constant/regionProperties \u2192 regions (value computed by FluidForge). true: application chtMultiRegionSimpleFoam, writes regionProperties, per-region constant/0/system dicts, and runs splitMeshRegions -cellZones."
+        },
+        "Gravity": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "OpenFOAM: constant/g \u2192 value (value computed by FluidForge). Written to constant/g only when EnableBuoyancy is true."
+        },
+        "InitialTemperatureK": {
+          "type": "number",
+          "default": 293.15,
+          "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 internalField (written 1:1). Initial uniform temperature T across solid and fluid regions unless overridden by region InletTemperatureK."
+        },
+        "MaxCoupledEnergyBalanceErrorPercent": {
+          "type": "number",
+          "default": 2,
+          "description": "FluidForge only (no OpenFOAM keyword). Gate: coupled solid-fluid energy balance error above this fails (Fail) or warns (Warn)."
+        },
+        "MaxInterfaceOrphanFaces": {
+          "type": "integer",
+          "default": 0,
+          "description": "FluidForge only (no OpenFOAM keyword). Gate: fails the run if mismatched or one-sided coupled mappedWall faces exceed this count (0 = strictly conformal)."
+        },
+        "MeshingMode": {
+          "type": "string",
+          "default": "SnappyHexMesh",
+          "description": "FluidForge only (no OpenFOAM keyword). Selects conformal multi-region meshing Dict generation: SnappyHexMesh (cellZoneInside inside) or BlockMeshTopoSet (structured topoSet cellZones)."
+        },
+        "OuterIterations": {
+          "type": "integer",
+          "default": 1500,
+          "description": "OpenFOAM: system/controlDict \u2192 endTime (written 1:1). Written to system/controlDict endTime when Cht.Enabled is true."
+        },
+        "ReferencePressurePa": {
+          "type": "number",
+          "default": 101325,
+          "description": "OpenFOAM: 0/\u003Cregion\u003E/p_rgh \u2192 internalField / boundaryField.\u003Coutlet\u003E.value; 0/\u003Cregion\u003E/p \u2192 internalField (written 1:1). Absolute pressure in Pa for outlet p_rgh and initial p/p_rgh fields across regions."
+        },
+        "Regions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "AdiabaticPatches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 boundaryField.\u003Cadiabatic\u003E (written 1:1). External wall patches with zeroGradient temperature."
+              },
+              "BaseHeatFluxWm2": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 boundaryField.\u003Cbase\u003E.q (written 1:1). Written as externalWallHeatFluxTemperature (mode flux, kappaMethod solidThermo) when BaseTemperatureK \u003C= 0."
+              },
+              "BasePatches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 boundaryField.\u003Cbase\u003E (written 1:1). Heated/controlled external boundary patches on this solid region."
+              },
+              "BaseTemperatureK": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 boundaryField.\u003Cbase\u003E.value (written 1:1). Written as fixedValue uniform \u003CT\u003E on BasePatches when \u003E 0."
+              },
+              "CustomDensityKgM3": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 mixture.equationOfState.rho (written 1:1). Custom material only: rho / rho0."
+              },
+              "CustomDynamicViscosityPaS": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 mixture.transport.mu (written 1:1). Custom fluid only: dynamic viscosity mu."
+              },
+              "CustomMolarMassKgKmol": {
+                "type": "number",
+                "default": 28.96,
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 mixture.specie.molWeight (written 1:1). Custom material only: specie molWeight."
+              },
+              "CustomSpecificHeatJkgK": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 mixture.thermodynamics.Cp (written 1:1). Custom material only: specific heat capacity Cp."
+              },
+              "CustomThermalConductivityWmK": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 mixture.transport.kappa / Pr (value computed by FluidForge). Custom solid: written as transport.kappa; custom fluid: written as Pr = mu*cp/k."
+              },
+              "EquationOfState": {
+                "type": "string",
+                "default": "Auto",
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 thermoType.equationOfState (value computed by FluidForge). Auto uses Boussinesq when EnableBuoyancy is true for liquids, else the preset default."
+              },
+              "InletDirection": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/U \u2192 boundaryField.\u003Cinlet\u003E.value (value computed by FluidForge). Normalized direction vector for fixedValue inlet velocity."
+              },
+              "InletPatches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 boundaryField.\u003Cinlet\u003E; 0/\u003Cregion\u003E/U \u2192 boundaryField.\u003Cinlet\u003E (written 1:1). Inlet patches receiving InletTemperatureK and InletVelocityMs / VolumetricFlowRate."
+              },
+              "InletTemperatureK": {
+                "type": "number",
+                "default": 293.15,
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 boundaryField.\u003Cinlet\u003E.value (written 1:1). Fixed inlet temperature and outlet backflow value for this fluid region."
+              },
+              "InletVelocityMs": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/U \u2192 boundaryField.\u003Cinlet\u003E.value (value computed by FluidForge). Multiplied by normalized InletDirection for fixedValue U on the inlet patch."
+              },
+              "InsidePoint": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.locationsInMesh (written 1:1). Optional (x y z) location inside the region for snappyHexMesh castellatedMeshControls.locationsInMesh."
+              },
+              "Kind": {
+                "type": "string",
+                "default": "Fluid",
+                "description": "OpenFOAM: constant/regionProperties \u2192 regions; constant/\u003Cregion\u003E/thermophysicalProperties \u2192 thermoType.type (value computed by FluidForge). Fluid -\u003E heRhoThermo \u002B flow/turbulence fields under fluid(...); Solid -\u003E heSolidThermo \u002B T/p under solid(...)."
+              },
+              "MaterialPreset": {
+                "type": "string",
+                "default": "Water_20C",
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/thermophysicalProperties \u2192 mixture (value computed by FluidForge). Resolved via ThermalMaterials (Solvers.Common); Custom reads the Custom* properties of this region."
+              },
+              "Name": {
+                "type": "string",
+                "default": "",
+                "description": "OpenFOAM: constant/regionProperties \u2192 regions (written 1:1). OpenFOAM region and cellZone name written to constant/regionProperties."
+              },
+              "OutletPatches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/p_rgh \u2192 boundaryField.\u003Coutlet\u003E (written 1:1). Outlet patches with fixedValue p_rgh = ReferencePressurePa and inletOutlet T/U."
+              },
+              "RefinementLevelMax": {
+                "type": "integer",
+                "default": 2,
+                "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.refinementSurfaces.\u003Cregion\u003E.level (written 1:1). Second value of refinementSurfaces.\u003Cregion\u003E.level."
+              },
+              "RefinementLevelMin": {
+                "type": "integer",
+                "default": 1,
+                "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.refinementSurfaces.\u003Cregion\u003E.level (written 1:1). First value of refinementSurfaces.\u003Cregion\u003E.level."
+              },
+              "SurfaceFile": {
+                "type": "string",
+                "default": "",
+                "description": "OpenFOAM: system/snappyHexMeshDict \u2192 geometry / castellatedMeshControls.refinementSurfaces (written 1:1). triSurfaceMesh file name under constant/triSurface/ used with cellZoneInside inside."
+              },
+              "TurbulenceModel": {
+                "type": "string",
+                "default": "",
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/turbulenceProperties \u2192 RAS.RASModel (written 1:1). Empty inherits OpenFoamOptions.TurbulenceModel; \u0027laminar\u0027 writes simulationType laminar."
+              },
+              "VolumetricFlowRate": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: 0/\u003Cregion\u003E/U \u2192 boundaryField.\u003Cinlet\u003E.volumetricFlowRate (written 1:1). Used with flowRateInletVelocity when InletVelocityMs \u003C= 0."
+              },
+              "VolumetricHeatSourceWm3": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: constant/\u003Cregion\u003E/fvOptions \u2192 heatSource.injectionRateSuSp.h (value computed by FluidForge). Writes scalarSemiImplicitSource (specific rate = Q_vol) to constant/\u003Cregion\u003E/fvOptions when != 0."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "OpenFOAM: constant/regionProperties \u2192 regions (value computed by FluidForge). Each entry defines a cellZone/region under fluid(...) or solid(...) in constant/regionProperties."
+        },
+        "ResidualTarget": {
+          "type": "number",
+          "default": 1E-05,
+          "description": "OpenFOAM: system/\u003Cregion\u003E/fvSolution \u2192 SIMPLE.residualControl (written 1:1). Written to SIMPLE.residualControl in system/\u003Cregion\u003E/fvSolution."
+        },
+        "TurbulentPrandtl": {
+          "type": "number",
+          "default": 0.85,
+          "description": "OpenFOAM: constant/\u003Cfluid\u003E/turbulenceProperties \u2192 RAS.\u003Cmodel\u003ECoeffs.Prt; 0/\u003Cfluid\u003E/alphat \u2192 boundaryField.\u003Cwall\u003E.Prt (written 1:1). Written to RAS turbulence coefficients and alphat wall functions of turbulent fluid regions."
+        },
+        "WriteInterval": {
+          "type": "integer",
+          "default": 100,
+          "description": "OpenFOAM: system/controlDict \u2192 writeInterval (written 1:1). Written to system/controlDict writeInterval when Cht.Enabled is true."
+        }
+      },
+      "additionalProperties": false,
+      "description": "OpenFOAM: system/controlDict \u2192 application; constant/regionProperties \u2192 regions (value computed by FluidForge). Sub-object (see the solvers/openfoam.json (Cht) section); Enabled switches the case to chtMultiRegionSimpleFoam with conformal splitMeshRegions interfaces."
+    },
     "ConvergenceCheckInterval": {
       "type": "integer",
       "default": 0,
