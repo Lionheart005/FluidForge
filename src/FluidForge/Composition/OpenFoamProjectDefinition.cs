@@ -1,3 +1,4 @@
+using System;
 using FluidForge.Core;
 using FluidForge.Kernels.PicoGk;
 using FluidForge.Solvers.OpenFoam;
@@ -24,7 +25,18 @@ namespace FluidForge.Composition
         public abstract IGeometryGenerator CreateGeometry(ProjectContext context);
 
         /// <inheritdoc />
-        public abstract IFitnessCalculator CreateFitness(ProjectContext context);
+        public virtual IFitnessCalculator CreateFitness(ProjectContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            bool hasObjectives = context.Project.Objectives is { Count: > 0 };
+            bool hasConstraints = context.Project.Constraints is { Count: > 0 };
+            if (hasObjectives || hasConstraints)
+                return new DeclarativeObjectiveEvaluator(context.Project);
+
+            throw new InvalidOperationException(
+                $"[CONFIG] Project '{Name}' defines no fitness: declare 'Objectives' (and optionally 'Constraints') in project.json "
+                + "or override CreateFitness in the project definition.");
+        }
 
         /// <inheritdoc />
         public virtual IGeometryConstraintEvaluator? CreateGeometryConstraints(ProjectContext context) => null;

@@ -196,6 +196,14 @@ namespace FluidForge.Core
             // =========================================================
             for (int iter = 1; iter <= _context.Config.MaxIterations; iter++)
             {
+                if (IsRedundantFixedBaselineRun(iter))
+                {
+                    Console.WriteLine(
+                        $"{OutputConventions.SystemTag} Skipping Gen1/Var1: MaxIterations = 1, VariantsPerIteration = 1 and no free parameter, "
+                        + "so it would repeat the baseline (run 0) identically.");
+                    break;
+                }
+
                 SimulationLog.PrintIterationBanner(iter, _context.Config.MaxIterations);
 
                 List<ModelRecord> evaluationPool;
@@ -381,6 +389,27 @@ namespace FluidForge.Core
             DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context), SpecVersion); // Phase 6 (6A.2): final diagnostics; SI-6
         }
 
+        /// <summary>
+        /// True when Gen1/Var1 would evaluate the very same design as the baseline (run 0) a second time:
+        /// a baseline record exists, the run is exactly one iteration of one variant, and no parameter is free
+        /// (no parameters at all, or every parameter has <c>Min == Max</c> bounds). A parameter without bounds counts as
+        /// free (some algorithms derive their own range), so real searches keep their existing behavior.
+        /// </summary>
+        private bool IsRedundantFixedBaselineRun(int iteration)
+        {
+            if (iteration != 1 || _context.Config.MaxIterations != 1 || _context.Config.VariantsPerIteration != 1)
+                return false;
+            if (!_context.History.Any(r => r.Iteration == BaselineIteration && r.Variant == 0 && !r.SimulationFailed))
+                return false;
+
+            foreach (string name in _context.CurrentBaseParameters.Keys)
+            {
+                if (!_context.Project.ParameterBounds.TryGetValue(name, out var bounds) || bounds.Min != bounds.Max)
+                    return false;
+            }
+            return true;
+        }
+
         private void RunScheduledJanitor(string trigger)
         {
             StorageConfig storage = _context.Config.Storage ?? new StorageConfig();
@@ -509,16 +538,20 @@ namespace FluidForge.Core
         /// <summary>
         /// Evaluates a single variant through the full pipeline and optionally computes its fitness/objectives.
         /// Optional <paramref name="seedArtifacts"/> pre-populates <see cref="ModelRecord.Artifacts"/> (for example,
-        /// transformed or topology-optimized geometry from an upstream workflow step).
+        /// transformed or topology-optimized geometry from an upstream workflow step). Optional
+        /// <paramref name="seedMetrics"/> pre-populates <see cref="ModelRecord.PassiveParameters"/> before the solver
+        /// stages run (without overwriting keys the pipeline sets itself), so metric-driven inputs such as FEM
+        /// <c>LoadFromMetrics</c> can read upstream metrics.
         /// </summary>
         public ModelRecord EvaluateVariant(
             Dictionary<string, float> parameters,
             int iteration,
             int variant,
             bool evaluateFitness = true,
-            IReadOnlyDictionary<string, string>? seedArtifacts = null)
+            IReadOnlyDictionary<string, string>? seedArtifacts = null,
+            IReadOnlyDictionary<string, float>? seedMetrics = null)
         {
-            ModelRecord record = RunPipeline(parameters, iteration, variant, seedArtifacts: seedArtifacts);
+            ModelRecord record = RunPipeline(parameters, iteration, variant, seedArtifacts: seedArtifacts, seedMetrics: seedMetrics);
             if (evaluateFitness && !record.SimulationFailed)
             {
                 _optimizer.EvaluateAndSelectBest(new List<ModelRecord> { record }, _context);
@@ -542,7 +575,8 @@ namespace FluidForge.Core
             string? customTag = null,
             string? customFidelityLevel = null,
             int? customMaxSolverIterations = null,
-            IReadOnlyDictionary<string, string>? seedArtifacts = null)
+            IReadOnlyDictionary<string, string>? seedArtifacts = null,
+            IReadOnlyDictionary<string, float>? seedMetrics = null)
         {
             float oldFactor = _context.EffectiveMeshRefinementFactor;
             string oldTag = _context.CurrentRunTag;
@@ -574,7 +608,7 @@ namespace FluidForge.Core
                 if (_journal == null)
                 {
                     var directStopwatch = Stopwatch.StartNew();
-                    ModelRecord directRecord = RunPipelineCore(parameters, iteration, variant, seedArtifacts);
+                    ModelRecord directRecord = RunPipelineCore(parameters, iteration, variant, seedArtifacts, seedMetrics);
                     directStopwatch.Stop();
                     LastCallDurationSeconds = directStopwatch.Elapsed.TotalSeconds;
                     return directRecord;
@@ -594,7 +628,7 @@ namespace FluidForge.Core
                 }
 
                 var sw = Stopwatch.StartNew();
-                ModelRecord record = RunPipelineCore(parameters, iteration, variant, seedArtifacts);
+                ModelRecord record = RunPipelineCore(parameters, iteration, variant, seedArtifacts, seedMetrics);
                 sw.Stop();
                 double elapsedSeconds = sw.Elapsed.TotalSeconds;
                 LastCallDurationSeconds = elapsedSeconds;
@@ -616,7 +650,8 @@ namespace FluidForge.Core
             Dictionary<string, float> parameters,
             int iteration,
             int variant,
-            IReadOnlyDictionary<string, string>? seedArtifacts = null)
+            IReadOnlyDictionary<string, string>? seedArtifacts = null,
+            IReadOnlyDictionary<string, float>? seedMetrics = null)
         {
             // Rubber-band scaling using the project's dimensional parameters.
             // When disabled, Create() returns a neutral identity instance (ShrinkFactor = 1).
@@ -636,6 +671,17 @@ namespace FluidForge.Core
                     : _context.CurrentFidelityLevel
             };
             record.PassiveParameters["MeshRefinementFactor"] = _context.EffectiveMeshRefinementFactor;
+
+            // Upstream metrics (Level-2 Evaluate steps) are visible to the solver stages, e.g. FEM LoadFromMetrics.
+            // Keys the pipeline already set (MeshRefinementFactor, later geometry metrics, ScaleFactor) win.
+            if (seedMetrics != null)
+            {
+                foreach (var kvp in seedMetrics)
+                {
+                    if (!string.IsNullOrWhiteSpace(kvp.Key) && !record.PassiveParameters.ContainsKey(kvp.Key))
+                        record.PassiveParameters[kvp.Key] = kvp.Value;
+                }
+            }
 
             if (seedArtifacts != null && seedArtifacts.Count > 0)
             {
@@ -660,6 +706,24 @@ namespace FluidForge.Core
                         : s.InputGeometryArtifactKey;
                     return record.Artifacts.TryGetValue(key, out string? p) && !string.IsNullOrWhiteSpace(p);
                 });
+
+            // A stage that names its own InputGeometry key must never be fed the upstream primary geometry in its
+            // place: if the seed lacks that key the geometry is not treated as seeded (it is regenerated) and we say so.
+            if (!allStageGeometriesSeeded && seedArtifacts != null && seedArtifacts.Count > 0)
+            {
+                foreach (SolverStage s in _stages)
+                {
+                    string? explicitKey = s.InputGeometryArtifactKey;
+                    if (string.IsNullOrWhiteSpace(explicitKey)
+                        || string.Equals(explicitKey, OutputConventions.PrimaryGeometryArtifactKey, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (record.Artifacts.TryGetValue(explicitKey, out string? seeded) && !string.IsNullOrWhiteSpace(seeded))
+                        continue;
+                    SimulationLog.Warning(
+                        $"Stage '{s.Id}' reads InputGeometry '{explicitKey}', which the upstream step did not produce "
+                        + $"(seeded artifacts: {string.Join(", ", seedArtifacts.Keys)}); the upstream primary geometry is NOT substituted.");
+                }
+            }
 
             GeometryResult geoResult;
             if (allStageGeometriesSeeded)

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace FluidForge.Core.Workflow
@@ -124,9 +125,9 @@ namespace FluidForge.Core.Workflow
                 string stepDir = Path.Combine(workflowDir, stepId);
                 Directory.CreateDirectory(stepDir);
                 string candidatesPath = Path.Combine(stepDir, CandidatesFileName);
-                string configHash = ComputeStepConfigHash(step);
+                string configHash = ComputeStepConfigHash(step, baseContext);
 
-                WorkflowStepState stepState = EnsureStepState(state, step);
+                WorkflowStepState stepState = EnsureStepState(state, step, baseContext);
 
                 if (resume
                     && stepState.Status == WorkflowStepStatus.Completed
@@ -513,6 +514,8 @@ namespace FluidForge.Core.Workflow
             session.Controller.PinRegistry = pinRegistry;
 
             var evaluated = new List<CandidateRecord>(incoming.Count);
+            int failedCount = 0;
+            var failureDetails = new List<string>();
 
             for (int i = 0; i < incoming.Count; i++)
             {
@@ -529,9 +532,16 @@ namespace FluidForge.Core.Workflow
                     iter,
                     varIdx,
                     evaluateFitness: true,
-                    seedArtifacts: source.Artifacts);
+                    seedArtifacts: source.Artifacts,
+                    seedMetrics: source.Metrics);
 
                 CandidateRecord updated = CandidateRecord.FromModelRecord(modelRecord, stepId);
+                if (modelRecord.SimulationFailed)
+                {
+                    failedCount++;
+                    string reason = string.IsNullOrWhiteSpace(modelRecord.FailureReason) ? "simulation aborted" : modelRecord.FailureReason;
+                    failureDetails.Add($"{updated.CandidateId} ({reason})");
+                }
                 if (!string.IsNullOrWhiteSpace(source.CandidateId))
                     updated.CandidateId = source.CandidateId;
 
@@ -554,6 +564,22 @@ namespace FluidForge.Core.Workflow
                     updated.Metadata[kvp.Key] = kvp.Value;
 
                 evaluated.Add(updated);
+            }
+
+            // Every evaluated candidate aborted: the step has no usable result, so it must not report Completed
+            // (the journal is deliberately not marked completed so --resume retries the evaluations).
+            if (evaluated.Count > 0 && failedCount == evaluated.Count)
+            {
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ErrorTag} Evaluate step '{stepId}' failed: all {evaluated.Count} candidate evaluation(s) aborted "
+                    + $"({string.Join("; ", failureDetails)}). See the [ERROR] lines above for the cause.");
+            }
+
+            if (failedCount > 0)
+            {
+                SimulationLog.Warning(
+                    $"[WORKFLOW] Evaluate step '{stepId}': {failedCount}/{evaluated.Count} candidate evaluation(s) aborted "
+                    + $"({string.Join("; ", failureDetails)}); continuing with the remaining candidates.");
             }
 
             session.Journal?.MarkCompleted();
@@ -638,7 +664,7 @@ namespace FluidForge.Core.Workflow
             {
                 WorkflowState loaded = WorkflowState.Load(statePath);
                 foreach (WorkflowStepConfig step in orderedSteps)
-                    EnsureStepState(loaded, step);
+                    EnsureStepState(loaded, step, baseContext);
                 return loaded;
             }
 
@@ -652,12 +678,12 @@ namespace FluidForge.Core.Workflow
             };
 
             foreach (WorkflowStepConfig step in orderedSteps)
-                EnsureStepState(fresh, step);
+                EnsureStepState(fresh, step, baseContext);
 
             return fresh;
         }
 
-        private static WorkflowStepState EnsureStepState(WorkflowState state, WorkflowStepConfig step)
+        private static WorkflowStepState EnsureStepState(WorkflowState state, WorkflowStepConfig step, ProjectContext? context = null)
         {
             string stepId = step.Id.Trim();
             WorkflowStepState? existing = state.FindStep(stepId);
@@ -669,17 +695,90 @@ namespace FluidForge.Core.Workflow
                 StepId = stepId,
                 StepType = step.Type,
                 Status = WorkflowStepStatus.Pending,
-                ConfigHash = ComputeStepConfigHash(step)
+                ConfigHash = ComputeStepConfigHash(step, context)
             };
             state.Steps.Add(created);
             return created;
         }
 
         public static string ComputeStepConfigHash(WorkflowStepConfig step)
+            => ComputeStepConfigHash(step, null);
+
+        /// <summary>
+        /// Hash of everything that decides whether a completed step may be skipped by <c>--resume</c>: the step
+        /// definition plus (when <paramref name="context"/> is given) the stage list the step runs with (steps that do
+        /// not declare their own <c>Stages</c> inherit <c>simulation.json</c>) and the committed
+        /// <c>solvers/*.json</c> files. Machine-specific <c>*.local.json</c> files are excluded and the file content is
+        /// canonicalized (comments/whitespace/line endings/key order) so Windows/WSL checkouts hash identically.
+        /// Without such inputs the result equals the plain step hash (existing <c>workflow-state.json</c> files stay valid).
+        /// </summary>
+        public static string ComputeStepConfigHash(WorkflowStepConfig step, ProjectContext? context)
         {
             string serialized = JsonSerializer.Serialize(step, HashJsonOptions);
+
+            if (context != null)
+            {
+                var extra = new StringBuilder();
+
+                if (step.Stages == null && context.Simulation.Stages is { Count: > 0 } inheritedStages)
+                    extra.Append("\n#stages:").Append(JsonSerializer.Serialize(inheritedStages, HashJsonOptions));
+
+                string? solversDir = string.IsNullOrWhiteSpace(context.ProjectDirectory)
+                    ? null
+                    : Path.Combine(context.ProjectDirectory, "solvers");
+                if (solversDir != null && Directory.Exists(solversDir))
+                {
+                    foreach (string file in Directory.EnumerateFiles(solversDir, "*.json")
+                                 .Where(f => !f.EndsWith(JsonConfigLoader.MachineSpecificSuffix, StringComparison.OrdinalIgnoreCase))
+                                 .OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal))
+                    {
+                        extra.Append("\n#solvers/").Append(Path.GetFileName(file).ToLowerInvariant())
+                            .Append(':').Append(CanonicalizeJsonFile(file));
+                    }
+                }
+
+                if (extra.Length > 0)
+                    serialized += extra.ToString();
+            }
+
             byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(serialized));
             return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+
+        private static string CanonicalizeJsonFile(string path)
+        {
+            string text;
+            try { text = File.ReadAllText(path); }
+            catch (IOException) { return "(unreadable)"; }
+
+            try
+            {
+                JsonNode? node = JsonNode.Parse(
+                    text,
+                    documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                return CanonicalJson(node);
+            }
+            catch (JsonException)
+            {
+                return text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+            }
+        }
+
+        private static string CanonicalJson(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    return "{" + string.Join(",", obj
+                        .OrderBy(kvp => kvp.Key, StringComparer.Ordinal)
+                        .Select(kvp => JsonSerializer.Serialize(kvp.Key) + ":" + CanonicalJson(kvp.Value))) + "}";
+                case JsonArray arr:
+                    return "[" + string.Join(",", arr.Select(CanonicalJson)) + "]";
+                case null:
+                    return "null";
+                default:
+                    return node.ToJsonString();
+            }
         }
     }
 }
