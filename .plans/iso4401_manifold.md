@@ -68,6 +68,12 @@
     - Im Baseline-Run 0 loggte `fem_validate` `[ERROR] Simulation aborted`, `workflow-state.json` setzte aber `"Status": "Completed"`, `"ErrorMessage": null`, `"OverallStatus": "Completed"` und Exit-Code `0`.
 12. **OPTIMIERUNGSPOTENZIAL — `MaxIterations: 1, VariantsPerIteration: 1` führt Run 0 + Gen1/Var1 aus (2 CFD-Läufe statt 1):**
     - Für fixe Referenz-Baselines (`BaselineSupplyP`) wird die identische Geometrie zweimal simuliert (~17 min extra).
+13. **BUG — `SpecTracker` meldet falsches `RequirementRelaxed` (`ClampExclusionMultiplier: (null) → (null)`):**
+    - Bei `v2` (Einfügen von `Iso4401FemRemesh`) loggte `SpecTracker` eine sinnlose Gate-Relaxation `(null) → (null)` auf `stages/FemValidate/solvers/fem.json`.
+14. **UMGEBUNG/CORE — Ubuntu `gmsh 4.12.1` ohne Netgen → `OptimizeNetgen: true` verdoppelt Gmsh-Laufzeit:**
+    - `Fem:StaticLinear:StandardFine` setzt `OptimizeNetgen: true` (`-optimize_netgen`). Gmsh 4.12.1 beendet das Meshing nach 17 min mit `Error: Netgen optimizer is not compiled in this version of Gmsh`, was einen identischen 17-min-Retry ohne Netgen auslöst. Workaround im Projekt: `"OptimizeNetgen": false` in `solvers/fem.json`.
+15. **SKALIERUNG — `CurvatureElementsPerCircle: 48` sprengt `MaxElements = 2M` auf dem 640k-mm³-Bohrblock:**
+    - Bei Ø5.5–7.5-mm-Bohrungen werden 20.2 % aller Oberflächen-Dreiecke auf `h_min = 0.573 mm` und 40.8 % auf `≤ 1.0 mm` gepinnt → `6.21M` `C3D10`-Elemente (`20.8M` im Konvergenzschritt). Workaround im Projekt (`SpecChange v3`): `CurvatureElementsPerCircle: 12`, `ElementsThroughThickness: 1.5`, `MeshConvergenceCheck: false` (`ElementOrder: 2` / `C3D10` bleibt erhalten, faire 1:1-Diskretisierung für Baseline & Bionik).
 
 ## 5. Nächste Schritte (Handover)
 1. Claude-Opus-Worker (`high`) implementiert das vollständige `src/projects/Iso4401Manifold/`-Projekt inkl. Baseline-Modus, Configs, Workflows, `design_summary.md` und initialem Logbook.

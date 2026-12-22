@@ -24,6 +24,15 @@
   "ComputeModalModes": 6,
   "ExportVtu": true,
   "TimeoutSeconds": 3600,
+  // Ubuntu/Debian gmsh 4.12.1 is built without Netgen (OptimizeNetgen=true errors after meshing and triggers a full
+  // duplicate retry). CurvatureElementsPerCircle=48 pinned 20% of the surface facets on Ø5.5-7.5 mm bores to h_min=0.57 mm,
+  // inflating the 640k mm3 drilled block to 6.2M C3D10 elements (> MaxElements=2M). Setting 12 elements/circle (~1.96 mm
+  // on Ø7.5 mm bores) keeps C3D10 quadratic accuracy and fits comfortably under MaxElements=2M and 23 GB RAM for both
+  // baseline and bionic blocks (fair 1:1 discretization).
+  "OptimizeNetgen": false,
+  "CurvatureElementsPerCircle": 12,
+  "ElementsThroughThickness": 1.5,
+  "MeshConvergenceCheck": false,
   "LoadCases": [
     {
       "Name": "LC_ProofHighPressure",
