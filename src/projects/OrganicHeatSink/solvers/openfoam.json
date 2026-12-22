@@ -1,0 +1,18 @@
+{
+  // OrganicHeatSink -- OpenFOAM v2506 buoyantSimpleFoam thermal settings.
+  // Meshing, turbulence (kOmegaSST, y+ ~ 50, Prt = 0.85), convergence, and 2% energy balance gate come from Thermal:Convection:Medium.
+  "$schema": "../../../../schemas/openfoam.schema.json",
+  "InletCondition": "VolumetricFlowRate",
+  "InletVolumetricFlowRate": 0.0002,
+  "Thermal": {
+    "Enabled": true,
+    "FluidPreset": "Water_20C",
+    "EquationOfState": "rhoConst",
+    "EnableBuoyancy": false,
+    "WallThermalMode": "Isothermal",
+    "InletTemperatureK": 293.15,
+    "WallTemperatureK": 343.15,
+    "HeatedWallPatches": [ "heated_walls" ],
+    "AdiabaticWallPatches": [ "adiabatic_walls" ]
+  }
+}

@@ -1,0 +1,56 @@
+{
+  // OrganicHeatSink -- Phase 7B Showcase: StraightPlate baseline vs. GrowingLamellae organic fins
+  "$schema": "../../../schemas/project.schema.json",
+  "ProjectName": "OrganicHeatSink",
+  "BaseParameters": {
+    "FinFamily": 1.0,
+    "FinCount": 3.0,
+    "RootThicknessMm": 4.2,
+    "TipTaper": 0.85,
+    "SplitHeightFraction": 0.42
+  },
+  "ParameterBounds": {
+    "FinFamily":           { "Min": 0.0,  "Max": 1.0  },
+    "FinCount":            { "Min": 3.0,  "Max": 4.0  },
+    "RootThicknessMm":     { "Min": 4.0,  "Max": 5.0  },
+    "TipTaper":            { "Min": 0.70, "Max": 0.95 },
+    "SplitHeightFraction": { "Min": 0.30, "Max": 0.55 }
+  },
+  "OptimizationTargets": {
+    "EnvelopeXMm": 50.0,
+    "EnvelopeYMm": 32.0,
+    "EnvelopeZMm": 16.0,
+    "BaseplateThicknessMm": 2.0,
+    "FinHeightMm": 12.0,
+    "BranchCount": 2.0,
+    "BranchGapMm": 1.4,
+    "MinWallThicknessMm": 0.8,
+    "MinChannelGapMm": 1.2,
+    "MaxOverhangDeg": 45.0
+  },
+  "DimensionalParameters": [],
+  "Objectives": [
+    {
+      "Name": "ThermalResistance",
+      "Metric": "Thermal_ResistanceKW",
+      "Direction": "Minimize",
+      "Weight": 1.0,
+      "Unit": "K/W"
+    },
+    {
+      "Name": "PressureDrop",
+      "Metric": "PressureDrop",
+      "Direction": "Minimize",
+      "Weight": 1.0,
+      "Unit": "Pa"
+    }
+  ],
+  "Constraints": [
+    {
+      "Name": "MassG",
+      "Metric": "Mass",
+      "AtMost": 45.0,
+      "Unit": "g"
+    }
+  ]
+}
