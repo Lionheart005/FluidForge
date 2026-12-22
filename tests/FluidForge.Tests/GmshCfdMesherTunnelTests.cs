@@ -240,7 +240,7 @@ namespace FluidForge.Tests
         }
 
         /// <summary>
-        /// TODO-39: MeshSizeFromCurvature inserts Mesh.MeshSizeFromCurvature = 1.
+        /// TODO-39 / SI-11: MeshSizeFromCurvature inserts Mesh.MeshSizeFromCurvature = CurvatureElements (elements per 2π).
         /// </summary>
         [Fact]
         public void WriteGeoScript_MeshSizeFromCurvature_Adds_Curvature_Option()
@@ -253,7 +253,8 @@ namespace FluidForge.Tests
             mesher.WriteGeoScript(path, "model.stl", "tunnel.stl", config, 1.0f);
 
             string[] lines = File.ReadAllLines(path);
-            int idx = Array.FindIndex(lines, l => l.Trim() == "Mesh.MeshSizeFromCurvature = 1;");
+            int expected = options.CurvatureElements > 0 ? options.CurvatureElements : 20;
+            int idx = Array.FindIndex(lines, l => l.Trim() == $"Mesh.MeshSizeFromCurvature = {expected};");
             Assert.True(idx >= 0);
             Assert.Equal("Mesh.CharacteristicLengthExtendFromBoundary = 0;", lines[idx - 1].Trim());
         }

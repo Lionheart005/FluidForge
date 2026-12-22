@@ -289,7 +289,7 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 
 ## 4. `solvers/gmsh.json` — 3D Mesher (`GmshMesherOptions`)
 
-> **Where does a setting end up in Gmsh?** See [`schemas/native-keywords.json`](../schemas/native-keywords.json): almost every key is **Derived** — FluidForge scales sizes with the mesh factor and the geometry scale and writes them into size fields (`Field[2].SizeMin/SizeMax/DistMin/DistMax`, wake `Field[3]`, detail box `Field[5]`) or extruded layers; the wind-tunnel keys are **FluidForgeOnly** (FluidForge builds the tunnel surface). Note: in `Threshold` mode `MeshSizeFromCurvature = true` writes `Mesh.MeshSizeFromCurvature = 1` (Gmsh: elements per 2π) and ignores `CurvatureElements`; the Hexa/Prism modes write `CurvatureElements`.
+> **Where does a setting end up in Gmsh?** See [`schemas/native-keywords.json`](../schemas/native-keywords.json): almost every key is **Derived** — FluidForge scales sizes with the mesh factor and the geometry scale and writes them into size fields (`Field[2].SizeMin/SizeMax/DistMin/DistMax`, wake `Field[3]`, detail box `Field[5]`) or extruded layers; the wind-tunnel keys are **FluidForgeOnly** (FluidForge builds the tunnel surface). Note: with `MeshSizeFromCurvature = true` every mode (`Threshold`, `Prism`, `Hexa`) writes `Mesh.MeshSizeFromCurvature = CurvatureElements` (Gmsh: elements per 2π; values ≤ 0 fall back to 20).
 
 | Key | Type | Default | Description |
 |---|---|---|---|

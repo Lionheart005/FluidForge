@@ -105,6 +105,15 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Maximum surface deviation (mm) measured by <see cref="StlSurfaceRemesher"/> (0 when not used).</summary>
         public double SurfaceRemeshMaxDevMm { get; set; }
 
+        /// <summary>Elements per full circle actually used for the curvature size field (0 = field not computed).</summary>
+        public int CurvatureElementsPerCircleUsed { get; set; }
+
+        /// <summary>
+        /// True when <see cref="FemOptions.CurvatureElementsPerCircle"/> was lowered because the curvature refinement
+        /// would have exceeded <see cref="FemOptions.MaxElements"/> (<see cref="ElementBudgetPolicy.ScaleToFit"/>).
+        /// </summary>
+        public bool CurvatureElementsPerCircleThrottled { get; set; }
+
         public int SupportNodeCount { get; set; }
 
         /// <summary>Relative path of the WP2.5 convergence mesh (h / 1.5), or null when the check is off.</summary>

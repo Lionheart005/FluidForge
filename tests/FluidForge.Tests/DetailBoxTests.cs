@@ -307,7 +307,7 @@ namespace FluidForge.Tests
             string[] thresholdLines = File.ReadAllLines(thresholdGeo);
             float expectedSizeMinGeo = 1.6f * refinementFactor * scaleFactor;
             float expectedSizeMaxGeo = 100.0f * refinementFactor * scaleFactor;
-            Assert.Contains(thresholdLines, l => l.Trim() == "Mesh.MeshSizeFromCurvature = 1;");
+            Assert.Contains(thresholdLines, l => l.Trim() == "Mesh.MeshSizeFromCurvature = 20;");
             Assert.Equal(expectedSizeMinGeo * expectedClampedFactor, Value(thresholdLines, "Mesh.MeshSizeMin"), 4);
             Assert.Equal(expectedSizeMaxGeo, Value(thresholdLines, "Mesh.MeshSizeMax"), 3);
         }

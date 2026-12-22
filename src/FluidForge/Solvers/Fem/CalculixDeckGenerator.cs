@@ -93,13 +93,16 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>
         /// Solver suffix for eigenvalue cards (<c>*BUCKLE</c>, <c>*FREQUENCY</c>). ARPACK requires a direct solver, so
-        /// <c>ITERATIVE CHOLESKY</c> is never emitted; omitting <c>SOLVER=</c> selects SPOOLES.
+        /// <c>ITERATIVE CHOLESKY</c> is never emitted. PaStiX/PARDISO are kept when explicitly selected; every other
+        /// solver (SPOOLES, iterative Cholesky, Auto) gets an explicit <c>SOLVER=SPOOLES</c>: omitting the parameter
+        /// lets CalculiX inherit the solver of a preceding <c>*STATIC</c> step (e.g. ITERATIVE CHOLESKY), which
+        /// crashes the eigen step (ISO4401 bug #17).
         /// </summary>
         internal static string EigenSolverSuffix(FemEquationSolver solver) => solver switch
         {
             FemEquationSolver.Pastix => ", SOLVER=PASTIX",
             FemEquationSolver.Pardiso => ", SOLVER=PARDISO",
-            _ => ""
+            _ => ", SOLVER=SPOOLES"
         };
 
         /// <summary>

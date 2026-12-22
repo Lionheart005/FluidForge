@@ -169,7 +169,7 @@ namespace FluidForge.Solvers.Su2
         /// <summary>
         /// Enable Mesh.MeshSizeFromCurvature (default true); refines curved surfaces and edges.
         /// </summary>
-        [Setting(SettingKind.Derived, "Threshold mode writes Mesh.MeshSizeFromCurvature = 1; Hexa/Prism modes write CurvatureElements.")]
+        [Setting(SettingKind.Derived, "All modes (Threshold, Prism, Hexa) write CurvatureElements (20 if <= 0).")]
         [NativeKey("Meshing_*.geo (Gmsh)", "Mesh.MeshSizeFromCurvature")]
         public bool MeshSizeFromCurvature { get; set; } = true;
 
@@ -231,8 +231,11 @@ namespace FluidForge.Solvers.Su2
         [NativeKey("Meshing_*.geo (Gmsh)", "Field[2].SizeMin")]
         public float SurfaceCellSize { get; set; } = 0.0f;
 
-        /// <summary>Elements per 2*Pi radians for curvature-based refinement (default 20).</summary>
-        [Setting(SettingKind.Derived, "Written in Hexa/Prism modes; Threshold mode writes 1 instead.")]
+        /// <summary>
+        /// Elements per 2*Pi radians for curvature-based refinement (default 20; values &lt;= 0 fall back to 20).
+        /// Written in every boundary-layer mode (Threshold, Prism, Hexa) when <see cref="MeshSizeFromCurvature"/> is on.
+        /// </summary>
+        [Setting(SettingKind.Derived, "Written in Threshold, Prism and Hexa modes (20 if <= 0).")]
         [NativeKey("Meshing_*.geo (Gmsh)", "Mesh.MeshSizeFromCurvature")]
         public int CurvatureElements { get; set; } = 20;
 

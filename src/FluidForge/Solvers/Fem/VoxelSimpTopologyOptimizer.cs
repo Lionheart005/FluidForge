@@ -641,20 +641,52 @@ namespace FluidForge.Solvers.Fem
         /// The voxel model has no distributing coupling and no centrifugal load. Optimizing without them would silently
         /// produce a design for other loads than the CalculiX step checks.
         /// </summary>
-        private static void RejectUnsupportedLoads(FemOptions femOptions)
+        /// <remarks>
+        /// Deliberately no ad-hoc RBE3 / nodal redistribution here (ISO4401 limitation #3): the message tells the user how
+        /// to build a statically equivalent replacement load in a separate <c>LoadCaseRef</c> instead.
+        /// </remarks>
+        internal static void RejectUnsupportedLoads(FemOptions femOptions)
         {
             foreach (FemLoadCaseSpec loadCase in femOptions.GetEffectiveLoadCases())
             {
-                string? unsupported = loadCase.Centrifugal is { Rpm: > 0.0 }
-                    ? nameof(FemLoadCaseSpec.Centrifugal)
-                    : loadCase.BoundaryConditions.Find(bc => bc.IsCoupling)?.Type.ToString();
-                if (unsupported != null)
-                {
-                    throw new InvalidOperationException(
-                        $"[CONFIG] VoxelSimpTopologyOptimizer does not support the load '{unsupported}' (load case '{loadCase.Name}'); only CalculiX does. "
-                        + "Give the topology step its own FEM options file (LoadCaseRef) with equivalent TotalForce / Pressure / gravity loads.");
-                }
+                if (loadCase.Centrifugal is { Rpm: > 0.0 })
+                    throw new InvalidOperationException(BuildUnsupportedLoadMessage(loadCase.Name, null, centrifugal: true));
+
+                FemBoundaryConditionSpec? coupling = loadCase.BoundaryConditions.Find(bc => bc.IsCoupling);
+                if (coupling != null)
+                    throw new InvalidOperationException(BuildUnsupportedLoadMessage(loadCase.Name, coupling, centrifugal: false));
             }
+        }
+
+        /// <summary>Actionable rejection message for a load the voxel SIMP model cannot represent.</summary>
+        internal static string BuildUnsupportedLoadMessage(string? loadCaseName, FemBoundaryConditionSpec? coupling, bool centrifugal)
+        {
+            string caseLabel = string.IsNullOrWhiteSpace(loadCaseName) ? "(default)" : loadCaseName;
+            const string Prefix = "[CONFIG] VoxelSimpTopologyOptimizer cannot represent ";
+            const string RefHint = "Give the topology step its own FEM options file via the workflow step's \"LoadCaseRef\" "
+                + "(e.g. \"LoadCaseRef\": \"fem_topology\" -> solvers/fem_topology.json) and keep the original load in the CalculiX check step.";
+
+            if (centrifugal)
+            {
+                return Prefix + $"the 'Centrifugal' body load (load case '{caseLabel}'); only CalculiX (*DLOAD, CENTRIF) supports it. "
+                    + RefHint + " In that file replace Centrifugal with a statically equivalent load: either GravityMmS2 set to the "
+                    + "centripetal acceleration ω²·r at the mass centroid (ω = 2π·Rpm/60, r = radial centroid distance in mm, direction radially outward), "
+                    + "or a TotalForce F = m·ω²·r on the hub/mounting zone.";
+            }
+
+            string zone = coupling?.Zone ?? "?";
+            if (coupling?.Type == FemBoundaryConditionType.Moment)
+            {
+                return Prefix + $"the 'Moment' load on zone '{zone}' (load case '{caseLabel}'): it needs a distributing coupling (RBE3), which only CalculiX provides. "
+                    + RefHint + " In that file replace the moment with a statically equivalent TotalForce couple: split the zone into two "
+                    + "zones a lever arm d apart (perpendicular to the moment axis) and apply opposite TotalForce loads of magnitude F = M / d "
+                    + "(e.g. M = 50 N·m = 50000 N·mm, d = 40 mm -> F = 1250 N on each zone, opposite directions).";
+            }
+
+            return Prefix + $"the 'RemoteForce' load on zone '{zone}' (load case '{caseLabel}'): it needs a distributing coupling (RBE3), which only CalculiX provides. "
+                + RefHint + " In that file replace it with a TotalForce of the same ForceN directly on the zone; the transfer moment "
+                + "M = r x F (r = ReferencePointMm minus zone centroid) must be added as a TotalForce couple F = M / d on two zones a lever arm d apart "
+                + "(e.g. F = 1000 N at r = 30 mm -> M = 30000 N·mm; d = 60 mm -> ±500 N), or neglected only if r is small compared to the part size.";
         }
 
         private FemOptions LoadFemOptions(ProjectContext context, WorkflowStepConfig step)

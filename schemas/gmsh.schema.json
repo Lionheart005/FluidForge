@@ -61,7 +61,7 @@
     "CurvatureElements": {
       "type": "integer",
       "default": 20,
-      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). Written in Hexa/Prism modes; Threshold mode writes 1 instead."
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). Written in Threshold, Prism and Hexa modes (20 if \u003C= 0)."
     },
     "CurvatureMinSizeFactor": {
       "type": "number",
@@ -96,7 +96,7 @@
     "MeshSizeFromCurvature": {
       "type": "boolean",
       "default": true,
-      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). Threshold mode writes Mesh.MeshSizeFromCurvature = 1; Hexa/Prism modes write CurvatureElements."
+      "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Mesh.MeshSizeFromCurvature (value computed by FluidForge). All modes (Threshold, Prism, Hexa) write CurvatureElements (20 if \u003C= 0)."
     },
     "SurfaceCellSize": {
       "type": "number",
