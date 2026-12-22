@@ -753,5 +753,229 @@ namespace FluidForge.Tests
             Assert.NotNull(failReport.WarningLine);
             Assert.Contains("Stage-2 failure", failReport.WarningLine);
         }
+
+        // -----------------------------------------------------------------
+        // 9. WP 8.1: FromNumeric, ResultGrading Coarse guard, Single-Stage
+        //    IFidelityAwareOptimizer routing, Bouncer skip & Replay WallTime
+        // -----------------------------------------------------------------
+
+        [Fact]
+        public void FidelityLevels_FromNumeric_Maps_Coarse_And_High_And_EdgeCases()
+        {
+            Assert.Equal(FidelityLevels.Coarse, FidelityLevels.FromNumeric(0.1));
+            Assert.Equal(FidelityLevels.Coarse, FidelityLevels.FromNumeric(0.5));
+            Assert.Equal(FidelityLevels.Coarse, FidelityLevels.FromNumeric(0.9));
+            Assert.Equal(FidelityLevels.Coarse, FidelityLevels.FromNumeric(0.998));
+            Assert.Equal(FidelityLevels.High, FidelityLevels.FromNumeric(0.999));
+            Assert.Equal(FidelityLevels.High, FidelityLevels.FromNumeric(1.0));
+            Assert.Equal(FidelityLevels.High, FidelityLevels.FromNumeric(double.NaN));
+            Assert.Equal(FidelityLevels.High, FidelityLevels.FromNumeric(double.PositiveInfinity));
+        }
+
+        [Fact]
+        public void ResultGrading_Forces_Exploration_For_Coarse_Even_With_Final_Config()
+        {
+            var finalConfig = new ResultGradeReport(ResultGrading.Final, Array.Empty<string>());
+            var metrics = new Dictionary<string, float>();
+
+            ResultGradeReport highGrade = ResultGrading.ForResult(
+                finalConfig, metrics, solveSucceeded: true, feasible: true, fidelityLevel: FidelityLevels.High);
+            Assert.Equal(ResultGrading.Final, highGrade.Grade);
+            Assert.True(highGrade.IsFinal);
+
+            ResultGradeReport coarseGrade = ResultGrading.ForResult(
+                finalConfig, metrics, solveSucceeded: true, feasible: true, fidelityLevel: FidelityLevels.Coarse);
+            Assert.Equal(ResultGrading.Exploration, coarseGrade.Grade);
+            Assert.False(coarseGrade.IsFinal);
+            Assert.Contains(coarseGrade.Reasons, r => r.Contains("Coarse", StringComparison.OrdinalIgnoreCase));
+
+            // CSV export uses record.FidelityLevel and does NOT add WallTimeSeconds column
+            var ctx = new SimulationContext(new SimulationConfig(), CreateProject(), Sub("grading_csv"));
+            ctx.EnsureDirectories();
+            ctx.ConfigResultGrade = finalConfig;
+            var rHigh = MakeRecord(1, 10f, fidelityLevel: FidelityLevels.High);
+            rHigh.WallTimeSeconds = 12.5;
+            var rCoarse = MakeRecord(2, 12f, fidelityLevel: FidelityLevels.Coarse);
+            rCoarse.WallTimeSeconds = 3.2;
+            ctx.History.Add(rHigh);
+            ctx.History.Add(rCoarse);
+            ctx.ExportToCsv();
+
+            string[] lines = File.ReadAllLines(Path.Combine(ctx.WorkingDirectory, OutputConventions.ResultsCsvFileName));
+            string[] headers = lines[0].Split(';');
+            Assert.DoesNotContain("WallTimeSeconds", headers);
+            int idxGrade = Array.IndexOf(headers, "ResultGrade");
+            Assert.True(idxGrade >= 0);
+            Assert.Equal(ResultGrading.Final, lines[1].Split(';')[idxGrade]);
+            Assert.Equal(ResultGrading.Exploration, lines[2].Split(';')[idxGrade]);
+        }
+
+        private sealed class FakeFidelityAwareOptimizer : IOptimizationAlgorithm, IFidelityAwareOptimizer
+        {
+            private readonly Queue<(float X, double? Fidelity)> _schedule;
+            public string Name => "FakeFidelityAware";
+            public double? LastProposedFidelity { get; private set; }
+
+            public FakeFidelityAwareOptimizer(IEnumerable<(float X, double? Fidelity)> schedule)
+            {
+                _schedule = new Queue<(float X, double? Fidelity)>(schedule);
+            }
+
+            public Dictionary<string, float> GenerateParameters(SimulationContext context, int iteration, int variant, int maxVariants)
+            {
+                var next = _schedule.Dequeue();
+                LastProposedFidelity = next.Fidelity;
+                return new Dictionary<string, float> { ["X"] = next.X };
+            }
+
+            public ModelRecord EvaluateAndSelectBest(List<ModelRecord> records, SimulationContext context)
+            {
+                foreach (var r in records)
+                {
+                    r.Fitness = r.PassiveParameters.TryGetValue("Drag", out float d) ? 100f - d : 0f;
+                }
+                return WorkflowController.SelectBestRecord(records) ?? records[0];
+            }
+
+            public void PrepareNextIteration(SimulationContext context, List<ModelRecord> currentRecords, ModelRecord bestRecord)
+            {
+                LastProposedFidelity = null;
+            }
+        }
+
+        [Fact]
+        public void WorkflowController_Routes_SingleStage_Fidelity_Sets_WallTime_And_Guards_Bouncer()
+        {
+            var config = new SimulationConfig
+            {
+                MaxIterations = 2,
+                VariantsPerIteration = 2,
+                UseRubberBandScaler = false,
+                MeshRefinementFactor = 1.0f,
+                Su2MaxIterations = 2000,
+                ChampionVerification = new ChampionVerificationConfig { Mode = "Off" },
+                MultiFidelity = new MultiFidelityConfig
+                {
+                    Mode = "Off",
+                    CoarseMeshFactor = 2.0f,
+                    CoarseMaxIterations = 350
+                }
+            };
+
+            var context = new SimulationContext(config, CreateProject(), Sub("single_stage_mf"));
+            context.EnsureDirectories();
+
+            var meshRequests = new List<MeshRequest>();
+            var bouncedPools = new List<List<ModelRecord>>();
+
+            var geoMock = new Mock<IGeometryGenerator>();
+            geoMock.Setup(g => g.GenerateAndExport(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Dictionary<string, float>>(), It.IsAny<string>(), It.IsAny<SimulationConfig>()))
+                   .Returns((int it, int v, Dictionary<string, float> p, string dir, SimulationConfig c) =>
+                       new GeometryResult { StlPath = Path.Combine(dir, $"g_{it}_{v}.stl") });
+
+            var mesherMock = new Mock<IMeshGenerator>();
+            mesherMock.Setup(m => m.GenerateMesh(It.IsAny<MeshRequest>()))
+                      .Returns((MeshRequest req) =>
+                      {
+                          meshRequests.Add(req);
+                          return Path.Combine(req.WorkingDirectory, $"mesh_{req.BaseSuffix}.su2");
+                      });
+
+            var solverMock = new Mock<ISimulationSolver>();
+            solverMock.Setup(s => s.Name).Returns("MockCFD");
+            solverMock.Setup(s => s.Solve(It.IsAny<string>(), It.IsAny<ModelRecord>(), It.IsAny<SimulationConfig>(), It.IsAny<string>()))
+                      .Callback((string mesh, ModelRecord rec, SimulationConfig cfg, string dir) =>
+                      {
+                          rec.PassiveParameters["Drag"] = rec.Variant == 1 ? 1.0f : 5.0f;
+                      });
+
+            var validatorMock = new Mock<IModelValidator>();
+            validatorMock.Setup(v => v.ValidateChampion(It.IsAny<List<ModelRecord>>(), It.IsAny<SimulationConfig>(), It.IsAny<Func<Dictionary<string, float>, ModelRecord>>()))
+                         .Returns((List<ModelRecord> pool, SimulationConfig c, Func<Dictionary<string, float>, ModelRecord> _) =>
+                         {
+                             bouncedPools.Add(new List<ModelRecord>(pool));
+                             return WorkflowController.SelectBestRecord(pool)!;
+                         });
+
+            // Iter 1: mixed batch (Var1 Coarse=0.5, Var2 High=1.0)
+            // Iter 2: pure Coarse batch (Var1 Coarse=0.5, Var2 Coarse=0.5) -> bouncer skipped
+            var optimizer = new FakeFidelityAwareOptimizer(new[]
+            {
+                (1f, (double?)0.5),
+                (2f, (double?)1.0),
+                (3f, (double?)0.5),
+                (4f, (double?)0.5)
+            });
+
+            var controller = new WorkflowController(
+                geoMock.Object,
+                new[] { new SolverStage(mesherMock.Object, solverMock.Object) },
+                validatorMock.Object,
+                optimizer,
+                context,
+                requiredMetrics: new[] { "Drag" });
+
+            controller.RunOptimization();
+
+            Assert.Equal(4, meshRequests.Count);
+            // Iter 1 Var 1 routed Coarse
+            Assert.Equal(2.0f, meshRequests[0].RefinementFactor, 4);
+            Assert.Equal("Coarse", meshRequests[0].Tag);
+            Assert.Equal(350, meshRequests[0].MaxSolverIterations);
+            // Iter 1 Var 2 routed High
+            Assert.Equal(1.0f, meshRequests[1].RefinementFactor, 4);
+            Assert.NotEqual("Coarse", meshRequests[1].Tag);
+            Assert.Null(meshRequests[1].MaxSolverIterations);
+
+            // History records have WallTimeSeconds populated and accurate FidelityLevel
+            Assert.Equal(4, context.History.Count);
+            Assert.All(context.History, r => Assert.True(r.WallTimeSeconds.HasValue && r.WallTimeSeconds.Value >= 0.0));
+            Assert.Equal(FidelityLevels.Coarse, context.History[0].FidelityLevel);
+            Assert.Equal(FidelityLevels.High, context.History[1].FidelityLevel);
+            Assert.Equal(FidelityLevels.Coarse, context.History[2].FidelityLevel);
+            Assert.Equal(FidelityLevels.Coarse, context.History[3].FidelityLevel);
+
+            // Bouncer was called ONLY once (Iter 1), and ONLY with the non-Coarse record (Var 2)
+            Assert.Single(bouncedPools);
+            Assert.Single(bouncedPools[0]);
+            Assert.Equal(2, bouncedPools[0][0].Variant);
+            Assert.Equal(FidelityLevels.High, bouncedPools[0][0].FidelityLevel);
+        }
+
+        [Fact]
+        public void WorkflowController_Journal_Replay_Sets_WallTimeSeconds_From_DurationSeconds()
+        {
+            string journalDir = Sub("replay_walltime");
+            var header = new RunJournalHeader { Projekt = "MFReplay", ZufallsSeed = 7 };
+            RunJournal writer = RunJournal.StartNew(journalDir, header);
+
+            var p1 = new Dictionary<string, float> { ["X"] = 2.0f };
+            var saved = MakeRecord(1, 42f, fidelityLevel: FidelityLevels.High);
+            saved.WallTimeSeconds = null; // simulate legacy journal entry without WallTimeSeconds on record
+            writer.Append(1, 1, 1.0f, "", p1, saved, durationSeconds: 7.75, fidelityLevel: FidelityLevels.High);
+
+            RunJournal replay = RunJournal.Resume(journalDir, RunJournal.Read(RunJournal.PathFor(journalDir))!);
+
+            var context = new SimulationContext(new SimulationConfig { UseRubberBandScaler = false }, CreateProject(), journalDir);
+            var geoMock = new Mock<IGeometryGenerator>();
+            var solverMock = new Mock<ISimulationSolver>();
+            solverMock.Setup(s => s.Name).Returns("MockCFD");
+            var mesherMock = new Mock<IMeshGenerator>();
+            var validatorMock = new Mock<IModelValidator>();
+            var optMock = new Mock<IOptimizationAlgorithm>();
+
+            var controller = new WorkflowController(
+                geoMock.Object,
+                new[] { new SolverStage(mesherMock.Object, solverMock.Object) },
+                validatorMock.Object,
+                optMock.Object,
+                context,
+                journal: replay);
+
+            ModelRecord replayedRecord = controller.RunPipeline(p1, 1, 1);
+            Assert.True(controller.LastCallWasReplayed);
+            Assert.Equal(7.75, controller.LastCallDurationSeconds!.Value, 6);
+            Assert.Equal(7.75, replayedRecord.WallTimeSeconds!.Value, 6);
+        }
     }
 }

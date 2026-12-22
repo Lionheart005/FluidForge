@@ -205,7 +205,7 @@ namespace FluidForge.Core
                     line += ";" + string.Join(";", conVals);
                 }
 
-                line += ";" + ResultGrading.ForResult(ConfigResultGrade, record.PassiveParameters, !record.SimulationFailed, record.Feasible).Grade;
+                line += ";" + ResultGrading.ForResult(ConfigResultGrade, record.PassiveParameters, !record.SimulationFailed, record.Feasible, record.FidelityLevel).Grade;
                 if (withSpecVersion) line += ";" + (record.SpecVersion ?? "");
                 csvBuilder.AppendLine(line);
             }

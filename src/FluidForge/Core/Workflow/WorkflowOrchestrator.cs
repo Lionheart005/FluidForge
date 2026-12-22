@@ -263,7 +263,7 @@ namespace FluidForge.Core.Workflow
             {
                 ResultGradeReport grade;
                 if (stepGrade != null && step.Type is WorkflowStepType.Optimize or WorkflowStepType.Evaluate)
-                    grade = ResultGrading.ForResult(stepGrade, c.Metrics, !c.SimulationFailed, c.Feasible);
+                    grade = ResultGrading.ForResult(stepGrade, c.Metrics, !c.SimulationFailed, c.Feasible, c.FidelityLevel);
                 else if (stepGrade != null)
                     grade = stepGrade;
                 else

@@ -77,7 +77,8 @@ namespace FluidForge.Core
             ResultGradeReport config,
             IReadOnlyDictionary<string, float> metrics,
             bool solveSucceeded,
-            bool feasible)
+            bool feasible,
+            string? fidelityLevel = null)
         {
             ArgumentNullException.ThrowIfNull(config);
             var reasons = new List<string>();
@@ -86,6 +87,9 @@ namespace FluidForge.Core
 
             if (!config.IsFinal && !(OnlyFemOverrides(config) && converged))
                 reasons.AddRange(config.Reasons);
+
+            if (FidelityLevels.IsCoarse(fidelityLevel))
+                reasons.Add($"fidelity level '{fidelityLevel!.Trim()}' is Coarse (Exploration only)");
 
             if (!solveSucceeded) reasons.Add("solve failed or a gate rejected the result");
             if (!feasible) reasons.Add("constraints/gates not satisfied");

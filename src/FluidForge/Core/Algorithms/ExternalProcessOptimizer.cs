@@ -310,7 +310,7 @@ namespace FluidForge.Core
     /// evaluation, constraints, bounds clamping, Pareto export, and optional fallback to
     /// built-in C# <see cref="BayesOptimizationAlgorithm"/> in pure Core.
     /// </summary>
-    public sealed class ExternalProcessOptimizer : IOptimizationAlgorithm, IOptimizationPreflight
+    public sealed class ExternalProcessOptimizer : IOptimizationAlgorithm, IOptimizationPreflight, IFidelityAwareOptimizer
     {
         private readonly IFitnessCalculator _fitnessCalculator;
         private readonly string _algorithm;
@@ -323,7 +323,7 @@ namespace FluidForge.Core
         private bool _wasInInitPhase;
         private bool _loggedSurrogateTransition;
         private BayesOptimizationAlgorithm? _fallback;
-        private readonly Queue<Dictionary<string, float>> _batchQueue = new();
+        private readonly Queue<(Dictionary<string, float> Parameters, double Fidelity)> _batchQueue = new();
 
         public ExternalProcessOptimizer(
             IFitnessCalculator fitnessCalculator,
@@ -344,6 +344,8 @@ namespace FluidForge.Core
         public bool IsUsingFallback => _usingFallback;
 
         public ExternalOptimizerResponse? LastResponse { get; private set; }
+
+        public double? LastProposedFidelity { get; private set; }
 
         public IReadOnlyDictionary<string, double> LastArdImportances =>
             LastResponse?.ArdImportances ?? (IReadOnlyDictionary<string, double>)new Dictionary<string, double>();
@@ -400,6 +402,7 @@ namespace FluidForge.Core
 
         public Dictionary<string, float> GenerateParameters(SimulationContext context, int iteration, int variant, int maxVariants)
         {
+            LastProposedFidelity = null;
             EnsureInitialized(context);
 
             if (_usingFallback)
@@ -418,7 +421,9 @@ namespace FluidForge.Core
 
             if (_batchQueue.Count > 0)
             {
-                return new Dictionary<string, float>(_batchQueue.Dequeue());
+                var item = _batchQueue.Dequeue();
+                LastProposedFidelity = item.Fidelity;
+                return new Dictionary<string, float>(item.Parameters);
             }
 
             return _space!.Clamp(context.CurrentBaseParameters);
@@ -466,6 +471,7 @@ namespace FluidForge.Core
 
         public void PrepareNextIteration(SimulationContext context, List<ModelRecord> currentRecords, ModelRecord bestRecord)
         {
+            LastProposedFidelity = null;
             if (_usingFallback)
             {
                 _fallback!.PrepareNextIteration(context, currentRecords, bestRecord);
@@ -560,7 +566,10 @@ namespace FluidForge.Core
                 {
                     ExternalCandidate cand = response.Candidates[i % response.Candidates.Count];
                     Dictionary<string, float> converted = ValidateAndClampCandidate(cand, context);
-                    _batchQueue.Enqueue(converted);
+                    double fidelity = double.IsFinite(cand.Fidelity) && cand.Fidelity > 0.0
+                        ? Math.Clamp(cand.Fidelity, 0.05, 1.0)
+                        : 1.0;
+                    _batchQueue.Enqueue((converted, fidelity));
                 }
 
                 LastResponse = response;
@@ -584,6 +593,7 @@ namespace FluidForge.Core
 
         private void ActivateFallback(SimulationContext context, string reason)
         {
+            LastProposedFidelity = null;
             if (_usingFallback && _fallback != null) return;
 
             SimulationLog.Warning(
@@ -730,6 +740,7 @@ namespace FluidForge.Core
                     Fidelity = fidelity,
                     FidelityLevel = fidelityLevel,
                     Fitness = float.IsFinite(record.Fitness) ? record.Fitness : null,
+                    WallTimeSeconds = record.WallTimeSeconds is double wt && double.IsFinite(wt) && wt >= 0.0 ? wt : null,
                     Parameters = paramDict,
                     Objectives = objDict,
                     ConstraintViolations = conDict
