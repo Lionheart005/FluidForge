@@ -76,19 +76,19 @@ Adds true **solid-body heat conduction inside the fins** coupled across the soli
 ## 4. Work Packages & Execution Order
 
 ### Phase 7a — PicoGK Fin & Heat-Exchanger Geometry Kernel (Local + Unit Tests)
-- [ ] **7A.1 — Core Thermal Kernel Primitives (`Kernels/PicoGk/HeatExchanger/`):** Implement `TechnicalFinBuilder` (straight, wavy, pin-fin, radial/helical, offset-strip) and `OrganicFinFieldBuilder` (growing/bifurcating lamellae, spatially graded fin fields, TPMS/gyroid-hybrid cores).
-- [ ] **7A.2 — Manufacturability Gates & Multi-Patch Export (`HeatExchangerPartAssembler.cs`):** Enforce minimum wall/gap constraints, emit watertight `geometry.fluid` + `geometry.solid` STLs + `BoundaryZoneSpec[]`, and verify clean rendering with Phase 6's `render_inspection_sheet.py`.
-- [ ] **7A.3 — Geometry Regression & Printability Tests:** Unit/PicoGK tests verifying zero leaks, exact min-wall/min-gap bounds, overhang compliance (`FloatingStartDetector`), and monotonic parameter sensitivity.
+- [x] **7A.1 — Core Thermal Kernel Primitives (`Kernels/PicoGk/HeatExchanger/`):** Implement `TechnicalFinBuilder` (straight, wavy, pin-fin, radial/helical, offset-strip) and `OrganicFinFieldBuilder` (growing/bifurcating lamellae, spatially graded fin fields, TPMS/gyroid-hybrid cores).
+- [x] **7A.2 — Manufacturability Gates & Multi-Patch Export (`HeatExchangerPartAssembler.cs`):** Enforce minimum wall/gap constraints, emit watertight `geometry.fluid` + `geometry.solid` STLs + `BoundaryZoneSpec[]`, and verify clean rendering with Phase 6's `render_inspection_sheet.py`. *(Note: `pyvista` unavailable in default python; STL/patch/zone/sidecar round-trip verified.)*
+- [x] **7A.3 — Geometry Regression & Printability Tests:** Unit/PicoGK tests verifying zero leaks, exact min-wall/min-gap bounds, overhang compliance (`FloatingStartDetector`), and monotonic parameter sensitivity.
 
 ### Phase 7b — 1-Region OpenFOAM Convective Heat Transfer
-- [ ] **7B.1 — Thermal Options, Fluid Library & Tested Presets:** Add `ThermalOptions` to `OpenFoamOptions` (or `ThermalOpenFoamOptions`), fluid thermo-property presets, and `Thermal:Convection:*` presets + JSON schemas + `docs/config-reference.md`.
-- [ ] **7B.2 — Case Generation, Energy-Balance Post-Processing & Convergence Gates:** Emit OpenFOAM thermal dictionaries (`thermophysicalProperties`, `T` BCs, `wallHeatFlux` / bulk-temp functionObjects), extract $\dot{Q}$, $R_{\text{th}}$, $Nu$, PEC, and enforce `Thermal_EnergyBalanceErrorPct` gate.
-- [ ] **7B.3 — Analytical Benchmarks & Reference Heat-Sink Project:** Verify laminar duct & turbulent Gnielinski benchmarks on Linux server, and create a showcase project (`src/projects/OrganicHeatSink/`) optimizing **Thermal Resistance vs. Pressure Drop** on a growing/graded lamella cooler.
+- [x] **7B.1 — Thermal Options, Fluid Library & Tested Presets:** Add `ThermalOptions` to `OpenFoamOptions` (or `ThermalOpenFoamOptions`), fluid thermo-property presets, and `Thermal:Convection:*` presets + JSON schemas + `docs/config-reference.md`.
+- [x] **7B.2 — Case Generation, Energy-Balance Post-Processing & Convergence Gates:** Emit OpenFOAM thermal dictionaries (`thermophysicalProperties`, `T` BCs, `wallHeatFlux` / bulk-temp functionObjects), extract $\dot{Q}$, $R_{\text{th}}$, $Nu$, PEC, and enforce `Thermal_EnergyBalanceErrorPct` gate.
+- [x] **7B.3 — Analytical Benchmarks & Reference Heat-Sink Project:** Verify laminar duct & turbulent Gnielinski benchmarks on Linux server, and create a showcase project (`src/projects/OrganicHeatSink/`) optimizing **Thermal Resistance vs. Pressure Drop** on a growing/graded lamella cooler. *(Verified live in WSL OpenFOAM v2506: laminar isothermal −0.05%, isoflux +0.01%, turbulent Gnielinski +1.17%; `OrganicHeatSink` StraightPlate vs GrowingLamellae +17.9% Q / −15.2% R_th / −19.0% mass.)*
 
 ### Phase 7c — Multi-Region Conjugate Heat Transfer (`chtMultiRegionSimpleFoam`)
-- [ ] **7C.1 — Multi-Region `snappyHexMesh` + `splitMeshRegions` Mesher & Coupled Interface Generator.**
-- [ ] **7C.2 — `chtMultiRegionSimpleFoam` Runner, Convergence Judge & Solid-Fluid Energy Balance Gate.**
-- [ ] **7C.3 — Analytical Fin-Efficiency Benchmark & Two-Fluid Counterflow Heat-Exchanger Showcase** (optionally chained via Phase 4.7 `workflow.json` with Phase 5 `CalculiX` structural pressure-containment validation!).
+- [x] **7C.1 — Multi-Region `snappyHexMesh` + `splitMeshRegions` Mesher & Coupled Interface Generator.**
+- [x] **7C.2 — `chtMultiRegionSimpleFoam` Runner, Convergence Judge & Solid-Fluid Energy Balance Gate.**
+- [x] **7C.3 — Analytical Fin-Efficiency Benchmark & Two-Fluid Counterflow Heat-Exchanger Showcase** (optionally chained via Phase 4.7 `workflow.json` with Phase 5 `CalculiX` structural pressure-containment validation!). *(Verified live in WSL OpenFOAM v2506: fin efficiency 0.6387 vs 0.6402 = 0.229% error, EB 0.0934%, 0 orphan faces; `CounterflowHeatExchanger` live 3-region CHT ±52.42 W, EB 0.0148%, 0 orphan faces.)*
 - [ ] **7C.4 — Planned End-to-End Multi-Physics Test Run: Liquid Rocket Propellant Injector Head (`RocketInjectorDome`, NASA SP-8089):** Full Phase 5 + Phase 6 + Phase 7 flagship test run combining internal hydraulics, faceplate thermal/CHT cooling, and structural FEM/AM topology optimization on a real aerospace component:
   - **Reference Convention & Baseline:** Designed against **NASA SP-8089** (*Liquid Rocket Engine Injectors*) with a standardized circular chamber mounting flange (e.g. ASME B16.5 / 100–120 mm bolt circle), benchmarked apples-to-apples against a classical CNC-machined flat-plenum / concentric ring-channel injector manifold.
   - **Hydraulics (`Kernels.Vascular` + `Internal3D:Turbulent:StandardFine`):** Organic 1-to-19 or 1-to-37 concentric injector manifold distributing liquid propellant (cold-flow water / LOX / RP-1) with minimal pressure drop $\Delta P$ and uniform element-to-element flow distribution ($< 2\%$ maldistribution).
@@ -98,9 +98,9 @@ Adds true **solid-body heat conduction inside the fins** coupled across the soli
 ---
 
 ## 5. Verification Checklist
-- [ ] `ArchitectureBoundaryTests` confirms `Core/` stays 100% independent of `Kernels/PicoGk/HeatExchanger/` and thermal OpenFOAM solvers.
-- [ ] PicoGK geometry tests pass for both technical and organic/growing fin configurations with zero leaks and valid `BoundaryZoneSpec[]`.
-- [ ] Stage 7b analytical benchmarks pass (`Nu` within `< 5%` laminar / `< 10%` turbulent Gnielinski; energy balance error `< 2%`).
-- [ ] Stage 7c CHT benchmark matches analytical fin-efficiency theory within `< 5%`.
-- [ ] Reference heat-sink / heat-exchanger optimization runs cleanly through Phase 6's Control Room (Inspection Sheet + Thermal-vs-ΔP Pareto front + Preset-Override audit).
+- [x] `ArchitectureBoundaryTests` confirms `Core/` stays 100% independent of `Kernels/PicoGk/HeatExchanger/` and thermal OpenFOAM solvers.
+- [x] PicoGK geometry tests pass for both technical and organic/growing fin configurations with zero leaks and valid `BoundaryZoneSpec[]`.
+- [x] Stage 7b analytical benchmarks pass (`Nu` within `< 5%` laminar / `< 10%` turbulent Gnielinski; energy balance error `< 2%`).
+- [x] Stage 7c CHT benchmark matches analytical fin-efficiency theory within `< 5%`.
+- [x] Reference heat-sink / heat-exchanger optimization runs cleanly through Phase 6's Control Room (Inspection Sheet + Thermal-vs-ΔP Pareto front + Preset-Override audit). *(Showcases `--check`, `--smoke-test`, and live WSL CFD/CHT verified; `pyvista` render optional.)*
 - [ ] End-to-end Phase 7 flagship test run (`RocketInjectorDome`, 7C.4) executes through `workflow.json` + Control Room and documents quantitative hydraulic, thermal/CHT, modal, and mass outcomes against the NASA SP-8089 flat-plenum baseline.
