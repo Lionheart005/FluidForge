@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FluidForge.Core;
+using FluidForge.Solvers.OpenFoam.Thermal;
 
 namespace FluidForge.Solvers.OpenFoam
 {
@@ -498,6 +499,17 @@ namespace FluidForge.Solvers.OpenFoam
         [Setting(SettingKind.FluidForgeOnly, "Maps FluidForge metric names to post-processed values (forces, pressure drop).")]
         public Dictionary<string, string> ResultMetrics { get; set; } = new() { ["PressureDrop"] = "PressureDrop" };
 
+        // --- Convective heat transfer (Phase 7B) ---
+
+        /// <summary>
+        /// Optional single-region convective heat transfer (<c>buoyantSimpleFoam</c>). <c>null</c> (default) or
+        /// <c>Enabled = false</c> keeps the isothermal <c>simpleFoam</c> setup unchanged.
+        /// </summary>
+        [Setting(SettingKind.Derived, "Sub-object (see the solvers/openfoam.json (Thermal) section); Enabled switches the case to buoyantSimpleFoam with an energy equation.")]
+        [NativeKey("system/controlDict", "application")]
+        [NativeKey("constant/thermophysicalProperties", "thermoType / mixture")]
+        public OpenFoamThermalOptions? Thermal { get; set; }
+
         // --- ICalibrationSolverOptions ---
 
         /// <inheritdoc />
@@ -511,6 +523,7 @@ namespace FluidForge.Solvers.OpenFoam
         public OpenFoamOptions Clone()
         {
             var copy = (OpenFoamOptions)MemberwiseClone();
+            copy.Thermal = Thermal?.Clone();
             copy.InletDirection = InletDirection != null ? (float[])InletDirection.Clone() : Array.Empty<float>();
             copy.ResultMetrics = ResultMetrics != null
                 ? new Dictionary<string, string>(ResultMetrics, StringComparer.OrdinalIgnoreCase)

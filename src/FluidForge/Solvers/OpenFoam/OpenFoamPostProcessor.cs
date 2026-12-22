@@ -6,6 +6,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text.RegularExpressions;
 using FluidForge.Core;
+using FluidForge.Solvers.OpenFoam.Thermal;
 
 namespace FluidForge.Solvers.OpenFoam
 {
@@ -79,6 +80,10 @@ namespace FluidForge.Solvers.OpenFoam
                     metrics, series, ref massBalanceErr, ref flowImbalance, ref flowDistributionCv, ref inletSpeed, ref hasNonFinite);
 
                 EvaluateForceCoeffs(postDir, options, metrics, series, ref hasNonFinite);
+
+                // Phase 7B: heat transfer metrics (bulk temperatures, wall heat flux, energy balance, h, Nu, j, PEC).
+                if (OpenFoamThermalCaseWriter.IsEnabled(options))
+                    OpenFoamThermalPostProcessor.Evaluate(caseDirectory, options, metrics, series, ref hasNonFinite);
             }
 
             (float? ypMed, float? ypP95, float? ypMax) = EvaluateYPlus(postDir);
@@ -209,13 +214,16 @@ namespace FluidForge.Solvers.OpenFoam
                 return;
 
             double rho = Math.Max(options.Density, 1e-6);
+            // Phase 7B: buoyantSimpleFoam monitors p_rgh in Pa; converted to kinematic so every formula below stays the
+            // same. Exactly 1.0 (no change) for simpleFoam's kinematic p.
+            double pScale = PressureToKinematicScale(options, rho);
 
             // Average over trailing window for each patch
             PatchPressureVelocitySample inMean = TailMeanPressureVelocity(inletPSeries, options);
             inletSpeed = inMean.Velocity.Length();
 
-            double pInStat = inMean.KinematicPressure * rho;
-            double pInTot = rho * (inMean.KinematicPressure + 0.5 * inMean.Velocity.LengthSquared());
+            double pInStat = inMean.KinematicPressure * pScale * rho;
+            double pInTot = rho * (inMean.KinematicPressure * pScale + 0.5 * inMean.Velocity.LengthSquared());
 
             double phiIn = fluxSamplesByPatch.TryGetValue(inletName, out IReadOnlyList<PatchFluxSample>? inFluxSeries)
                 ? TailMeanFlux(inFluxSeries, options)
@@ -229,8 +237,8 @@ namespace FluidForge.Solvers.OpenFoam
             foreach (string outPatch in outletPatches)
             {
                 PatchPressureVelocitySample outMean = TailMeanPressureVelocity(pressureSamplesByPatch[outPatch], options);
-                double pOutStat = outMean.KinematicPressure * rho;
-                double pOutTot = rho * (outMean.KinematicPressure + 0.5 * outMean.Velocity.LengthSquared());
+                double pOutStat = outMean.KinematicPressure * pScale * rho;
+                double pOutTot = rho * (outMean.KinematicPressure * pScale + 0.5 * outMean.Velocity.LengthSquared());
 
                 double phiOut = fluxSamplesByPatch.TryGetValue(outPatch, out IReadOnlyList<PatchFluxSample>? outFluxSeries)
                     ? TailMeanFlux(outFluxSeries, options)
@@ -252,8 +260,8 @@ namespace FluidForge.Solvers.OpenFoam
                 foreach (string outPatch in outletPatches)
                 {
                     PatchPressureVelocitySample outMean = TailMeanPressureVelocity(pressureSamplesByPatch[outPatch], options);
-                    weightedOutStat += outMean.KinematicPressure * rho;
-                    weightedOutTot += rho * (outMean.KinematicPressure + 0.5 * outMean.Velocity.LengthSquared());
+                    weightedOutStat += outMean.KinematicPressure * pScale * rho;
+                    weightedOutTot += rho * (outMean.KinematicPressure * pScale + 0.5 * outMean.Velocity.LengthSquared());
                     weightSum += 1.0;
                 }
             }
@@ -268,7 +276,7 @@ namespace FluidForge.Solvers.OpenFoam
             // profile). The older area-mean definition is kept as PressureDropAreaMean for comparison.
             bool hasMassFluxDrop = TryComputeMassFluxPressureDrop(
                 totalPressureByPatch, fluxSamplesByPatch, inletName, outletPatches, options, rho,
-                out float dpMassFlux, out IReadOnlyList<float>? dpMassFluxSeries);
+                out float dpMassFlux, out IReadOnlyList<float>? dpMassFluxSeries, pScale);
 
             if (!float.IsFinite(dpTot) || !float.IsFinite(dpStat) || (hasMassFluxDrop && !float.IsFinite(dpMassFlux)))
             {
@@ -302,7 +310,7 @@ namespace FluidForge.Solvers.OpenFoam
                 for (int idx = 0; idx < minCount; idx++)
                 {
                     PatchPressureVelocitySample sIn = inletPSeries[inletPSeries.Count - minCount + idx];
-                    double totIn = rho * (sIn.KinematicPressure + 0.5 * sIn.Velocity.LengthSquared());
+                    double totIn = rho * (sIn.KinematicPressure * pScale + 0.5 * sIn.Velocity.LengthSquared());
 
                     double totOutSum = 0.0;
                     double wOutSum = 0.0;
@@ -310,7 +318,7 @@ namespace FluidForge.Solvers.OpenFoam
                     {
                         IReadOnlyList<PatchPressureVelocitySample> os = pressureSamplesByPatch[outPatch];
                         PatchPressureVelocitySample sOut = os[os.Count - minCount + idx];
-                        double totOut = rho * (sOut.KinematicPressure + 0.5 * sOut.Velocity.LengthSquared());
+                        double totOut = rho * (sOut.KinematicPressure * pScale + 0.5 * sOut.Velocity.LengthSquared());
 
                         double w = 1.0;
                         if (fluxSamplesByPatch.TryGetValue(outPatch, out IReadOnlyList<PatchFluxSample>? ofs) &&
@@ -665,10 +673,12 @@ namespace FluidForge.Solvers.OpenFoam
             OpenFoamOptions options,
             double rho,
             out float drop,
-            out IReadOnlyList<float>? dropSeries)
+            out IReadOnlyList<float>? dropSeries,
+            double pressureScale = 1.0)
         {
             drop = float.NaN;
             dropSeries = null;
+            double pScale = pressureScale;
 
             if (!totalPressureByPatch.TryGetValue(inletName, out IReadOnlyList<PatchTotalPressureSample>? inSeries) || inSeries.Count == 0)
                 return false;
@@ -684,9 +694,9 @@ namespace FluidForge.Solvers.OpenFoam
             if (outSeries.Count == 0)
                 return false;
 
-            static double TotalKinematic(PatchTotalPressureSample s) => s.KinematicPressure + 0.5 * s.MagSqrVelocity;
+            double TotalKinematic(PatchTotalPressureSample s) => s.KinematicPressure * pScale + 0.5 * s.MagSqrVelocity;
 
-            static double TailMeanTotal(IReadOnlyList<PatchTotalPressureSample> s, OpenFoamOptions options)
+            double TailMeanTotal(IReadOnlyList<PatchTotalPressureSample> s, OpenFoamOptions options)
             {
                 int count = ResolveEffectiveTailCount(s.Count, options);
                 double sum = 0.0;
@@ -781,7 +791,14 @@ namespace FluidForge.Solvers.OpenFoam
             return samples;
         }
 
-        private static IReadOnlyList<string> FindAllDatFilesChronological(string functionDirectory, string fileName)
+        /// <summary>
+        /// Factor that converts the monitored patch pressure to kinematic pressure: <c>1</c> for <c>simpleFoam</c>'s
+        /// kinematic <c>p</c>; <c>1/rho</c> for the thermal setup (<c>buoyantSimpleFoam</c> monitors <c>p_rgh</c> in Pa).
+        /// </summary>
+        internal static double PressureToKinematicScale(OpenFoamOptions options, double rho)
+            => OpenFoamThermalCaseWriter.IsEnabled(options) ? 1.0 / Math.Max(rho, 1e-6) : 1.0;
+
+        internal static IReadOnlyList<string> FindAllDatFilesChronological(string functionDirectory, string fileName)
         {
             if (!Directory.Exists(functionDirectory))
                 return Array.Empty<string>();
@@ -826,7 +843,7 @@ namespace FluidForge.Solvers.OpenFoam
             return File.Exists(direct) ? new[] { direct } : Array.Empty<string>();
         }
 
-        private static void MergeTimeSeries<TSample>(
+        internal static void MergeTimeSeries<TSample>(
             List<TSample> merged,
             IReadOnlyList<TSample> incoming,
             Func<TSample, float> getTime)

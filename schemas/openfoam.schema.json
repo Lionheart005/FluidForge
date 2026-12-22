@@ -399,6 +399,129 @@
       "default": 5,
       "description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.firstLayerThickness / nSurfaceLayers (value computed by FluidForge). Layer planner input (first layer height from y\u002B) and FluidForge\u0027s y\u002B warning."
     },
+    "Thermal": {
+      "type": "object",
+      "properties": {
+        "AdiabaticWallPatches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "OpenFOAM: 0/T \u2192 boundaryField.\u003Cadiabatic\u003E (written 1:1). Patch names written with zeroGradient temperature."
+        },
+        "CharacteristicLengthMm": {
+          "type": "number",
+          "default": 0,
+          "description": "FluidForge only (no OpenFOAM keyword). Nu = h * L / k and Re use this length (0 = HydraulicDiameter, otherwise the equivalent diameter of the smallest port)."
+        },
+        "CustomMolarMassKgKmol": {
+          "type": "number",
+          "default": 18.015,
+          "description": "OpenFOAM: constant/thermophysicalProperties \u2192 mixture.specie.molWeight (written 1:1). FluidPreset Custom only."
+        },
+        "CustomSpecificHeatJkgK": {
+          "type": "number",
+          "default": 4182,
+          "description": "OpenFOAM: constant/thermophysicalProperties \u2192 mixture.thermodynamics.Cp (written 1:1). FluidPreset Custom only."
+        },
+        "CustomThermalConductivityWmK": {
+          "type": "number",
+          "default": 0.598,
+          "description": "OpenFOAM: constant/thermophysicalProperties \u2192 mixture.transport.Pr (value computed by FluidForge). FluidPreset Custom only: written as Pr = DynamicViscosity * Cp / k."
+        },
+        "CustomThermalExpansion1PerK": {
+          "type": "number",
+          "default": 0.000207,
+          "description": "OpenFOAM: constant/thermophysicalProperties \u2192 mixture.equationOfState.beta (written 1:1). FluidPreset Custom with the Boussinesq equation of state only."
+        },
+        "EnableBuoyancy": {
+          "type": "boolean",
+          "default": false,
+          "description": "OpenFOAM: constant/g \u2192 value (value computed by FluidForge). false writes value (0 0 0) to constant/g (no buoyancy); true writes Gravity."
+        },
+        "Enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "OpenFOAM: system/controlDict \u2192 application; constant/thermophysicalProperties \u2192 thermoType (value computed by FluidForge). true: application buoyantSimpleFoam (unless Application is set explicitly), thermophysicalProperties, g, T, p_rgh, alphat and the thermal function objects are written; p becomes the static pressure in Pa."
+        },
+        "EnergyBalanceGate": {
+          "type": "string",
+          "default": "Fail",
+          "description": "FluidForge only (no OpenFOAM keyword). Gate switch for MaxEnergyBalanceErrorPercent (Off / Warn / Fail)."
+        },
+        "EquationOfState": {
+          "type": "string",
+          "default": "Auto",
+          "description": "OpenFOAM: constant/thermophysicalProperties \u2192 thermoType.equationOfState (value computed by FluidForge). Auto: Boussinesq for liquids with EnableBuoyancy, otherwise the fluid preset\u0027s default (rhoConst for liquids, perfectGas for gases)."
+        },
+        "FluidPreset": {
+          "type": "string",
+          "default": "Water_20C",
+          "description": "OpenFOAM: constant/thermophysicalProperties \u2192 mixture.transport.mu / Pr; constant/thermophysicalProperties \u2192 mixture.thermodynamics.Cp; constant/thermophysicalProperties \u2192 mixture.specie.molWeight; constant/thermophysicalProperties \u2192 mixture.equationOfState (value computed by FluidForge). Preset values become rho/rho0, mu, Pr = mu*cp/k, Cp and molWeight; Custom takes Density, DynamicViscosity and the Custom* settings."
+        },
+        "Gravity": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "OpenFOAM: constant/g \u2192 value (value computed by FluidForge). Written to constant/g only when EnableBuoyancy is true."
+        },
+        "HeatedWallPatches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "OpenFOAM: 0/T \u2192 boundaryField.\u003Cheated\u003E (written 1:1). Patch names in the multi-solid STL / mesh; fallback: all walls not listed as adiabatic (e.g. \u0027wall\u0027)."
+        },
+        "InletTemperatureK": {
+          "type": "number",
+          "default": 293.15,
+          "description": "OpenFOAM: 0/T \u2192 boundaryField.\u003Cinlet\u003E.value; 0/T \u2192 internalField (written 1:1). Also the initial field, the outlet backflow value and T0 of the Boussinesq equation of state."
+        },
+        "MaxEnergyBalanceErrorPercent": {
+          "type": "number",
+          "default": 2,
+          "description": "FluidForge only (no OpenFOAM keyword). Gate: energy balance error (wall heat flux integral vs. m*cp*(T_out - T_in)) above this fails the run (EnergyBalanceGate = Fail) or warns (Warn)."
+        },
+        "ReferenceFrictionFactor": {
+          "type": "number",
+          "default": 0,
+          "description": "FluidForge only (no OpenFOAM keyword). PEC = (Nu/Nu0) / (f/f0)^(1/3); 0 = PEC not computed."
+        },
+        "ReferenceNusselt": {
+          "type": "number",
+          "default": 0,
+          "description": "FluidForge only (no OpenFOAM keyword). PEC = (Nu/Nu0) / (f/f0)^(1/3); 0 = PEC not computed."
+        },
+        "ReferencePressurePa": {
+          "type": "number",
+          "default": 101325,
+          "description": "OpenFOAM: 0/p_rgh \u2192 boundaryField.\u003Coutlet*\u003E.value; 0/p_rgh \u2192 internalField; 0/p \u2192 internalField (written 1:1). Absolute pressure in Pa (not p/rho): p_rgh outlet value and the initial p / p_rgh fields."
+        },
+        "TurbulentPrandtl": {
+          "type": "number",
+          "default": 0.85,
+          "description": "OpenFOAM: constant/turbulenceProperties \u2192 RAS.\u003Cmodel\u003ECoeffs.Prt; 0/alphat \u2192 boundaryField.\u003Cwall\u003E.Prt (written 1:1). Same value in the turbulence model coefficients and the alphat wall function."
+        },
+        "WallHeatFluxWm2": {
+          "type": "number",
+          "default": 10000,
+          "description": "OpenFOAM: 0/T \u2192 boundaryField.\u003Cheated\u003E.q (written 1:1). Used when WallThermalMode is ConstantHeatFlux (positive = heating the fluid)."
+        },
+        "WallTemperatureK": {
+          "type": "number",
+          "default": 353.15,
+          "description": "OpenFOAM: 0/T \u2192 boundaryField.\u003Cheated\u003E.value (written 1:1). Used when WallThermalMode is Isothermal."
+        },
+        "WallThermalMode": {
+          "type": "string",
+          "default": "Isothermal",
+          "description": "OpenFOAM: 0/T \u2192 boundaryField.\u003Cheated\u003E.type (value computed by FluidForge). Isothermal -\u003E fixedValue; ConstantHeatFlux -\u003E externalWallHeatFluxTemperature (mode flux, kappaMethod fluidThermo)."
+        }
+      },
+      "additionalProperties": false,
+      "description": "OpenFOAM: system/controlDict \u2192 application; constant/thermophysicalProperties \u2192 thermoType / mixture (value computed by FluidForge). Sub-object (see the solvers/openfoam.json (Thermal) section); Enabled switches the case to buoyantSimpleFoam with an energy equation."
+    },
     "TrailingWindowFraction": {
       "type": "number",
       "default": 0,

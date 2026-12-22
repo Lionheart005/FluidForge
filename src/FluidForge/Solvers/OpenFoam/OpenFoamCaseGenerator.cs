@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using FluidForge.Core;
 using FluidForge.Solvers.Common;
+using FluidForge.Solvers.OpenFoam.Thermal;
 
 namespace FluidForge.Solvers.OpenFoam
 {
@@ -125,6 +126,17 @@ namespace FluidForge.Solvers.OpenFoam
             Directory.CreateDirectory(Path.Combine(caseDirectory, "system"));
 
             bool isExternal = string.Equals(options.DomainMode?.Trim(), "External3D", StringComparison.OrdinalIgnoreCase);
+
+            // Phase 7B: convective heat transfer (buoyantSimpleFoam). Off (default) leaves every step below unchanged.
+            bool thermal = OpenFoamThermalCaseWriter.IsEnabled(options);
+            if (thermal)
+            {
+                if (isExternal)
+                    throw new InvalidOperationException(
+                        $"{OutputConventions.ConfigTag} Thermal.Enabled is only supported with DomainMode Internal3D (got '{options.DomainMode}').");
+                options = OpenFoamThermalCaseWriter.ResolveEffectiveOptions(options);
+            }
+
             float safeScaleFactor = request.ScaleFactor > 0f && float.IsFinite(request.ScaleFactor) ? request.ScaleFactor : 1.0f;
             string meshUnit = request.Geometry?.MeshUnit ?? "mm";
             float unitScale = string.Equals(meshUnit.Trim(), "m", StringComparison.OrdinalIgnoreCase) ? 1.0f : 0.001f;
@@ -171,9 +183,11 @@ namespace FluidForge.Solvers.OpenFoam
                 : ResolveNominalInletArea(request.Geometry, inletName, patchAreaM2, scaleToMeters);
             float inletAreaM2 = nominalInletAreaM2 > 0f ? nominalInletAreaM2 : patchAreaM2;
             float referenceAreaM2 = ResolveReferenceAreaM2(options, record, minBounds, maxBounds, symAxis, bodyCutBySymmetry);
+            float smallestPortAreaM2 = isExternal
+                ? 0f
+                : ResolveSmallestPortArea(request.Geometry, inletName, outletPatchNames, scaledPatches, scaleToMeters);
             OpenFoamMeshPlan meshPlan = ResolveMeshPlan(
-                request, options, isExternal, minBounds, maxBounds, inletAreaM2,
-                isExternal ? 0f : ResolveSmallestPortArea(request.Geometry, inletName, outletPatchNames, scaledPatches, scaleToMeters));
+                request, options, isExternal, minBounds, maxBounds, inletAreaM2, smallestPortAreaM2);
             if (meshPlan.EffectiveTargetYPlus > 0f)
             {
                 SimulationLog.Warning(
@@ -186,16 +200,27 @@ namespace FluidForge.Solvers.OpenFoam
             WriteBlockMeshDict(
                 caseDirectory, options, isExternal, symAxis, minBounds, maxBounds, diagM, meshPlan.BaseCellSizeM, inletName, outletPrefix);
 
-            WriteZeroFields(
-                caseDirectory, options, isExternal, symAxis, patchNames, inletName, outletPrefix,
-                inletDirection, inletAreaM2, nominalInletAreaM2);
+            if (thermal)
+            {
+                OpenFoamThermalCaseWriter.WriteZeroFields(
+                    caseDirectory, options, patchNames, inletName, outletPrefix, inletDirection, inletAreaM2, nominalInletAreaM2);
+                OpenFoamThermalCaseWriter.WriteConstantDictionaries(caseDirectory, options);
+                OpenFoamThermalCaseWriter.WriteMetadata(caseDirectory, OpenFoamThermalCaseWriter.BuildMetadata(
+                    options, patchNames, inletName, outletPrefix, smallestPortAreaM2, inletAreaM2));
+            }
+            else
+            {
+                WriteZeroFields(
+                    caseDirectory, options, isExternal, symAxis, patchNames, inletName, outletPrefix,
+                    inletDirection, inletAreaM2, nominalInletAreaM2);
 
-            WriteConstantDictionaries(caseDirectory, options);
+                WriteConstantDictionaries(caseDirectory, options);
+            }
 
             WriteSystemDictionaries(
                 caseDirectory, request, options, isExternal, symAxis, scaledPatches,
                 inletName, outletPrefix, outletPatchNames, wallName,
-                locationInMesh, minBounds, maxBounds, diagM, meshPlan, referenceAreaM2, inletDirection);
+                locationInMesh, minBounds, maxBounds, diagM, meshPlan, referenceAreaM2, inletDirection, patchNames);
 
             // SI-5: record the values as written (Control Room "Written" column; part of the metadata sync).
             string caseFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(caseDirectory));
@@ -1659,12 +1684,21 @@ namespace FluidForge.Solvers.OpenFoam
             float diagM,
             OpenFoamMeshPlan plan,
             float referenceAreaM2,
-            Vector3 inletDirection)
+            Vector3 inletDirection,
+            IReadOnlyList<string> patchNames)
         {
             int mpiCores = Math.Max(1, request.Config.MpiCores);
-            WriteControlDict(caseDir, request, options, isExternal, inletName, outletPatches, wallName, referenceAreaM2, inletDirection);
-            WriteFvSchemes(caseDir, options);
-            WriteFvSolution(caseDir, options);
+            WriteControlDict(caseDir, request, options, isExternal, inletName, outletPatches, wallName, referenceAreaM2, inletDirection, patchNames, outletPrefix);
+            if (OpenFoamThermalCaseWriter.IsEnabled(options))
+            {
+                OpenFoamThermalCaseWriter.WriteFvSchemes(caseDir, options);
+                OpenFoamThermalCaseWriter.WriteFvSolution(caseDir, options);
+            }
+            else
+            {
+                WriteFvSchemes(caseDir, options);
+                WriteFvSolution(caseDir, options);
+            }
             WriteSurfaceFeatureExtractDict(caseDir, options);
             WriteSnappyHexMeshDict(caseDir, options, isExternal, symAxis, scaledPatches, inletName, outletPrefix, wallName, locationInMesh, bodyMin, bodyMax, diagM, mpiCores, plan);
             WriteCfMeshDict(caseDir, options, wallName, plan);
@@ -1680,8 +1714,13 @@ namespace FluidForge.Solvers.OpenFoam
             IReadOnlyList<string> outletPatches,
             string wallName,
             float referenceAreaM2,
-            Vector3 inletDirection)
+            Vector3 inletDirection,
+            IReadOnlyList<string> patchNames,
+            string outletPrefix)
         {
+            bool thermal = OpenFoamThermalCaseWriter.IsEnabled(options);
+            // buoyantSimpleFoam: monitor p_rgh (Pa) instead of the kinematic p of simpleFoam.
+            string pField = thermal ? "p_rgh" : "p";
             int configuredEndTime = Math.Max(1, options.EndTime);
             int endTime = request.MaxSolverIterations.HasValue && request.MaxSolverIterations.Value > 0
                 ? Math.Min(configuredEndTime, request.MaxSolverIterations.Value)
@@ -1744,7 +1783,7 @@ namespace FluidForge.Solvers.OpenFoam
                 sb.AppendLine("        operation       areaAverage;");
                 sb.AppendLine("        regionType      patch;");
                 sb.AppendLine($"        name            {patch};");
-                sb.AppendLine("        fields          (p U);");
+                sb.AppendLine($"        fields          ({pField} U);");
                 sb.AppendLine("    }");
                 sb.AppendLine();
                 sb.AppendLine($"    flow_{patch}");
@@ -1778,7 +1817,7 @@ namespace FluidForge.Solvers.OpenFoam
                 sb.AppendLine("        weightFields    (phi);");
                 sb.AppendLine("        regionType      patch;");
                 sb.AppendLine($"        name            {patch};");
-                sb.AppendLine("        fields          (p magSqrU);");
+                sb.AppendLine($"        fields          ({pField} magSqrU);");
                 sb.AppendLine("    }");
                 sb.AppendLine();
             }
@@ -1822,6 +1861,9 @@ namespace FluidForge.Solvers.OpenFoam
                 sb.AppendLine($"        Aref            {F(MathF.Max(referenceAreaM2, 1e-6f))};");
                 sb.AppendLine("    }");
             }
+
+            if (thermal)
+                OpenFoamThermalCaseWriter.AppendControlDictFunctions(sb, options, patchNames, inletName, outletPrefix, outletPatches);
 
             sb.AppendLine("}");
             AppendFoamFooter(sb);
@@ -2419,7 +2461,7 @@ namespace FluidForge.Solvers.OpenFoam
             return updated;
         }
 
-        private static void AppendFoamHeader(StringBuilder sb, string foamClass, string location, string objectName)
+        internal static void AppendFoamHeader(StringBuilder sb, string foamClass, string location, string objectName)
         {
             sb.AppendLine("/*--------------------------------*- C++ -*----------------------------------*\\");
             sb.AppendLine("| =========                 |                                                 |");
@@ -2440,7 +2482,7 @@ namespace FluidForge.Solvers.OpenFoam
             sb.AppendLine();
         }
 
-        private static void AppendFoamFooter(StringBuilder sb)
+        internal static void AppendFoamFooter(StringBuilder sb)
         {
             sb.AppendLine();
             sb.AppendLine("// ************************************************************************* //");

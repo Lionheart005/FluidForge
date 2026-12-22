@@ -115,7 +115,8 @@ namespace FluidForge.Core
             ["External2D"] = "External2D:Turbulent:StandardFine",
             ["External3D"] = "External3D:Turbulent:StandardFine",
             ["Internal3D"] = "Internal3D:Turbulent:StandardFine",
-            ["Fem"] = "Fem:StaticLinear:StandardFine"
+            ["Fem"] = "Fem:StaticLinear:StandardFine",
+            ["Thermal"] = "Thermal:Convection:StandardFine"
         };
 
         /// <summary>
@@ -821,6 +822,181 @@ namespace FluidForge.Core
                         ["MaxElements"] = 2000000,
                         ["MeshConvergenceCheck"] = true,
                         ["OptimizeNetgen"] = true
+                    }
+                }),
+
+            // --- Thermal (OpenFOAM buoyantSimpleFoam single-region convective heat transfer) ---
+            new(
+                name: "Thermal:Convection:FastAndDirty",
+                domain: "Thermal",
+                flowRegime: "Convection",
+                accuracy: "FastAndDirty",
+                description: ExplorationNote + "Fast single-region convective heat transfer screening (buoyantSimpleFoam) with manual 1.5x mesh (10 cells/Dh), wall functions y+ ~ 50, Prt = 0.85, energy balance gate Warn (10%), and verification off.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MeshRefinementFactor"] = 1.5f,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Manual",
+                        ["Tolerance"] = 0.05f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "Off"
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/openfoam.json"] = new JsonObject
+                    {
+                        ["LayerCoverageGate"] = "Warn",
+                        ["DomainMode"] = "Internal3D",
+                        ["MesherBackend"] = "SnappyHexMesh",
+                        ["TurbulenceModel"] = "kOmegaSST",
+                        ["BaseCellSizeMm"] = 0.0f,
+                        ["CellsPerCharacteristicLength"] = 10.0f,
+                        ["SurfaceRefinementLevelMin"] = 1,
+                        ["SurfaceRefinementLevelMax"] = 1,
+                        ["BoundaryLayerLayers"] = 0,
+                        ["TargetYPlus"] = 50.0f,
+                        ["SecondOrderTurbulence"] = false,
+                        ["AutoRestartOnDrift"] = true,
+                        ["EndTime"] = 2000,
+                        ["WriteInterval"] = 200,
+                        ["ConvergenceCheckInterval"] = 500,
+                        ["TrailingWindowFraction"] = 0.30f,
+                        ["ResidualTarget"] = 5e-4f,
+                        ["ResultMetrics"] = new JsonObject
+                        {
+                            ["HeatTransfer"] = "Thermal_HeatTransferW",
+                            ["PressureDrop"] = "PressureDrop"
+                        },
+                        ["Thermal"] = new JsonObject
+                        {
+                            ["Enabled"] = true,
+                            ["TurbulentPrandtl"] = 0.85f,
+                            ["MaxEnergyBalanceErrorPercent"] = 10.0f,
+                            ["EnergyBalanceGate"] = "Warn"
+                        }
+                    }
+                }),
+
+            new(
+                name: "Thermal:Convection:Medium",
+                domain: "Thermal",
+                flowRegime: "Convection",
+                accuracy: "Medium",
+                description: ExplorationNote + "Balanced single-region convective heat transfer optimization (buoyantSimpleFoam) with auto mesh calibration (5%), 20 cells/Dh, wall functions y+ ~ 50, Prt = 0.85, hard energy balance gate (<= 2%), and Top-3 verification.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Auto",
+                        ["Tolerance"] = 0.05f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "FinalTopN",
+                        ["TopN"] = 3,
+                        ["RefinementSteps"] = 1
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/openfoam.json"] = new JsonObject
+                    {
+                        ["DomainMode"] = "Internal3D",
+                        ["MesherBackend"] = "SnappyHexMesh",
+                        ["TurbulenceModel"] = "kOmegaSST",
+                        ["BaseCellSizeMm"] = 0.0f,
+                        ["CellsPerCharacteristicLength"] = 20.0f,
+                        ["SurfaceRefinementLevelMin"] = 1,
+                        ["SurfaceRefinementLevelMax"] = 2,
+                        ["BoundaryLayerLayers"] = 0,
+                        ["TargetYPlus"] = 50.0f,
+                        ["SecondOrderTurbulence"] = false,
+                        ["AutoRestartOnDrift"] = true,
+                        ["EndTime"] = 4000,
+                        ["WriteInterval"] = 200,
+                        ["ConvergenceCheckInterval"] = 1000,
+                        ["TrailingWindowFraction"] = 0.30f,
+                        ["ResidualTarget"] = 1e-4f,
+                        ["ResultMetrics"] = new JsonObject
+                        {
+                            ["HeatTransfer"] = "Thermal_HeatTransferW",
+                            ["PressureDrop"] = "PressureDrop"
+                        },
+                        ["Thermal"] = new JsonObject
+                        {
+                            ["Enabled"] = true,
+                            ["TurbulentPrandtl"] = 0.85f,
+                            ["MaxEnergyBalanceErrorPercent"] = 2.0f,
+                            ["EnergyBalanceGate"] = "Fail"
+                        }
+                    }
+                }),
+
+            new(
+                name: "Thermal:Convection:StandardFine",
+                domain: "Thermal",
+                flowRegime: "Convection",
+                accuracy: "StandardFine",
+                description: ProductionNote + "High-accuracy single-region convective heat transfer (buoyantSimpleFoam) with manual fine 1.0x mesh (32 cells/Dh, >= 12 across smallest port), wall functions y+ ~ 30, 2nd-order turbulence, Prt = 0.85, hard energy balance gate (<= 2%), up to 10k iterations in 1k blocks, calibration & verification off.",
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MeshRefinementFactor"] = 1.0f,
+                    ["MeshCalibration"] = new JsonObject
+                    {
+                        ["Mode"] = "Manual",
+                        ["Tolerance"] = 0.02f
+                    },
+                    ["ChampionVerification"] = new JsonObject
+                    {
+                        ["Mode"] = "Off"
+                    }
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/openfoam.json"] = new JsonObject
+                    {
+                        ["DomainMode"] = "Internal3D",
+                        ["MesherBackend"] = "SnappyHexMesh",
+                        ["TurbulenceModel"] = "kOmegaSST",
+                        ["BaseCellSizeMm"] = 0.0f,
+                        ["CellsPerCharacteristicLength"] = 32.0f,
+                        ["CellsPerSmallestPort"] = 12.0f,
+                        ["SurfaceRefinementLevelMin"] = 2,
+                        ["SurfaceRefinementLevelMax"] = 2,
+                        ["BoundaryLayerLayers"] = 0,
+                        ["TargetYPlus"] = 30.0f,
+                        ["SecondOrderTurbulence"] = true,
+                        ["AutoRestartOnDrift"] = true,
+                        ["EndTime"] = 10000,
+                        ["WriteInterval"] = 500,
+                        ["ConvergenceCheckInterval"] = 1000,
+                        ["TrailingWindowFraction"] = 0.30f,
+                        ["ResidualTarget"] = 5e-5f,
+                        ["ResultMetrics"] = new JsonObject
+                        {
+                            ["HeatTransfer"] = "Thermal_HeatTransferW",
+                            ["PressureDrop"] = "PressureDrop"
+                        },
+                        ["Thermal"] = new JsonObject
+                        {
+                            ["Enabled"] = true,
+                            ["TurbulentPrandtl"] = 0.85f,
+                            ["MaxEnergyBalanceErrorPercent"] = 2.0f,
+                            ["EnergyBalanceGate"] = "Fail"
+                        }
                     }
                 })
         };
