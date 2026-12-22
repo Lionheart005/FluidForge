@@ -78,6 +78,8 @@
     - Nach Änderung von `solvers/fem.json` (`v3`) übersprang `--resume` den Schritt `fem_validate` als `already completed`.
 17. **BUG — `CalculixDeckGenerator.cs:95,537` (`EigenSolverSuffix`) emittiert `*FREQUENCY` ohne `SOLVER=SPOOLES` bei `IterativeCholesky`:**
     - Bei `> 300k` Gleichungen wählt `EquationSolver: "Auto"` `ITERATIVE CHOLESKY` für `*STATIC`. Der angehängte `*FREQUENCY`-Step erbt diesen Solver und crasht CalculiX (`*ERROR reading *FREQUENCY: the default solver ITERATIVECHOLESKY cannot be used for frequency calculations`). Workaround im Projekt (`SpecChange v4`): `ComputeModalModes: 0` in `solvers/fem.json` + separater `fem_modal`-Step mit `solvers/fem_modal.json` (`AnalysisType: "Frequency"`, `EquationSolver: "Spooles"`, `ElementOrder: 1` / `C3D4`, `EigenModesCount: 6`).
+18. **BUG — `PicoGkSimpReconstruct` hinterlässt mikroskopische offene Schnittkanten-Nähte (`~1e-4 mm`):**
+    - Alle 3 rekonstruierten bionischen STLs (`Gen5_Var4`, `Gen7_Var3`, `Gen9_Var3`) hatten `23–28` offene Kanten bei `tol=1e-6` bzw. `12–16` bei `tol=1e-5` (z. B. `0.0001 mm` auf `X = 0`), aber `open = 0, nonman = 0` ab `weldToleranceMm = 5e-4 mm` (`0.5 µm`). Workaround im Projekt: Schweißtoleranz-Leiter (`1e-6 .. 1e-3 mm`) in `Iso4401FemRemeshTransformer.RemeshWeldSafe`.
 
 ## Zwischenergebnis Baseline Run 0 (90°-Bohrblock, vollständig abgeschlossen & archiviert unter `results/Iso4401Manifold/baseline_workflow/`)
 - `SupplyP`: `361,430` Zellen, `97.7–97.8%` Layer-Coverage, `MassErr = 0.000%`, `P_PressureDrop = 197,648 Pa` (Run 0) / `188,849 Pa` (`Gen1_Var1`, `±1.1–1.5%`), **`P_FlowImbalance = 39.50–40.76%`** (`40.1/59.9%` Split!), `Re = 12,099`.

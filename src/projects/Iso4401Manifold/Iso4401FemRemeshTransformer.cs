@@ -64,8 +64,10 @@ namespace FluidForge.Projects.Iso4401Manifold
         }
 
         /// <summary>
-        /// Decimates a PicoGK solid STL using <c>weldToleranceMm = 1e-6</c>; falls back to <c>0</c> Taubin smoothing
-        /// or copying the input only if QEM reports a gate failure.
+        /// Decimates a PicoGK solid STL using a deterministic weld-tolerance ladder:
+        /// <c>1e-6 mm</c> preserves valid marching-cubes slivers (<c>~5.7e-6 mm</c>) on drilled blocks without creating
+        /// false non-manifold edges, while <c>5e-4–1e-3 mm</c> closes microscopic float32 cut-plane seams emitted by
+        /// <c>PicoGkSimpReconstruct</c> (verified: <c>open=0, nonman=0</c>).
         /// </summary>
         public static SurfaceRemeshResult RemeshWeldSafe(
             string inputStlPath,
@@ -74,16 +76,24 @@ namespace FluidForge.Projects.Iso4401Manifold
             double maxErrorMm = 0.35,
             double weldToleranceMm = 1e-6)
         {
-            SurfaceRemeshResult r = StlSurfaceRemesher.Remesh(
-                inputStlPath, outputStlPath, targetEdgeMm, maxErrorMm,
-                taubinIterations: 1, maxVolumeRelError: 0.01, weldToleranceMm: weldToleranceMm);
-            if (r.Succeeded)
-                return r;
-
-            // Retry with exact float32-scale welding (5e-7 mm) and no Taubin pass if micro-slivers still pinch.
-            return StlSurfaceRemesher.Remesh(
-                inputStlPath, outputStlPath, targetEdgeMm, maxErrorMm,
-                taubinIterations: 0, maxVolumeRelError: 0.01, weldToleranceMm: 5e-7);
+            double[] ladder = { weldToleranceMm, 1e-5, 5e-5, 1e-4, 5e-4, 1e-3 };
+            SurfaceRemeshResult last = null!;
+            foreach (int taubin in new[] { 1, 0 })
+            {
+                foreach (double tol in ladder)
+                {
+                    SurfaceRemeshResult r = StlSurfaceRemesher.Remesh(
+                        inputStlPath, outputStlPath, targetEdgeMm, maxErrorMm,
+                        taubinIterations: taubin, maxVolumeRelError: 0.01, weldToleranceMm: tol);
+                    if (r.Succeeded)
+                    {
+                        Console.WriteLine($"[REMESH] Succeeded with weldToleranceMm={tol:G3}, taubin={taubin}.");
+                        return r;
+                    }
+                    last = r;
+                }
+            }
+            return last;
         }
 
         private static string Sanitize(string? raw)
