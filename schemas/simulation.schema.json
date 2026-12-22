@@ -428,6 +428,10 @@
           "type": "string",
           "default": "Off"
         },
+        "ExportDatasetManifest": {
+          "type": "boolean",
+          "default": false
+        },
         "JanitorSchedule": {
           "type": "string",
           "default": "Off"

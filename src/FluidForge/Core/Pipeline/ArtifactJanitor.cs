@@ -94,10 +94,19 @@ namespace FluidForge.Core
             "run-journal.jsonl",
             "effective-config.json",
             "run-info.json",
+            OutputConventions.DatasetManifestFileName,
             "source_snapshot",
             "analysis",
             "error_logs",
             "pareto"
+        };
+
+        private static readonly string[] LightweightDatasetExtensions =
+        {
+            ".vdb",
+            ".npz",
+            ".vtu",
+            ".vtp"
         };
 
         private static readonly Regex GenVarRegex = new(
@@ -268,18 +277,19 @@ namespace FluidForge.Core
             int prunedVariants = 0;
 
             string fullWorkDir = Path.GetFullPath(workingDirectory);
+            bool protectStls = storage.KeepAllStls || storage.ExportDatasetManifest;
 
             foreach (ModelRecord record in history)
             {
                 if (protectedSet.Contains((record.Iteration, record.Variant)))
                     continue;
 
-                var candidatePaths = CollectHeavyPathsForRecord(fullWorkDir, record, storage.KeepAllStls);
+                var candidatePaths = CollectHeavyPathsForRecord(fullWorkDir, record, protectStls);
                 bool variantHadPruned = false;
 
                 foreach (string path in candidatePaths)
                 {
-                    if (!IsSafeToPrune(fullWorkDir, path, storage.KeepAllStls))
+                    if (!IsSafeToPrune(fullWorkDir, path, protectStls))
                         continue;
 
                     if (Directory.Exists(path))
@@ -402,7 +412,21 @@ namespace FluidForge.Core
             return sum;
         }
 
-        private static HashSet<string> CollectHeavyPathsForRecord(string workDir, ModelRecord record, bool keepAllStls)
+        private static bool IsLightweightDatasetArtifactKey(string key)
+            => string.Equals(key, "Geometry", StringComparison.OrdinalIgnoreCase)
+               || key.StartsWith(OutputConventions.GeometryArtifactPrefix, StringComparison.OrdinalIgnoreCase)
+               || key.StartsWith(OutputConventions.FieldArtifactPrefix, StringComparison.OrdinalIgnoreCase)
+               || key.StartsWith(OutputConventions.ZonesArtifactPrefix, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsLightweightDatasetFile(string path, bool protectStls)
+        {
+            if (protectStls && path.EndsWith(".stl", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return LightweightDatasetExtensions.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static HashSet<string> CollectHeavyPathsForRecord(string workDir, ModelRecord record, bool protectStls)
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string suffix = $"Gen{record.Iteration}_Var{record.Variant}";
@@ -410,8 +434,8 @@ namespace FluidForge.Core
             foreach (KeyValuePair<string, string> kvp in record.Artifacts)
             {
                 if (string.IsNullOrWhiteSpace(kvp.Value)) continue;
-                if (string.Equals(kvp.Key, "Geometry", StringComparison.OrdinalIgnoreCase)) continue;
-                if (keepAllStls && kvp.Value.EndsWith(".stl", StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsLightweightDatasetArtifactKey(kvp.Key)) continue;
+                if (IsLightweightDatasetFile(kvp.Value, protectStls)) continue;
                 if (Directory.Exists(kvp.Value))
                     paths.Add(Path.GetFullPath(kvp.Value));
             }
@@ -428,7 +452,7 @@ namespace FluidForge.Core
             return paths;
         }
 
-        private static bool IsSafeToPrune(string fullWorkDir, string candidatePath, bool keepAllStls)
+        private static bool IsSafeToPrune(string fullWorkDir, string candidatePath, bool protectStls)
         {
             string fullCand = Path.GetFullPath(candidatePath);
             if (!fullCand.StartsWith(fullWorkDir, StringComparison.OrdinalIgnoreCase) ||
@@ -440,7 +464,7 @@ namespace FluidForge.Core
             if (ProtectedTopLevelNames.Contains(topSegment))
                 return false;
 
-            if (keepAllStls && fullCand.EndsWith(".stl", StringComparison.OrdinalIgnoreCase))
+            if (IsLightweightDatasetFile(fullCand, protectStls))
                 return false;
 
             return true;

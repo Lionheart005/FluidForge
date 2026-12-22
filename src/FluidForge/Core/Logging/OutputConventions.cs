@@ -22,10 +22,17 @@ namespace FluidForge.Core
         public const string JournalFileName = "journal.jsonl";
         public const string EffectiveConfigFileName = "effective-config.json";
         public const string RunInfoFileName = "run-info.json";
+        public const string DatasetManifestFileName = "dataset_manifest.jsonl";
 
         // Typed pipeline artifact keys and prefixes
         public const string PrimaryGeometryArtifactKey = "geometry.primary";
+        public const string GeometrySdfArtifactKey = "geometry.sdf";
+        public const string GeometryVoxelsArtifactKey = "geometry.voxels";
         public const string ZonesManifestArtifactKey = "zones.manifest";
+        public const string VolumeFieldVtuArtifactKey = "field.volume.vtu";
+        public const string SurfaceFieldVtpArtifactKey = "field.surface.vtp";
+        public const string GeometryArtifactPrefix = "geometry.";
+        public const string ZonesArtifactPrefix = "zones.";
         public const string MeshArtifactPrefix = "mesh.";
         public const string CaseArtifactPrefix = "case.";
         public const string FieldArtifactPrefix = "field.";

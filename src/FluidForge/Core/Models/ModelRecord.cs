@@ -118,6 +118,13 @@ namespace FluidForge.Core
         public bool Disqualified { get; set; }
 
         /// <summary>
+        /// True only when <see cref="ChampionValidator"/> actively executed a Bouncer re-simulation
+        /// and confirmed this variant as stable (never set when validation is skipped or on fallback).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool BouncerVerified { get; set; }
+
+        /// <summary>
         /// True when all evaluated pre-solve and post-solve constraints are satisfied.
         /// </summary>
         public bool Feasible { get; set; } = true;

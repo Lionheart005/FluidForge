@@ -123,6 +123,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `KeepAllStls` | `bool` | `true` | Never deletes `.stl` geometry files during pruning when `true`. |
 | `JanitorSchedule` | `string` | `"Off"` | Automatic lifecycle janitor trigger: `"Off"`, `"EachIteration"`, or `"PostWorkflow"`. Standalone CLI: `--compact [dir] [--dry-run]`, `--prune [dir] [--dry-run]`. |
 | `VerifyArchiveBeforeDelete` | `bool` | `true` | Verifies `.archive.zip` readability and non-empty entry count before deleting raw solver data. |
+| `ExportDatasetManifest` | `bool` | `false` | Opt-in: writes a verified ML-ready `dataset_manifest.jsonl` in the run root indexing only gate-passed `StandardFine` (`ResultGrade == Final`) variants with lightweight `geometry.*`, `field.*`, and `zones.*` artifacts. |
 | `CoarseMaxIterations` | `int` | `0` | Maximum solver iterations for Stage 1 coarse evaluations (`0` = uncapped). |
 | `PromoteTopK` | `int` | `2` | Minimum number of top coarse candidates promoted to full fidelity per iteration. |
 | `PromoteTopFraction` | `float` | `0.25` | Fraction of eligible coarse candidates promoted per iteration (combined via `max` with `PromoteTopK`). |

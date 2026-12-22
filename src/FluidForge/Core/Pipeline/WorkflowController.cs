@@ -365,6 +365,10 @@ namespace FluidForge.Core
                 lastIterationWinner = trueWinner;
 
                 _context.ExportToCsv();
+                if (_context.Config.Storage?.ExportDatasetManifest == true)
+                {
+                    DatasetManifestWriter.WriteManifest(_context.WorkingDirectory, _context, _context.History);
+                }
                 DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context), SpecVersion); // Phase 6 (6A.2), SI-6
 
                 RunScheduledJanitor("EachIteration");
@@ -416,6 +420,11 @@ namespace FluidForge.Core
             // Best record across the ENTIRE run, not just the last iteration's winner:
             // with EA they are usually the same, while with RSM/DoE they often differ.
             FinishOptimization(SelectBestRecord(_context.History), lastIterationWinner);
+
+            if (_context.Config.Storage?.ExportDatasetManifest == true)
+            {
+                DatasetManifestWriter.WriteManifest(_context.WorkingDirectory, _context, _context.History);
+            }
 
             RunScheduledJanitor("PostWorkflow");
 

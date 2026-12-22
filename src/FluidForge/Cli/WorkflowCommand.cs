@@ -407,7 +407,8 @@ namespace FluidForge.Cli
                     ? _stageFactory.BuildStages(stepContext, stageDtos)
                     : project.CreateStages(stepContext);
 
-                (int seed, RunJournal? journal) = PrepareStepJournal(stepContext, step, stepWorkingDirectory, resume);
+                (int seed, RunJournal? journal, string effectiveConfigHash) = PrepareStepJournal(stepContext, step, stepWorkingDirectory, resume);
+                simContext.EffectiveConfigHash = effectiveConfigHash;
 
                 IModelValidator validator = new ChampionValidator(fitness, RunSeed.ForValidator(seed), stepContext.Project.ParameterBounds);
                 IOptimizationAlgorithm optimizer = OptimizationAlgorithmFactory.Create(
@@ -446,13 +447,14 @@ namespace FluidForge.Cli
                 return new WorkflowControllerSession(controller, simContext, stepContext, journal);
             }
 
-            private static (int Seed, RunJournal? Journal) PrepareStepJournal(
+            private static (int Seed, RunJournal? Journal, string EffectiveConfigHash) PrepareStepJournal(
                 ProjectContext stepContext,
                 WorkflowStepConfig step,
                 string stepWorkingDirectory,
                 bool resume)
             {
                 SortedDictionary<string, string> configurationSections = ConfigFingerprint.Sections(stepContext);
+                string effectiveConfigHash = ConfigFingerprint.Combine(configurationSections);
                 string simHashNoMaxIter = ConfigFingerprint.SimulationHashWithoutMaxIterations(stepContext);
                 string? projectsRoot = string.IsNullOrEmpty(stepContext.ProjectDirectory)
                     ? null
@@ -475,7 +477,7 @@ namespace FluidForge.Cli
                         Console.WriteLine(
                             $"{OutputConventions.ResumeTag} Step '{step.Id}': {plan.StoredSimulations} evaluation(s) restored, "
                             + $"random seed {plan.Seed} from journal.");
-                        return (plan.Seed, plan.Journal);
+                        return (plan.Seed, plan.Journal, effectiveConfigHash);
                     }
                 }
 
@@ -490,7 +492,7 @@ namespace FluidForge.Cli
                         stepContext.Simulation.MaxIterations,
                         simHashNoMaxIter),
                     out _);
-                return (seed, journal);
+                return (seed, journal, effectiveConfigHash);
             }
 
             internal static ProjectContext BuildStepProjectContext(ProjectContext baseContext, WorkflowStepConfig step)

@@ -110,11 +110,12 @@ namespace FluidForge.Cli
                 context, calibrationActive: context.Simulation.MeshCalibration.Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase));
 
             string workingDirectory = simulationContext.WorkingDirectory;
-            if (!TryPrepareJournal(context, args, workingDirectory, resume, out int seed, out RunJournal? journal) || journal == null)
+            if (!TryPrepareJournal(context, args, workingDirectory, resume, out int seed, out RunJournal? journal, out string effectiveConfigHash) || journal == null)
             {
                 Console.WriteLine($"{OutputConventions.ResumeTag} Run is already completed; nothing to do.");
                 return;
             }
+            simulationContext.EffectiveConfigHash = effectiveConfigHash;
 
             IModelValidator validator = new ChampionValidator(fitness, RunSeed.ForValidator(seed), context.Project.ParameterBounds);
             IOptimizationAlgorithm optimizer = OptimizationAlgorithmFactory.Create(
@@ -175,9 +176,10 @@ namespace FluidForge.Cli
         }
 
         private static bool TryPrepareJournal(
-            ProjectContext context, string[] args, string workingDirectory, bool resume, out int seed, out RunJournal? journal)
+            ProjectContext context, string[] args, string workingDirectory, bool resume, out int seed, out RunJournal? journal, out string effectiveConfigHash)
         {
             SortedDictionary<string, string> configurationSections = ConfigFingerprint.Sections(context);
+            effectiveConfigHash = ConfigFingerprint.Combine(configurationSections);
             string simHashNoMaxIter = ConfigFingerprint.SimulationHashWithoutMaxIterations(context);
             RunInfoSource source = RunInfoWriter.ReadSourceState(RepositoryRootOf(context));
 
@@ -222,7 +224,7 @@ namespace FluidForge.Cli
             string? mpiWarning = ToolVersionProbe.MpiWarning(toolVersions, context.Simulation.MpiRunPath);
             if (mpiWarning != null) SimulationLog.Warning("[MPI] " + mpiWarning);
 
-            RunInfo info = RunInfoWriter.Create(context.Name, seed, args, source, toolVersions, ConfigFingerprint.Combine(configurationSections));
+            RunInfo info = RunInfoWriter.Create(context.Name, seed, args, source, toolVersions, effectiveConfigHash);
             RunInfoWriter.Write(workingDirectory, info);
             return true;
         }
