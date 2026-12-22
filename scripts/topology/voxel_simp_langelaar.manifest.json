@@ -1,0 +1,77 @@
+{
+  "$schema": "../../schemas/worker-manifest.schema.json",
+  "schemaVersion": "1.0",
+  "name": "voxel_simp_langelaar",
+  "description": "3D Voxel-SIMP topology optimization worker with Langelaar (2016) AM overhang filter, vectorized top-down adjoint, multi-load compliance, optional Heaviside projection, and watertight STL / VTI / NPZ export.",
+  "kind": "topology",
+  "protocolVersion": "1.0",
+  "entrypoint": "scripts/topology/voxel_simp_langelaar.py",
+  "cli": {
+    "checkFlag": "--check",
+    "requestFlag": "--request",
+    "responseFlag": "--response",
+    "supportsStdinStdout": true,
+    "checkResponseStyle": "bool_ok"
+  },
+  "capabilities": [
+    "voxel_simp_3d",
+    "langelaar_overhang_filter",
+    "overhang_stencils_cross5_moore9",
+    "exact_top_down_adjoint",
+    "conical_density_filter",
+    "heaviside_projection",
+    "penalty_continuation",
+    "multi_load_cases",
+    "self_weight_gravity",
+    "orthotropic_fdm_stiffness",
+    "stl_isosurface_export",
+    "vti_density_export",
+    "npz_density_export"
+  ],
+  "inputs": [
+    "config",
+    "fem",
+    "designEnvelopeStl",
+    "gridBoxMm",
+    "nonDesignStl",
+    "fluidVoidStl",
+    "keepOutStl",
+    "zonesManifestPath",
+    "boundaryZones"
+  ],
+  "outputs": [
+    "ok",
+    "error",
+    "warnings",
+    "voxelizationPaths",
+    "rawIsoSurfaceStlPath",
+    "densityFieldVtiPath",
+    "densityFieldNpzPath",
+    "compliance",
+    "load_case_compliances",
+    "metrics"
+  ],
+  "hardware": {
+    "requiresGpu": false,
+    "cpuOnly": true,
+    "minRamGb": 4,
+    "notes": "Runs on CPU with single-threaded BLAS/OMP defaults to avoid PyAMG thread thrashing; RAM scales with active voxel count."
+  },
+  "dependencies": {
+    "condaEnv": "scripts/optimizers/environment_opt.yml",
+    "packages": [
+      "numpy>=1.26",
+      "scipy>=1.12",
+      "pyamg>=5.0",
+      "scikit-image>=0.22",
+      "trimesh>=4.0"
+    ]
+  },
+  "license": "BSD-3-Clause AND MIT",
+  "execution": {
+    "default": "native",
+    "supported": [
+      "native"
+    ]
+  }
+}
