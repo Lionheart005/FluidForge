@@ -413,9 +413,9 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
 
             float Field(float x, float y, float z)
             {
-                float lx = x - e.Origin.X;
-                float cell = graded ? s0 + slope * lx : s0;
-                float fx = graded ? MathF.Log(cell / s0) / slope : lx / s0;   // ∫ dx / s(x)
+                float lx = Math.Clamp(x - e.Origin.X, 0f, len);
+                float cell = MathF.Max(1e-3f, graded ? s0 + slope * lx : s0);
+                float fx = graded ? MathF.Log(cell / MathF.Max(1e-3f, s0)) / slope : lx / cell;   // ∫ dx / s(x)
                 return TpmsField(s.TpmsKind, twoPi * fx, twoPi * (y - cy0) / cell, twoPi * (z - baseTop) / cell);
             }
 

@@ -449,39 +449,53 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 && MathF.Abs(Get(t.A) - coord) <= tol && MathF.Abs(Get(t.B) - coord) <= tol && MathF.Abs(Get(t.C) - coord) <= tol;
         }
 
-        /// <summary>Interior point of the fluid (robustly inside, closest to the envelope centre), validated against the closed hull.</summary>
+        /// <summary>Interior point of the fluid (robustly inside, closest to the envelope centre), validated against the closed hull via coarse-to-fine stride.</summary>
         private static Vector3 FindSeedPoint(Voxels fluid, IReadOnlyList<StlTriangle> hull, FinEnvelopeSpec env, float vox)
         {
             (Vector3 bmin, Vector3 bmax) = env.Bounds;
             Vector3 centre = env.Center;
-            float step = vox;
+            Vector3 size = bmax - bmin;
+            float maxDim = MathF.Max(size.X, MathF.Max(size.Y, size.Z));
             float probe = 1.5f * vox;
-            var candidates = new List<(float Dist, Vector3 P)>();
+            Vector3? fallback = null;
+            float fallbackDist = float.PositiveInfinity;
 
-            for (float z = bmin.Z + 0.5f * step; z < bmax.Z; z += step)
-            for (float y = bmin.Y + 0.5f * step; y < bmax.Y; y += step)
-            for (float x = bmin.X + 0.5f * step; x < bmax.X; x += step)
+            // Coarse-to-fine search avoids O(N^3) scans on large parts at fine voxel sizes.
+            float startStep = MathF.Max(vox, maxDim / 24f);
+            for (float step = startStep; ; step = MathF.Max(vox, step * 0.5f))
             {
-                var p = new Vector3(x, y, z);
-                if (!fluid.bIsInside(p)) continue;
-                candidates.Add((Vector3.DistanceSquared(p, centre), p));
+                var candidates = new List<(float Dist, Vector3 P)>();
+                for (float z = bmin.Z + 0.5f * step; z < bmax.Z; z += step)
+                for (float y = bmin.Y + 0.5f * step; y < bmax.Y; y += step)
+                for (float x = bmin.X + 0.5f * step; x < bmax.X; x += step)
+                {
+                    var p = new Vector3(x, y, z);
+                    if (!fluid.bIsInside(p)) continue;
+                    float dist = Vector3.DistanceSquared(p, centre);
+                    if (dist < fallbackDist && MultiPatchMeshPartitioner.IsPointInsideClosedMesh(hull, p))
+                    {
+                        fallbackDist = dist;
+                        fallback = p;
+                    }
+                    bool robust = fluid.bIsInside(p + new Vector3(probe, 0, 0)) && fluid.bIsInside(p - new Vector3(probe, 0, 0))
+                               && fluid.bIsInside(p + new Vector3(0, probe, 0)) && fluid.bIsInside(p - new Vector3(0, probe, 0))
+                               && fluid.bIsInside(p + new Vector3(0, 0, probe)) && fluid.bIsInside(p - new Vector3(0, 0, probe));
+                    if (!robust) continue;
+                    if (candidates.Count < 16 || dist < candidates[^1].Dist)
+                    {
+                        candidates.Add((dist, p));
+                        candidates.Sort((a, b) => a.Dist.CompareTo(b.Dist));
+                        if (candidates.Count > 16) candidates.RemoveAt(16);
+                    }
+                }
+
+                foreach ((float _, Vector3 p) in candidates)
+                    if (MultiPatchMeshPartitioner.IsPointInsideClosedMesh(hull, p)) return p;
+
+                if (step <= vox * 1.001f) break;
             }
 
-            candidates.Sort((a, b) => a.Dist.CompareTo(b.Dist));
-            int tried = 0;
-            foreach ((float _, Vector3 p) in candidates)
-            {
-                if (!(fluid.bIsInside(p + new Vector3(probe, 0, 0)) && fluid.bIsInside(p - new Vector3(probe, 0, 0))
-                    && fluid.bIsInside(p + new Vector3(0, probe, 0)) && fluid.bIsInside(p - new Vector3(0, probe, 0))
-                    && fluid.bIsInside(p + new Vector3(0, 0, probe)) && fluid.bIsInside(p - new Vector3(0, 0, probe))))
-                    continue;
-                if (++tried > 25) break;
-                if (MultiPatchMeshPartitioner.IsPointInsideClosedMesh(hull, p)) return p;
-            }
-
-            foreach ((float _, Vector3 p) in candidates.Take(25))
-                if (MultiPatchMeshPartitioner.IsPointInsideClosedMesh(hull, p)) return p;
-
+            if (fallback.HasValue) return fallback.Value;
             throw new InvalidOperationException("Could not find a fluid seed point strictly inside the fluid hull.");
         }
 
