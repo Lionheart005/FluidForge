@@ -53,7 +53,9 @@ namespace FluidForge.Projects.Iso4401Manifold
         /// <inheritdoc />
         public IReadOnlyCollection<string> RegisteredTransformers => new[]
         {
-            Iso4401TopoOptPrepTransformer.BionicName, Iso4401TopoOptPrepTransformer.BaselineName
+            Iso4401TopoOptPrepTransformer.BionicName,
+            Iso4401TopoOptPrepTransformer.BaselineName,
+            Iso4401FemRemeshTransformer.DefaultName
         };
 
         /// <inheritdoc />
@@ -77,6 +79,8 @@ namespace FluidForge.Projects.Iso4401Manifold
                 return new Iso4401TopoOptPrepTransformer(drilled: Iso4401Targets.UseDrilledBaseline(context.Project));
             if (Is(name, Iso4401TopoOptPrepTransformer.BaselineName))
                 return new Iso4401TopoOptPrepTransformer(drilled: true);
+            if (Is(name, Iso4401FemRemeshTransformer.DefaultName))
+                return new Iso4401FemRemeshTransformer();
             return null;
         }
 

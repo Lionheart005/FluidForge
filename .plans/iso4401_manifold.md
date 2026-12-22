@@ -61,6 +61,13 @@
    - Wenn `cfd_return_t` keinen eigenen, upstream nicht existierenden `InputGeometry`-Key (hier `"geometry.fluid_return_t"`) angibt, besteht die Gefahr, dass die Stage mit der `SupplyP`-Geometrie geseedet wird. Das führt allerdings zu einer harmlosen `[WF_UNPRODUCED_ARTIFACT]`-Warnung bei `--check`.
 9. **BEOBACHTUNG — Preview-Non-Design-STL mit vereinzelten non-manifold edges:**
    - `Model_Gen0_Var105_nondesign_preview.stl`: `0 open / 5 non-manifold edges`, `Var200`: `0 open / 1 non-manifold edges` (PicoGK voxel-to-mesh Artefakt; beobachten, ob Gmsh/CalculiX bei `fem_validate` daran stört).
+10. **BUG — `StlSurfaceRemesher.DefaultWeldToleranceMm = 1e-5` lehnt gültige PicoGK-STLs fälschlich als nicht-mannigfaltig ab:**
+    - Verifiziert an `solid_drilled_block.stl` (Baseline Run 0): Die STL ist exakt 2-mannigfaltig und wasserdicht (`open=0`, `nonman=0`, `area==0: 0`, `components=1`), hat aber eine kürzeste Kante von `5.72e-6 mm` (Marching Cubes an Ebene). Das Schweißen mit `DefaultWeldToleranceMm = 1e-5` kollabiert 4 gültige Dreiecke zu künstlichen non-manifold edges → `GmshFemMesher` überspringt Pre-Remesh, Direct-Meshing scheitert, `ray-parity resample fallback` (`pitch=1.83 mm`) verunstaltet `t_min` (`3.50 → 2.88 mm`) und bläht Gmsh auf `6.25M`/`20.9M` Elemente (17 min verschwendet). Bei `weldToleranceMm = 1e-6`: `degen=0, open=0, nonman=0`.
+    - *Workaround im Projekt:* `Iso4401FemRemeshTransformer` (`weldToleranceMm = 1e-6`, `targetEdgeMm = 1.6`, `maxErrorMm = 0.35`) vor `fem_validate` in `workflow.json` und `workflow_baseline.json`.
+11. **BUG — Stilles `rc=0` / `OverallStatus: "Completed"` trotz `[ERROR] Simulation aborted` in Level-2-`Evaluate`-Steps:**
+    - Im Baseline-Run 0 loggte `fem_validate` `[ERROR] Simulation aborted`, `workflow-state.json` setzte aber `"Status": "Completed"`, `"ErrorMessage": null`, `"OverallStatus": "Completed"` und Exit-Code `0`.
+12. **OPTIMIERUNGSPOTENZIAL — `MaxIterations: 1, VariantsPerIteration: 1` führt Run 0 + Gen1/Var1 aus (2 CFD-Läufe statt 1):**
+    - Für fixe Referenz-Baselines (`BaselineSupplyP`) wird die identische Geometrie zweimal simuliert (~17 min extra).
 
 ## 5. Nächste Schritte (Handover)
 1. Claude-Opus-Worker (`high`) implementiert das vollständige `src/projects/Iso4401Manifold/`-Projekt inkl. Baseline-Modus, Configs, Workflows, `design_summary.md` und initialem Logbook.

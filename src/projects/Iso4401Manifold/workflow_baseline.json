@@ -65,9 +65,15 @@
       "Transformer": "Iso4401BaselineSolidPrep"
     },
     {
+      "Id": "remesh_fem",
+      "Type": "Transform",
+      "InputStep": "prep_solid",
+      "Transformer": "Iso4401FemRemesh"
+    },
+    {
       "Id": "fem_validate",
       "Type": "Evaluate",
-      "InputStep": "prep_solid",
+      "InputStep": "remesh_fem",
       "EvaluatorName": "FemValidate",
       "PreserveArtifacts": true,
       "ComputeFinalRanking": true,

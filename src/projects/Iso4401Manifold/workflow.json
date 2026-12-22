@@ -105,9 +105,15 @@
       }
     },
     {
+      "Id": "remesh_fem",
+      "Type": "Transform",
+      "InputStep": "reconstruct",
+      "Transformer": "Iso4401FemRemesh"
+    },
+    {
       "Id": "fem_validate",
       "Type": "Evaluate",
-      "InputStep": "reconstruct",
+      "InputStep": "remesh_fem",
       "EvaluatorName": "FemValidate",
       "PreserveArtifacts": true,
       "ComputeFinalRanking": true,
