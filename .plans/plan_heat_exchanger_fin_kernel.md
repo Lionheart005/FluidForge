@@ -89,6 +89,11 @@ Adds true **solid-body heat conduction inside the fins** coupled across the soli
 - [ ] **7C.1 — Multi-Region `snappyHexMesh` + `splitMeshRegions` Mesher & Coupled Interface Generator.**
 - [ ] **7C.2 — `chtMultiRegionSimpleFoam` Runner, Convergence Judge & Solid-Fluid Energy Balance Gate.**
 - [ ] **7C.3 — Analytical Fin-Efficiency Benchmark & Two-Fluid Counterflow Heat-Exchanger Showcase** (optionally chained via Phase 4.7 `workflow.json` with Phase 5 `CalculiX` structural pressure-containment validation!).
+- [ ] **7C.4 — Planned End-to-End Multi-Physics Test Run: Liquid Rocket Propellant Injector Head (`RocketInjectorDome`, NASA SP-8089):** Full Phase 5 + Phase 6 + Phase 7 flagship test run combining internal hydraulics, faceplate thermal/CHT cooling, and structural FEM/AM topology optimization on a real aerospace component:
+  - **Reference Convention & Baseline:** Designed against **NASA SP-8089** (*Liquid Rocket Engine Injectors*) with a standardized circular chamber mounting flange (e.g. ASME B16.5 / 100–120 mm bolt circle), benchmarked apples-to-apples against a classical CNC-machined flat-plenum / concentric ring-channel injector manifold.
+  - **Hydraulics (`Kernels.Vascular` + `Internal3D:Turbulent:StandardFine`):** Organic 1-to-19 or 1-to-37 concentric injector manifold distributing liquid propellant (cold-flow water / LOX / RP-1) with minimal pressure drop $\Delta P$ and uniform element-to-element flow distribution ($< 2\%$ maldistribution).
+  - **Thermal / CHT Cooling (`Kernels/PicoGk/HeatExchanger/` + `Thermal:CHT:StandardFine`):** Combustion-side faceplate heat flux cooled by propellant passages with integrated organic/technical micro-fins/lamellae (`chtMultiRegionSimpleFoam`), evaluating peak faceplate temperature $T_{\max}$, thermal resistance $R_{\text{th}}$, and energy-balance closure (`CuCrZr` / `Steel_316L` / `Ti6Al4V`).
+  - **Structural FEM, Modal & AM Topology Optimization (`CalculiX C3D10 StandardFine` + `VoxelSimpLangelaar` 45°):** 40–60 bar (`4–6 MPa`) internal propellant dome pressure (plus mapped `CfdSurfacePressureField`), axial thrust reaction load at the chamber flange (`RemoteForce`), companion `*FREQUENCY` modal analysis (maximizing 1st natural frequency against turbopump vibration), and 45°-overhang-free bionic stiffening ribs on the dome exterior.
 
 ---
 
@@ -98,3 +103,4 @@ Adds true **solid-body heat conduction inside the fins** coupled across the soli
 - [ ] Stage 7b analytical benchmarks pass (`Nu` within `< 5%` laminar / `< 10%` turbulent Gnielinski; energy balance error `< 2%`).
 - [ ] Stage 7c CHT benchmark matches analytical fin-efficiency theory within `< 5%`.
 - [ ] Reference heat-sink / heat-exchanger optimization runs cleanly through Phase 6's Control Room (Inspection Sheet + Thermal-vs-ΔP Pareto front + Preset-Override audit).
+- [ ] End-to-end Phase 7 flagship test run (`RocketInjectorDome`, 7C.4) executes through `workflow.json` + Control Room and documents quantitative hydraulic, thermal/CHT, modal, and mass outcomes against the NASA SP-8089 flat-plenum baseline.
