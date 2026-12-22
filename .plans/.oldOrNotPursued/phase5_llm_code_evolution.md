@@ -1,12 +1,17 @@
-# Phase 8 (Optional Evolution Layer — Vision & Concept): Autonomous Outer-Loop LLM Code Evolution
+# [Archived / Superseded] Autonomous Outer-Loop LLM Code Evolution
 
-> **Status:** High-level architectural concept — scheduled as **Phase 8 (Optional Evolution Layer)**, building cleanly on top of:
-> - Phase 4.7 (`plan_modular_workflow_pipeline.md`) & Phase 5 (`plan_fem_and_topology_optimization.md`) — full multi-physics CFD + FEM + AM-Topology foundation,
-> - Phase 6 ([`plan_control_room_and_agent_harness.md`](.oldOrNotPursued/plan_control_room_and_agent_harness.md)) — the **100% LLM-free Engineering Control Room**, independent Core-Integrity verifier, `AGENT_BRIEF.md` contract, `diagnose.json`, and deterministic Engineering Inspection Sheets,
-> - Phase 7 ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)) — organic/technical thermal fin kernel & thermal CFD.
->
-> *(Filename preserved for stable links.)*  
-> **Core Principle Preserved:** Even when optional outer-loop code evolution is enabled in Phase 8, **FluidForge's core engine (`src/FluidForge/`) remains 100% LLM-free and deterministic**. The evolutionary orchestrator lives strictly as an **external outer wrapper** that proposes candidate C# generators inside isolated `src/projects/<Name>_E{k}/` folders and submits them to FluidForge's independent verification harness and Control Room for human-visible auditing.
+> **Archived (2026-12-19) — Superseded by Phase 6 Control Room & Agent Harness:**  
+> This concept plan is **no longer pursued as a separate Phase 8**. FluidForge's real-world workflow is already built around working directly with external workspace AI coding agents (Claude Code, Codex, Cursor, Antigravity, …) via the **Phase 6 Engineering Control Room & Agent Harness** (merged to `main` in PR #6, `5c428f1`): `AGENT_BRIEF.md`, `constraints_lock.json`, `SpecVersion` + Change Cards, `diagnose.json`, deterministic Engineering Inspection Sheets (`render_inspection_sheet.py`), `docs/agent-playbook.md`, and the optional MCP facade (`tools/FluidForge.Mcp/`).  
+> External agents already steer, diagnose, and iteratively evolve project geometry, topology, and simulation configs directly inside `src/projects/<Name>/` under FluidForge's deterministic verification gates. Building a separate autonomous LLM outer-loop evolution engine is therefore obsolete.  
+> **New long-term direction:** See [`../LONG_TERM_OUTLOOK.md`](../LONG_TERM_OUTLOOK.md) and [`../ROADMAP.md`](../ROADMAP.md).
+
+---
+
+## Original Concept (Preserved for Historical Reference)
+
+> *(Original header from before retirement:)*  
+> **Status:** High-level architectural concept — previously scheduled as Phase 8 (Optional Evolution Layer).
+> **Core Principle Preserved:** Even when optional outer-loop code evolution is enabled, **FluidForge's core engine (`src/FluidForge/`) remains 100% LLM-free and deterministic**. The evolutionary orchestrator lives strictly as an **external outer wrapper** that proposes candidate C# generators inside isolated `src/projects/<Name>_E{k}/` folders and submits them to FluidForge's independent verification harness and Control Room for human-visible auditing.
 
 ---
 
@@ -95,7 +100,7 @@ By the time Phase 8 begins, the heavy lifting is already in place from earlier p
 
 If you want to prototype diagnostics export, MCP integration, or the outer evolution loop, start here:
 
-- [`src/FluidForge/Cli/`](../src/FluidForge/Cli) — CLI command handlers (`--run`, `--smoke-test`, `--eval-once`, `--print-config`) where `--diagnose` or machine-readable JSON output can be added.
-- [`src/FluidForge/Core/Pipeline/WorkflowController.cs`](../src/FluidForge/Core/Pipeline/WorkflowController.cs) — Main optimization orchestration loop (inner loop) that produces `ModelRecord` histories, Pareto fronts, and run summaries.
-- [`src/FluidForge/Core/Configuration/ConfigFingerprint.cs`](../src/FluidForge/Core/Configuration/ConfigFingerprint.cs) — SHA-256 configuration fingerprinting mechanism that can be extended to enforce Gate 3 (immutable objectives & constraints).
-- [`src/FluidForge/Core/Logging/OutputConventions.cs`](../src/FluidForge/Core/Logging/OutputConventions.cs) — Standardized output directory layout, CSV/JSON artifact naming, and run-summary locations.
+- [`src/FluidForge/Cli/`](../../src/FluidForge/Cli) — CLI command handlers (`--run`, `--smoke-test`, `--eval-once`, `--print-config`) where `--diagnose` or machine-readable JSON output can be added.
+- [`src/FluidForge/Core/Pipeline/WorkflowController.cs`](../../src/FluidForge/Core/Pipeline/WorkflowController.cs) — Main optimization orchestration loop (inner loop) that produces `ModelRecord` histories, Pareto fronts, and run summaries.
+- [`src/FluidForge/Core/Configuration/ConfigFingerprint.cs`](../../src/FluidForge/Core/Configuration/ConfigFingerprint.cs) — SHA-256 configuration fingerprinting mechanism that can be extended to enforce Gate 3 (immutable objectives & constraints).
+- [`src/FluidForge/Core/Logging/OutputConventions.cs`](../../src/FluidForge/Core/Logging/OutputConventions.cs) — Standardized output directory layout, CSV/JSON artifact naming, and run-summary locations.

@@ -8,7 +8,7 @@ For me, a student of biomimetics (the technical abstraction of biological princi
 
 In FluidForge, you start by only outlining a problem. To create a part, you describe what is allowed to take shape and what the part needs to achieve, leaving the path there to the algorithm. That in itself holds a biomimetic idea: nature's forms are not sketched out on paper either, but have adapted to their respective niche across countless variations.
 From the first parametric description to the printable model, every step is interchangeable and adaptable. The framework can be extended freely with custom algorithms and other solvers.
-There are no artificial limits on the number of parameters, the objective function, model complexity, runtime, or choice of algorithm. Looking ahead, the long-term vision is to hook up a neural network / LLM that writes the C# geometry code for PicoGK itself, in combination with a physics-informed neural network (PINN).
+There are no artificial limits on the number of parameters, the objective function, model complexity, runtime, or choice of algorithm. Today, FluidForge already pairs this strictly deterministic physics and verification engine with external AI coding agents (through the Control Room harness) that author and iteratively refine the C# geometry code, while the long-term solver roadmap extends the engine toward cost-aware multi-fidelity optimization, voxel-native GPU screening, and verified project-specific surrogates.
 
 FluidForge is an open platform, especially for small teams and researchers, to quickly turn their own ideas into physically verified parts. Potential fields of application span from aerospace and maritime engineering to medical technology and beyond ... you name it.
 
@@ -266,8 +266,16 @@ Contributions, bug reports, critique, and ideas are warmly welcome — not only 
 - **Phase 7 — Heat exchangers and thermal CFD:** an organic and technical fin / lamella geometry kernel and OpenFOAM
   thermal simulation up to conjugate heat transfer.
 - **Extended FEM example:** a second public example focused on structural FEM workflows.
-- **Phase 8 (optional) — outer-loop code evolution:** an external wrapper that drives the CLI / MCP facade and the
-  Control Room; FluidForge itself stays free of LLMs.
+- **Phase 8 — Modern-solver Core foundations & cost-aware multi-fidelity:** cost-aware `BoTorch` multi-fidelity
+  orchestration (`WallTimeSeconds`), first-class PicoGK voxel/SDF and VTU field artifacts, verified `StandardFine`
+  dataset manifests, and a unified process/container worker manifest.
+- **Phase 9 — Voxel-native GPU screening & extended structural multiphysics:** optional GPU-LBM screening
+  (`Autodesk XLB`) directly on PicoGK voxels feeding into `StandardFine` verification, `CalculiX` shell elements
+  (`S6`/`S8R`) + 1-way thermal-to-structural coupling, and optional `preCICE` 2-way FSI.
+- **Phase 10 — High-dimensional adjoints & project-specific active-learning surrogates:** `SU2_CFD_AD` discrete
+  adjoint gradients for high-DOF surface optimization, uncertainty-gated project-family surrogates trained on verified
+  runs, and optional GPU/multiphysics topology optimization — while FluidForge Core stays 100% deterministic and free
+  of LLMs.
 
 ## License
 

@@ -1,10 +1,1 @@
-zur ui umsetzung phase 6 und bedienung von ki agenten: 
-
-wenn man mit der KI zusammen das Problem definiert und also die hypothese aufstellt, also die ziel/ pareto -parameter / funktion definiert, dann gibt es folgendes problem:
-1. die definition des Ziels war nicht wirklich sinvoll für die eigentlich gewollte problemlösung, und muss also zwischendrin angepasst werden, bzw so früh wie möglich erkannt und verbessert werden
-2. die zieldefinition war schon genau richtig, aber es findet sich keine sinvolle optimierte variante und die KI passt also die definition des ziels an anstatt die bauteile anzupassen oder aber mit dem resultat zu beednen (was auch definitiv möglich sein sollte), dass es keine vernünftige optimierung finden konnte.
-
---> das heißt wir dürfen die zieldefinition nicht komplett festschrauben und unantastbar machen, aber wir müssen auch irgendwie verhindern dass die KI benchmaxing bw rewardhacking betreibt indem sie das ziel nach den daten anpasst ohne dass es eigentlich der idee wirklich hilft. 
-
-wie macht man das am besten? immer eine warnung rausgeben wenn die zielfunktion oder zielparameter verändert wurden im UI und die KI dazu zwingen einen zweiten rewview agenten zu spawnen, der das gleiche intelligente modell ist und überprüft, ob die änderung sinvoll ist? also quasi systemprompt mäßig?
-aber eigetnlich würde ich gerne harte deterministische kontrollmechanismen und nicht statistische wie andere KI modelle. 
+das ui muss etwas übersichtlicher und schöner werden... zb einklappen von fensteren, besser nachvollziebarer workflow
