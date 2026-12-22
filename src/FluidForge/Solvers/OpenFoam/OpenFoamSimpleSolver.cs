@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using FluidForge.Core;
+using FluidForge.Solvers.OpenFoam.Thermal;
 
 namespace FluidForge.Solvers.OpenFoam
 {
@@ -24,7 +25,8 @@ namespace FluidForge.Solvers.OpenFoam
         /// <param name="runner">Command runner (injectable for unit tests).</param>
         public OpenFoamSimpleSolver(OpenFoamOptions? options = null, IOpenFoamCommandRunner? runner = null)
         {
-            _options = options ?? new OpenFoamOptions();
+            // Phase 7B: Thermal.Enabled -> buoyantSimpleFoam and the fluid preset's rho/mu (same instance when off).
+            _options = OpenFoamThermalCaseWriter.ResolveEffectiveOptions(options ?? new OpenFoamOptions());
             _runner = runner ?? new OpenFoamProcessRunner();
         }
 
@@ -324,14 +326,25 @@ namespace FluidForge.Solvers.OpenFoam
                 }
             }
 
-            // Hard mass-balance gate + divergence/convergence check
-            if (!verdict.MassBalanceOk || verdict.DivergedOrNaN || (_options.TreatUnconvergedAsFailed && !verdict.Converged))
+            if (verdict.EnergyBalanceErrorPercent.HasValue && !verdict.EnergyBalanceWithinLimit)
+            {
+                record.PassiveParameters["Thermal_EnergyBalanceWarning"] = 1f;
+                SimulationLog.Warning(
+                    $"[EnergyBalance] Energy balance error {verdict.EnergyBalanceErrorPercent.Value.ToString("0.00", CultureInfo.InvariantCulture)}% "
+                    + $"exceeds Thermal.MaxEnergyBalanceErrorPercent ({(_options.Thermal?.MaxEnergyBalanceErrorPercent ?? 0f).ToString("0.00", CultureInfo.InvariantCulture)}%)"
+                    + (verdict.EnergyBalanceOk ? " (gate Warn/Off: run not failed)." : "."));
+            }
+
+            // Hard mass-balance gate + divergence/convergence check (+ energy balance gate for Thermal.Enabled)
+            if (!verdict.MassBalanceOk || !verdict.EnergyBalanceOk || verdict.DivergedOrNaN || (_options.TreatUnconvergedAsFailed && !verdict.Converged))
             {
                 string reasonCode = verdict.DivergedOrNaN
                     ? "Diverged"
                     : !verdict.MassBalanceOk
                         ? "MassBalance"
-                        : "Unconverged";
+                        : !verdict.EnergyBalanceOk
+                            ? "EnergyBalance"
+                            : "Unconverged";
                 MarkFailed(record, verdict.Summary, reasonCode);
                 return;
             }
@@ -346,6 +359,12 @@ namespace FluidForge.Solvers.OpenFoam
                     : string.Empty)
                 + (post.MassBalanceErrorPercent.HasValue
                     ? $", MassErr = {post.MassBalanceErrorPercent.Value.ToString("0.000", CultureInfo.InvariantCulture)}%"
+                    : string.Empty)
+                + (post.Metrics.TryGetValue(OpenFoamThermalPostProcessor.HeatTransferKey, out float qW)
+                    ? $", Q = {qW.ToString("G4", CultureInfo.InvariantCulture)} W"
+                      + (verdict.EnergyBalanceErrorPercent.HasValue
+                          ? $", EnergyErr = {verdict.EnergyBalanceErrorPercent.Value.ToString("0.00", CultureInfo.InvariantCulture)}%"
+                          : string.Empty)
                     : string.Empty)
                 + ").");
         }

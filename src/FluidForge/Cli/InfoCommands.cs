@@ -122,7 +122,7 @@ namespace FluidForge.Cli
                     Console.WriteLine($"  {item.Name,-38} {item.Domain,-12} {item.Accuracy,-18} {status,-20} {item.Description}");
                 }
                 Console.WriteLine();
-                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:Medium'; 'Fem' -> 'Fem:StaticLinear:Medium'.");
+                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardFine'; 'Fem' -> 'Fem:StaticLinear:StandardFine'; 'Thermal' -> 'Thermal:Convection:StandardFine'.");
                 Console.WriteLine("Dump full JSONs: --dump-preset <PresetName> [--out <Directory>]");
                 return;
             }
@@ -165,7 +165,8 @@ namespace FluidForge.Cli
                 files["solvers/gmsh.json"] = JsonSerializer.Serialize(gmsh3d, PrettyJsonOptions) + Environment.NewLine;
                 files["solvers/openfoam.json"] = JsonSerializer.Serialize(openFoam, PrettyJsonOptions) + Environment.NewLine;
             }
-            else if (preset.Domain.Equals("Internal3D", StringComparison.OrdinalIgnoreCase))
+            else if (preset.Domain.Equals("Internal3D", StringComparison.OrdinalIgnoreCase)
+                     || preset.Domain.Equals("Thermal", StringComparison.OrdinalIgnoreCase))
             {
                 OpenFoamOptions openFoam = JsonConfigLoader.LoadWithPresetCore(
                     new OpenFoamOptions(), preset.Name, preset.GetSolverOverrides("solvers/openfoam.json"), printOrigins: false).Value;

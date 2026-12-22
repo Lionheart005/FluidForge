@@ -86,7 +86,7 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Matrix_Is_Complete_And_Validates_Against_Real_Types()
         {
-            Assert.Equal(12, SimulationPresets.All.Count);
+            Assert.Equal(15, SimulationPresets.All.Count);
 
             var expectedDomains = new[] { "External2D", "External3D", "Internal3D" };
             var expectedAccuracies = new[] { "FastAndDirty", "Medium", "StandardFine" };
@@ -167,6 +167,29 @@ namespace FluidForge.Tests
                 JsonObject? fem = preset.GetSolverOverrides("solvers/fem.json");
                 Assert.NotNull(fem);
                 ConfigSchema.Validate(typeof(FemOptions), fem!, $"preset:{preset.Name}/fem");
+            }
+
+            foreach (string accuracy in new[] { "FastAndDirty", "Medium", "StandardFine" })
+            {
+                string name = $"Thermal:Convection:{accuracy}";
+                Assert.True(SimulationPresets.TryGet(name, out PresetDefinition? preset), $"Missing preset {name}");
+                Assert.NotNull(preset);
+                Assert.Equal("Thermal", preset!.Domain);
+                Assert.Equal("Convection", preset.FlowRegime);
+                Assert.Equal(accuracy, preset.Accuracy);
+                Assert.False(preset.IsPlaceholder);
+
+                ConfigSchema.Validate(typeof(SimulationConfig), preset.SimulationOverrides, $"preset:{preset.Name}");
+
+                string? calMode = preset.SimulationOverrides["MeshCalibration"]?["Mode"]?.GetValue<string>();
+                if (string.Equals(calMode, "Auto", StringComparison.OrdinalIgnoreCase))
+                    Assert.Null(preset.SimulationOverrides["MeshRefinementFactor"]);
+                else if (string.Equals(calMode, "Manual", StringComparison.OrdinalIgnoreCase))
+                    Assert.NotNull(preset.SimulationOverrides["MeshRefinementFactor"]);
+
+                JsonObject? openFoam = preset.GetSolverOverrides("solvers/openfoam.json");
+                Assert.NotNull(openFoam);
+                ConfigSchema.Validate(typeof(OpenFoamOptions), openFoam!, $"preset:{preset.Name}/openfoam");
             }
         }
 
@@ -290,7 +313,7 @@ namespace FluidForge.Tests
 
             foreach (PresetDefinition preset in SimulationPresets.All)
                 Assert.Equal(Print(preset.LegacyName), Print(preset.Name));
-            Assert.Equal(12, SimulationPresets.All.Select(p => Print(p.Name)).Distinct().Count());
+            Assert.Equal(15, SimulationPresets.All.Select(p => Print(p.Name)).Distinct().Count());
         }
 
         [Theory]

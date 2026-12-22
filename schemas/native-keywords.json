@@ -783,6 +783,22 @@
         "FormerNames": [],
         "Description": "OpenFOAM: system/snappyHexMeshDict \u2192 addLayersControls.firstLayerThickness / nSurfaceLayers (value computed by FluidForge). Layer planner input (first layer height from y\u002B) and FluidForge\u0027s y\u002B warning."
       },
+      "Thermal": {
+        "Kind": "Derived",
+        "Native": [
+          {
+            "File": "system/controlDict",
+            "Key": "application"
+          },
+          {
+            "File": "constant/thermophysicalProperties",
+            "Key": "thermoType / mixture"
+          }
+        ],
+        "Note": "Sub-object (see the solvers/openfoam.json (Thermal) section); Enabled switches the case to buoyantSimpleFoam with an energy equation.",
+        "FormerNames": [],
+        "Description": "OpenFOAM: system/controlDict \u2192 application; constant/thermophysicalProperties \u2192 thermoType / mixture (value computed by FluidForge). Sub-object (see the solvers/openfoam.json (Thermal) section); Enabled switches the case to buoyantSimpleFoam with an energy equation."
+      },
       "TrailingWindowFraction": {
         "Kind": "FluidForgeOnly",
         "Native": [],

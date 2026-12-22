@@ -473,6 +473,34 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `CustomTemplateDirectory` | `string` | `""` | Optional directory of custom OpenFOAM template files overriding generated dictionaries. |
 | `CustomDictionaryOverrides` | `Dictionary<string, Dictionary<string, string>>` | `{}` | Per-dictionary key overrides (e.g. `{"system/fvSolution": {"nNonOrthogonalCorrectors": "2"}}`). |
 | `ResultMetrics` | `Dictionary<string, string>` | `{"PressureDrop": "PressureDrop"}` | Maps output metric names in `PassiveParameters` to post-processed keys (e.g. `PressureDrop` or `Drag`/`Lift`). A layer that sets it **replaces** the default entirely (no merge). In `External3D`, `PressureDrop` never takes part in convergence/drift checks. |
+| `Thermal` | `OpenFoamThermalOptions?` | `null` | Optional single-region convective heat transfer (`buoyantSimpleFoam`, Phase 7B). `null` or `Enabled = false` leaves the isothermal `simpleFoam` setup unchanged. See section 6.1. |
+
+### 6.1 `Thermal` (`OpenFoamThermalOptions`)
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Enabled` | `bool` | `false` | Switches the case to `buoyantSimpleFoam` with an energy equation, `thermophysicalProperties`, `g`, `T`, `p_rgh`, `alphat`, and thermal function objects (`p` becomes static pressure in Pa). |
+| `FluidPreset` | `string` | `"Water_20C"` | Fluid preset from `ThermalMaterials` (`"Water_20C"`, `"Air_20C"`, `"WaterGlycol_50_50"`, `"Oil_ISO32"`, or `"Custom"`). Named presets also set density and viscosity for meshing and `Re`. |
+| `EquationOfState` | `string` | `"Auto"` | `"Auto"` (`Boussinesq` for liquids with buoyancy, else preset default: `rhoConst` for liquids / `perfectGas` for gases), `"rhoConst"`, `"Boussinesq"`, or `"perfectGas"`. |
+| `EnableBuoyancy` | `bool` | `false` | `false` writes `g = (0 0 0)` (pure forced convection); `true` writes `Gravity`. |
+| `Gravity` | `float[]` | `[0, 0, -9.81]` | Gravity vector in m/s² used when `EnableBuoyancy` is `true`. |
+| `ReferencePressurePa` | `float` | `101325` | Absolute reference/outlet pressure in Pa (`p_rgh` and `p` are in Pa, not `p/rho`). |
+| `InletTemperatureK` | `float` | `293.15` | Inlet, initial, outlet backflow, and Boussinesq `T0` temperature in K. |
+| `WallThermalMode` | `string` | `"Isothermal"` | `"Isothermal"` (`fixedValue` `WallTemperatureK`) or `"ConstantHeatFlux"` (`externalWallHeatFluxTemperature`, mode `flux`, `WallHeatFluxWm2`). |
+| `WallTemperatureK` | `float` | `353.15` | Heated-wall temperature in K for `"Isothermal"`. |
+| `WallHeatFluxWm2` | `float` | `10000` | Heat flux into the fluid in W/m² for `"ConstantHeatFlux"`. |
+| `HeatedWallPatches` | `string[]` | `["heated_walls"]` | Heated wall patch names; if none exist in the mesh, every wall not listed in `AdiabaticWallPatches` is heated. |
+| `AdiabaticWallPatches` | `string[]` | `["adiabatic_walls"]` | Adiabatic wall patch names (`zeroGradient` temperature). |
+| `TurbulentPrandtl` | `float` | `0.85` | Turbulent Prandtl number `Prt` written to `turbulenceProperties` and `0/alphat`. |
+| `CharacteristicLengthMm` | `float` | `0` | Characteristic length in mm for `Nu` and `Re` (`0` = `HydraulicDiameter`, else smallest port equivalent diameter). |
+| `MaxEnergyBalanceErrorPercent` | `float` | `2.0` | Maximum allowed energy balance error `|Q_wall - Q_fluid| / max(|Q_wall|, |Q_fluid|) * 100` in %. |
+| `EnergyBalanceGate` | `string` | `"Fail"` | Energy balance gate switch: `"Fail"` (hard gate in `Medium`/`StandardFine`), `"Warn"` (log only, used in `FastAndDirty`), or `"Off"`. |
+| `ReferenceNusselt` | `float` | `0` | Baseline Nusselt number `Nu0` for `PEC = (Nu/Nu0) / (f/f0)^(1/3)` (`0` = omit `PEC`). |
+| `ReferenceFrictionFactor` | `float` | `0` | Baseline Darcy friction factor `f0` for `PEC` (`0` = omit `PEC`). |
+| `CustomThermalConductivityWmK` | `float` | `0.598` | Thermal conductivity in W/(m·K) for `FluidPreset = "Custom"`. |
+| `CustomSpecificHeatJkgK` | `float` | `4182` | Specific heat capacity in J/(kg·K) for `FluidPreset = "Custom"`. |
+| `CustomMolarMassKgKmol` | `float` | `18.015` | Molar mass in kg/kmol for `FluidPreset = "Custom"`. |
+| `CustomThermalExpansion1PerK` | `float` | `2.07e-4` | Thermal expansion coefficient `beta` in 1/K for `FluidPreset = "Custom"` with `Boussinesq`. |
 
 > **OpenFOAM `PressureDrop` (Internal3D):** the metric is the **mass-flux weighted total pressure drop** `p0_in - sum(w_i * p0_out_i) / sum(w_i)` with `p0 = rho * (p + |U|^2 / 2)`, where `p` and `|U|^2` are `weightedAverage` (weight `phi`) patch averages written by the generated `totalPressure_<patch>` function objects (outlets weighted by their mean flux). It therefore does not depend on the velocity profile. The former area-mean definition (kinetic term from `|<U>|^2`) is still reported as `PressureDropAreaMean`; if the mass-flux data are missing (older cases), `PressureDrop` falls back to it with a warning. `ReynoldsNumber` uses `HydraulicDiameter` if set, otherwise the hydraulic diameter the auto-mesher derived from the inlet (`HydraulicDiameterM`), otherwise `ReferenceLength`.
 

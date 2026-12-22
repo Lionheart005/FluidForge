@@ -320,7 +320,10 @@
         "Internal3D:Turbulent:StandardFine",
         "Fem:StaticLinear:FastAndDirty",
         "Fem:StaticLinear:Medium",
-        "Fem:StaticLinear:StandardFine"
+        "Fem:StaticLinear:StandardFine",
+        "Thermal:Convection:FastAndDirty",
+        "Thermal:Convection:Medium",
+        "Thermal:Convection:StandardFine"
       ],
       "description": "Physics \u0026 workflow preset (Layer 1.5), Domain:FlowRegime:Tier with tier FastAndDirty, Medium or StandardFine (production), e.g. \u0027External3D:Turbulent:StandardFine\u0027, or \u0027Custom\u0027/empty for none. Former tier names (VerificationFine, StandardRans, Standard, FastConcept) still load.",
       "default": ""
