@@ -8,6 +8,13 @@ namespace FluidForge.Core
     /// <summary>
     /// Locates the projects root directory (<c>src/projects/</c>) and individual project folders.
     ///
+    /// <para>
+    /// SI-10: an OPTIONAL second root <c>src/projects-private/</c> (gitignored as a whole) lives next to the first.
+    /// Both roots are searched and listed together; a project name that exists in both is a configuration error
+    /// and fails fast (<see cref="InvalidOperationException"/>) instead of silently preferring one folder.
+    /// A missing <c>src/projects-private/</c> is normal and ignored.
+    /// </para>
+    ///
     /// <para>Searches in the following order:</para>
     /// <list type="number">
     ///   <item>an explicitly passed path (CLI argument)</item>
@@ -27,6 +34,12 @@ namespace FluidForge.Core
 
         /// <summary>Subdirectory under <see cref="SourceDirectoryName"/> containing project folders.</summary>
         public const string ProjectsDirectoryName = "projects";
+
+        /// <summary>
+        /// Optional second projects root next to <see cref="ProjectsDirectoryName"/> (SI-10). Never part of the public
+        /// repository; created by <c>--new-project --private</c>.
+        /// </summary>
+        public const string PrivateProjectsDirectoryName = "projects-private";
 
         /// <summary>Environment variable that overrides the projects root directory.</summary>
         public const string ProjectsDirectoryVariable = "SIM_PROJECTS_DIR";
@@ -102,40 +115,102 @@ namespace FluidForge.Core
         }
 
         /// <summary>
-        /// Returns a project's directory (the folder name <b>is</b> the project name),
-        /// or <c>null</c> if the projects root or folder does not exist.
+        /// The optional private projects root (<c>src/projects-private/</c>, SI-10) belonging to the resolved public
+        /// root: its sibling folder. <c>null</c> when it does not exist (the normal case on a clean clone).
         /// </summary>
-        public static string? ResolveProjectDirectory(string projectName, string? explicitPath = null)
+        public static string? ResolvePrivateProjectsRoot(string? explicitPath = null)
         {
-            if (string.IsNullOrWhiteSpace(projectName)) return null;
-
             string? root = ResolveProjectsRoot(explicitPath);
-            if (root == null) return null;
-
-            // Case-insensitive match so Linux and Windows resolve the same project consistently.
-            return Directory.EnumerateDirectories(root)
-                .FirstOrDefault(directory => string.Equals(
-                    Path.GetFileName(directory), projectName.Trim(), StringComparison.OrdinalIgnoreCase));
+            return root == null ? null : ExistingPrivateRootFor(root);
         }
 
         /// <summary>
-        /// Lists all project names present as folders — sorted alphabetically, excluding templates
-        /// and build artifacts.
+        /// The private root path beside <paramref name="projectsRoot"/>, whether or not it exists
+        /// (used by <c>--new-project --private</c>, which creates it on demand).
         /// </summary>
-        public static IReadOnlyList<string> ListProjectNames(string? explicitPath = null)
+        public static string PrivateRootPathFor(string projectsRoot)
+        {
+            string trimmed = projectsRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string parent = Path.GetDirectoryName(trimmed) ?? trimmed;
+            return Path.Combine(parent, PrivateProjectsDirectoryName);
+        }
+
+        /// <summary>All existing project roots, public first: <c>src/projects/</c> and, when present, <c>src/projects-private/</c>.</summary>
+        public static IReadOnlyList<string> ResolveProjectsRoots(string? explicitPath = null)
         {
             string? root = ResolveProjectsRoot(explicitPath);
             if (root == null) return Array.Empty<string>();
 
-            return Directory.EnumerateDirectories(root)
+            var roots = new List<string> { root };
+            string? privateRoot = ExistingPrivateRootFor(root);
+            if (privateRoot != null) roots.Add(privateRoot);
+            return roots;
+        }
+
+        /// <summary>
+        /// Returns a project's directory (the folder name <b>is</b> the project name), searched in both roots,
+        /// or <c>null</c> if the projects root or folder does not exist.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The name exists in both roots.</exception>
+        public static string? ResolveProjectDirectory(string projectName, string? explicitPath = null)
+        {
+            if (string.IsNullOrWhiteSpace(projectName)) return null;
+
+            IReadOnlyList<string> roots = ResolveProjectsRoots(explicitPath);
+            if (roots.Count == 0) return null;
+
+            string wanted = projectName.Trim();
+            // Case-insensitive match so Linux and Windows resolve the same project consistently.
+            var matches = roots
+                .SelectMany(root => Directory.EnumerateDirectories(root))
+                .Where(directory => string.Equals(Path.GetFileName(directory), wanted, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (matches.Count > 1) throw CollisionException(new[] { wanted });
+            return matches.FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Lists all project names present as folders in both roots — sorted alphabetically, excluding templates
+        /// and build artifacts.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">A name exists in both roots.</exception>
+        public static IReadOnlyList<string> ListProjectNames(string? explicitPath = null)
+        {
+            IReadOnlyList<string> roots = ResolveProjectsRoots(explicitPath);
+            if (roots.Count == 0) return Array.Empty<string>();
+
+            var names = roots
+                .SelectMany(root => Directory.EnumerateDirectories(root))
                 .Select(Path.GetFileName)
                 .Where(name => !string.IsNullOrEmpty(name))
                 .Select(name => name!)
                 .Where(name => !name.StartsWith(TemplatePrefix, StringComparison.OrdinalIgnoreCase))
                 .Where(name => !IgnoredDirectories.Contains(name, StringComparer.OrdinalIgnoreCase))
                 .Where(name => !name.StartsWith(".", StringComparison.Ordinal))
+                .ToList();
+
+            var collisions = names
+                .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1)
+                .Select(group => group.Key)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            if (collisions.Count > 0) throw CollisionException(collisions);
+
+            return names.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
         }
+
+        private static string? ExistingPrivateRootFor(string projectsRoot)
+        {
+            string candidate = PrivateRootPathFor(projectsRoot);
+            return Directory.Exists(candidate) ? candidate : null;
+        }
+
+        private static InvalidOperationException CollisionException(IEnumerable<string> names)
+            => new InvalidOperationException(
+                $"[PROJECT] Project name collision: {string.Join(", ", names)} exists in both "
+                + $"{SourceDirectoryName}/{ProjectsDirectoryName}/ and {SourceDirectoryName}/{PrivateProjectsDirectoryName}/. "
+                + "Rename or remove one of the folders; a project name must be unique across both roots.");
     }
 }

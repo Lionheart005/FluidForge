@@ -19,12 +19,37 @@ export interface TrustFinding {
   path?: string;
 }
 
+/** Where a breach comes from: the working tree (`git status`) or commits since the signed-off baseline commit. */
+export type IntegrityScope = "workingTree" | "committedSinceBaseline";
+
 export interface ModifiedPath {
   path: string;
   /** git porcelain code, e.g. "M", "A", "D", "??", or "committed" for changes since the baseline commit. */
   code: string;
   /** Protected area the path belongs to. */
   area: "core" | "schemas" | "scripts" | "studio" | "tools" | "tests" | "third_party" | "other-project" | "other";
+  /** Which list the path is in (set by the server). */
+  scope?: IntegrityScope;
+  /**
+   * Content fingerprint of exactly this state (working tree: hash of `git diff HEAD -- path`, `DELETED` sentinel or
+   * file hash; committed: hash of baseline, HEAD and path). An acknowledgement is only valid for this fingerprint.
+   */
+  fingerprint?: string;
+  /** The engineer accepted exactly this state locally (acknowledgement outside the repository). */
+  acknowledged?: boolean;
+  /** An acknowledgement exists, but the state changed since (fingerprint differs): it no longer counts. */
+  ackStale?: boolean;
+  acceptedAt?: string;
+  ackNote?: string;
+}
+
+/** A valid local acknowledgement of one breach (stored outside the repository, never in git). */
+export interface IntegrityAck {
+  path: string;
+  scope: IntegrityScope;
+  fingerprint: string;
+  acceptedAt: string;
+  note?: string;
 }
 
 export interface IntegrityReport {
@@ -39,10 +64,24 @@ export interface IntegrityReport {
   committedSinceBaseline: ModifiedPath[];
   baselineCommit: string | null;
   baselineNote: string;
+  /** The signed-off baseline commit is not in this repository: committed changes cannot be checked at all. */
+  baselineUnverifiable?: boolean;
   checkedAt: string;
   message: string;
   /** K2/K4: findings beyond git (register, machine overrides); empty when none. */
   findings: TrustFinding[];
+  /** Local acknowledgements that still match the current state of their path. */
+  acknowledged?: IntegrityAck[];
+  acknowledgedCount?: number;
+  /** Breaches (paths outside the project) without a valid acknowledgement, stale ones included. */
+  unacknowledgedCount?: number;
+  /** Every breach is acknowledged (and there is at least one). Does NOT cover red findings or an unreadable baseline. */
+  allAcknowledged?: boolean;
+  /**
+   * Launching needs the explicit "launch anyway" acknowledgement. False for verified / attention, and for
+   * `modified` only when every breach is acknowledged and nothing else is red (`status` itself stays honest).
+   */
+  launchBlocked?: boolean;
 }
 
 export interface ProjectSummary {
@@ -258,4 +297,43 @@ export interface RunControlStatus {
   target: "local" | "server" | null;
   startedAt: string | null;
   logTail: string[];
+}
+
+// ---- Results tab: AI results overview (GET /api/projects/:p/results/summary) ---------------------------------------------
+
+/** A markdown summary found for the project (design_summary.md first), with where it came from. */
+export interface ResultsMarkdownSource { sourcePath: string; updatedAt: string; markdown: string; truncated: boolean }
+
+export interface ResultsWorkflowStep {
+  id: string; type: string | null; status: string; durationSec: number | null;
+  startedUtc: string | null; finishedUtc: string | null; inputCount: number | null; outputCount: number | null; error: string | null;
+}
+
+export interface ResultsImage {
+  /** Value for `GET .../results/image?path=`: `media/<file>` or `results/<relative path>`. */
+  ref: string;
+  name: string;
+  area: "media" | "results";
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface ResultsSummary {
+  project: string;
+  /** Highest-priority summary file that exists, or null. */
+  summary: ResultsMarkdownSource | null;
+  /** Lower-priority summary files that exist as well (not rendered). */
+  otherSummaries: { sourcePath: string; updatedAt: string }[];
+  /** workflow-state.json (Level-2 workflow) or null for single-loop runs / no results. */
+  workflow: { sourcePath: string; name: string | null; overallStatus: string | null; startedUtc: string | null; updatedUtc: string | null; totalDurationSec: number | null; steps: ResultsWorkflowStep[] } | null;
+  /** Facts from results.csv / spec-history.json / summary.json; every part is null when the file is missing or unreadable. */
+  metrics: {
+    run: { sourcePath: string; evaluations: number; valid: number; feasible: number; failed: number; bestFitness: number | null; bestId: string | null } | null;
+    spec: { sourcePath: string; currentVersion: string | null; outcome: string | null; versions: number | null } | null;
+    summaryJson: { sourcePath: string; entries: { key: string; value: string }[] } | null;
+  };
+  images: ResultsImage[];
+  /** More images exist than the listed maximum. */
+  imagesTruncated: boolean;
+  hasResultsDir: boolean;
 }

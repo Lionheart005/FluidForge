@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { TrustFinding } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
 import { nowUtc, parseJsonc, readJson, readText, writeJsonAtomic } from "./fsx.js";
-import { isValidProjectName, TEMPLATE_PREFIX } from "./projects.js";
+import { projectDir, projectEntries, projectRelPrefix, type ProjectEntry } from "./projects.js";
 
 const run = promisify(execFile);
 
@@ -22,9 +22,12 @@ const run = promisify(execFile);
  */
 export function overrideFindings(cfg: StudioConfig, project: string): TrustFinding[] {
   const gates = new Set((readJson<{ GateKeys?: string[] }>(path.join(cfg.schemasDir, "gate-keys.json"))?.GateKeys ?? []).map(k => k.toLowerCase()));
+  // SI-10: the project folder is in src/projects/ or src/projects-private/.
+  let projectFolder: string;
+  try { projectFolder = projectDir(cfg, project); } catch { projectFolder = path.join(cfg.projectsDir, project); }
   const files = [
     ...localJsonFiles(path.join(cfg.repoRoot, "config")),
-    ...localJsonFiles(path.join(cfg.projectsDir, project))
+    ...localJsonFiles(projectFolder)
   ];
   return files.map(file => {
     const rel = path.relative(cfg.repoRoot, file).replace(/\\/g, "/");
@@ -92,14 +95,14 @@ function folderFingerprint(dir: string): string {
   return h.digest("hex").slice(0, 16);
 }
 
-async function ignoredOtherProjects(cfg: StudioConfig, project: string): Promise<string[]> {
-  let names: string[];
-  try { names = fs.readdirSync(cfg.projectsDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return []; }
-  const candidates = names.filter(n => n !== project && !n.startsWith(TEMPLATE_PREFIX) && isValidProjectName(n) && !["bin", "obj"].includes(n));
+/** Other project folders of BOTH roots (src/projects/, src/projects-private/) that git ignores; keyed by project name. */
+async function ignoredOtherProjects(cfg: StudioConfig, project: string): Promise<ProjectEntry[]> {
+  const candidates = projectEntries(cfg).filter(e => e.name !== project);
   if (candidates.length === 0) return [];
   try {
-    const { stdout } = await run("git", ["-C", cfg.repoRoot, "check-ignore", ...candidates.map(n => `src/projects/${n}/`)], { windowsHide: true });
-    return stdout.split(/\r?\n/).filter(Boolean).map(l => l.replace(/^src\/projects\//, "").replace(/\/$/, ""));
+    const { stdout } = await run("git", ["-C", cfg.repoRoot, "check-ignore", ...candidates.map(e => e.rel)], { windowsHide: true });
+    const ignored = new Set(stdout.split(/\r?\n/).filter(Boolean).map(l => (l.endsWith("/") ? l : `${l}/`)));
+    return candidates.filter(e => ignored.has(e.rel));
   } catch {
     return []; // exit code 1: none of them is ignored (or git is unavailable: the git check reports that)
   }
@@ -107,7 +110,10 @@ async function ignoredOtherProjects(cfg: StudioConfig, project: string): Promise
 
 export async function otherProjectFindings(cfg: StudioConfig, project: string): Promise<TrustFinding[]> {
   const current: Record<string, string> = {};
-  for (const name of await ignoredOtherProjects(cfg, project)) current[name] = folderFingerprint(path.join(cfg.projectsDir, name));
+  const relOf: Record<string, string> = {};
+  for (const e of await ignoredOtherProjects(cfg, project)) { current[e.name] = folderFingerprint(e.dir); relOf[e.name] = e.rel; }
+  let ownRel = `src/projects/${project}/`;
+  try { ownRel = projectRelPrefix(cfg, project); } catch { /* keep the default */ }
   const file = othersPath(cfg, project);
   const reg = readJson<OthersRegister>(file);
   if (!reg?.Baseline) {
@@ -121,8 +127,9 @@ export async function otherProjectFindings(cfg: StudioConfig, project: string): 
     const now = current[name];
     if (before === now) continue;
     const what = !before ? "was created" : !now ? "was removed" : "changed";
-    findings.push({ severity: "bad", kind: "other-project", title: `Other local project ${what}`, path: `src/projects/${name}/`,
-      detail: `src/projects/${name}/ (gitignored, so git does not see it) ${what} since ${since}. Only src/projects/${project}/ belongs to this project.` });
+    const rel = relOf[name] ?? `src/projects/${name}/`; // a removed project is no longer found in either root
+    findings.push({ severity: "bad", kind: "other-project", title: `Other local project ${what}`, path: rel,
+      detail: `${rel} (gitignored, so git does not see it) ${what} since ${since}. Only ${ownRel} belongs to this project.` });
   }
   return findings;
 }

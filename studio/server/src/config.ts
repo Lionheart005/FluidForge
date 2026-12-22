@@ -12,6 +12,8 @@ import type { Builder, ProcessLauncher } from "./runControl.js";
 export interface StudioConfig {
   repoRoot: string;
   projectsDir: string;
+  /** SI-10: optional second project root `src/projects-private/` (gitignored as a whole); usually absent. */
+  privateProjectsDir: string;
   resultsDir: string;
   /** Root of server syncs: <syncDir>/<Server>/<Project>/ (written by sim.ps1 pull-meta / the sync transport). */
   syncDir: string;
@@ -59,6 +61,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
   return {
     repoRoot,
     projectsDir: path.join(repoRoot, "src", "projects"),
+    privateProjectsDir: path.join(repoRoot, "src", "projects-private"),
     resultsDir: path.join(repoRoot, "results"),
     syncDir: path.join(repoRoot, env.STUDIO_SYNC_DIR ?? "server-results"),
     stateDir: path.resolve(env.STUDIO_STATE_DIR ?? defaultStateDir(repoRoot)),

@@ -81,5 +81,9 @@ src/projects/*
 !src/projects/_TemplateVascular3D/
 !src/projects/TwoTierRing/
 
+# SI-10: optional second, fully private project root (never published, no exceptions). Same rules as src/projects/,
+# resolved by ProjectPaths together with it; a project name must be unique across both roots.
+src/projects-private/
+
 # Control Room brief attachments (documents, images, drawings) never go into git
 **/.control-room/attachments/

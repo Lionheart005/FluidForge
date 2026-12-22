@@ -33,6 +33,8 @@ BIN_DIR="$REPO_DIR/src/FluidForge/bin/Debug/net9.0"
 APP_DLL="$BIN_DIR/FluidForge.dll"
 
 PROJECTS_DIR="$REPO_DIR/src/projects"
+# SI-10: optional second project root (gitignored, never deployed from the public repository). Missing = normal.
+PRIVATE_PROJECTS_DIR="$REPO_DIR/src/projects-private"
 CONFIG_DIR="$REPO_DIR/config"
 
 LOG_FILE="$REPO_DIR/simulation.log"
@@ -93,12 +95,36 @@ has_session() {
     tmux has-session -t "$SESSION" >/dev/null 2>&1
 }
 
-# List project directories as seen by the application (excluding templates and build folders).
-list_project_folders() {
-    [ -d "$PROJECTS_DIR" ] || return 0
+# List project directories of ONE root (excluding templates and build folders).
+list_root_folders() {
+    local root="$1"
+    [ -d "$root" ] || return 0
 
-    find "$PROJECTS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
+    find "$root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
         | grep -Ev '^(_Template3D|_Template2D|_TemplateInternal3D|_TemplateVascular3D|bin|obj|\..*)$' | sort || true
+}
+
+# List project directories as seen by the application: src/projects/ plus the optional src/projects-private/.
+list_project_folders() {
+    { list_root_folders "$PROJECTS_DIR"; list_root_folders "$PRIVATE_PROJECTS_DIR"; } | sort || true
+}
+
+# Project names present in BOTH roots (case-insensitive, like the application). A collision is a configuration error.
+project_name_collisions() {
+    [ -d "$PRIVATE_PROJECTS_DIR" ] || return 0
+    { list_root_folders "$PROJECTS_DIR"; list_root_folders "$PRIVATE_PROJECTS_DIR"; } \
+        | tr 'A-Z' 'a-z' | sort | uniq -d || true
+}
+
+# Fail fast when a project name exists in both roots (never silently prefer one folder).
+assert_no_project_collision() {
+    local collisions
+    collisions="$(project_name_collisions | tr '\n' ' ')"
+    if [ -n "$collisions" ]; then
+        say "[RUNNER] ERROR: project name collision between src/projects/ and src/projects-private/: $collisions"
+        say "         A project name must be unique across both roots. Rename or remove one of the folders."
+        exit 2
+    fi
 }
 
 # Abort if no project was specified, then derive project-specific paths.
@@ -131,7 +157,12 @@ require_project() {
             ;;
     esac
 
+    assert_no_project_collision
+
     PROJECT_DIR="$PROJECTS_DIR/$PROJECT_NAME"
+    if [ ! -d "$PROJECT_DIR" ] && [ -d "$PRIVATE_PROJECTS_DIR/$PROJECT_NAME" ]; then
+        PROJECT_DIR="$PRIVATE_PROJECTS_DIR/$PROJECT_NAME"
+    fi
     RESULT_DIR="$REPO_DIR/results/$PROJECT_NAME"
     RESULT_CSV="$RESULT_DIR/results.csv"
 }
@@ -657,7 +688,7 @@ cmd_doctor() {
     if [ -f "$APP_PROJECT" ]; then ok "csproj present"; else fail "csproj missing: $APP_PROJECT"; problems=$((problems + 1)); fi
 
     if [ -d "$PROJECT_DIR" ]; then
-        ok "Project folder present: src/projects/$PROJECT_NAME"
+        ok "Project folder present: ${PROJECT_DIR#"$REPO_DIR"/}"
     else
         fail "Project folder missing: $PROJECT_DIR"
         say "          Available: $(list_project_folders | tr '\n' ' ')"
@@ -666,7 +697,7 @@ cmd_doctor() {
     fi
 
     local local_files
-    local_files="$(find "$CONFIG_DIR" "$PROJECTS_DIR" -name '*.local.json' 2>/dev/null || true)"
+    local_files="$(find "$CONFIG_DIR" "$PROJECTS_DIR" "$PRIVATE_PROJECTS_DIR" -name '*.local.json' 2>/dev/null || true)"
     if [ -n "$local_files" ]; then
         say "  [NOTICE]  Machine-specific override files found:"
         printf '%s\n' "$local_files" | while IFS= read -r found; do say "            $found"; done
@@ -1217,8 +1248,9 @@ cmd_projects() {
     if [ -f "$APP_DLL" ]; then
         dotnet "$APP_DLL" --list-projects
     else
-        say "[INFO] Not built yet. Listing folders under src/projects/:"
+        say "[INFO] Not built yet. Listing folders under src/projects/ and src/projects-private/:"
 
+        assert_no_project_collision
         local folders
         folders="$(list_project_folders)"
 

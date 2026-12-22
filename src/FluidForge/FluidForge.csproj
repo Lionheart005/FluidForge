@@ -58,4 +58,12 @@
     <Compile Include="..\projects\**\*.cs" Exclude="..\projects\**\bin\**;..\projects\**\obj\**;..\projects\_Template3D\**;..\projects\_Template2D\**;..\projects\_TemplateInternal3D\**;..\projects\_TemplateVascular3D\**;..\projects\*\Tests\**" />
   </ItemGroup>
 
+  <!--
+    SI-10: OPTIONAL second project root src/projects-private/ (gitignored as a whole). The glob matches nothing when
+    the folder does not exist, so a clean clone builds exactly as before. Project tests are compiled by FluidForge.Tests.
+  -->
+  <ItemGroup>
+    <Compile Include="..\projects-private\**\*.cs" Exclude="..\projects-private\**\bin\**;..\projects-private\**\obj\**;..\projects-private\*\Tests\**" />
+  </ItemGroup>
+
 </Project>
