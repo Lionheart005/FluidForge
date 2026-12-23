@@ -543,6 +543,13 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public float MaxTrappedFluidVolumeFraction { get; init; } = 0.005f;
         /// <summary>Every fluid domain must contain at least one closed shell that touches its inlet and its outlet.</summary>
         public bool RequireInletOutletConnectivity { get; init; } = true;
+        /// <summary>
+        /// When false, the unsupported-overhang area is still measured and reported (<see cref="HeatExchangerGateReport.OverhangAreaFraction"/>)
+        /// but never added as a violation (project without an overhang limit). Default true = legacy behaviour.
+        /// </summary>
+        public bool EnforceOverhangGate { get; init; } = true;
+        /// <summary>When false, floating starts are still counted and reported but never added as a violation. Default true = legacy behaviour.</summary>
+        public bool EnforceFloatingStartGate { get; init; } = true;
     }
 
     /// <summary>Configurable patch names of the multi-patch fluid export (defaults are the legacy single-fluid names).</summary>
@@ -602,6 +609,11 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public bool WriteZonesManifest { get; init; } = true;
         /// <summary>Patch names (defaults: inlet / outlet / heated_walls / adiabatic_walls / interface_walls).</summary>
         public PatchNamingSpec PatchNaming { get; init; } = PatchNamingSpec.Default;
+        /// <summary>
+        /// Computes <see cref="HeatExchangerBuildResult.ShapeDescriptor"/> (pure measurements, no gate). null = automatic: only for
+        /// field geometries (<see cref="HeatExchangerGeometry.FieldDiagnostics"/> set), so legacy builds pay no extra runtime.
+        /// </summary>
+        public bool? ComputeShapeDescriptor { get; init; }
     }
 
     /// <summary>Analytic nominal minimum wall / channel gap of a parameter set (no voxels needed).</summary>
@@ -761,5 +773,7 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public bool InletOutletConnected => GateReport.InletOutletConnected;
         public float TrappedFluidVolumeFraction => GateReport.TrappedFluidVolumeFraction;
         public int DisconnectedFluidShellCount => GateReport.DisconnectedFluidShellCount;
+        /// <summary>O5 shape descriptor (measurements only); null unless <see cref="HeatExchangerAssemblyOptions.ComputeShapeDescriptor"/> applies.</summary>
+        public TwoFluidShapeDescriptor? ShapeDescriptor { get; init; }
     }
 }
