@@ -1,13 +1,32 @@
 # Konzept „Robbennase“ — Wärmetauscher für Atemluft
 
-- **Stand:** 2026-12-23, Entwurf. Wartet auf die Entscheidungen in Abschnitt 8.
+- **Stand:** 2026-12-23, entschieden (Abschnitt 8). Überholte Zahlen sind in Abschnitt 0 berichtigt.
 - **Branch:** `feat/seal-nose-heat-exchanger` (aus `feat/phase7-heat-exchanger`, ohne `OrganicHeatSink` und `CounterflowHeatExchanger`).
-- **Danach folgen zwei Pläne:** (1) Erweiterung des Lamellen-Kernels, (2) Projektbeschreibung mit Anweisungen für den Agenten, der das Projekt baut.
+- **Daraus entstanden:** (1) [Kernel-Plan](plan_folded_lamella_kernel.md), (2) [Brief für den Bau-Agenten](brief_seal_nose_heat_exchanger.md).
 - **Zahlen:** Alle Auslegungswerte sind Überschlagsrechnungen für trockene Luft und gleichmäßige Kanäle. Es gibt noch keine Simulation.
 
 ![Konzeptskizze](../docs/images/seal_nose_concept.jpg)
 
 *Skizze, kein CAD. Die Kanäle sind gröber gezeichnet als geplant. Die breiten Mittelrippen und der offene Kern der Skizze sind so nicht erlaubt (siehe 3.2).*
+
+---
+
+## 0. Was sich nach den Entscheidungen geändert hat
+
+Ein Prototyp hat Teile der Vorrechnung überholt. Bei Widersprüchen gilt dieser Abschnitt.
+
+| Bisher | Jetzt |
+|---|---|
+| Größe M, 30 m³/h, Ziel 80 % | **Größe S**, 110 × 200 mm, 15 m³/h, Ziel **70 %**. Der Prototyp kam auf 70–71 % bei 20–23 Pa im Kern. |
+| Ganzes Teil zu groß für die Simulation (3.4) | **Der ganze Kern ist vernetzbar.** Der Querschnitt bleibt gleich und dreht sich nur, deshalb reicht ein gestapeltes Netz. |
+| Starke Verdrehung nicht einfach rechenbar (E4 c) | Jeder Winkel läuft durch dieselbe Simulation. **Das Programm optimiert die Verdrehung mit.** |
+| Regelmäßige Farnarme | Eine einzige, wie gewachsen gefaltete Wand (E5 b) |
+| Luft gelangt durch die Stämme in die Lamellen | Das wäre mit rund 14 m/s viel zu schnell. Neu: **Wurzel-Übergänge** an beiden Enden. |
+| Bronchien-Verteiler | entfällt (E7 c) |
+
+![Berechnete Querschnitte](../docs/images/seal_nose_section_prototype.jpg)
+
+15 m³/h sind etwa die halbe Luftmenge für eine Person. Bei −5 °C Zuluft und 20 °C Raumluft spart ein Gerät mit 70 % rund 90 W Heizleistung.
 
 ---
 
@@ -106,45 +125,44 @@ M mit 400 mm Länge käme auf 83 %. Zum Vergleich: Das Seriengerät LUNOS e²60 
 ## 7. Grenzen und Risiken
 
 - **Vereisung:** Unter etwa −5 °C kann Feuchte aus der Abluft gefrieren [3]. FluidForge kann das nicht berechnen.
-- **Optik ist noch nicht bewiesen.** Deshalb kommt früh ein Sichttermin mit dir, vor jeder teuren Simulation.
 - **Gleichmäßige Kanäle in der Mitte** sind geometrisch schwierig, weil die Arme dort zusammenlaufen. Wahrscheinlich braucht es einen geschlossenen Kern.
 - **Druck:** Größe M enthält rund 1,5 Liter Kunststoff allein im Kern und ist höher als viele Hobbydrucker. Dünne Wände können undicht sein.
 - **Patente:** In einer kurzen Suche fand sich nichts zu Wärmetauschern nach dem Vorbild der Robbennase. Das ist keine Rechtsprüfung. GE hält ein aktives Patent auf **spiralförmige** Wärmetauscher aus einem Stück mit ganz bestimmter Lage der Anschlüsse [4]. Wir vermeiden daher Spiralplatten, und Plan 1 prüft die Anschlusslage dagegen.
 
 ---
 
-## 8. Entscheidungen, die du treffen musst
+## 8. Entscheidungen
 
-Trag einfach den Buchstaben ein. „Empfehlung“ gilt, wenn du nichts dagegen hast.
+Getroffen am 2026-12-23.
 
 ### Vor Plan 1 (Kernel)
 
 **E1 — Funktionsprinzip**
 - a) Zwei Luftströme gleichzeitig, dauerhaft. **Empfehlung**, denn das können wir simulieren.
 - b) Eine Luftrichtung im Wechsel wie beim echten Atmen. Näher am Vorbild, braucht aber eine zeitabhängige Simulation, die FluidForge nicht hat.
-- Deine Antwort:
+- **Antwort:** a
 
 **E2 — Größe**
 - a) S, gut auf dem Hobbydrucker machbar, aber weniger Leistung
 - b) M, passt in eine übliche Wandbohrung. **Empfehlung**, dazu eine 60–80 mm hohe Scheibe zum Drucken und Anfassen.
 - c) L, beste Leistung, sehr große Dateien
-- Deine Antwort:
+- **Antwort:** a (wird wahrscheinlich nie gedruckt)
 
 **E3 — Material**
 - a) Kunststoff. **Empfehlung** (siehe 3.1).
 - b) Aluminium: wirkt hochwertiger, kostet aber rund 8 Prozentpunkte Rückgewinnung.
-- Deine Antwort:
+- **Antwort:** a
 
 **E4 — Drehung der Farnform über die Länge**
 - a) Gerade: am einfachsten zu rechnen, wirkt ruhiger
 - b) Leicht verdreht, 30–45°. **Empfehlung**: sieht lebendiger aus, die Kanäle werden dabei weniger als 2 % länger, die gerade Simulation bleibt also brauchbar.
 - c) Stark verdreht: spektakulärer, aber die einfache Simulation gilt dann nicht mehr
-- Deine Antwort:
+- **Antwort:** Das Programm soll optimieren, sonst c. **Umsetzung:** Verdrehung ist ein Parameter von 0 bis 170°. Bei gleichwertigen Ergebnissen gewinnt die stärkere Verdrehung.
 
 **E5 — Wie wild darf die Form sein?**
 - a) Regelmäßiger Farn, alle Arme gleich. **Empfehlung** für den Anfang, weil ein Ausschnitt für alle gilt.
 - b) Jeder Arm etwas anders, wie gewachsen. Organischer, aber mehrere Ausschnitte nötig.
-- Deine Antwort:
+- **Antwort:** b
 
 ### Vor Plan 2 (Projekt)
 
@@ -152,41 +170,41 @@ Trag einfach den Buchstaben ein. „Empfehlung“ gilt, wenn du nichts dagegen h
 - a) Kabine in einer Polarstation. **Empfehlung**, weil es solche Anlagen wirklich gibt.
 - b) Mars-Habitat: futuristischer, aber mit anderem Luftdruck, also neuer Auslegung
 - c) Normale Wohnung: am besten vergleichbar, weniger besonders
-- Deine Antwort:
+- **Antwort:** a
 
 **E7 — Bronchien-Verteiler**
 - a) Zuerst nur die Nase mit einfachen Anschlüssen, Bronchien danach als zweites Teil. **Empfehlung**
 - b) Beides von Anfang an
 - c) Nur die Nase
-- Deine Antwort:
+- **Antwort:** c
 
 **E8 — Was soll optimiert werden?** (Größe und Luftmenge fest)
 - a) Beste Kompromisse aus Rückgewinnung und Druckverlust. **Empfehlung**, 3–4 Parameter: Spalt, Wand, Länge der Seitenlamellen, Zahl der Arme.
 - b) Nur maximale Rückgewinnung
 - c) Kleinstes Gerät, das 80 % schafft
-- Deine Antwort:
+- **Antwort:** a. **Umsetzung:** Spalt, Verdrehung, Armzahl und Lamellenschräge. Die Wand bleibt bei 0,8 mm, weil dünner immer besser wäre.
 
 **E9 — Umgang mit Eis**
 - a) Als Grenze offen nennen und Frischluft auf −5 °C vorwärmen. **Empfehlung**
 - b) Zwei Geräte im Wechsel vorsehen, ohne Berechnung
-- Deine Antwort:
+- **Antwort:** a
 
 **E10 — Echter Test**
 - a) Offen lassen, aber druckbar konstruieren. **Empfehlung**
 - b) Fest einplanen: Hast du einen Drucker, und wie groß ist sein Bauraum?
 - c) Nur digital
-- Deine Antwort:
+- **Antwort:** c
 
 **E11 — Projektname** (Ordner unter `src/projects/`)
 - a) `SealNose`. **Empfehlung**
 - b) `SealNoseHeatExchanger`
 - c) Eigener Vorschlag
-- Deine Antwort:
+- **Antwort:** b
 
-### Offene Fragen an dich
-1. Soll das Teil von außen eher technisch-glatt oder ebenfalls organisch wirken?
-2. Gibt es eine Frist, z. B. für Studium, Bewerbung oder Veröffentlichung?
-3. Was wäre für dich das wichtigste Bild am Ende: Schnittmodell, Animation oder gedrucktes Teil?
+### Offene Fragen, beantwortet
+1. **Außen:** organisch, mit Stützrippen, futuristisch und plausibel. Falls nötig durch eine FEM-Studie gestützt.
+2. **Frist:** keine. Am Ende steht ein schönes Render mit der Aussage „So etwas ist möglich und denkbar“ und eine kurze Beschreibung, deutlich knapper als bei `TwoTierRing`.
+3. **Bild:** Leonardo rendert selbst in Blender. Benötigt werden das vollständige Siegerteil und ein klug gewähltes Schnittobjekt, beide als hochaufgelöste STL.
 
 ### Schon entschieden
 - Robbennase statt Stator oder E-Motor-Mantel.
@@ -199,14 +217,14 @@ Trag einfach den Buchstaben ein. „Empfehlung“ gilt, wenn du nichts dagegen h
 
 | Schritt | Ergebnis | Du bist gefragt |
 |---|---|---|
-| 1. Konzept | dieses Dokument | **E1–E11** |
-| 2. Plan 1: Kernel-Erweiterung | Schnittstellen, Prüfungen, Tests | Freigabe |
-| 3. Plan 2: Projektbeschreibung | genaue Anweisungen für den Bau-Agenten | Freigabe |
+| 1. Konzept | dieses Dokument | erledigt |
+| 2. [Kernel-Plan](plan_folded_lamella_kernel.md) | Schnittstellen, Prüfungen, Tests | erledigt |
+| 3. [Brief](brief_seal_nose_heat_exchanger.md) | genaue Anweisungen für den Bau-Agenten | im Studio laden und freigeben |
 | 4. Kernel bauen und testen | runde, verzweigte Zweifluid-Kerne | |
-| 5. Erstes 3D-Modell | aufgeschnittene Nase | **Sichttermin: Überzeugt es dich? Sonst Stopp oder Umbau** |
-| 6. Rechenweg und Lamellenpaar prüfen | Nachweis nach Abschnitt 6 | |
-| 7. Optimierung | beste Varianten | Auswahl |
-| 8. Endfassung, Bilder, Bericht | vorzeigbares Projekt | Freigabe |
+| 5. Erstes 3D-Modell | aufgeschnittene Nase | Bilder ansehen, wenn du magst. Die Arbeit wartet nicht darauf. |
+| 6. Rechenweg und ganzen Kern prüfen | Nachweis nach Kernel-Plan K7 | |
+| 7. Optimierung | beste Varianten | Lauf im Studio starten |
+| 8. STL-Dateien und Kurzbeschreibung | Vorlage für Blender | rendern |
 | 9. Merge nach `main` | | Freigabe |
 
 ## 10. Quellen
