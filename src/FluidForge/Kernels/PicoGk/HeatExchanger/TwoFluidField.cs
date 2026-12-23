@@ -106,6 +106,43 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             }
         }
 
+        /// <summary>
+        /// Approximate signed distance to the region (&lt; 0 inside). <see cref="CustomRegion"/> is not considered
+        /// (callers fall back to <see cref="Contains"/>). <c>All</c> returns −1e6.
+        /// </summary>
+        public float SignedDistance(Vector3 p)
+        {
+            switch (Kind)
+            {
+                case PortRegionKind.All:
+                    return -1e6f;
+                case PortRegionKind.Box:
+                {
+                    Vector3 c = 0.5f * (Origin + Axis), h = 0.5f * (Axis - Origin);
+                    Vector3 q = Vector3.Abs(p - c) - h;
+                    float outside = Vector3.Max(q, Vector3.Zero).Length();
+                    float inside = MathF.Min(MathF.Max(q.X, MathF.Max(q.Y, q.Z)), 0f);
+                    return outside + inside;
+                }
+                case PortRegionKind.Cylinder:
+                {
+                    Vector3 a = SafeUnit(Axis), v = p - Origin;
+                    float t = Vector3.Dot(v, a);
+                    return MathF.Max((v - t * a).Length() - RadiusMm, MathF.Abs(t) - HalfLengthMm);
+                }
+                case PortRegionKind.PlaneDisc:
+                {
+                    Vector3 n = SafeUnit(Axis), v = p - Origin;
+                    float t = Vector3.Dot(v, n);
+                    return MathF.Max((v - t * n).Length() - RadiusMm, MathF.Abs(t) - 0.5f * ThicknessMm);
+                }
+                case PortRegionKind.HalfSpace:
+                    return -Vector3.Dot(p - Origin, SafeUnit(Axis));
+                default:
+                    return 1e6f;
+            }
+        }
+
         /// <summary>Checks kind, finite coordinates, positive sizes and non-zero axes.</summary>
         public void Validate()
         {
