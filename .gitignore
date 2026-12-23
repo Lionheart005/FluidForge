@@ -80,6 +80,7 @@ src/projects/*
 !src/projects/_TemplateInternal3D/
 !src/projects/_TemplateVascular3D/
 !src/projects/TwoTierRing/
+!src/projects/SealNoseHeatExchanger/
 
 # SI-10: optional second, fully private project root (never published, no exceptions). Same rules as src/projects/,
 # resolved by ProjectPaths together with it; a project name must be unique across both roots.
