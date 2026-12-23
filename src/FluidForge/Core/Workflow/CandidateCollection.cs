@@ -18,6 +18,13 @@ namespace FluidForge.Core.Workflow
         /// <summary>ID of the workflow step that produced or last updated this candidate.</summary>
         public string SourceStepId { get; set; } = "";
 
+        /// <summary>
+        /// O9: ID of the upstream step this candidate was merged from via <see cref="WorkflowStepConfig.InputSteps"/>
+        /// (<c>null</c> for single-input flows and older records). Survives downstream Select/Transform/Evaluate steps.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? OriginStepId { get; set; }
+
         /// <summary>Originating optimization iteration (1-based).</summary>
         public int Iteration { get; set; }
 
@@ -99,6 +106,7 @@ namespace FluidForge.Core.Workflow
             {
                 CandidateId = CandidateId,
                 SourceStepId = SourceStepId,
+                OriginStepId = OriginStepId,
                 Iteration = Iteration,
                 Variant = Variant,
                 Fitness = Fitness,

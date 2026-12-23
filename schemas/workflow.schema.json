@@ -16,6 +16,12 @@
           "Backend": {
             "type": "string"
           },
+          "BaseParameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
           "BuildDirection": {
             "type": "array",
             "items": {
@@ -29,6 +35,14 @@
           "Count": {
             "type": "integer",
             "default": 3
+          },
+          "DiversityFeaturePrefix": {
+            "type": "string",
+            "default": "Shape_"
+          },
+          "DiversityWeight": {
+            "type": "number",
+            "default": 0.5
           },
           "EvaluatorName": {
             "type": "string"
@@ -77,6 +91,12 @@
           "InputStep": {
             "type": "string"
           },
+          "InputSteps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "LoadCaseRef": {
             "type": "string"
           },
@@ -94,6 +114,23 @@
           "Parallel": {
             "type": "boolean",
             "default": false
+          },
+          "ParameterBounds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "Max": {
+                  "type": "number",
+                  "default": 0
+                },
+                "Min": {
+                  "type": "number",
+                  "default": 0
+                }
+              },
+              "additionalProperties": false
+            }
           },
           "PauseForApproval": {
             "type": "boolean",

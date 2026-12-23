@@ -18,7 +18,8 @@ namespace FluidForge.Core.Workflow
             "ParetoFront",
             "ParetoKnee",
             "ParetoSpread",
-            "ExplicitIds"
+            "ExplicitIds",
+            "DiverseTopK"
         };
 
         /// <summary>
@@ -50,6 +51,9 @@ namespace FluidForge.Core.Workflow
 
             if (strategy.Equals("ExplicitIds", StringComparison.OrdinalIgnoreCase))
                 return SelectExplicitIds(pool, step.ExplicitIds);
+
+            if (strategy.Equals("DiverseTopK", StringComparison.OrdinalIgnoreCase))
+                return SelectDiverseTopK(pool, count, step.DiversityWeight, step.DiversityFeaturePrefix);
 
             throw new InvalidOperationException(
                 $"{OutputConventions.ConfigTag} Unknown selection strategy '{step.Strategy}' in step '{step.Id}'. "
@@ -256,6 +260,162 @@ namespace FluidForge.Core.Workflow
                     result.Add(match);
             }
             return result;
+        }
+
+        /// <summary>
+        /// O9: greedy fitness-weighted farthest-point selection. The first pick is the fittest candidate; every further
+        /// pick maximizes <c>fitnessNorm + weight * minDistToSelected</c> (distances in shape-descriptor feature space,
+        /// normalized by the largest finite pairwise distance). Ties break on <c>CandidateId</c> (ordinal).
+        /// </summary>
+        private static List<CandidateRecord> SelectDiverseTopK(List<CandidateRecord> pool, int count, float diversityWeight, string? featurePrefix)
+        {
+            double weight = float.IsFinite(diversityWeight) && diversityWeight > 0f ? diversityWeight : 0.0;
+            if (weight == 0.0 || pool.Count <= 1)
+                return SelectTopK(pool, count);
+
+            // Deterministic base order (fitness desc, id ordinal) independent of the input order.
+            List<CandidateRecord> items = SortByFitness(pool);
+            int n = items.Count;
+
+            double[][] features = ExtractDiversityFeatures(items, featurePrefix);
+
+            // Fitness normalized to [0, 1]; non-finite fitness counts as the worst (0).
+            double minF = double.PositiveInfinity, maxF = double.NegativeInfinity;
+            foreach (CandidateRecord c in items)
+            {
+                if (!float.IsFinite(c.Fitness)) continue;
+                minF = Math.Min(minF, c.Fitness);
+                maxF = Math.Max(maxF, c.Fitness);
+            }
+            var fitnessNorm = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                float f = items[i].Fitness;
+                if (!float.IsFinite(f)) fitnessNorm[i] = 0.0;
+                else if (maxF - minF <= 1e-12) fitnessNorm[i] = 1.0;
+                else fitnessNorm[i] = (f - minF) / Math.Max(maxF - minF, 1e-12);
+            }
+
+            // Distances are computed on demand (O(n) memory). Features are min-max normalized to [0, 1], so sqrt(D) is
+            // the largest possible distance (a one-sided NaN contributes at most 1 per dimension as well): normalizing by
+            // it maps every distance to [0, 1]. Incomparable pairs (NaN) count as maximally distinct (1.0).
+            int dimCount = features.Length > 0 ? features[0].Length : 0;
+            double maxPossible = dimCount > 0 ? Math.Sqrt(dimCount) : 1.0;
+            double NormalizedDistance(int i, int j)
+            {
+                double d = DiversityDistance(features[i], features[j]);
+                return double.IsFinite(d) ? Math.Min(1.0, d / maxPossible) : 1.0;
+            }
+
+            int target = Math.Min(count, n);
+            var selected = new List<int>(target) { 0 }; // items[0] = highest fitness, ties by id
+            var isSelected = new bool[n];
+            isSelected[0] = true;
+            var minDist = new double[n];
+            for (int i = 0; i < n; i++) minDist[i] = i == 0 ? 0.0 : NormalizedDistance(i, 0);
+
+            while (selected.Count < target)
+            {
+                int best = -1;
+                double bestScore = double.NegativeInfinity;
+                for (int i = 0; i < n; i++)
+                {
+                    if (isSelected[i]) continue;
+                    double score = fitnessNorm[i] + weight * minDist[i];
+                    if (best < 0
+                        || score > bestScore + 1e-12
+                        || (Math.Abs(score - bestScore) <= 1e-12
+                            && string.Compare(items[i].CandidateId, items[best].CandidateId, StringComparison.Ordinal) < 0))
+                    {
+                        best = i;
+                        bestScore = score;
+                    }
+                }
+
+                if (best < 0) break;
+                isSelected[best] = true;
+                selected.Add(best);
+                for (int i = 0; i < n; i++)
+                {
+                    if (isSelected[i]) continue;
+                    double d = NormalizedDistance(i, best);
+                    if (d < minDist[i]) minDist[i] = d;
+                }
+            }
+
+            return selected.Select(i => items[i]).ToList();
+        }
+
+        /// <summary>
+        /// Feature vectors for <c>DiverseTopK</c>: all metrics with <paramref name="prefix"/> (ordinal key order); if no
+        /// candidate has such a metric, all parameters. Each column is min-max normalized to [0, 1]. Missing entries are <c>NaN</c>.
+        /// </summary>
+        internal static double[][] ExtractDiversityFeatures(IReadOnlyList<CandidateRecord> items, string? prefix)
+        {
+            string p = string.IsNullOrEmpty(prefix) ? "Shape_" : prefix;
+            var metricKeys = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (CandidateRecord c in items)
+                foreach (string key in c.Metrics.Keys)
+                    if (key.StartsWith(p, StringComparison.Ordinal)) metricKeys.Add(key);
+
+            double[][] raw;
+            int dims;
+            if (metricKeys.Count > 0)
+            {
+                string[] keys = metricKeys.ToArray();
+                dims = keys.Length;
+                raw = items.Select(c => keys
+                    .Select(k => c.Metrics.TryGetValue(k, out float v) && float.IsFinite(v) ? v : double.NaN)
+                    .ToArray()).ToArray();
+            }
+            else
+            {
+                var paramKeys = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (CandidateRecord c in items)
+                    foreach (string key in c.Parameters.Keys) paramKeys.Add(key);
+                string[] pk = paramKeys.ToArray();
+                dims = pk.Length;
+                raw = items.Select(c => pk
+                    .Select(k => c.Parameters.TryGetValue(k, out float v) && float.IsFinite(v) ? v : double.NaN)
+                    .ToArray()).ToArray();
+            }
+
+            // Both paths: per-column min-max to [0, 1] (constant column → 0), so differently scaled features count equally.
+            for (int d = 0; d < dims; d++)
+            {
+                double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
+                foreach (double[] row in raw)
+                {
+                    if (double.IsNaN(row[d])) continue;
+                    lo = Math.Min(lo, row[d]);
+                    hi = Math.Max(hi, row[d]);
+                }
+                double span = hi - lo;
+                foreach (double[] row in raw)
+                    if (!double.IsNaN(row[d])) row[d] = span > 1e-12 ? (row[d] - lo) / span : 0.0;
+            }
+            return raw;
+        }
+
+        /// <summary>
+        /// Euclidean distance over comparable entries: one-sided <c>NaN</c> adds a penalty of 1 (squared), two-sided
+        /// <c>NaN</c> is skipped; <c>NaN</c> when no entry at all is comparable.
+        /// </summary>
+        internal static double DiversityDistance(double[] a, double[] b)
+        {
+            int len = Math.Min(a.Length, b.Length);
+            double sum = 0.0;
+            int compared = 0;
+            for (int i = 0; i < len; i++)
+            {
+                bool aNaN = double.IsNaN(a[i]), bNaN = double.IsNaN(b[i]);
+                if (aNaN && bNaN) continue;
+                compared++;
+                if (aNaN || bNaN) { sum += 1.0; continue; }
+                double diff = a[i] - b[i];
+                sum += diff * diff;
+            }
+            return compared == 0 ? double.NaN : Math.Sqrt(sum);
         }
 
         private static bool PassesMetricFilters(CandidateRecord candidate, IReadOnlyList<StageGateConstraintDto> filters)

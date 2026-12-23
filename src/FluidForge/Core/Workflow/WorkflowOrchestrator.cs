@@ -161,7 +161,7 @@ namespace FluidForge.Core.Workflow
                     {
                         case WorkflowStepType.Optimize:
                             output = ExecuteOptimizeStep(
-                                step, project, baseContext, stepDir, manifest, result.StepOutputs, activePins, resume);
+                                step, project, ResolveStepContext(step, baseContext), stepDir, manifest, result.StepOutputs, activePins, resume);
                             break;
 
                         case WorkflowStepType.Select:
@@ -199,7 +199,7 @@ namespace FluidForge.Core.Workflow
                             break;
 
                         case WorkflowStepType.Evaluate:
-                            output = ExecuteEvaluateStep(step, project, baseContext, stepDir, result.StepOutputs, activePins, resume);
+                            output = ExecuteEvaluateStep(step, project, ResolveStepContext(step, baseContext), stepDir, result.StepOutputs, activePins, resume);
                             break;
 
                         default:
@@ -212,7 +212,7 @@ namespace FluidForge.Core.Workflow
 
                     stepState.Status = WorkflowStepStatus.Completed;
                     stepState.FinishedUtc = DateTime.UtcNow;
-                    stepState.InputCandidateCount = string.IsNullOrWhiteSpace(step.InputStep)
+                    stepState.InputCandidateCount = WorkflowValidator.GetInputStepIds(step).Count == 0
                         ? 0
                         : GetInputCandidates(step, result.StepOutputs).Count;
                     stepState.OutputCandidateCount = output.Candidates.Count;
@@ -544,6 +544,7 @@ namespace FluidForge.Core.Workflow
                 }
                 if (!string.IsNullOrWhiteSpace(source.CandidateId))
                     updated.CandidateId = source.CandidateId;
+                updated.OriginStepId = source.OriginStepId;
 
                 if (step.PreserveArtifacts)
                 {
@@ -614,10 +615,13 @@ namespace FluidForge.Core.Workflow
             };
         }
 
-        private static List<CandidateRecord> GetInputCandidates(
+        internal static List<CandidateRecord> GetInputCandidates(
             WorkflowStepConfig step,
             Dictionary<string, CandidateCollection> stepOutputs)
         {
+            if (step.InputSteps is { Count: > 0 })
+                return MergeInputCandidates(step, WorkflowValidator.GetInputStepIds(step), stepOutputs);
+
             if (string.IsNullOrWhiteSpace(step.InputStep))
                 return new List<CandidateRecord>();
 
@@ -627,6 +631,101 @@ namespace FluidForge.Core.Workflow
                     $"{OutputConventions.ErrorTag} Step '{step.Id}' expected candidates from upstream step '{inputId}', which has no output.");
 
             return upstream.Candidates;
+        }
+
+        /// <summary>
+        /// O9: merges the candidates of several upstream steps in the listed order. Every candidate is cloned and tagged
+        /// with <see cref="CandidateRecord.OriginStepId"/> (an origin already set further upstream is kept); a
+        /// <c>CandidateId</c> that occurs in more than one upstream step is made unique as <c>"{stepId}:{candidateId}"</c>.
+        /// </summary>
+        internal static List<CandidateRecord> MergeInputCandidates(
+            WorkflowStepConfig step,
+            IReadOnlyList<string> inputIds,
+            IReadOnlyDictionary<string, CandidateCollection> stepOutputs)
+        {
+            var collections = new List<(string StepId, List<CandidateRecord> Candidates)>(inputIds.Count);
+            foreach (string inputId in inputIds)
+            {
+                if (!stepOutputs.TryGetValue(inputId, out CandidateCollection? upstream))
+                    throw new InvalidOperationException(
+                        $"{OutputConventions.ErrorTag} Step '{step.Id}' expected candidates from upstream step '{inputId}', which has no output.");
+                collections.Add((inputId, upstream.Candidates));
+            }
+
+            // IDs produced by more than one upstream step collide (e.g. Gen1_Var1 from two Optimize families).
+            var stepsPerId = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (stepId, candidates) in collections)
+            {
+                foreach (CandidateRecord c in candidates)
+                {
+                    string id = c.CandidateId ?? string.Empty;
+                    if (!stepsPerId.TryGetValue(id, out HashSet<string>? owners))
+                        stepsPerId[id] = owners = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    owners.Add(stepId);
+                }
+            }
+
+            var merged = new List<CandidateRecord>();
+            foreach (var (stepId, candidates) in collections)
+            {
+                foreach (CandidateRecord c in candidates)
+                {
+                    CandidateRecord clone = c.Clone();
+                    clone.OriginStepId ??= stepId;
+                    string id = clone.CandidateId ?? string.Empty;
+                    if (stepsPerId.TryGetValue(id, out HashSet<string>? owners) && owners.Count > 1)
+                        clone.CandidateId = $"{stepId}:{id}";
+                    merged.Add(clone);
+                }
+            }
+
+            return merged;
+        }
+
+        /// <summary>
+        /// O9: project context for an <c>Optimize</c>/<c>Evaluate</c> step with its own <see cref="WorkflowStepConfig.ParameterBounds"/>
+        /// / <see cref="WorkflowStepConfig.BaseParameters"/>. Returns <paramref name="baseContext"/> unchanged when the step
+        /// declares neither; otherwise a copy (the global project is never mutated): step bounds replace the project bounds,
+        /// step base parameters overlay the project base parameters, and <c>MaxDeviations</c> are re-derived for the step
+        /// bounds exactly like <see cref="ProjectConfigDto.ToProjectConfig"/> (explicit project deviations are kept).
+        /// </summary>
+        internal static ProjectContext ResolveStepContext(WorkflowStepConfig step, ProjectContext baseContext)
+        {
+            bool hasBounds = step.ParameterBounds is { Count: > 0 };
+            bool hasBase = step.BaseParameters is { Count: > 0 };
+            if (!hasBounds && !hasBase)
+                return baseContext;
+
+            ProjectConfig global = baseContext.Project;
+            var dto = ProjectConfigDto.FromProjectConfig(global);
+
+            if (hasBounds)
+            {
+                dto.ParameterBounds = step.ParameterBounds!.ToDictionary(
+                    kv => kv.Key,
+                    kv => new ParameterBoundsDto { Min = kv.Value.Min, Max = kv.Value.Max });
+
+                // Keep only project deviations of parameters this step still optimizes; derive the rest from the step bounds.
+                dto.MaxDeviations = global.MaxDeviations
+                    .Where(kv => dto.ParameterBounds.ContainsKey(kv.Key))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
+            }
+
+            if (hasBase)
+            {
+                foreach (var kv in step.BaseParameters!)
+                    dto.BaseParameters[kv.Key] = kv.Value;
+            }
+
+            ProjectConfig stepProject = dto.ToProjectConfig();
+            var context = new ProjectContext(
+                baseContext.Name,
+                baseContext.ProjectDirectory,
+                baseContext.ConfigDirectory,
+                baseContext.Simulation,
+                stepProject);
+            context.Loaded.AddRange(baseContext.Loaded);
+            return context;
         }
 
         private static int ComputeRequiredTopKForOptimizeStep(string optimizeStepId, IReadOnlyList<JanitorPinBoundary> boundaries)
@@ -714,7 +813,7 @@ namespace FluidForge.Core.Workflow
         /// </summary>
         public static string ComputeStepConfigHash(WorkflowStepConfig step, ProjectContext? context)
         {
-            string serialized = JsonSerializer.Serialize(step, HashJsonOptions);
+            string serialized = SerializeStepForHash(step);
 
             if (context != null)
             {
@@ -743,6 +842,28 @@ namespace FluidForge.Core.Workflow
 
             byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(serialized));
             return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Serializes the step for <see cref="ComputeStepConfigHash(WorkflowStepConfig, ProjectContext?)"/>. The O9 fields
+        /// (<c>InputSteps</c>, <c>ParameterBounds</c>, <c>BaseParameters</c>, <c>DiversityWeight</c>, <c>DiversityFeaturePrefix</c>)
+        /// are omitted while they hold their defaults, so hashes in existing <c>workflow-state.json</c> files stay valid.
+        /// </summary>
+        private static string SerializeStepForHash(WorkflowStepConfig step)
+        {
+            JsonNode? node = JsonSerializer.SerializeToNode(step, HashJsonOptions);
+            if (node is not JsonObject obj)
+                return JsonSerializer.Serialize(step, HashJsonOptions);
+
+            var defaults = new WorkflowStepConfig();
+            if (step.InputSteps is not { Count: > 0 }) obj.Remove(nameof(WorkflowStepConfig.InputSteps));
+            if (step.ParameterBounds is not { Count: > 0 }) obj.Remove(nameof(WorkflowStepConfig.ParameterBounds));
+            if (step.BaseParameters is not { Count: > 0 }) obj.Remove(nameof(WorkflowStepConfig.BaseParameters));
+            if (step.DiversityWeight.Equals(defaults.DiversityWeight)) obj.Remove(nameof(WorkflowStepConfig.DiversityWeight));
+            if (string.Equals(step.DiversityFeaturePrefix, defaults.DiversityFeaturePrefix, StringComparison.Ordinal))
+                obj.Remove(nameof(WorkflowStepConfig.DiversityFeaturePrefix));
+
+            return obj.ToJsonString(HashJsonOptions);
         }
 
         private static string CanonicalizeJsonFile(string path)
