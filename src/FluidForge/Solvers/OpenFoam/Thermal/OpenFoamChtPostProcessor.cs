@@ -70,6 +70,19 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         /// <summary>... but only when it is also above this absolute value (stalled at order 0.1 or worse).</summary>
         public const double StrongResidualAbsoluteFloor = 1e-1;
 
+        /// <summary>O7: upper Reynolds limit of the laminar CHT presets (<c>Thermal:CHTLaminar:*</c>).</summary>
+        public const double LaminarReynoldsLimit = 2000.0;
+
+        /// <summary>O7: maximum estimated channel Reynolds number over all fluid regions.</summary>
+        public const string MaxReynoldsKey = "Cht_MaxRe_Est";
+
+        /// <summary>O7: 1 when a laminar fluid region exceeds <see cref="LaminarReynoldsLimit"/> (grade → Exploration, design kept).</summary>
+        public const string LaminarRegimeExceededKey = FluidForge.Core.ResultGrading.LaminarRegimeExceededMetric;
+
+        /// <summary>O7: 1 when a laminar fluid region has no Re estimate (missing <c>InletVelocityMs</c>/<c>D_h</c>); grade → Exploration.</summary>
+        public const string ReynoldsUnknownKey = FluidForge.Core.ResultGrading.ReynoldsUnknownMetric;
+
+        public static string RegionReynoldsKey(string region) => $"Cht_{region}_Re_Est";
         public static string FluidQKey(string region) => $"Cht_{region}_Q_W";
         public static string FluidQSignedKey(string region) => $"Cht_{region}_Q_Signed_W";
         public static string FluidInletBulkTempKey(string region) => $"Cht_{region}_InletBulkTempK";
@@ -142,6 +155,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 ChtInterfaceAudit audit = OpenFoamChtMesher.VerifyInterfaces(caseDirectory, options, requireAtLeastOneInterface: false);
                 SetMetric(metrics, OrphanFacesKey, audit.OrphanFaces, ref hasNonFinite);
             }
+
+            EvaluateReynoldsEstimates(options, metrics, ref hasNonFinite);
 
             string postDir = Path.Combine(caseDirectory, "postProcessing");
             if (!Directory.Exists(postDir)) return;
@@ -619,6 +634,112 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             if (t.EndsWith("nan", StringComparison.OrdinalIgnoreCase)) { value = double.NaN; return true; }
             if (t.EndsWith("inf", StringComparison.OrdinalIgnoreCase)) { value = double.PositiveInfinity; return true; }
             return double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+
+        /// <summary>
+        /// O7: channel Reynolds estimate <c>Re = rho * U_in * D_h / mu</c> of a fluid region, or null when it cannot be
+        /// computed honestly (solid region, no <see cref="ChtRegionSpec.InletVelocityMs"/> &gt; 0, no explicitly configured
+        /// <c>D_h</c> — the <see cref="OpenFoamChtCaseWriter.DefaultHydraulicDiameterM"/> fallback is not used —, or
+        /// unresolvable fluid properties). Nothing is guessed from the mass flow.
+        /// </summary>
+        public static double? EstimateRegionReynolds(ChtRegionSpec region, OpenFoamOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(region);
+            ArgumentNullException.ThrowIfNull(options);
+            if (region.IsSolid) return null;
+            double u = region.InletVelocityMs;
+            if (!(u > 0.0) || !double.IsFinite(u)) return null;
+
+            double dh = region.HydraulicDiameterM > 0f && float.IsFinite(region.HydraulicDiameterM)
+                ? region.HydraulicDiameterM
+                : (options.HydraulicDiameter > 0f && float.IsFinite(options.HydraulicDiameter) ? options.HydraulicDiameter : 0.0);
+            if (!(dh > 0.0)) return null;
+
+            FluidThermalProperties fluid;
+            try { fluid = OpenFoamChtCaseWriter.ResolveFluidMaterial(region, options); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException) { return null; }
+
+            double rho = fluid.DensityKgM3, mu = fluid.DynamicViscosityPaS;
+            if (!(rho > 0.0) || !(mu > 0.0) || !double.IsFinite(rho) || !double.IsFinite(mu)) return null;
+            double re = rho * u * dh / mu;
+            return double.IsFinite(re) ? re : null;
+        }
+
+        /// <summary>
+        /// Writes <c>Cht_{region}_Re_Est</c>, <see cref="MaxReynoldsKey"/> and, when exceeded, <see cref="LaminarRegimeExceededKey"/>.
+        /// A laminar fluid region whose Re cannot be estimated (no <c>InletVelocityMs</c> or <c>D_h</c>) sets
+        /// <see cref="ReynoldsUnknownKey"/> = 1. Without fluid regions, a global <c>laminar</c> model counts as unverified too.
+        /// </summary>
+        public static void EvaluateReynoldsEstimates(OpenFoamOptions options, Dictionary<string, float> metrics, ref bool hasNonFinite)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            ArgumentNullException.ThrowIfNull(metrics);
+            OpenFoamChtOptions cht = options.Cht ?? new OpenFoamChtOptions();
+            double? maxRe = null;
+            bool unknownLaminar = false;
+            var fluids = cht.Regions.Where(r => r != null && !r.IsSolid).ToList();
+            foreach (ChtRegionSpec region in fluids)
+            {
+                double? re = EstimateRegionReynolds(region, options);
+                if (!re.HasValue)
+                {
+                    if (IsLaminarModel(OpenFoamChtCaseWriter.ResolveTurbulenceModel(region, options))) unknownLaminar = true;
+                    continue;
+                }
+                SetMetric(metrics, RegionReynoldsKey(region.Name), re.Value, ref hasNonFinite);
+                maxRe = maxRe.HasValue ? Math.Max(maxRe.Value, re.Value) : re.Value;
+            }
+            if (fluids.Count == 0 && IsLaminarModel(options.TurbulenceModel)) unknownLaminar = true;
+
+            if (unknownLaminar)
+            {
+                SetMetric(metrics, ReynoldsUnknownKey, 1.0, ref hasNonFinite);
+                Console.WriteLine(
+                    $"{FluidForge.Core.OutputConventions.WarningTag} CHT laminar regime unverified because InletVelocityMs or HydraulicDiameter is not configured; "
+                    + "the result is graded Exploration.");
+            }
+            if (!maxRe.HasValue) return;
+            SetMetric(metrics, MaxReynoldsKey, maxRe.Value, ref hasNonFinite);
+
+            if (IsLaminarRegimeExceeded(options, metrics))
+            {
+                metrics[LaminarRegimeExceededKey] = 1f;
+                Console.WriteLine(
+                    $"{FluidForge.Core.OutputConventions.WarningTag} CHT laminar regime exceeded: {MaxReynoldsKey} = {maxRe.Value:F0} > {LaminarReynoldsLimit:F0} "
+                    + "with TurbulenceModel 'laminar'. The design is kept, but the result is graded Exploration (use Thermal:CHT:* for turbulent flow).");
+            }
+        }
+
+        private static bool IsLaminarModel(string? model)
+            => string.Equals(model?.Trim(), "laminar", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// O7: true when a fluid region that runs <c>laminar</c> has an estimated Reynolds number above
+        /// <see cref="LaminarReynoldsLimit"/>. Uses the per-region <c>Cht_{region}_Re_Est</c> metrics with the region's resolved
+        /// turbulence model; without per-region estimates it falls back to <see cref="MaxReynoldsKey"/> and the global
+        /// <see cref="OpenFoamOptions.TurbulenceModel"/>. Never rejects a design — it only downgrades the grade to Exploration:
+        /// <c>ResultGrading.ForResult</c> downgrades both <see cref="LaminarRegimeExceededKey"/> = 1 and
+        /// <see cref="ReynoldsUnknownKey"/> = 1 (laminar run whose Re could not be estimated) to <c>Exploration</c>.
+        /// </summary>
+        public static bool IsLaminarRegimeExceeded(OpenFoamOptions options, IReadOnlyDictionary<string, float> metrics)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            ArgumentNullException.ThrowIfNull(metrics);
+
+            bool anyRegionEstimate = false;
+            foreach (ChtRegionSpec region in (options.Cht?.Regions ?? new List<ChtRegionSpec>()).Where(r => r != null && !r.IsSolid))
+            {
+                if (!metrics.TryGetValue(RegionReynoldsKey(region.Name), out float re) || !float.IsFinite(re)) continue;
+                anyRegionEstimate = true;
+                if (IsLaminarModel(OpenFoamChtCaseWriter.ResolveTurbulenceModel(region, options)) && re > LaminarReynoldsLimit)
+                    return true;
+            }
+            if (anyRegionEstimate) return false;
+
+            return IsLaminarModel(options.TurbulenceModel)
+                   && metrics.TryGetValue(MaxReynoldsKey, out float maxRe)
+                   && float.IsFinite(maxRe)
+                   && maxRe > LaminarReynoldsLimit;
         }
 
         private static double ResolveFluidCp(

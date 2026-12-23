@@ -102,12 +102,22 @@ namespace FluidForge.Core
                     reasons.Add($"{kv.Key} = 1 (absolute element size without a passed convergence check)");
                 if (kv.Key.EndsWith(BudgetCappedKey, StringComparison.Ordinal) && kv.Value >= 0.5f && !StageConverged(metrics, kv.Key))
                     reasons.Add($"{kv.Key} = 1 (FEM mesh coarsened to the element budget without a passed convergence check)");
+                if (kv.Key.EndsWith(LaminarRegimeExceededMetric, StringComparison.Ordinal) && kv.Value >= 0.5f)
+                    reasons.Add($"{kv.Key} = 1 (laminar CHT with estimated Re > 2000; design kept, Exploration only)");
+                if (kv.Key.EndsWith(ReynoldsUnknownMetric, StringComparison.Ordinal) && kv.Value >= 0.5f)
+                    reasons.Add($"{kv.Key} = 1 (laminar CHT regime unverified: InletVelocityMs or HydraulicDiameter not configured)");
             }
 
             return new ResultGradeReport(reasons.Count == 0 ? Final : Exploration, reasons.Distinct().ToList());
         }
 
         private const string BudgetCappedKey = "Fem_BudgetCapped";
+
+        /// <summary>O7: flag metric written by the CHT post-processor when a laminar fluid region exceeds Re 2000 (suffix match).</summary>
+        public const string LaminarRegimeExceededMetric = "Cht_LaminarRegimeExceeded";
+
+        /// <summary>O7: flag metric written when a laminar CHT run has no Reynolds estimate (suffix match).</summary>
+        public const string ReynoldsUnknownMetric = "Cht_ReynoldsUnknown";
 
         /// <summary>
         /// Convergence of the stage that wrote <paramref name="budgetCappedKey"/> (same metric prefix): budget scaling can drop

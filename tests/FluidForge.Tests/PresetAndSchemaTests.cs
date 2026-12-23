@@ -86,7 +86,13 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Matrix_Is_Complete_And_Validates_Against_Real_Types()
         {
-            Assert.Equal(18, SimulationPresets.All.Count);
+            Assert.Equal(21, SimulationPresets.All.Count);
+            foreach (string accuracy in new[] { "FastAndDirty", "Medium", "StandardFine" })
+            {
+                Assert.True(SimulationPresets.TryGet($"Thermal:CHTLaminar:{accuracy}", out PresetDefinition? laminar), $"Missing preset Thermal:CHTLaminar:{accuracy}");
+                Assert.Equal("CHTLaminar", laminar!.FlowRegime);
+                Assert.Equal(accuracy, laminar.Accuracy);
+            }
 
             var expectedDomains = new[] { "External2D", "External3D", "Internal3D" };
             var expectedAccuracies = new[] { "FastAndDirty", "Medium", "StandardFine" };

@@ -122,7 +122,7 @@ namespace FluidForge.Cli
                     Console.WriteLine($"  {item.Name,-38} {item.Domain,-12} {item.Accuracy,-18} {status,-20} {item.Description}");
                 }
                 Console.WriteLine();
-                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardFine'; 'Fem' -> 'Fem:StaticLinear:StandardFine'; 'Thermal' -> 'Thermal:Convection:StandardFine'. CHT presets: 'Thermal:CHT:Medium', 'Thermal:CHT:StandardFine'.");
+                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardFine'; 'Fem' -> 'Fem:StaticLinear:StandardFine'; 'Thermal' -> 'Thermal:Convection:StandardFine'. CHT presets: 'Thermal:CHT:Medium', 'Thermal:CHT:StandardFine'; laminar CHT (Re < 2000): 'Thermal:CHTLaminar:FastAndDirty|Medium|StandardFine'.");
                 Console.WriteLine("Dump full JSONs: --dump-preset <PresetName> [--out <Directory>]");
                 return;
             }
