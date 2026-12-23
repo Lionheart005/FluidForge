@@ -61,6 +61,18 @@ namespace FluidForge.Solvers.Common
             DefaultEquationOfState: "perfectGas",
             Source: "Incropera et al. / Cengel & Ghajar, dry air at 20 °C, 1 atm");
 
+        public static readonly FluidThermalProperties Air5C = new(
+            "Air_5C",
+            DensityKgM3: 1.269,
+            DynamicViscosityPaS: 1.745e-5,
+            ThermalConductivityWmK: 0.02454,
+            SpecificHeatJkgK: 1005.7,
+            MolarMassKgKmol: 28.96,
+            ThermalExpansion1PerK: 1.0 / 278.15,
+            ReferenceTemperatureK: 278.15,
+            DefaultEquationOfState: "perfectGas",
+            Source: "NIST / Incropera et al., dry air at 5 °C (278.15 K), 1 atm");
+
         public static readonly FluidThermalProperties Water20C = new(
             "Water_20C",
             DensityKgM3: 998.2,
@@ -104,6 +116,13 @@ namespace FluidForge.Solvers.Common
             SpecificHeatJkgK: 910.0,
             Source: "EOS / Renishaw LPBF AlSi10Mg datasheet (typical as-built/stress-relieved)");
 
+        public static readonly SolidThermalProperties PA12 = new(
+            "PA12",
+            DensityKgM3: 930.0,
+            ThermalConductivityWmK: 0.23,
+            SpecificHeatJkgK: 1700.0,
+            Source: "EOS PA 2200 (sintered density 930 kg/m³) / typical bulk PA12 thermal values (~20 °C, k ≈ 0.21–0.25 W/m·K, cp ≈ 1600–1800 J/kg·K); steady CHT uses k only");
+
         public static readonly SolidThermalProperties CuCrZr = new(
             "CuCrZr",
             DensityKgM3: 8900.0,
@@ -136,6 +155,7 @@ namespace FluidForge.Solvers.Common
             new Dictionary<string, FluidThermalProperties>(StringComparer.OrdinalIgnoreCase)
             {
                 [Air20C.Name] = Air20C,
+                [Air5C.Name] = Air5C,
                 [Water20C.Name] = Water20C,
                 [WaterGlycol5050.Name] = WaterGlycol5050,
                 [OilIso32.Name] = OilIso32
@@ -145,6 +165,7 @@ namespace FluidForge.Solvers.Common
             new Dictionary<string, SolidThermalProperties>(StringComparer.OrdinalIgnoreCase)
             {
                 [AlSi10Mg.Name] = AlSi10Mg,
+                [PA12.Name] = PA12,
                 [CuCrZr.Name] = CuCrZr,
                 [Steel316L.Name] = Steel316L,
                 [Ti6Al4V.Name] = Ti6Al4V,

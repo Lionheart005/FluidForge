@@ -46,6 +46,12 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         public const string EnergyBalanceErrorKey = "Cht_EnergyBalanceErrorPct";
         public const string OrphanFacesKey = "Cht_OrphanInterfaceFaces";
 
+        /// <summary>Heat recovery of the cold side: <c>(T_cold,out - T_cold,in) / (T_hot,in - T_cold,in)</c>.</summary>
+        public const string HeatRecoveryKey = "Cht_HeatRecovery";
+
+        /// <summary>Heat recovery of the hot side: <c>(T_hot,in - T_hot,out) / (T_hot,in - T_cold,in)</c>.</summary>
+        public const string HeatRecoveryHotKey = "Cht_HeatRecovery_Hot";
+
         /// <summary>Primary hydraulic metric: bottleneck pressure drop <c>max(Δp_region)</c> in Pa (never the sum).</summary>
         public const string PressureDropKey = "PressureDrop";
 
@@ -162,6 +168,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             var massBalanceErrors = new List<double>();
             var yPlusP95s = new List<double>();
             bool allSolidsAdiabatic = true;
+            var recoveryStreams = new List<(string Region, double TIn, double TOut, double MassFlow, double Cp)>();
 
             foreach (string region in fluidRegions)
             {
@@ -186,6 +193,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     SetMetric(metrics, FluidQKey(region), qAbs, ref hasNonFinite);
                     fluidQsAbs.Add(qAbs);
                     regionFluidQAbs = qAbs;
+                    if (double.IsFinite(tIn.Value) && double.IsFinite(tOut.Value) && double.IsFinite(massFlow.Value))
+                        recoveryStreams.Add((region, tIn.Value, tOut.Value, massFlow.Value, cp));
                 }
 
                 // Hydraulics: area-mean p_rgh at inlet/outlet, mass flux (phi = kg/s) in/out, y+.
@@ -238,6 +247,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                         perFluidPairs.Add((regionFluidQAbs.Value, qIfAbs));
                 }
             }
+
+            EvaluateHeatRecovery(recoveryStreams, metrics, ref hasNonFinite);
 
             foreach (string region in solidRegions)
             {
@@ -374,6 +385,55 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 else
                     hasNonFinite = true;
             }
+        }
+
+        /// <summary>
+        /// Heat recovery from fluid-region bulk temperatures. Regions are split by inlet temperature at the midpoint into a
+        /// cold and a warm side (independent of region names and flow arrangement); each side is heat-capacity-rate
+        /// (m·cp) weighted. Requires at least two streams and distinct inlet temperatures.
+        /// </summary>
+        private static void EvaluateHeatRecovery(
+            IReadOnlyList<(string Region, double TIn, double TOut, double MassFlow, double Cp)> streams,
+            Dictionary<string, float> metrics,
+            ref bool hasNonFinite)
+        {
+            if (streams.Count < 2) return;
+            double minTIn = streams.Min(s => s.TIn);
+            double maxTIn = streams.Max(s => s.TIn);
+            if (maxTIn - minTIn <= 1e-6) return;
+
+            double tMid = 0.5 * (minTIn + maxTIn);
+            if (!TryWeightedMean(streams.Where(s => s.TIn < tMid), out double tColdIn, out double tColdOut)) return;
+            if (!TryWeightedMean(streams.Where(s => s.TIn >= tMid), out double tHotIn, out double tHotOut)) return;
+
+            double denom = tHotIn - tColdIn;
+            if (denom <= 1e-6) return;
+
+            SetMetric(metrics, HeatRecoveryKey, (tColdOut - tColdIn) / denom, ref hasNonFinite);
+            SetMetric(metrics, HeatRecoveryHotKey, (tHotIn - tHotOut) / denom, ref hasNonFinite);
+        }
+
+        private static bool TryWeightedMean(
+            IEnumerable<(string Region, double TIn, double TOut, double MassFlow, double Cp)> side,
+            out double tIn,
+            out double tOut)
+        {
+            double sumC = 0.0, sumIn = 0.0, sumOut = 0.0;
+            foreach (var s in side)
+            {
+                double c = s.MassFlow * s.Cp;
+                sumC += c;
+                sumIn += c * s.TIn;
+                sumOut += c * s.TOut;
+            }
+            if (sumC > 1e-30)
+            {
+                tIn = sumIn / sumC;
+                tOut = sumOut / sumC;
+                return true;
+            }
+            tIn = tOut = double.NaN;
+            return false;
         }
 
         /// <summary>Evaluates the hard CHT interface and coupled energy-balance gates.</summary>
