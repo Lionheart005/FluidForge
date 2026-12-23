@@ -35,6 +35,9 @@ namespace FluidForge.Cli
         public const string RenderFlag = "--render";
         public const string InspectFlag = "--inspect";
         public const string ThumbnailsFlag = "--thumbnails";
+        public const string ExportHiresFlag = "--export-hires";
+        public const string VariantFlag = "--variant";
+        public const string VoxelFlag = "--voxel";
 
         public bool ListProjects { get; init; }
         public bool PrintConfig { get; init; }
@@ -60,6 +63,9 @@ namespace FluidForge.Cli
         public bool Render { get; init; }
         public bool Inspect { get; init; }
         public bool Thumbnails { get; init; }
+        public bool ExportHires { get; init; }
+        public string? Variant { get; init; }
+        public float VoxelSizeMm { get; init; } = 0.2f;
         public string? StorageTargetDirectory { get; init; }
         public string? RecheckVariant { get; init; }
         public int RecheckFiner { get; init; } = 1;
@@ -87,6 +93,8 @@ namespace FluidForge.Cli
             int recheckFiner = 1;
             string? workflowFile = null;
             string format = "ascii";
+            string? variant = null;
+            float voxel = 0.2f;
             var positionalList = new List<string>();
 
             for (int i = 0; i < args.Length; i++)
@@ -203,6 +211,31 @@ namespace FluidForge.Cli
                     string val = a.Substring((FormatFlag + "=").Length).Trim();
                     if (!string.IsNullOrEmpty(val)) format = val;
                 }
+                else if (a.Equals(VariantFlag, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        variant = args[++i].Trim();
+                }
+                else if (a.StartsWith(VariantFlag + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string val = a.Substring((VariantFlag + "=").Length).Trim();
+                    if (!string.IsNullOrEmpty(val)) variant = val;
+                }
+                else if (a.Equals(VoxelFlag, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 < args.Length && float.TryParse(args[i + 1].Trim(), System.Globalization.NumberStyles.Float,
+                                                              System.Globalization.CultureInfo.InvariantCulture, out float voxelValue))
+                    {
+                        voxel = voxelValue;
+                        i++;
+                    }
+                }
+                else if (a.StartsWith(VoxelFlag + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (float.TryParse(a.Substring((VoxelFlag + "=").Length).Trim(), System.Globalization.NumberStyles.Float,
+                                       System.Globalization.CultureInfo.InvariantCulture, out float voxelValue))
+                        voxel = voxelValue;
+                }
                 else if (!a.StartsWith("--", StringComparison.Ordinal))
                 {
                     positionalList.Add(a);
@@ -235,6 +268,9 @@ namespace FluidForge.Cli
                 Render = flags.Contains(RenderFlag),
                 Inspect = flags.Contains(InspectFlag),
                 Thumbnails = flags.Contains(ThumbnailsFlag),
+                ExportHires = flags.Contains(ExportHiresFlag),
+                Variant = variant,
+                VoxelSizeMm = voxel,
                 StorageTargetDirectory = storageTargetDir,
                 RecheckVariant = recheckVariant,
                 RecheckFiner = recheckFiner,

@@ -121,6 +121,11 @@ namespace FluidForge
                     return 0;
                 }
 
+                if (cli.ExportHires)
+                {
+                    return ExportHiresCommand.Run(definition, context, cli);
+                }
+
                 if (cli.Diagnose)
                 {
                     return DiagnoseCommand.Run(context);
