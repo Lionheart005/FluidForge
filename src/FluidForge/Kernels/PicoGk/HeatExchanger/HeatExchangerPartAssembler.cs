@@ -55,7 +55,10 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
 
             if (nominal.MinWallMm < printability.MinWallThicknessMm - tol)
                 violations.Add($"Minimum wall thickness {nominal.MinWallMm:0.###} mm is below the limit {printability.MinWallThicknessMm:0.###} mm ({nominal.Description}).");
-            if (nominal.MinGapMm < printability.MinChannelGapMm - tol)
+            bool gapDeferred = float.IsNaN(nominal.MinGapMm);
+            if (gapDeferred)
+                warnings.Add($"Nominal minimum channel gap is not known analytically ({nominal.Description}); deferred to the voxel gap gate.");
+            if (!gapDeferred && nominal.MinGapMm < printability.MinChannelGapMm - tol)
                 violations.Add($"Minimum channel gap {nominal.MinGapMm:0.###} mm is below the limit {printability.MinChannelGapMm:0.###} mm ({nominal.Description}).");
 
             if (printability.MinWallThicknessMm < 2f * printability.VoxelSizeMm)
@@ -68,7 +71,7 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             return HeatExchangerGateReport.Analytic(violations, warnings, nominal) with
             {
                 MinWallOk = nominal.MinWallMm >= printability.MinWallThicknessMm - tol,
-                MinChannelGapOk = nominal.MinGapMm >= printability.MinChannelGapMm - tol
+                MinChannelGapOk = gapDeferred || nominal.MinGapMm >= printability.MinChannelGapMm - tol
             };
         }
 
@@ -117,6 +120,15 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             return Assemble(geometry, printability, options);
         }
 
+        /// <summary>Arbitrary two-fluid field (<see cref="TwoFluidFieldBuilder"/>): build, then all gates + export.</summary>
+        public static HeatExchangerBuildResult Build(TwoFluidFieldSpec spec, HeatExchangerPrintabilitySpec printability, HeatExchangerAssemblyOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(spec);
+            spec.Validate();
+            using HeatExchangerGeometry geometry = TwoFluidFieldBuilder.BuildFromField(spec);
+            return Assemble(geometry, printability, options);
+        }
+
         private static void ThrowIfRejected(HeatExchangerGateReport report)
         {
             if (!report.Passed) throw new HeatExchangerGateException(report);
@@ -153,6 +165,9 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             var warnings = new List<string>(analytic.Warnings);
             const float tolNominal = 1e-4f;
 
+            if (geometry.FieldDiagnostics is { OuterShellThicknessMm: <= 0f })
+                warnings.Add("Field geometry without a closed outer skin (OuterShellThicknessMm = 0): both fluids reach the build-space boundary outside the ports.");
+
             // optional mounting flange — part of the solid, so it is gated like everything else
             List<BoundaryZoneSpec> mountZones = AddMountFlange(geometry, options, printability);
 
@@ -179,6 +194,10 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                     else gapSum += g;
                 }
                 thinGap = gapExecuted ? gapSum : -1f;
+                if (!wallExecuted && geometry.FieldDiagnostics != null)
+                    violations.Add($"Minimum wall thickness is unverified for the field geometry ({geometry.Nominal.Description}): the sampled nominal wall does not cover blends / saddles and the voxel wall check is not resolvable (VoxelSizeMm {vox:0.###} > 0.5 × MinWallThicknessMm {printability.MinWallThicknessMm:0.###}).");
+                if (!gapExecuted && float.IsNaN(geometry.Nominal.MinGapMm))
+                    violations.Add($"Minimum channel gap is unverified: no analytic value ({geometry.Nominal.Description}) and the voxel gap check is not resolvable (VoxelSizeMm {vox:0.###} > 0.5 × MinChannelGapMm {printability.MinChannelGapMm:0.###}).");
                 if (!gapExecuted)
                     warnings.Add($"Voxel gap check NOT executed: VoxelSizeMm ({vox:0.###}) > 0.5 × MinChannelGapMm ({printability.MinChannelGapMm:0.###}); ThinGapVolumeMm3 = -1.");
                 else if (gapSum > printability.ThinFeatureVolumeFraction * fluidVoxVolume)
@@ -186,8 +205,9 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             }
 
             bool minWallOk = geometry.Nominal.MinWallMm >= printability.MinWallThicknessMm - tolNominal
+                             && !(printability.VerifyVoxelWallAndGap && geometry.FieldDiagnostics != null && !wallExecuted)
                              && (!wallExecuted || thinWall <= printability.ThinFeatureVolumeFraction * MathF.Max(solidVoxVolume, 1e-6f));
-            bool minGapOk = geometry.Nominal.MinGapMm >= printability.MinChannelGapMm - tolNominal
+            bool minGapOk = (float.IsNaN(geometry.Nominal.MinGapMm) ? gapExecuted : geometry.Nominal.MinGapMm >= printability.MinChannelGapMm - tolNominal)
                             && (!gapExecuted || thinGap <= printability.ThinFeatureVolumeFraction * MathF.Max(fluidVoxVolume, 1e-6f));
 
             int leakVoxels = 0;
@@ -490,8 +510,19 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         {
             FinEnvelopeSpec env = geometry.Envelope;
             Vector3 n = t.Normal;
-            if (HeatExchangerGeometryOps.OnPortFace(t, env, domain.InletFace, vox, domain.InletRegion)) return (PatchRole.Inlet, null);
-            if (HeatExchangerGeometryOps.OnPortFace(t, env, domain.OutletFace, vox, domain.OutletRegion)) return (PatchRole.Outlet, null);
+            if (domain.ExplicitPorts is { Count: > 0 } ports)
+            {
+                // explicit (oblique / lateral / curved) ports replace the axis-aligned faces entirely: inlets first, then outlets
+                foreach (TwoFluidPort port in ports)
+                    if (port.IsInlet && HeatExchangerGeometryOps.OnExplicitPort(t, env, port, vox)) return (PatchRole.Inlet, null);
+                foreach (TwoFluidPort port in ports)
+                    if (port.IsOutlet && HeatExchangerGeometryOps.OnExplicitPort(t, env, port, vox)) return (PatchRole.Outlet, null);
+            }
+            else
+            {
+                if (HeatExchangerGeometryOps.OnPortFace(t, env, domain.InletFace, vox, domain.InletRegion)) return (PatchRole.Inlet, null);
+                if (HeatExchangerGeometryOps.OnPortFace(t, env, domain.OutletFace, vox, domain.OutletRegion)) return (PatchRole.Outlet, null);
+            }
             if (n == Vector3.Zero) return (other != null ? PatchRole.Interface : PatchRole.Heated, null);
 
             Vector3 mid = (t.A + t.B + t.C) / 3f;
@@ -556,11 +587,14 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         private static PatchRole ProbeDualWall(Vector3 mid, Vector3 n, HeatExchangerGeometry geometry, FluidDomain domain, FluidDomain other, float vox)
         {
             (Vector3 bmin, Vector3 bmax) = geometry.Envelope.Bounds;
+            // explicit-port (field) geometries: leaving the arbitrary build space also means "outside the part"
+            Func<Vector3, float>? domainSdf = domain.ExplicitPorts is { Count: > 0 } ? geometry.Envelope.DomainSdf : null;
             float depth = MathF.Max(2f * vox, geometry.WallProbeDepthMm);
             for (float d = 0.75f * vox; d <= depth; d += 0.5f * vox)
             {
                 Vector3 q = mid + n * d;
                 if (q.X < bmin.X || q.Y < bmin.Y || q.Z < bmin.Z || q.X > bmax.X || q.Y > bmax.Y || q.Z > bmax.Z) return PatchRole.Adiabatic;
+                if (domainSdf != null && domainSdf(q) > 0f) return PatchRole.Adiabatic;
                 if (other.Fluid.bIsInside(q)) return PatchRole.Interface;
                 if (d > 1.5f * vox && domain.Fluid.bIsInside(q)) return PatchRole.Interface;
                 if (!geometry.Solid.bIsInside(q)) return PatchRole.Adiabatic;
@@ -779,6 +813,19 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             foreach (FluidDomain d in geometry.Domains)
             {
                 string prefix = dual ? $"fluid_{d.Name}_" : "fluid_";
+                if (d.ExplicitPorts is { Count: > 0 })
+                {
+                    // explicit ports: the envelope faces are dummies — emit the exported port patches instead
+                    FluidDomainResult dr = domains.First(x => x.Name == d.Name);
+                    foreach ((string role, string patch) in new[] { ("inlet", naming.Inlet), ("outlet", naming.Outlet) })
+                        if (dr.PatchStlPaths.TryGetValue(patch, out string? portPath))
+                            zones.Add(new BoundaryZoneSpec(
+                                Name: prefix + role,
+                                Role: BoundaryZoneRole.FluidWall,
+                                Shape: BoundaryZoneShape.PatchStl,
+                                PatchStlPath: portPath));
+                    continue;
+                }
                 zones.Add(FaceZone(prefix + "inlet", env, d.InletFace));
                 zones.Add(FaceZone(prefix + "outlet", env, d.OutletFace));
             }
@@ -923,7 +970,7 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                     ["InletOutletConnected"] = r.InletOutletConnected,
                     ["TrappedFluidVolumeFraction"] = r.TrappedFluidVolumeFraction,
                     ["NominalMinWallMm"] = r.NominalMinWallMm,
-                    ["NominalMinGapMm"] = r.NominalMinGapMm
+                    ["NominalMinGapMm"] = float.IsNaN(r.NominalMinGapMm) ? null : r.NominalMinGapMm
                 }
             };
 

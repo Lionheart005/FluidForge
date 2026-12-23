@@ -468,6 +468,18 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             return region == null || region(centroid);
         }
 
+        /// <summary>Domain signed distance used for explicit-port detection: custom DomainSdf, otherwise the bounds box.</summary>
+        public static Func<Vector3, float> PortDomainSdf(FinEnvelopeSpec env)
+        {
+            if (env.DomainSdf != null) return env.DomainSdf;
+            (Vector3 mn, Vector3 mx) = env.Bounds;
+            return p => BoxSdf(p, mn, mx);
+        }
+
+        /// <summary>True when triangle <paramref name="t"/> lies on the explicit <paramref name="port"/> (see <see cref="TwoFluidPort.MatchesTriangle"/>).</summary>
+        public static bool OnExplicitPort(StlTriangle t, FinEnvelopeSpec env, TwoFluidPort port, float vox)
+            => port.MatchesTriangle(t, PortDomainSdf(env), vox);
+
         /// <summary>Surface triangles of a voxel field without collapsed needle triangles.</summary>
         public static List<StlTriangle> MeshTriangles(Voxels field)
         {
@@ -493,6 +505,16 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 StlTriangle t = tris[i];
                 int s = shellOf[i];
                 volume[s] += Vector3.Dot(t.A, Vector3.Cross(t.B, t.C)) / 6.0;
+                if (domain.ExplicitPorts is { Count: > 0 } ports)
+                {
+                    foreach (TwoFluidPort port in ports)
+                    {
+                        if (!OnExplicitPort(t, env, port, vox)) continue;
+                        if (port.IsInlet) inlet[s] = true;
+                        else if (port.IsOutlet) outlet[s] = true;
+                    }
+                    continue;
+                }
                 if (OnPortFace(t, env, domain.InletFace, vox, domain.InletRegion)) inlet[s] = true;
                 if (OnPortFace(t, env, domain.OutletFace, vox, domain.OutletRegion)) outlet[s] = true;
             }
