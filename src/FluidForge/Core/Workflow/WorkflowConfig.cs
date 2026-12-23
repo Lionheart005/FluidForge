@@ -57,7 +57,20 @@ namespace FluidForge.Core.Workflow
         /// <summary>Optional ID of the upstream step whose output candidates feed this step.</summary>
         public string? InputStep { get; set; }
 
+        /// <summary>
+        /// O9: optional list of upstream steps whose candidates are merged (in the listed order) and fed into this step,
+        /// e.g. a <see cref="WorkflowStepType.Select"/> over several form-family <c>Optimize</c> steps. Mutually exclusive
+        /// with <see cref="InputStep"/>; <c>null</c>/empty means <see cref="InputStep"/> applies as before.
+        /// </summary>
+        public List<string>? InputSteps { get; set; }
+
         // --- Optimize / Evaluate ---
+
+        /// <summary>O9: optional per-step parameter bounds; replace <c>project.json</c> <c>ParameterBounds</c> for this step only.</summary>
+        public Dictionary<string, ParameterBoundsDto>? ParameterBounds { get; set; }
+
+        /// <summary>O9: optional per-step base parameters; overlay <c>project.json</c> <c>BaseParameters</c> for this step only.</summary>
+        public Dictionary<string, float>? BaseParameters { get; set; }
 
         /// <summary>Optional relative path to an alternative <c>simulation.json</c> for this step.</summary>
         public string? SimulationConfig { get; set; }
@@ -82,8 +95,14 @@ namespace FluidForge.Core.Workflow
 
         // --- Select ---
 
-        /// <summary>Selection strategy: <c>TopK</c>, <c>ParetoFront</c>, <c>ParetoKnee</c>, <c>ParetoSpread</c>, or <c>ExplicitIds</c>.</summary>
+        /// <summary>Selection strategy: <c>TopK</c>, <c>ParetoFront</c>, <c>ParetoKnee</c>, <c>ParetoSpread</c>, <c>ExplicitIds</c>, or <c>DiverseTopK</c>.</summary>
         public string Strategy { get; set; } = "TopK";
+
+        /// <summary>O9 (<c>DiverseTopK</c>): weight (&gt;= 0) of the shape diversity term; 0 = plain <c>TopK</c>.</summary>
+        public float DiversityWeight { get; set; } = 0.5f;
+
+        /// <summary>O9 (<c>DiverseTopK</c>): metric prefix of the shape-descriptor features (fallback: normalized <c>Parameters</c>).</summary>
+        public string DiversityFeaturePrefix { get; set; } = "Shape_";
 
         /// <summary>Target number of candidates to select (used by TopK, ParetoKnee, ParetoSpread).</summary>
         public int Count { get; set; } = 3;

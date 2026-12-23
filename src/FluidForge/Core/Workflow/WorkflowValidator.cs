@@ -225,7 +225,43 @@ namespace FluidForge.Core.Workflow
             {
                 string id = step.Id.Trim();
                 ValidateStepReference(step.InputStep, "InputStep", id, stepById, inDegree, adjacency, result);
+                if (step.InputSteps is { Count: > 0 })
+                {
+                    if (!string.IsNullOrWhiteSpace(step.InputStep))
+                    {
+                        result.Diagnostics.Add(new WorkflowDiagnostic(
+                            WorkflowDiagnosticSeverity.Error,
+                            "WF_CONFLICTING_INPUT_STEPS",
+                            id,
+                            $"Step '{id}' sets both 'InputStep' and 'InputSteps'; use only one."));
+                    }
+
+                    var seenInputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string? input in step.InputSteps)
+                    {
+                        if (string.IsNullOrWhiteSpace(input))
+                        {
+                            result.Diagnostics.Add(new WorkflowDiagnostic(
+                                WorkflowDiagnosticSeverity.Error,
+                                "WF_MISSING_INPUT_STEP",
+                                id,
+                                $"Step '{id}' has an empty entry in 'InputSteps'."));
+                            continue;
+                        }
+                        if (!seenInputs.Add(input.Trim()))
+                        {
+                            result.Diagnostics.Add(new WorkflowDiagnostic(
+                                WorkflowDiagnosticSeverity.Error,
+                                "WF_DUPLICATE_INPUT_STEP",
+                                id,
+                                $"Step '{id}' lists '{input.Trim()}' more than once in 'InputSteps'."));
+                            continue;
+                        }
+                        ValidateStepReference(input, "InputStep", id, stepById, inDegree, adjacency, result);
+                    }
+                }
                 ValidateStepReference(step.SeedFromStep, "SeedFromStep", id, stepById, inDegree, adjacency, result);
+                ValidateStepParameterOverrides(step, id, result);
             }
 
             List<WorkflowStepConfig> topoOrder = RunKahnTopologicalSort(workflow.Steps, stepById, inDegree, adjacency);
@@ -256,10 +292,15 @@ namespace FluidForge.Core.Workflow
             {
                 string stepId = step.Id.Trim();
                 var incomingArtifacts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (!string.IsNullOrWhiteSpace(step.InputStep)
-                    && availableArtifactsByStep.TryGetValue(step.InputStep.Trim(), out HashSet<string>? upstream))
+                // Multiple inputs (O9): only artifacts every upstream step guarantees reach the merged candidates.
+                bool firstInput = true;
+                foreach (string inputId in GetInputStepIds(step))
                 {
-                    incomingArtifacts.UnionWith(upstream);
+                    if (!availableArtifactsByStep.TryGetValue(inputId, out HashSet<string>? upstream))
+                        continue;
+                    if (firstInput) incomingArtifacts.UnionWith(upstream);
+                    else incomingArtifacts.IntersectWith(upstream);
+                    firstInput = false;
                 }
 
                 var outgoingArtifacts = new HashSet<string>(incomingArtifacts, StringComparer.OrdinalIgnoreCase);
@@ -279,13 +320,13 @@ namespace FluidForge.Core.Workflow
                         break;
 
                     case WorkflowStepType.Evaluate:
-                        if (string.IsNullOrWhiteSpace(step.InputStep))
+                        if (GetInputStepIds(step).Count == 0)
                         {
                             result.Diagnostics.Add(new WorkflowDiagnostic(
                                 WorkflowDiagnosticSeverity.Error,
                                 "WF_MISSING_INPUT_STEP",
                                 stepId,
-                                $"Evaluate step '{stepId}' requires an 'InputStep'."));
+                                $"Evaluate step '{stepId}' requires an 'InputStep' (or 'InputSteps')."));
                         }
 
                         ValidateStagesAndBudget(
@@ -299,26 +340,26 @@ namespace FluidForge.Core.Workflow
                         break;
 
                     case WorkflowStepType.Select:
-                        if (string.IsNullOrWhiteSpace(step.InputStep))
+                        if (GetInputStepIds(step).Count == 0)
                         {
                             result.Diagnostics.Add(new WorkflowDiagnostic(
                                 WorkflowDiagnosticSeverity.Error,
                                 "WF_MISSING_INPUT_STEP",
                                 stepId,
-                                $"Select step '{stepId}' requires an 'InputStep'."));
+                                $"Select step '{stepId}' requires an 'InputStep' (or 'InputSteps')."));
                         }
 
                         ValidateSelectStep(step, result);
                         break;
 
                     case WorkflowStepType.Transform:
-                        if (string.IsNullOrWhiteSpace(step.InputStep))
+                        if (GetInputStepIds(step).Count == 0)
                         {
                             result.Diagnostics.Add(new WorkflowDiagnostic(
                                 WorkflowDiagnosticSeverity.Error,
                                 "WF_MISSING_INPUT_STEP",
                                 stepId,
-                                $"Transform step '{stepId}' requires an 'InputStep'."));
+                                $"Transform step '{stepId}' requires an 'InputStep' (or 'InputSteps')."));
                         }
 
                         ValidateTransformStep(
@@ -332,13 +373,13 @@ namespace FluidForge.Core.Workflow
                         break;
 
                     case WorkflowStepType.TopologyOptimize:
-                        if (string.IsNullOrWhiteSpace(step.InputStep))
+                        if (GetInputStepIds(step).Count == 0)
                         {
                             result.Diagnostics.Add(new WorkflowDiagnostic(
                                 WorkflowDiagnosticSeverity.Error,
                                 "WF_MISSING_INPUT_STEP",
                                 stepId,
-                                $"TopologyOptimize step '{stepId}' requires an 'InputStep'."));
+                                $"TopologyOptimize step '{stepId}' requires an 'InputStep' (or 'InputSteps')."));
                         }
 
                         ValidateTopologyStep(
@@ -414,6 +455,66 @@ namespace FluidForge.Core.Workflow
             inDegree[currentStepId]++;
         }
 
+        /// <summary>
+        /// O9: upstream step IDs feeding <paramref name="step"/> (trimmed, in declared order, duplicates/blanks removed):
+        /// <see cref="WorkflowStepConfig.InputSteps"/> when non-empty, otherwise <see cref="WorkflowStepConfig.InputStep"/>.
+        /// </summary>
+        public static IReadOnlyList<string> GetInputStepIds(WorkflowStepConfig step)
+        {
+            ArgumentNullException.ThrowIfNull(step);
+            if (step.InputSteps is { Count: > 0 })
+            {
+                var ids = new List<string>(step.InputSteps.Count);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string? raw in step.InputSteps)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string id = raw.Trim();
+                    if (seen.Add(id)) ids.Add(id);
+                }
+                if (ids.Count > 0) return ids;
+            }
+
+            return string.IsNullOrWhiteSpace(step.InputStep)
+                ? Array.Empty<string>()
+                : new[] { step.InputStep.Trim() };
+        }
+
+        private static void ValidateStepParameterOverrides(WorkflowStepConfig step, string stepId, WorkflowValidationResult result)
+        {
+            if (step.ParameterBounds != null)
+            {
+                foreach (KeyValuePair<string, ParameterBoundsDto> kv in step.ParameterBounds.OrderBy(k => k.Key, StringComparer.Ordinal))
+                {
+                    ParameterBoundsDto? b = kv.Value;
+                    if (b == null || !float.IsFinite(b.Min) || !float.IsFinite(b.Max) || b.Min > b.Max)
+                    {
+                        result.Diagnostics.Add(new WorkflowDiagnostic(
+                            WorkflowDiagnosticSeverity.Error,
+                            "WF_INVALID_PARAMETER_BOUNDS",
+                            stepId,
+                            $"Step '{stepId}' ParameterBounds['{kv.Key}'] must have finite Min <= Max "
+                            + $"(got Min={b?.Min.ToString() ?? "null"}, Max={b?.Max.ToString() ?? "null"})."));
+                    }
+                }
+            }
+
+            if (step.BaseParameters != null)
+            {
+                foreach (KeyValuePair<string, float> kv in step.BaseParameters.OrderBy(k => k.Key, StringComparer.Ordinal))
+                {
+                    if (!float.IsFinite(kv.Value))
+                    {
+                        result.Diagnostics.Add(new WorkflowDiagnostic(
+                            WorkflowDiagnosticSeverity.Error,
+                            "WF_INVALID_BASE_PARAMETER",
+                            stepId,
+                            $"Step '{stepId}' BaseParameters['{kv.Key}'] must be finite (got {kv.Value})."));
+                    }
+                }
+            }
+        }
+
         private static List<WorkflowStepConfig> RunKahnTopologicalSort(
             IReadOnlyList<WorkflowStepConfig> declaredOrder,
             Dictionary<string, WorkflowStepConfig> stepById,
@@ -467,6 +568,15 @@ namespace FluidForge.Core.Workflow
                     $"Unknown selection strategy '{step.Strategy}' in step '{stepId}'. "
                     + $"Supported: {string.Join(", ", CandidateSelector.SupportedStrategies)}."));
                 return;
+            }
+
+            if (!float.IsFinite(step.DiversityWeight) || step.DiversityWeight < 0f)
+            {
+                result.Diagnostics.Add(new WorkflowDiagnostic(
+                    WorkflowDiagnosticSeverity.Error,
+                    "WF_INVALID_DIVERSITY_WEIGHT",
+                    stepId,
+                    $"Select step '{stepId}' DiversityWeight must be finite and >= 0 (got {step.DiversityWeight})."));
             }
 
             if (strategy.Equals("ExplicitIds", StringComparison.OrdinalIgnoreCase))
@@ -653,7 +763,9 @@ namespace FluidForge.Core.Workflow
                     || algo.Equals("BoTorch", StringComparison.OrdinalIgnoreCase))
                 {
                     int totalBudget = effectiveSim.MaxIterations * effectiveSim.VariantsPerIteration;
-                    int activeParams = projectContext.Project.ParameterBounds.Count(kv => kv.Value.Max > kv.Value.Min);
+                    int activeParams = step.ParameterBounds is { Count: > 0 } stepBounds
+                        ? stepBounds.Count(kv => kv.Value != null && kv.Value.Max > kv.Value.Min)
+                        : projectContext.Project.ParameterBounds.Count(kv => kv.Value.Max > kv.Value.Min);
                     int configuredInitial = effectiveSim.Bayes?.InitialSamples ?? 0;
                     int effectiveInitial = configuredInitial > 0
                         ? configuredInitial

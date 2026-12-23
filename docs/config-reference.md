@@ -552,6 +552,7 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 | `Id` | `string` | `""` | Unique step identifier within the workflow DAG. |
 | `Type` | `WorkflowStepType` | `"Optimize"` | Step primitive: `"Optimize"`, `"Select"`, `"Transform"`, `"TopologyOptimize"`, or `"Evaluate"`. |
 | `InputStep` | `string?` | `null` | Optional ID of the upstream step whose output `CandidateCollection` feeds this step. |
+| `InputSteps` | `string[]?` | `null` | O9: several upstream step IDs whose candidates are merged in the listed order (e.g. a `Select` over several form-family `Optimize` steps). Mutually exclusive with `InputStep` (`WF_CONFLICTING_INPUT_STEPS`). Merged candidates carry `OriginStepId`; a `CandidateId` produced by more than one upstream step becomes `"{stepId}:{candidateId}"`. The incoming artifacts are those every upstream step provides. |
 
 #### `Optimize` & `Evaluate` Fields
 | Key | Type | Default | Description |
@@ -563,12 +564,16 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 | `GeneratorName` | `string?` | `null` | Optional named geometry generator resolved via `IWorkflowProjectDefinition.CreateGenerator`. |
 | `SeedFromStep` | `string?` | `null` | Optional upstream step ID whose top candidates warm-start this `Optimize` step. |
 | `WarmStartTopK` | `int` | `0` | Number of top candidates from `SeedFromStep` used for warm-starting (`0` = disabled). |
+| `ParameterBounds` | `Dictionary<string, {Min, Max}>?` | `null` | O9: per-step parameter bounds; replace `project.json` `ParameterBounds` for this step only (one form family per step). `MaxDeviations` are re-derived as in `project.json` (10 % of the range unless the project sets one). Each entry needs finite `Min <= Max` (`WF_INVALID_PARAMETER_BOUNDS`). |
+| `BaseParameters` | `Dictionary<string, float>?` | `null` | O9: per-step base parameters, overlaid on `project.json` `BaseParameters` for this step only (must be finite). |
 
 #### `Select` Fields
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `Strategy` | `string` | `"TopK"` | Selection strategy: `"TopK"`, `"ParetoFront"`, `"ParetoKnee"`, `"ParetoSpread"`, or `"ExplicitIds"`. |
-| `Count` | `int` | `3` | Target number of candidates to select (used by `TopK`, `ParetoKnee`, `ParetoSpread`). |
+| `Strategy` | `string` | `"TopK"` | Selection strategy: `"TopK"`, `"ParetoFront"`, `"ParetoKnee"`, `"ParetoSpread"`, `"ExplicitIds"`, or `"DiverseTopK"` (O9: greedy pick of the fittest candidates that also differ clearly in shape; first pick = best fitness, then max `fitnessNorm + DiversityWeight * minDistToSelected`, ties by `CandidateId`). |
+| `Count` | `int` | `3` | Target number of candidates to select (used by `TopK`, `ParetoKnee`, `ParetoSpread`, `DiverseTopK`). |
+| `DiversityWeight` | `float` | `0.5` | `DiverseTopK`: weight of the shape-distance term (finite, `>= 0`; `0` = plain `TopK`). Fitness and distances are normalized to `[0, 1]`. |
+| `DiversityFeaturePrefix` | `string` | `"Shape_"` | `DiverseTopK`: metric prefix of the shape-descriptor features (O5). If no candidate has such a metric, `Parameters` are used. Every feature column is min-max normalized to `[0, 1]` (constant column → 0), distances are divided by `sqrt(D)`. A feature missing on one side counts as distance 1, on both sides it is skipped; candidates with no comparable feature count as fully distinct. |
 | `FeasibleOnly` | `bool` | `true` | Filters out infeasible candidates before applying `Strategy`. |
 | `ExplicitIds` | `string[]?` | `null` | Explicit candidate IDs to select when `Strategy = "ExplicitIds"`. |
 | `Filter` | `StageGateConstraintDto[]?` | `null` | Optional metric filter constraints evaluated before applying `Strategy`. |

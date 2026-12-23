@@ -171,6 +171,16 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             return f;
         }
 
+        /// <summary>Exports FeatureVector() as Shape_F00..Shape_F17 (or custom prefix) for O9 DiverseTopK.</summary>
+        public Dictionary<string, float> ToMetrics(string prefix = "Shape_")
+        {
+            double[] f = FeatureVector();
+            var metrics = new Dictionary<string, float>(f.Length, StringComparer.Ordinal);
+            for (int i = 0; i < f.Length; i++)
+                metrics[$"{prefix}F{i:00}"] = double.IsNaN(f[i]) ? float.NaN : (float)f[i];
+            return metrics;
+        }
+
         /// <summary>
         /// Euclidean distance of the feature vectors. Dimensions that are NaN on both sides are skipped (no information);
         /// a dimension that is NaN on exactly one side (measurable vs. unmeasurable, e.g. path found vs. none) contributes a

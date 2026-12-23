@@ -108,10 +108,13 @@ namespace FluidForge.Core.Workflow
             {
                 if (consumer == null || string.IsNullOrWhiteSpace(consumer.Id)) continue;
 
-                string? upstreamId = !string.IsNullOrWhiteSpace(consumer.InputStep)
-                    ? consumer.InputStep.Trim()
-                    : (!string.IsNullOrWhiteSpace(consumer.SeedFromStep) ? consumer.SeedFromStep.Trim() : null);
+                IReadOnlyList<string> inputIds = WorkflowValidator.GetInputStepIds(consumer);
+                IReadOnlyList<string> upstreamIds = inputIds.Count > 0
+                    ? inputIds
+                    : (!string.IsNullOrWhiteSpace(consumer.SeedFromStep) ? new[] { consumer.SeedFromStep.Trim() } : Array.Empty<string>());
 
+                foreach (string upstreamId in upstreamIds)
+                {
                 if (string.IsNullOrEmpty(upstreamId) || !optimizeIds.Contains(upstreamId))
                     continue;
 
@@ -127,7 +130,9 @@ namespace FluidForge.Core.Workflow
                         reason = $"Select '{consumer.Id}' has PauseForApproval=true (all candidates preserved until approval)";
                     }
                     else if (strategy.Equals("ParetoFront", StringComparison.OrdinalIgnoreCase)
-                             || strategy.Equals("ExplicitIds", StringComparison.OrdinalIgnoreCase))
+                             || strategy.Equals("ExplicitIds", StringComparison.OrdinalIgnoreCase)
+                             // DiverseTopK may pick candidates below the fitness top-Count (O9).
+                             || strategy.Equals("DiverseTopK", StringComparison.OrdinalIgnoreCase))
                     {
                         requiredTopK = int.MaxValue;
                         reason = $"Select '{consumer.Id}' uses {strategy} (pin all eligible candidates)";
@@ -156,6 +161,7 @@ namespace FluidForge.Core.Workflow
                     RequiredTopK = requiredTopK,
                     Reason = reason
                 });
+                }
             }
 
             return boundaries;
@@ -231,11 +237,11 @@ namespace FluidForge.Core.Workflow
 
                 manifest.Nodes.Add(node);
 
-                if (!string.IsNullOrWhiteSpace(step.InputStep))
+                foreach (string inputId in WorkflowValidator.GetInputStepIds(step))
                 {
                     manifest.Edges.Add(new WorkflowGraphEdge
                     {
-                        From = step.InputStep.Trim(),
+                        From = inputId,
                         To = stepId,
                         Kind = "candidates",
                         Label = step.Type == WorkflowStepType.Select
