@@ -618,6 +618,12 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public Func<Vector3, bool>? InletRegion { get; init; }
         /// <summary>Optional restriction of the outlet ports on the outlet face.</summary>
         public Func<Vector3, bool>? OutletRegion { get; init; }
+        /// <summary>
+        /// Optional explicit ports on arbitrary (oblique / lateral / curved) parts of the domain boundary. When set and non-empty,
+        /// inlet / outlet classification uses only these ports (inlets first); <see cref="InletFace"/> / <see cref="OutletFace"/>
+        /// and the face regions are ignored for port detection. null = legacy axis-aligned face ports.
+        /// </summary>
+        public IReadOnlyList<TwoFluidPort>? ExplicitPorts { get; init; }
     }
 
     /// <summary>
@@ -650,6 +656,8 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public float? FlowRegionVolumeMm3 { get; set; }
         /// <summary>Probe depth used to separate interface walls (towards the other fluid / fins) from the outer housing (dual fluid).</summary>
         public float WallProbeDepthMm { get; set; } = 4f;
+        /// <summary>Build diagnostics of field-driven geometries (<see cref="TwoFluidFieldBuilder"/>); null for all other builders.</summary>
+        public TwoFluidBuildDiagnostics? FieldDiagnostics { get; set; }
 
         public void Dispose()
         {
