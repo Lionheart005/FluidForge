@@ -1184,7 +1184,65 @@ namespace FluidForge.Core
                             ["ResidualTarget"] = 5e-5f
                         }
                     }
-                })
+                }),
+
+            // O7: laminar CHT (Re < 2000, e.g. low-velocity air/water heat exchangers). A result with an estimated
+            // Re > 2000 (Cht_MaxRe_Est) is kept but graded Exploration (Cht_LaminarRegimeExceeded).
+            ChtLaminarPreset("FastAndDirty", ExplorationNote + "Laminar multi-region CHT (chtMultiRegionSimpleFoam, Re < 2000) for quick screening: coarse 1.5x mesh, surface level 1/1, 1200 outer iterations, coupled energy balance gate (<= 2%).",
+                meshRefinementFactor: 1.5f, surfMin: 1, surfMax: 1, outerIterations: 1200, residualTarget: 2e-4f),
+            ChtLaminarPreset("Medium", ExplorationNote + "Laminar multi-region CHT (chtMultiRegionSimpleFoam, Re < 2000), balanced: 1.25x mesh, surface level 1/2, 2500 outer iterations, coupled energy balance gate (<= 2%).",
+                meshRefinementFactor: 1.25f, surfMin: 1, surfMax: 2, outerIterations: 2500, residualTarget: 1e-4f),
+            ChtLaminarPreset("StandardFine", ProductionNote + "High-accuracy laminar multi-region CHT (chtMultiRegionSimpleFoam, Re < 2000): fine 1.0x conformal mesh, surface level 2/2, up to 4000 outer iterations, coupled energy balance gate (<= 2%); Re > 2000 downgrades to Exploration.",
+                meshRefinementFactor: 1.0f, surfMin: 2, surfMax: 2, outerIterations: 4000, residualTarget: 5e-5f)
         };
+
+        private static PresetDefinition ChtLaminarPreset(
+            string accuracy, string description, float meshRefinementFactor, int surfMin, int surfMax, int outerIterations, float residualTarget)
+            => new(
+                name: "Thermal:CHTLaminar:" + accuracy,
+                domain: "Thermal",
+                flowRegime: "CHTLaminar",
+                accuracy: accuracy,
+                description: description,
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject
+                {
+                    ["UseRubberBandScaler"] = false,
+                    ["UseStlSmoothing"] = false,
+                    ["MeshRefinementFactor"] = meshRefinementFactor
+                },
+                solverOverrides: new Dictionary<string, JsonObject>
+                {
+                    ["solvers/openfoam.json"] = new JsonObject
+                    {
+                        ["DomainMode"] = "Internal3D",
+                        ["MesherBackend"] = "SnappyHexMesh",
+                        ["Application"] = "chtMultiRegionSimpleFoam",
+                        ["TurbulenceModel"] = "laminar",
+                        ["SurfaceRefinementLevelMin"] = surfMin,
+                        ["SurfaceRefinementLevelMax"] = surfMax,
+                        // Multi-region baffle layers are fragile in OpenFOAM v2506; wall resolution comes from RefinementLevelMax.
+                        ["AddLayers"] = false,
+                        ["BoundaryLayerLayers"] = 0,
+                        ["ResidualTarget"] = residualTarget,
+                        ["ResultMetrics"] = new JsonObject
+                        {
+                            ["TotalHeatTransfer"] = "Cht_TotalFluidQ_W",
+                            ["PressureDrop"] = "PressureDrop",
+                            ["HeatRecovery"] = "Cht_HeatRecovery"
+                        },
+                        ["Cht"] = new JsonObject
+                        {
+                            ["Enabled"] = true,
+                            ["MeshingMode"] = "SnappyHexMesh",
+                            ["MaxInterfaceOrphanFaces"] = 0,
+                            ["MaxCoupledEnergyBalanceErrorPercent"] = 2.0f,
+                            ["CoupledEnergyBalanceGate"] = "Fail",
+                            ["OuterIterations"] = outerIterations,
+                            ["WriteInterval"] = 200,
+                            ["ResidualTarget"] = residualTarget
+                        }
+                    }
+                });
     }
 }
