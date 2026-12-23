@@ -227,13 +227,13 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             if (!float.IsFinite(bed)) bed = Vector3.Dot(env.Origin, build);
 
             int floating = FloatingStartDetector.FindFloatingStarts(solidTris, new FloatingStartOptions(PrintBedZ: bed), build).Count;
-            if (floating > printability.MaxFloatingStarts)
+            if (printability.EnforceFloatingStartGate && floating > printability.MaxFloatingStarts)
                 violations.Add($"FloatingStartDetector found {floating} floating start(s) (limit {printability.MaxFloatingStarts}): unsupported fins / overhangs above the print bed.");
 
             // bed contact (dot(p, build) ≤ bed + 1.5 voxels) is never counted as overhang
             OverhangAreaReport oh = OverhangAreaAnalyzer.Analyze(solidTris, build, printability.MaxOverhangDeg, bed, bedToleranceMm: 1.5f * vox);
             float overhangFraction = oh.TotalAreaMm2 > 0 ? (float)(oh.ViolatingAreaMm2 / oh.TotalAreaMm2) : 0f;
-            if (overhangFraction > printability.MaxOverhangAreaFraction)
+            if (printability.EnforceOverhangGate && overhangFraction > printability.MaxOverhangAreaFraction)
                 violations.Add($"Overhang area fraction {overhangFraction:0.###} ({oh.ViolatingAreaMm2:0.#} mm²) exceeds MaxOverhangAreaFraction={printability.MaxOverhangAreaFraction:0.###} (MaxOverhangDeg={printability.MaxOverhangDeg}).");
 
             // ---- fluid shells: classification + exact connectivity / trapped-powder gate ----
@@ -278,6 +278,15 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             };
             if (!report.Passed) throw new HeatExchangerGateException(report);
 
+            // ---- O5 shape descriptor (measurements only, never a gate) ----
+            TwoFluidShapeDescriptor? shape = null;
+            if (options.ComputeShapeDescriptor ?? geometry.FieldDiagnostics != null)
+            {
+                var inletFlags = fluidRoles.Select(l => l.Select(x => x == naming.Inlet).ToArray()).ToList();
+                var outletFlags = fluidRoles.Select(l => l.Select(x => x == naming.Outlet).ToArray()).ToList();
+                shape = TwoFluidShapeAnalyzer.Analyze(geometry, vox, fluidTris, inletFlags, outletFlags, overhangFraction, floating);
+            }
+
             // ---- export (gates passed) ----
             Directory.CreateDirectory(options.OutputDirectory);
             string solidPath = Path.Combine(options.OutputDirectory, $"{options.BaseName}.solid.stl");
@@ -321,7 +330,10 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 SolidWatertight: true,
                 BoundaryZones: zones,
                 ZonesManifestPath: null,
-                GateReport: report);
+                GateReport: report)
+            {
+                ShapeDescriptor = shape
+            };
 
             if (options.WriteZonesManifest)
             {
