@@ -2,31 +2,32 @@
 
 - **Stand:** 2026-12-23, entschieden (Abschnitt 8). Überholte Zahlen sind in Abschnitt 0 berichtigt.
 - **Branch:** `feat/seal-nose-heat-exchanger` (aus `feat/phase7-heat-exchanger`, ohne `OrganicHeatSink` und `CounterflowHeatExchanger`).
-- **Daraus entstanden:** (1) [Kernel-Plan](plan_folded_lamella_kernel.md), (2) [Brief für den Bau-Agenten](brief_seal_nose_heat_exchanger.md).
+- **Daraus entstanden:** (1) [Kernel-Plan](plan_open_two_fluid_kernel.md), (2) [Brief für den Bau-Agenten](brief_seal_nose_heat_exchanger.md).
 - **Zahlen:** Alle Auslegungswerte sind Überschlagsrechnungen für trockene Luft und gleichmäßige Kanäle. Es gibt noch keine Simulation.
 
 ![Konzeptskizze](../docs/images/seal_nose_concept.jpg)
 
-*Skizze, kein CAD. Die Kanäle sind gröber gezeichnet als geplant. Die breiten Mittelrippen und der offene Kern der Skizze sind so nicht erlaubt (siehe 3.2).*
+*Skizze zur Ausgangsidee, keine Formvorgabe.*
 
 ---
 
-## 0. Was sich nach den Entscheidungen geändert hat
+## 0. Klarstellung: die Form ist offen (Stand 2026-12-23)
 
-Ein Prototyp hat Teile der Vorrechnung überholt. Bei Widersprüchen gilt dieser Abschnitt.
+**Dieses Konzept beschreibt, wie die Idee entstand. Es gibt keine Form vor.** Die Robbennase ist der Ausgangspunkt der Suche, nicht das Ziel. FluidForge soll aus mehreren sehr verschiedenen Formfamilien selbst neue Geometrien finden. Das Ergebnis darf völlig anders aussehen.
 
-| Bisher | Jetzt |
+Bei Widersprüchen gelten der [Kernel-Plan](plan_open_two_fluid_kernel.md) und der [Brief](brief_seal_nose_heat_exchanger.md).
+
+| In diesem Konzept | Gilt jetzt |
 |---|---|
-| Größe M, 30 m³/h, Ziel 80 % | **Größe S**, 110 × 200 mm, 15 m³/h, Ziel **70 %**. Der Prototyp kam auf 70–71 % bei 20–23 Pa im Kern. |
-| Ganzes Teil zu groß für die Simulation (3.4) | **Der ganze Kern ist vernetzbar.** Der Querschnitt bleibt gleich und dreht sich nur, deshalb reicht ein gestapeltes Netz. |
-| Starke Verdrehung nicht einfach rechenbar (E4 c) | Jeder Winkel läuft durch dieselbe Simulation. **Das Programm optimiert die Verdrehung mit.** |
-| Regelmäßige Farnarme | Eine einzige, wie gewachsen gefaltete Wand (E5 b) |
-| Luft gelangt durch die Stämme in die Lamellen | Das wäre mit rund 14 m/s viel zu schnell. Neu: **Wurzel-Übergänge** an beiden Enden. |
+| Farnform, Arme, Abluft in der Mitte, Zuluft am Rand | offen, wird gesucht |
+| Kanäle müssen gleich breit sein (3.2) | nützlicher Hinweis, keine Pflicht. Die Simulation entscheidet. |
+| Verdrehung (E4), Regelmäßigkeit (E5) | mögliche Parameter einzelner Familien |
+| Anschlüsse: runde Mitte und äußerer Ring | Lage und Form offen |
+| Ziel 80 % bei Größe M (Abschnitt 6) | Größe S mit 15 m³/h. Weite Leitplanken: mindestens 50 %, höchstens 60 Pa, danach die besten Kompromisse. |
+| Nur Lamellenpaar simulierbar (3.4) | Formen mit gleichbleibendem Querschnitt lassen sich ganz vernetzen. Für beliebige Formen klärt der Kernel-Plan zuerst Netzgröße und Kosten. |
 | Bronchien-Verteiler | entfällt (E7 c) |
 
-![Berechnete Querschnitte](../docs/images/seal_nose_section_prototype.jpg)
-
-15 m³/h sind etwa die halbe Luftmenge für eine Person. Bei −5 °C Zuluft und 20 °C Raumluft spart ein Gerät mit 70 % rund 90 W Heizleistung.
+Fest bleiben: zwei getrennte Luftströme, Bauraum, Luftmenge, Temperaturen, Material und ein plausibles, dichtes Bauteil.
 
 ---
 
@@ -157,7 +158,7 @@ Getroffen am 2026-12-23.
 - a) Gerade: am einfachsten zu rechnen, wirkt ruhiger
 - b) Leicht verdreht, 30–45°. **Empfehlung**: sieht lebendiger aus, die Kanäle werden dabei weniger als 2 % länger, die gerade Simulation bleibt also brauchbar.
 - c) Stark verdreht: spektakulärer, aber die einfache Simulation gilt dann nicht mehr
-- **Antwort:** Das Programm soll optimieren, sonst c. **Umsetzung:** Verdrehung ist ein Parameter von 0 bis 170°. Bei gleichwertigen Ergebnissen gewinnt die stärkere Verdrehung.
+- **Antwort:** Das Programm soll optimieren, sonst c. **Umsetzung:** Das Programm entscheidet über die ganze Form, nicht nur über die Verdrehung.
 
 **E5 — Wie wild darf die Form sein?**
 - a) Regelmäßiger Farn, alle Arme gleich. **Empfehlung** für den Anfang, weil ein Ausschnitt für alle gilt.
@@ -182,7 +183,7 @@ Getroffen am 2026-12-23.
 - a) Beste Kompromisse aus Rückgewinnung und Druckverlust. **Empfehlung**, 3–4 Parameter: Spalt, Wand, Länge der Seitenlamellen, Zahl der Arme.
 - b) Nur maximale Rückgewinnung
 - c) Kleinstes Gerät, das 80 % schafft
-- **Antwort:** a. **Umsetzung:** Spalt, Verdrehung, Armzahl und Lamellenschräge. Die Wand bleibt bei 0,8 mm, weil dünner immer besser wäre.
+- **Antwort:** a. **Umsetzung:** Jede Formfamilie bringt eigene Parameter mit.
 
 **E9 — Umgang mit Eis**
 - a) Als Grenze offen nennen und Frischluft auf −5 °C vorwärmen. **Empfehlung**
@@ -218,11 +219,11 @@ Getroffen am 2026-12-23.
 | Schritt | Ergebnis | Du bist gefragt |
 |---|---|---|
 | 1. Konzept | dieses Dokument | erledigt |
-| 2. [Kernel-Plan](plan_folded_lamella_kernel.md) | Schnittstellen, Prüfungen, Tests | erledigt |
+| 2. [Kernel-Plan](plan_open_two_fluid_kernel.md) | Schnittstellen, Prüfungen, Tests | erledigt |
 | 3. [Brief](brief_seal_nose_heat_exchanger.md) | genaue Anweisungen für den Bau-Agenten | im Studio laden und freigeben |
-| 4. Kernel bauen und testen | runde, verzweigte Zweifluid-Kerne | |
-| 5. Erstes 3D-Modell | aufgeschnittene Nase | Bilder ansehen, wenn du magst. Die Arbeit wartet nicht darauf. |
-| 6. Rechenweg und ganzen Kern prüfen | Nachweis nach Kernel-Plan K7 | |
+| 4. Kernel bauen und testen | offener Zweifluid-Kernel für beliebige Formen | |
+| 5. Formfamilien erkunden | viele verschiedene Entwürfe als Bild | Bilder ansehen, wenn du magst. Die Arbeit wartet nicht darauf. |
+| 6. Rechenweg prüfen, vielfältige Auswahl simulieren | Nachweis nach Kernel-Plan O6 und O7 | |
 | 7. Optimierung | beste Varianten | Lauf im Studio starten |
 | 8. STL-Dateien und Kurzbeschreibung | Vorlage für Blender | rendern |
 | 9. Merge nach `main` | | Freigabe |

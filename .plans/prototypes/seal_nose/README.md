@@ -1,6 +1,6 @@
 # Prototyp „Robbennase“ (Wegwerfcode)
 
-Belegt die Machbarkeit für [`plan_folded_lamella_kernel.md`](../../plan_folded_lamella_kernel.md). Kein Produktivcode: nicht einbinden, sondern in C# neu schreiben und testen.
+**Nur ein Beispiel, keine Zielform.** Der Prototyp zeigt eine mögliche Formquelle (`FoldedWallField`) und das gestapelte Netz aus dem [Kernel-Plan](../../plan_open_two_fluid_kernel.md). Kein Produktivcode: nicht einbinden, sondern in C# neu schreiben und testen.
 
 | Datei | Zweck |
 |---|---|
@@ -26,6 +26,6 @@ Umgebungsvariablen von `grow`: `KG` Stärke des Breitenausgleichs, `RG` Randspal
 **Bekannte Schwächen**
 
 - Enge Spitzen können die Wandkontur überschneiden. Bei Kurve e blieb nach Glättung eine Stelle übrig, vernetzt wurde deshalb Kurve a.
-- Kurven mit engerem Spalt (1,4 mm) kreuzten sich teilweise selbst. Das ist im Kernel ein harter Ausschluss.
+- Kurven mit engerem Spalt (1,4 mm) kreuzten sich teilweise selbst. Solche Kurven muss die Formquelle verwerfen.
 - Gmsh 4.12.1 stürzte mit `Mesh.Algorithm=8` ab, mit `6` lief es.
 - `sect` setzt eingelaufene Strömung voraus und rechnet weder Sekundärströmung noch Wärmeleitung längs der Wand.
