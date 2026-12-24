@@ -10,13 +10,14 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
     /// <summary>
     /// Linear blend <c>(1 - t)·a + t·b</c> with <c>t = clamp(weight(p), 0, 1)</c>. In normalised mode
     /// (<see cref="TwoFluidOperators.BlendNormalized(ITwoFluidField, ITwoFluidField, float, float, float)"/>) both
-    /// fields are divided by <c>max(|∇φ|, minGradient)</c> (central differences) before mixing when <c>0 &lt; t &lt; 1</c>.
+    /// fields are divided by <c>sqrt(|∇φ|² + minGradient²)</c> (central differences, shared
+    /// <see cref="TwoFluidFieldNormalization"/>; already normalised inputs are used as is) before mixing.
     /// </summary>
     public sealed class BlendField : ITwoFluidField
     {
         private readonly ITwoFluidField _a, _b;
         private readonly Func<Vector3, float> _weight;
-        private readonly bool _normalize;
+        private readonly bool _normalize, _aNorm, _bNorm;
         private readonly float _step, _minGradient;
 
         public BlendField(ITwoFluidField a, ITwoFluidField b, Func<Vector3, float> weight)
@@ -32,28 +33,68 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             _normalize = normalize;
             _step = probeStepMm;
             _minGradient = minGradient;
+            // normalisation state cached once (no operator-tree walk per sample)
+            _aNorm = TwoFluidFieldNormalization.IsNormalized(a);
+            _bNorm = TwoFluidFieldNormalization.IsNormalized(b);
         }
 
         public float Evaluate(Vector3 p)
         {
             float w = _weight(p);
             float t = float.IsNaN(w) ? 0f : Math.Clamp(w, 0f, 1f);
-            if (t == 0f) return _normalize ? Normalized(_a, p) : _a.Evaluate(p);
-            if (t == 1f) return _normalize ? Normalized(_b, p) : _b.Evaluate(p);
+            if (t == 0f) return _normalize ? Normalized(_a, _aNorm, p) : _a.Evaluate(p);
+            if (t == 1f) return _normalize ? Normalized(_b, _bNorm, p) : _b.Evaluate(p);
             if (!_normalize) return (1f - t) * _a.Evaluate(p) + t * _b.Evaluate(p);
-            return (1f - t) * Normalized(_a, p) + t * Normalized(_b, p);
+            return (1f - t) * Normalized(_a, _aNorm, p) + t * Normalized(_b, _bNorm, p);
         }
 
-        private float Normalized(ITwoFluidField f, Vector3 p)
+        /// <summary>True if the inputs are distance-normalised before mixing (output is in mm).</summary>
+        public bool IsNormalizing => _normalize;
+        public ITwoFluidField A => _a;
+        public ITwoFluidField B => _b;
+
+        // shared single-pass normalisation (already normalised children are used as is → never divided twice)
+        private float Normalized(ITwoFluidField f, bool alreadyNormalized, Vector3 p)
         {
-            float h = _step, inv = 0.5f / h;
-            Vector3 g = new(
-                (f.Evaluate(p + new Vector3(h, 0, 0)) - f.Evaluate(p - new Vector3(h, 0, 0))) * inv,
-                (f.Evaluate(p + new Vector3(0, h, 0)) - f.Evaluate(p - new Vector3(0, h, 0))) * inv,
-                (f.Evaluate(p + new Vector3(0, 0, h)) - f.Evaluate(p - new Vector3(0, 0, h))) * inv);
-            float len = g.Length();
-            if (!float.IsFinite(len)) len = _minGradient;
-            return f.Evaluate(p) / MathF.Max(len, _minGradient);
+            if (!alreadyNormalized) return TwoFluidFieldNormalization.DivideByGradient(f, p, _step, _minGradient);
+            float phi = f.Evaluate(p);
+            return float.IsFinite(phi) ? phi : 0f;
+        }
+    }
+
+    /// <summary>
+    /// Distance-normalised view of a sign field: <c>s·tanh(d/s)</c> with <c>d = φ / sqrt(|∇φ|² + g_min²)</c>
+    /// (see <see cref="TwoFluidFieldNormalization"/>). Values are approximate signed distances in mm, bounded by ±s.
+    /// </summary>
+    public sealed class NormalizedTwoFluidField : INormalizedTwoFluidField
+    {
+        private readonly ITwoFluidField _field;
+        private readonly float _step, _minGradient, _saturation;
+        private readonly bool _innerNorm;
+
+        public NormalizedTwoFluidField(ITwoFluidField field, float probeStepMm = 0.25f, float minGradient = 0.05f, float saturationMm = 0f)
+        {
+            _field = field ?? throw new ArgumentNullException(nameof(field));
+            if (!(probeStepMm > 0f) || !float.IsFinite(probeStepMm)) throw new ArgumentOutOfRangeException(nameof(probeStepMm), "must be finite and > 0");
+            if (!(minGradient > 0f) || !float.IsFinite(minGradient)) throw new ArgumentOutOfRangeException(nameof(minGradient), "must be finite and > 0");
+            if (!(saturationMm >= 0f) || !float.IsFinite(saturationMm)) throw new ArgumentOutOfRangeException(nameof(saturationMm), "must be finite and >= 0");
+            _step = probeStepMm; _minGradient = minGradient; _saturation = saturationMm;
+            _innerNorm = TwoFluidFieldNormalization.IsNormalized(field); // cached once, never per sample
+        }
+
+        public ITwoFluidField Inner => _field;
+        public float SaturationMm => _saturation;
+
+        public float Evaluate(Vector3 p)
+        {
+            float d;
+            if (_innerNorm)
+            {
+                float phi = _field.Evaluate(p);
+                d = float.IsFinite(phi) ? phi : 0f;
+            }
+            else d = TwoFluidFieldNormalization.DivideByGradient(_field, p, _step, _minGradient);
+            return TwoFluidFieldNormalization.Saturate(d, _saturation);
         }
     }
 
@@ -113,6 +154,9 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             _field = field ?? throw new ArgumentNullException(nameof(field));
             _offset = offset ?? throw new ArgumentNullException(nameof(offset));
         }
+
+        /// <summary>Biased field; normalised (mm) iff this is (see <see cref="TwoFluidFieldNormalization.IsNormalized"/>).</summary>
+        public ITwoFluidField Inner => _field;
 
         public float Evaluate(Vector3 p) => _field.Evaluate(p) + _offset(p);
     }
@@ -183,6 +227,19 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         /// <inheritdoc cref="BlendNormalized(ITwoFluidField, ITwoFluidField, float, float, float)"/>
         public static BlendField BlendNormalized(ITwoFluidField a, ITwoFluidField b, Func<Vector3, float> weightField, float probeStepMm = 0.25f, float minGradient = 0.05f)
             => new(a, b, weightField, true, probeStepMm, minGradient);
+
+        // ---------------------------------------------------------------- Normalise
+        /// <summary>
+        /// Converts <paramref name="field"/> once into approximate signed distances [mm] (smoothly saturated at
+        /// ±<paramref name="saturationMm"/>; default 0 = no saturation, opt-in). An already normalised field is returned unchanged when
+        /// no saturation is requested, otherwise only saturated — never divided by |∇ψ| a second time.
+        /// </summary>
+        public static ITwoFluidField NormalizeDistance(ITwoFluidField field, float probeStepMm = 0.25f, float minGradient = 0.05f, float saturationMm = 0f)
+        {
+            ArgumentNullException.ThrowIfNull(field);
+            if (saturationMm <= 0f && TwoFluidFieldNormalization.IsNormalized(field)) return field;
+            return new NormalizedTwoFluidField(field, probeStepMm, minGradient, MathF.Max(0f, saturationMm));
+        }
 
         // ---------------------------------------------------------------- Warp
         public static WarpField Warp(ITwoFluidField field, Func<Vector3, Vector3> warp) => new(field, warp);

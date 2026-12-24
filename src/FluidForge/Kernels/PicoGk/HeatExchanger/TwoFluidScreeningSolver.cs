@@ -177,23 +177,24 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             double dxm = dx * 1e-3, area = dxm * dxm;
             Vector3 Center(int idx) => origin + dx * new Vector3(idx % nx + 0.5f, idx / nx % ny + 0.5f, idx / sxy + 0.5f);
 
-            // ---------------- Classification (as O1: d = φ / max(|∇φ|, g_min)) ----------------
+            // ---------------- Classification (as O1: shared TwoFluidFieldNormalization; normalised fields used as is) ----------------
             var label = new sbyte[n];
             var sdf = new float[n];
             float h = spec.GradientProbeStepMm > 0f ? spec.GradientProbeStepMm : 0.5f * dx;
+            bool fieldNormalized = spec.IsFieldNormalized;
             for (int idx = 0; idx < n; idx++)
             {
                 Vector3 c = Center(idx);
                 float s = spec.DomainSdf(c);
                 sdf[idx] = s;
                 if (!(s <= 0f)) { label[idx] = Outside; continue; }
-                float phi = spec.Field.Evaluate(c);
-                var grad = new Vector3(
-                    spec.Field.Evaluate(c + new Vector3(h, 0, 0)) - spec.Field.Evaluate(c - new Vector3(h, 0, 0)),
-                    spec.Field.Evaluate(c + new Vector3(0, h, 0)) - spec.Field.Evaluate(c - new Vector3(0, h, 0)),
-                    spec.Field.Evaluate(c + new Vector3(0, 0, h)) - spec.Field.Evaluate(c - new Vector3(0, 0, h))) / (2f * h);
-                float g = grad.Length();
-                float dNorm = phi / MathF.Max(float.IsFinite(g) ? g : 0f, spec.MinGradientMagnitude);
+                float dNorm;
+                if (fieldNormalized)
+                {
+                    float phi = spec.Field.Evaluate(c); // B1: already in mm, no second |∇ψ| division
+                    dNorm = float.IsFinite(phi) ? phi : 0f;
+                }
+                else dNorm = TwoFluidFieldNormalization.DivideByGradient(spec.Field, c, h, spec.MinGradientMagnitude);
                 float halfWall = 0.5f * WallMm(spec, c);
                 label[idx] = !float.IsFinite(dNorm) ? Solid : dNorm > halfWall ? Hot : dNorm < -halfWall ? Cold : Solid;
             }

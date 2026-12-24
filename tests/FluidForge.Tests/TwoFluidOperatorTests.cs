@@ -179,6 +179,36 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void Normalization_Marker_Propagates_Only_Through_Normalized_Inner_Fields()
+        {
+            var steep = new DelegateTwoFluidField(p => 10f * p.X);
+            Assert.False(TwoFluidFieldNormalization.IsNormalized(steep));
+            Assert.False(TwoFluidFieldNormalization.IsNormalized(new BiasField(steep, _ => 1f)));
+            Assert.False(TwoFluidFieldNormalization.IsNormalized(Blend(steep, steep, 0.5f)));
+            ITwoFluidField norm = NormalizeDistance(steep, saturationMm: 0f);
+            Assert.True(TwoFluidFieldNormalization.IsNormalized(norm));
+            Assert.True(TwoFluidFieldNormalization.IsNormalized(new BiasField(norm, _ => 1f)));
+            Assert.True(TwoFluidFieldNormalization.IsNormalized(BlendNormalized(steep, steep, 0.5f)));
+            Assert.True(TwoFluidFieldNormalization.IsNormalized(Blend(norm, norm, 0.5f)));
+            Assert.Same(norm, NormalizeDistance(norm, saturationMm: 0f)); // no re-wrap, no double division
+        }
+
+        [Fact]
+        public void NormalizeDistance_Is_Single_Pass_And_Smoothly_Saturated()
+        {
+            var steep = new DelegateTwoFluidField(p => 10f * p.X);
+            ITwoFluidField norm = NormalizeDistance(steep, saturationMm: 8f);
+            Assert.Equal(8f * MathF.Tanh(0.6f / 8f), norm.Evaluate(new Vector3(0.6f, 0, 0)), 3); // ≈ 0.5989 mm
+            Assert.InRange(norm.Evaluate(new Vector3(50f, 0, 0)), 7.9f, 8f);                    // bounded, no spikes
+            // biased normalised field: evaluated as is (no second |∇ψ| division)
+            var biased = new BiasField(norm, p => 3f * p.X);
+            Vector3 q = new(0.5f, 0, 0);
+            Assert.Equal(biased.Evaluate(q), TwoFluidFieldNormalization.EvaluateSignedDistance(biased, q, 0.25f, 0.05f), 6);
+            // raw path uses the kink-free sqrt(g² + g_min²) regularisation
+            Assert.Equal(1f / MathF.Sqrt(100f + 0.0025f), TwoFluidFieldNormalization.EvaluateSignedDistance(steep, new Vector3(0.1f, 0, 0), 0.25f, 0.05f), 5);
+        }
+
+        [Fact]
         public void BlendNormalized_Preserves_Midpoint_Between_Unbalanced_Gradients()
         {
             var a = new DelegateTwoFluidField(p => p.X);
