@@ -116,6 +116,29 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void ThermalConverged_TrueForCleanCounterflow_FalseForBlockedOrIterationStarved()
+        {
+            float tLo = MathF.Min(PhysicsOptions.HotInletTempK, PhysicsOptions.ColdInletTempK);
+            float tHi = MathF.Max(PhysicsOptions.HotInletTempK, PhysicsOptions.ColdInletTempK);
+
+            // (a) clean plate counterflow
+            TwoFluidScreeningResult clean = Run(Plates(4f));
+            Assert.True(clean.ThermalConverged);
+            Assert.True(clean.EnergyBalanceErrorPct <= 5f, $"Energy balance error {clean.EnergyBalanceErrorPct}%");
+            Assert.InRange(clean.HotOutletTempK, tLo, tHi);
+            Assert.InRange(clean.ColdOutletTempK, tLo, tHi);
+
+            // (b) blocked hot fluid
+            Assert.False(Run(Plates(4f, field: _ => -1f)).ThermalConverged);
+
+            // (c) BiCGStab starved to a single iteration: tolerance not reached, energy balance not closed
+            TwoFluidScreeningResult starved = Run(Plates(4f), PhysicsOptions with { MaxThermalIterations = 1 });
+            Assert.True(starved.HotConnected && starved.ColdConnected);
+            Assert.True(starved.EnergyBalanceErrorPct > 5f, $"Energy balance error {starved.EnergyBalanceErrorPct}%");
+            Assert.False(starved.ThermalConverged);
+        }
+
+        [Fact]
         public void PressureDrop_MatchesPlatePoiseuille()
         {
             const float gap = 4f;

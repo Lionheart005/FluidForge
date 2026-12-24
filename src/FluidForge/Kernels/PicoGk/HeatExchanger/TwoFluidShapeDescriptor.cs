@@ -444,9 +444,9 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         /// One weld + one sort pass over all 3·F half-edges (packed <c>ulong</c> keys + parallel triangle array): unique edge
         /// count for χ = V − E + F, Σ(len · dihedral angle) over manifold edges (run length 2) for the mean absolute curvature,
         /// and the summed genus over closed shells. Any edge shared by more than two triangles → <paramref name="branchCount"/>
-        /// = −1 (non-manifold: χ would yield a wrong genus).
+        /// = −1 (non-manifold: χ would yield a wrong genus); likewise any open boundary edge (run length 1).
         /// </summary>
-        private static void AnalyzeTopologyAndCurvature(IReadOnlyList<StlTriangle> tris, out float meanAbsCurvature, out int branchCount)
+        internal static void AnalyzeTopologyAndCurvature(IReadOnlyList<StlTriangle> tris, out float meanAbsCurvature, out int branchCount)
         {
             meanAbsCurvature = 0f;
             branchCount = 0;
@@ -468,14 +468,15 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             double sum = 0, area = 0;
             for (int i = 0; i < f; i++) area += Area(tris[i]);
             long edgeCount = 0;
-            bool nonManifold = false;
+            bool nonManifold = false, openEdges = false;
             for (int i = 0; i < keys.Length;)
             {
                 int j = i + 1;
                 while (j < keys.Length && keys[j] == keys[i]) j++;
                 edgeCount++;
                 int run = j - i;
-                if (run > 2) nonManifold = true;
+                if (run == 1) openEdges = true;
+                else if (run > 2) nonManifold = true;
                 else if (run == 2)
                 {
                     Vector3 n0 = tris[owner[i]].Normal, n1 = tris[owner[i + 1]].Normal;
@@ -490,7 +491,9 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             }
             meanAbsCurvature = area > 1e-12 ? (float)(sum / (2.0 * area)) : 0f;
 
-            if (nonManifold) { branchCount = -1; return; }
+            // Open boundary edges (run 1) or non-manifold edges (run > 2): χ-based genus is undefined → −1.
+            // PicoGK voxel meshes are closed (port faces are capped), so run 1 only occurs for genuinely open input meshes.
+            if (nonManifold || openEdges) { branchCount = -1; return; }
             long chi = (long)verts.Length - edgeCount + f;
             FluidConnectivityAnalyzer.ShellIndices(tris, out int shells);
             branchCount = (int)Math.Max(0L, (2L * shells - chi) / 2);

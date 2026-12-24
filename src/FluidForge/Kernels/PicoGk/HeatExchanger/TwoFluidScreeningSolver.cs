@@ -86,6 +86,12 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public float ColdOutletTempK { get; init; }
         public float TotalHeatTransferW { get; init; }
         public float EnergyBalanceErrorPct { get; init; }
+        /// <summary>
+        /// True only if both fluids are connected, the temperature solve converged (or was not needed: no coupling),
+        /// both outlet temperatures are finite and within [min(T_in) − 0.5 K, max(T_in) + 0.5 K], and the energy-balance
+        /// error is finite and ≤ 5 %. False for a blocked fluid or a non-converged / unphysical thermal solution.
+        /// </summary>
+        public bool ThermalConverged { get; init; } = false;
         public int PressureIterationsHot { get; init; }
         public int PressureIterationsCold { get; init; }
         public int ThermalIterations { get; init; }
@@ -382,9 +388,13 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             var x = new double[rows];
             for (int r = 0; r < rows; r++) x[r] = T[cell[r]];
             int thermalIters = 0;
+            // pairUa.Count == 0 fast path: outlets = inlets, balance 0 → healthy. Otherwise: tolerance reached, or iteration
+            // cap with a finite iterate that the physical checks (outlet bounds, energy balance ≤ 5 %) below must accept.
+            bool solverHealthy = true;
             if (pairUa.Count > 0)
             {
-                thermalIters = SolveBiCgStab(rows, aStart, colArr, valArr, aDiag, rhsT, x, o.MaxThermalIterations, 1e-9);
+                thermalIters = SolveBiCgStab(rows, aStart, colArr, valArr, aDiag, rhsT, x, o.MaxThermalIterations, 1e-9, out _, out bool solverFailed);
+                solverHealthy = !solverFailed;
                 for (int r = 0; r < rows; r++) T[cell[r]] = x[r];
             }
 
@@ -421,6 +431,16 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             float dpCold = coldFlow.Connected ? (float)coldFlow.DeltaP : float.PositiveInfinity;
             sw.Stop();
 
+            float hotOut = (float)tHout, coldOut = (float)tCout, ebPct = (float)balance;
+            float tLo = MathF.Min(o.HotInletTempK, o.ColdInletTempK) - 0.5f;
+            float tHi = MathF.Max(o.HotInletTempK, o.ColdInletTempK) + 0.5f;
+            bool thermalConverged =
+                hotFlow.Connected && coldFlow.Connected
+                && solverHealthy
+                && float.IsFinite(hotOut) && float.IsFinite(coldOut)
+                && hotOut >= tLo && hotOut <= tHi && coldOut >= tLo && coldOut <= tHi
+                && float.IsFinite(ebPct) && ebPct <= 5.0f;
+
             return new TwoFluidScreeningResult
             {
                 ResultGrade = ExplorationGrade,
@@ -435,6 +455,7 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 ColdOutletTempK = (float)tCout,
                 TotalHeatTransferW = (float)total,
                 EnergyBalanceErrorPct = (float)balance,
+                ThermalConverged = thermalConverged,
                 PressureIterationsHot = hotFlow.Iterations,
                 PressureIterationsCold = coldFlow.Iterations,
                 ThermalIterations = thermalIters,
@@ -614,10 +635,14 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
 
         private readonly record struct FlowResult(bool Connected, double DeltaP, int Iterations);
 
-        /// <summary>Right-Jacobi-preconditioned BiCGStab on a CSR matrix (off-diagonals in col/val, diagonal separate). Returns iterations.</summary>
-        private static int SolveBiCgStab(int rows, int[] start, int[] col, double[] val, double[] diag, double[] b, double[] x, int maxIter, double relTol)
+        /// <summary>Right-Jacobi-preconditioned BiCGStab on a CSR matrix (off-diagonals in col/val, diagonal separate). Returns iterations;
+        /// <paramref name="converged"/> = relative residual ≤ <paramref name="relTol"/> reached with a finite solution
+        /// (false on iteration cap, NaN/∞ or unrecoverable breakdown); <paramref name="failed"/> = NaN/∞ or unrecoverable
+        /// breakdown (an iteration cap with a finite iterate is no failure — the caller judges its physical consistency).</summary>
+        private static int SolveBiCgStab(int rows, int[] start, int[] col, double[] val, double[] diag, double[] b, double[] x, int maxIter, double relTol, out bool converged, out bool failed)
         {
-            if (rows == 0) return 0;
+            converged = false; failed = false;
+            if (rows == 0) { converged = true; return 0; }
             void Mul(double[] v, double[] res)
             {
                 for (int r = 0; r < rows; r++)
@@ -636,7 +661,7 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             double bNorm = Math.Sqrt(Dot(b, b));
             if (!(bNorm > 0.0)) bNorm = 1.0;
             double tol = relTol * bNorm;
-            if (Math.Sqrt(Dot(rv, rv)) <= tol) return 0;
+            if (Math.Sqrt(Dot(rv, rv)) <= tol) { converged = AllFinite(x); failed = !converged; return 0; }
 
             var rHat = (double[])rv.Clone();
             var p = new double[rows]; var v = new double[rows]; var y = new double[rows];
@@ -651,25 +676,33 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                     Array.Copy(rv, rHat, rows); Array.Clear(p); Array.Clear(v);
                     rho = alpha = omega = 1.0;
                     rhoNew = Dot(rHat, rv);
-                    if (rhoNew == 0.0) return it;
+                    // ‖r‖² = 0 → exact solution; NaN never compares equal and falls through to the NaN checks below.
+                    if (rhoNew == 0.0) { converged = AllFinite(x); failed = !converged; return it; }
                 }
                 double beta = rhoNew / rho * (alpha / omega);
                 for (int i = 0; i < rows; i++) { p[i] = rv[i] + beta * (p[i] - omega * v[i]); y[i] = p[i] / diag[i]; }
                 Mul(y, v);
                 double rv2 = Dot(rHat, v);
-                if (rv2 == 0.0) return it;
+                if (rv2 == 0.0 || !double.IsFinite(rv2)) { failed = true; return it; }   // unrecoverable breakdown
                 alpha = rhoNew / rv2;
                 for (int i = 0; i < rows; i++) { x[i] += alpha * y[i]; s[i] = rv[i] - alpha * v[i]; }
-                if (Math.Sqrt(Dot(s, s)) <= tol) return it;
+                double sNorm = Math.Sqrt(Dot(s, s));
+                if (!double.IsFinite(sNorm)) { failed = true; return it; }
+                if (sNorm <= tol) { converged = AllFinite(x); failed = !converged; return it; }
                 for (int i = 0; i < rows; i++) z[i] = s[i] / diag[i];
                 Mul(z, t);
                 double tt = Dot(t, t);
                 omega = tt > 0.0 ? Dot(t, s) / tt : 0.0;
                 for (int i = 0; i < rows; i++) { x[i] += omega * z[i]; rv[i] = s[i] - omega * t[i]; }
                 rho = rhoNew;
-                if (Math.Sqrt(Dot(rv, rv)) <= tol) return it;
+                double rNorm = Math.Sqrt(Dot(rv, rv));
+                if (!double.IsFinite(rNorm)) { failed = true; return it; }
+                if (rNorm <= tol) { converged = AllFinite(x); failed = !converged; return it; }
             }
-            return maxIter;
+            failed = !AllFinite(x);
+            return maxIter; // iteration cap hit without reaching the tolerance
+
+            static bool AllFinite(double[] a) { foreach (double q in a) if (!double.IsFinite(q)) return false; return true; }
         }
 
         private static int Cells(float s, float dx) => Math.Max(1, (int)MathF.Ceiling(s / dx - 1e-4f));

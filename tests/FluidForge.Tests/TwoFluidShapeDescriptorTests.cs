@@ -104,6 +104,21 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void BranchCount_Is_Minus_One_For_Open_Mesh_And_Zero_For_Closed_Tetrahedron()
+        {
+            Vector3 a = new(0, 0, 0), b = new(1, 0, 0), c = new(1, 1, 0), d = new(0, 1, 0), e = new(0, 0, 1);
+            // open square of two triangles: 4 boundary edges with run length 1
+            var square = new List<FluidForge.Core.StlTriangle> { new(a, b, c), new(a, c, d) };
+            TwoFluidShapeAnalyzer.AnalyzeTopologyAndCurvature(square, out _, out int open);
+            Assert.Equal(-1, open);
+
+            // closed, outward-oriented tetrahedron: genus 0
+            var tet = new List<FluidForge.Core.StlTriangle> { new(a, c, b), new(a, b, e), new(b, c, e), new(c, a, e) };
+            TwoFluidShapeAnalyzer.AnalyzeTopologyAndCurvature(tet, out _, out int closed);
+            Assert.Equal(0, closed);
+        }
+
+        [Fact]
         public void Feature_Vector_Has_Fixed_Length_And_Distance_Skips_NaN()
         {
             var a = new TwoFluidShapeDescriptor { Fluids = new[] { new FluidShapeMetrics { Name = "fluid", VolumeMm3 = 1000f, SurfaceToVolumePerMm = 1f } } };
