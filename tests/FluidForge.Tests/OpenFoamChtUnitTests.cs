@@ -443,6 +443,329 @@ DICPCG: Solving for h, Initial residual = 0.0008, Final residual = 1e-6, No Iter
             Assert.False(OpenFoamChtPostProcessor.EvaluateGates(options, leakMetrics, orphanFacesOverride: 0).Passed);
         }
 
+        // ---------------------------------------------------------------- K2: stabilized numerics, B9, B7
+
+        private static OpenFoamOptions FluidSolidOptions(Action<OpenFoamChtOptions>? configure = null)
+        {
+            var cht = new OpenFoamChtOptions
+            {
+                Enabled = true,
+                Regions = new List<ChtRegionSpec>
+                {
+                    new() { Name = "fluid", Kind = "Fluid", MaterialPreset = "Water_20C", TurbulenceModel = "laminar", InletVelocityMs = 0.1f, SurfaceFile = "fluid.stl", InsidePoint = new[] { 0.01f, 0.01f, 0.01f } },
+                    new() { Name = "solid", Kind = "Solid", MaterialPreset = "AlSi10Mg", BaseTemperatureK = 350f }
+                }
+            };
+            configure?.Invoke(cht);
+            return new OpenFoamOptions { Cht = cht };
+        }
+
+        private string Read(string caseDir, params string[] parts)
+            => File.ReadAllText(Path.Combine(new[] { caseDir }.Concat(parts).ToArray()));
+
+        [Fact]
+        public void K2_Defaults_Keep_Previous_Numerics_And_Snappy_Quality()
+        {
+            string caseDir = Path.Combine(_dir, "k2_defaults");
+            OpenFoamOptions options = FluidSolidOptions();
+            OpenFoamChtCaseWriter.WriteCase(caseDir, options);
+            string snappy = File.ReadAllText(OpenFoamChtMesher.WriteSnappyHexMeshDict(caseDir, options));
+
+            string fSch = Read(caseDir, "system", "fluid", "fvSchemes");
+            string sSch = Read(caseDir, "system", "solid", "fvSchemes");
+            string fSol = Read(caseDir, "system", "fluid", "fvSolution");
+            string sSol = Read(caseDir, "system", "solid", "fvSolution");
+            foreach (string sch in new[] { fSch, sSch })
+            {
+                Assert.Contains("default         Gauss linear;", sch);
+                Assert.Contains("default         Gauss linear limited 0.5;", sch);
+                Assert.Contains("default         limited 0.5;", sch);
+                Assert.DoesNotContain("cellLimited", sch);
+            }
+            Assert.Contains("div(phi,U)      bounded Gauss linearUpwind grad(U);", fSch);
+            Assert.Contains("div(phi,h)      bounded Gauss linearUpwind grad(h);", fSch);
+            Assert.Contains("div(phi,K)      bounded Gauss linearUpwind default;", fSch);
+            Assert.Contains("nNonOrthogonalCorrectors 1;", fSol);
+            Assert.Contains("nNonOrthogonalCorrectors 1;", sSol);
+            Assert.Contains("p_rgh           0.3;", fSol);
+            Assert.Contains("U               0.7;", fSol);
+            Assert.Contains("\"(h|e)\"         0.95;", fSol); // rhoConst water, no buoyancy
+            Assert.Contains("h               1;", sSol);
+            Assert.Contains("maxNonOrtho         65;", snappy);
+            Assert.Contains("maxInternalSkewness 4;", snappy);
+            Assert.Contains("nSmoothPatch            3;", snappy);
+        }
+
+        [Fact]
+        public void K2_Stabilized_Options_Are_Written_To_Fluid_And_Solid_Dicts_And_Snappy()
+        {
+            string caseDir = Path.Combine(_dir, "k2_stab");
+            OpenFoamOptions options = FluidSolidOptions(c =>
+            {
+                c.NonOrthogonalCorrectors = 3;
+                c.UseCellLimitedGrad = true;
+                c.LaplacianLimiter = 0.333f;
+                c.UseFirstOrderConvection = true;
+                c.RelaxationP = 0.2f;
+                c.RelaxationU = 0.5f;
+                c.RelaxationH = 0.8f;
+                c.SnappyMaxNonOrtho = 70;
+                c.SnappyMaxInternalSkewness = 2.5f;
+                c.SnappyNSmoothPatch = 5;
+            });
+            OpenFoamChtCaseWriter.WriteCase(caseDir, options);
+            string snappy = File.ReadAllText(OpenFoamChtMesher.WriteSnappyHexMeshDict(caseDir, options));
+
+            string fSch = Read(caseDir, "system", "fluid", "fvSchemes");
+            string sSch = Read(caseDir, "system", "solid", "fvSchemes");
+            string fSol = Read(caseDir, "system", "fluid", "fvSolution");
+            string sSol = Read(caseDir, "system", "solid", "fvSolution");
+            foreach (string sch in new[] { fSch, sSch })
+            {
+                Assert.Contains("default         cellLimited Gauss linear 1;", sch);
+                Assert.Contains("default         Gauss linear limited 0.333;", sch);
+                Assert.Contains("default         limited 0.333;", sch);
+            }
+            Assert.Contains("div(phi,U)      bounded Gauss upwind;", fSch);
+            Assert.Contains("div(phi,h)      bounded Gauss upwind;", fSch);
+            Assert.Contains("div(phi,K)      bounded Gauss upwind;", fSch);
+            Assert.Contains("nNonOrthogonalCorrectors 3;", fSol);
+            Assert.Contains("nNonOrthogonalCorrectors 3;", sSol);
+            Assert.Contains("p_rgh           0.2;", fSol);
+            Assert.Contains("U               0.5;", fSol);
+            Assert.Contains("\"(h|e)\"         0.8;", fSol);
+            Assert.Contains("h               1;", sSol); // solid conduction never relaxed by RelaxationH
+            Assert.Contains("maxNonOrtho         70;", snappy);
+            Assert.Contains("maxInternalSkewness 2.5;", snappy);
+            Assert.Contains("nSmoothPatch            5;", snappy);
+        }
+
+        [Fact]
+        public void K2_Stabilized_Options_Are_Clamped()
+        {
+            string caseDir = Path.Combine(_dir, "k2_clamp");
+            OpenFoamOptions options = FluidSolidOptions(c =>
+            {
+                c.NonOrthogonalCorrectors = -4;
+                c.LaplacianLimiter = 7f;
+                c.RelaxationP = 0.001f;
+                c.RelaxationU = 3f;
+                c.RelaxationH = 0.01f;
+            });
+            OpenFoamChtCaseWriter.WriteCase(caseDir, options);
+            string fSol = Read(caseDir, "system", "fluid", "fvSolution");
+            string sSol = Read(caseDir, "system", "solid", "fvSolution");
+            Assert.Contains("nNonOrthogonalCorrectors 0;", fSol);
+            Assert.Contains("nNonOrthogonalCorrectors 0;", sSol);
+            Assert.Contains("Gauss linear limited 1;", Read(caseDir, "system", "solid", "fvSchemes"));
+            Assert.Contains("p_rgh           0.05;", fSol);
+            Assert.Contains("U               1;", fSol);
+            Assert.Contains("\"(h|e)\"         0.05;", fSol);
+            Assert.Contains("h               1;", sSol);
+
+            options.Cht!.LaplacianLimiter = -1f;
+            OpenFoamChtCaseWriter.WriteCase(caseDir, options);
+            Assert.Contains("Gauss linear limited 0;", Read(caseDir, "system", "fluid", "fvSchemes"));
+        }
+
+        private const string CheckMeshTwoRegionsLog = @"
+Create time
+
+Create mesh fluid for time = 0
+
+Time = 0
+
+Mesh stats
+    points:           1331
+    faces:            3300
+    internal faces:   3000
+    cells:            1000
+    faces per cell:   6
+
+Checking topology...
+Mesh OK.
+
+Create mesh solid for time = 0
+
+Time = 0
+
+Mesh stats
+    points:           0
+    faces:            0
+    cells:            0
+
+Mesh OK.
+End
+";
+
+        [Fact]
+        public void K2_ParseRegionCellCounts_Reads_Per_Region_Mesh_Stats()
+        {
+            IReadOnlyDictionary<string, int> cells = OpenFoamChtMesher.ParseRegionCellCounts(CheckMeshTwoRegionsLog);
+            Assert.Equal(2, cells.Count);
+            Assert.Equal(1000, cells["fluid"]);
+            Assert.Equal(0, cells["solid"]);
+
+            IReadOnlyDictionary<string, int> alt = OpenFoamChtMesher.ParseRegionCellCounts(
+                "Create mesh for time = 0, regionName = hot\n    cells:  42\nCreate mesh for time = 0, regionName = wall\n    cells:  7\n");
+            Assert.Equal(42, alt["hot"]);
+            Assert.Equal(7, alt["wall"]);
+
+            // Plain mock logs without region headers yield no per-region data (no false 0-cell failures).
+            Assert.Empty(OpenFoamChtMesher.ParseRegionCellCounts("cells: 100\nMesh OK.\n"));
+            Assert.Empty(OpenFoamChtMesher.ParseRegionCellCounts(null));
+            Assert.Empty(OpenFoamChtMesher.ParseRegionCellCounts("Create mesh for time = 0\n    cells: 5\n"));
+        }
+
+        private sealed class FakeRunner : IOpenFoamCommandRunner
+        {
+            private readonly Func<string, string, string> _onCommand;
+            public List<string> Commands { get; } = new();
+            public FakeRunner(Func<string, string, string> onCommand) => _onCommand = onCommand;
+
+            public OpenFoamCommandResult Run(string workingDirectory, string command, OpenFoamOptions options, int mpiCores = 1)
+            {
+                Commands.Add(command);
+                return new OpenFoamCommandResult(0, _onCommand(workingDirectory, command), string.Empty);
+            }
+        }
+
+        private static void WriteSplitBoundaries(string caseDir)
+        {
+            void Write(string region, string content)
+            {
+                string p = Path.Combine(caseDir, "constant", region, "polyMesh");
+                Directory.CreateDirectory(p);
+                File.WriteAllText(Path.Combine(p, "boundary"), content);
+            }
+            Write("fluid", @"FoamFile { version 2.0; class polyBoundaryMesh; object boundary; }
+3
+(
+    inlet { type patch; nFaces 4; startFace 0; }
+    outlet { type patch; nFaces 4; startFace 4; }
+    fluid_to_solid { type mappedWall; inGroups 1(wall); sampleMode nearestPatchFace; sampleRegion solid; samplePatch solid_to_fluid; nFaces 40; startFace 8; }
+)");
+            Write("solid", @"FoamFile { version 2.0; class polyBoundaryMesh; object boundary; }
+3
+(
+    xmin { type patch; nFaces 10; startFace 0; }
+    xmax { type patch; nFaces 10; startFace 10; }
+    solid_to_fluid { type mappedWall; inGroups 1(wall); sampleMode nearestPatchFace; sampleRegion fluid; samplePatch fluid_to_solid; nFaces 40; startFace 20; }
+)");
+        }
+
+        [Fact]
+        public void K2_Mesher_Run_Fails_Clearly_On_Zero_Cell_Region()
+        {
+            string caseDir = Path.Combine(_dir, "k2_zero");
+            OpenFoamOptions options = FluidSolidOptions();
+            OpenFoamChtCaseWriter.WriteCase(caseDir, options);
+            var runner = new FakeRunner((dir, cmd) =>
+            {
+                if (cmd.StartsWith("splitMeshRegions", StringComparison.Ordinal)) WriteSplitBoundaries(dir);
+                return cmd.StartsWith("checkMesh", StringComparison.Ordinal) ? CheckMeshTwoRegionsLog : "Mesh OK.\n";
+            });
+
+            ChtMeshResult result = OpenFoamChtMesher.Run(caseDir, options, runner);
+            Assert.False(result.Success);
+            Assert.Equal("Region 'solid' has 0 cells after splitMeshRegions (would crash decomposePar).", result.FailureReason);
+            Assert.Equal(1000, result.RegionCells["fluid"]);
+            Assert.Equal(0, result.RegionCells["solid"]);
+        }
+
+        [Fact]
+        public void K2_Mesher_Run_Refreshes_Zero_Fields_With_Real_PostSplit_Patches_And_Keeps_EndTime()
+        {
+            string caseDir = Path.Combine(_dir, "k2_refresh");
+            OpenFoamOptions options = FluidSolidOptions();
+            OpenFoamChtCaseWriter.WriteCase(caseDir, options, maxSolverIterations: 37);
+            Assert.DoesNotContain("xmin", Read(caseDir, "0", "solid", "T"));
+
+            string okLog = CheckMeshTwoRegionsLog.Replace("cells:            0", "cells:            500", StringComparison.Ordinal);
+            var runner = new FakeRunner((dir, cmd) =>
+            {
+                if (cmd.StartsWith("splitMeshRegions", StringComparison.Ordinal)) WriteSplitBoundaries(dir);
+                return cmd.StartsWith("checkMesh", StringComparison.Ordinal) ? okLog : "Mesh OK.\n";
+            });
+
+            ChtMeshResult result = OpenFoamChtMesher.Run(caseDir, options, runner);
+            Assert.True(result.Success, result.FailureReason);
+            Assert.Equal(500, result.RegionCells["solid"]);
+
+            string solidT = Read(caseDir, "0", "solid", "T");
+            Assert.Contains("xmin", solidT);
+            Assert.Contains("xmax", solidT);
+            Assert.Contains("solid_to_fluid", solidT);
+            Assert.Contains("endTime         37;", Read(caseDir, "system", "controlDict"));
+
+            // Opt-out leaves the pre-split fields untouched.
+            string optOutDir = Path.Combine(_dir, "k2_refresh_off");
+            OpenFoamChtCaseWriter.WriteCase(optOutDir, options);
+            ChtMeshResult off = OpenFoamChtMesher.Run(optOutDir, options, runner, refreshCaseFieldsAfterSplit: false);
+            Assert.True(off.Success, off.FailureReason);
+            Assert.DoesNotContain("xmin", Read(optOutDir, "0", "solid", "T"));
+        }
+
+        private static void WriteOwner(string caseDir, string region, int nCells)
+        {
+            string p = Path.Combine(caseDir, "constant", region, "polyMesh");
+            Directory.CreateDirectory(p);
+            File.WriteAllText(Path.Combine(p, "owner"),
+                "FoamFile\n{\n    version     2.0;\n    format      ascii;\n    arch        \"LSB;label=32;scalar=64\";\n"
+                + "    class       labelList;\n"
+                + $"    note        \"nPoints:2000  nCells:{nCells}  nFaces:5000  nInternalFaces:4000\";\n"
+                + "    location    \"constant/" + region + "/polyMesh\";\n    object      owner;\n}\n\n5000\n(\n0\n)\n");
+        }
+
+        private FakeRunner SplitRunner(string checkLog = "cells: 100\nMesh OK.\n") => new((dir, cmd) =>
+        {
+            if (cmd.StartsWith("splitMeshRegions", StringComparison.Ordinal)) WriteSplitBoundaries(dir);
+            return cmd.StartsWith("checkMesh", StringComparison.Ordinal) ? checkLog : "Mesh OK.\n";
+        });
+
+        [Fact]
+        public void K2_Mesher_Run_Reads_Region_Cells_From_PolyMesh_Owner()
+        {
+            string caseDir = Path.Combine(_dir, "k2_owner_ok");
+            OpenFoamOptions options = FluidSolidOptions();
+            OpenFoamChtCaseWriter.WriteCase(caseDir, options);
+            WriteOwner(caseDir, "fluid", 1234);
+            WriteOwner(caseDir, "solid", 1234);
+
+            Assert.True(OpenFoamChtMesher.TryReadRegionCellCountFromOwner(caseDir, "fluid", out int n));
+            Assert.Equal(1234, n);
+
+            // Log without region headers is ignored: owner files are authoritative.
+            ChtMeshResult result = OpenFoamChtMesher.Run(caseDir, options, SplitRunner(), mpiCores: 8);
+            Assert.True(result.Success, result.FailureReason);
+            Assert.Equal(1234, result.RegionCells["fluid"]);
+            Assert.Equal(1234, result.RegionCells["solid"]);
+        }
+
+        [Fact]
+        public void K2_Mesher_Run_Fails_On_Missing_Owner_Or_Fewer_Cells_Than_MpiCores()
+        {
+            OpenFoamOptions options = FluidSolidOptions();
+
+            string missingDir = Path.Combine(_dir, "k2_owner_missing");
+            OpenFoamChtCaseWriter.WriteCase(missingDir, options);
+            WriteOwner(missingDir, "fluid", 1234);
+            ChtMeshResult missing = OpenFoamChtMesher.Run(missingDir, options, SplitRunner());
+            Assert.False(missing.Success);
+            Assert.StartsWith("Region 'solid' is missing or has 0 cells after splitMeshRegions", missing.FailureReason);
+
+            string fewDir = Path.Combine(_dir, "k2_owner_few");
+            OpenFoamChtCaseWriter.WriteCase(fewDir, options);
+            WriteOwner(fewDir, "fluid", 1234);
+            WriteOwner(fewDir, "solid", 4);
+            ChtMeshResult few = OpenFoamChtMesher.Run(fewDir, options, SplitRunner(), mpiCores: 8);
+            Assert.False(few.Success);
+            Assert.Equal("Region 'solid' has only 4 cells, fewer than mpiCores=8; would fail decomposePar.", few.FailureReason);
+
+            // Same mesh on a single core is fine.
+            Assert.True(OpenFoamChtMesher.Run(fewDir, options, SplitRunner(), mpiCores: 1).Success);
+        }
+
         private static int CountOccurrences(string text, string pattern)
         {
             int count = 0, idx = 0;

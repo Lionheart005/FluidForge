@@ -154,7 +154,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         public float HydraulicDiameterM { get; set; } = 0f;
 
         /// <summary>Reference cross-sectional area [m²] for estimating laminar Re = rho * (Q / A_ref) * D_h / mu when VolumetricFlowRate is used without InletVelocityMs (0 = unset).</summary>
-        [Setting(SettingKind.Derived, "Used only by post-processing Re estimate when InletVelocityMs <= 0 and VolumetricFlowRate > 0.")]
+        [Setting(SettingKind.FluidForgeOnly, "Used only by post-processing Re estimate when InletVelocityMs <= 0 and VolumetricFlowRate > 0.")]
         public float ReynoldsReferenceAreaM2 { get; set; } = 0f;
 
         /// <summary>Returns true if this region is a solid region.</summary>
@@ -261,6 +261,64 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         [Setting(SettingKind.Native, "Written to SIMPLE.residualControl in system/<region>/fvSolution.")]
         [NativeKey("system/<region>/fvSolution", "SIMPLE.residualControl")]
         public float ResidualTarget { get; set; } = 1e-5f;
+
+        /// <summary>Non-orthogonal corrector count for fluid and solid regions (default <c>1</c>, clamped to &gt;= 0).</summary>
+        [Setting(SettingKind.Native, "Written (clamped >= 0) to SIMPLE.nNonOrthogonalCorrectors in system/<region>/fvSolution of fluid and solid regions.")]
+        [NativeKey("system/<region>/fvSolution", "SIMPLE.nNonOrthogonalCorrectors")]
+        public int NonOrthogonalCorrectors { get; set; } = 1;
+
+        /// <summary>Uses <c>cellLimited Gauss linear 1</c> gradients in fluid and solid regions (default <c>false</c> = <c>Gauss linear</c>).</summary>
+        [Setting(SettingKind.Derived, "true writes gradSchemes.default cellLimited Gauss linear 1 in fluid and solid fvSchemes; false keeps Gauss linear.")]
+        [NativeKey("system/<region>/fvSchemes", "gradSchemes.default")]
+        public bool UseCellLimitedGrad { get; set; } = false;
+
+        /// <summary>Non-orthogonal limiter for laplacian/snGrad schemes in fluid and solid regions (default <c>0.5</c>, clamped to [0, 1]).</summary>
+        [Setting(SettingKind.Native, "Written (clamped [0, 1]) as laplacianSchemes 'Gauss linear limited <val>' and snGradSchemes 'limited <val>' in fluid and solid fvSchemes.")]
+        [NativeKey("system/<region>/fvSchemes", "laplacianSchemes.default")]
+        [NativeKey("system/<region>/fvSchemes", "snGradSchemes.default")]
+        public float LaplacianLimiter { get; set; } = 0.5f;
+
+        /// <summary>Uses <c>bounded Gauss upwind</c> for <c>div(phi,U|h|K)</c> in fluid regions (default <c>false</c> = linearUpwind).</summary>
+        [Setting(SettingKind.Derived, "true writes bounded Gauss upwind for div(phi,U), div(phi,h), div(phi,K) in fluid fvSchemes; false keeps bounded Gauss linearUpwind.")]
+        [NativeKey("system/<fluid>/fvSchemes", "divSchemes.div(phi,U) / div(phi,h) / div(phi,K)")]
+        public bool UseFirstOrderConvection { get; set; } = false;
+
+        /// <summary>Fluid <c>p_rgh</c> field relaxation (<c>0</c> = automatic 0.3; &gt; 0 clamped to (0.05, 1]).</summary>
+        [Setting(SettingKind.Native, "0 = automatic 0.3; > 0 written (clamped (0.05, 1]) to relaxationFactors.fields.p_rgh in fluid fvSolution.")]
+        [NativeKey("system/<fluid>/fvSolution", "relaxationFactors.fields.p_rgh")]
+        public float RelaxationP { get; set; } = 0f;
+
+        /// <summary>Fluid <c>U</c> equation relaxation (<c>0</c> = automatic 0.7; &gt; 0 clamped to (0.05, 1]).</summary>
+        [Setting(SettingKind.Native, "0 = automatic 0.7; > 0 written (clamped (0.05, 1]) to relaxationFactors.equations.U in fluid fvSolution.")]
+        [NativeKey("system/<fluid>/fvSolution", "relaxationFactors.equations.U")]
+        public float RelaxationU { get; set; } = 0f;
+
+        /// <summary>
+        /// Fluid energy equation relaxation <c>"(h|e)"</c> (<c>0</c> = automatic: 0.9 with buoyancy / non-rhoConst, else 0.95;
+        /// &gt; 0 clamped to (0.05, 1]). Solid regions always keep <c>h 1</c> (linear PCG conduction is not slowed down).
+        /// </summary>
+        [Setting(SettingKind.Native, "Fluid only: 0 = automatic (0.9 when buoyancy/non-rhoConst else 0.95); > 0 written (clamped (0.05, 1]) to relaxationFactors.equations.\"(h|e)\". Solid h relaxation stays 1.")]
+        [NativeKey("system/<fluid>/fvSolution", "relaxationFactors.equations.\"(h|e)\"")]
+        public float RelaxationH { get; set; } = 0f;
+
+        /// <summary>snappyHexMesh mesh-quality <c>maxNonOrtho</c> (default <c>65</c>).</summary>
+        [Setting(SettingKind.Native, "Written to meshQualityControls.maxNonOrtho in the CHT snappyHexMeshDict.")]
+        [NativeKey("system/snappyHexMeshDict", "meshQualityControls.maxNonOrtho")]
+        public int SnappyMaxNonOrtho { get; set; } = 65;
+
+        /// <summary>snappyHexMesh mesh-quality <c>maxInternalSkewness</c> (default <c>4</c>).</summary>
+        [Setting(SettingKind.Native, "Written to meshQualityControls.maxInternalSkewness in the CHT snappyHexMeshDict.")]
+        [NativeKey("system/snappyHexMeshDict", "meshQualityControls.maxInternalSkewness")]
+        public float SnappyMaxInternalSkewness { get; set; } = 4f;
+
+        /// <summary>snappyHexMesh <c>snapControls.nSmoothPatch</c> (default <c>3</c>).</summary>
+        [Setting(SettingKind.Native, "Written to snapControls.nSmoothPatch in the CHT snappyHexMeshDict.")]
+        [NativeKey("system/snappyHexMeshDict", "snapControls.nSmoothPatch")]
+        public int SnappyNSmoothPatch { get; set; } = 3;
+
+        /// <summary>Clamps a relaxation override to (0.05, 1]; returns <paramref name="auto"/> when <paramref name="value"/> &lt;= 0.</summary>
+        public static float ResolveRelaxation(float value, float auto)
+            => value > 0f && float.IsFinite(value) ? Math.Clamp(value, 0.05f, 1f) : auto;
 
         /// <summary>Deep copy.</summary>
         public OpenFoamChtOptions Clone()
