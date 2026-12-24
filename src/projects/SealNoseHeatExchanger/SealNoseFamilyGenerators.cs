@@ -7,80 +7,75 @@ using FluidForge.Kernels.PicoGk.HeatExchanger;
 namespace FluidForge.Projects.SealNoseHeatExchanger
 {
     /// <summary>
-    /// The seven equal-rank form families of the project. No family is a default or a recommendation; the parameter ranges are
-    /// search limits, the defaults only start values. Every family additionally carries <c>WallMm</c> (separator thickness,
-    /// consumed by <see cref="PortManifold.BuildFullSpec"/>, not by the field). All fields are deterministic in (parameters, seed).
+    /// The six equal-rank V2 form families (large-cell, organic, flow-friendly): wall 1.1–1.4 mm, target gap 2.4–4.5 mm,
+    /// target solid fraction 25–48 %. No family is a default or a recommendation; the parameter ranges are search limits, the
+    /// defaults only start values. Every family additionally carries <c>WallMm</c> (separator thickness, consumed by
+    /// <see cref="PortManifold"/>, not by the field). All fields are raw (never pre-normalised, except the explicit O2 blend of
+    /// <c>hybrid_morph</c>), deterministic in (parameters, seed) and thread-safe.
     /// </summary>
     public static class SealNoseFamilyGenerators
     {
         public const string PlatesBaseline = "plates_baseline";
-        public const string TpmsHybrid = "tpms_hybrid";
-        public const string PatternSponge = "pattern_sponge";
-        public const string CppnOrganic = "cppn_organic";
-        public const string FoldedWave = "folded_wave";
-        public const string VascularCoral = "vascular_coral";
-        public const string VoronoiRibbon = "voronoi_ribbon";
+        public const string BioLamellaRibbon = "bio_lamella_ribbon";
+        public const string MacroTpmsHybrid = "macro_tpms_hybrid";
+        public const string BranchingGills = "branching_gills";
+        public const string FlowSponge = "flow_sponge";
+        public const string HybridMorph = "hybrid_morph";
 
         public const string WallParameter = "WallMm";
         public const string SeedParameter = "Seed";
 
+        public const float LamellaNoiseFreqPerMm = 0.028f;
+        public const float TpmsNoiseFreqPerMm = 0.025f;
+
         public static IReadOnlyList<string> AllFamilies { get; } = new[]
         {
-            PlatesBaseline, TpmsHybrid, PatternSponge, CppnOrganic, FoldedWave, VascularCoral, VoronoiRibbon
+            PlatesBaseline, BioLamellaRibbon, MacroTpmsHybrid, BranchingGills, FlowSponge, HybridMorph
         };
 
-        private static readonly TwoFluidParameterSpec Wall = new(WallParameter, 1.0, PortManifold.MinWallMm, 2.0, "Separator wall thickness [mm] (min 0.8).");
+        private static readonly TwoFluidParameterSpec Wall = new(WallParameter, 1.2, 1.1, 1.4, "Separator wall thickness [mm].");
 
         private static readonly Dictionary<string, TwoFluidParameterSpec[]> Specs = new(StringComparer.Ordinal)
         {
             [PlatesBaseline] = new TwoFluidParameterSpec[]
             {
-                new("PitchMm", 3.2, 2.0, 8.0, "Distance between neighbouring separator plates [mm] (gap = pitch − wall)."),
+                new("PitchMm", 4.0, 3.4, 4.8, "Distance between neighbouring separator plates [mm] (gap = pitch − wall)."),
                 new("RotationDeg", 0, 0, 180, "Plate orientation about the axis [deg]."),
                 Wall
             },
-            [TpmsHybrid] = new TwoFluidParameterSpec[]
+            [BioLamellaRibbon] = BioLamellaRibbonField.Describe().Append(Wall).ToArray(),
+            [MacroTpmsHybrid] = new TwoFluidParameterSpec[]
             {
                 new("KindWeightGyroid", 1, 0, 1, "Gyroid weight."),
-                new("KindWeightSchwarzD", 0, 0, 1, "Schwarz-D weight."),
+                new("KindWeightSchwarzD", 0.3, 0, 1, "Schwarz-D weight."),
                 new("KindWeightSplitP", 0, 0, 1, "Split-P weight."),
-                new("CellSizeMm", 8, 4, 30, "Unit cell edge length [mm]."),
-                new("StretchZ", 1, 0.5, 4, "Cell stretch along the flow axis."),
-                new("TwistDegPerMm", 0, -2, 2, "Helical twist [deg/mm]."),
+                new("CellSizeMm", 10.5, 8.5, 13.0, "Unit cell edge length [mm]."),
+                new("StretchZ", 2.5, 1.8, 3.4, "Cell stretch along the flow axis."),
+                new("OrganicWarpMm", 1.0, 0.0, 2.2, "Gentle low-frequency noise warp [mm] (0.025 /mm)."),
+                new("TwistDegPerMm", 0.2, -0.45, 0.45, "Helical twist [deg/mm]."),
                 Wall
             },
-            [PatternSponge] = new TwoFluidParameterSpec[]
+            [BranchingGills] = BranchingGillsField.Describe().Append(Wall).ToArray(),
+            [FlowSponge] = new TwoFluidParameterSpec[]
             {
-                new("DomainSizeMm", 32, 16, 120, "Periodic tile of the spinodal simulation [mm]."),
-                new("GridSize", 28, 16, 40, "Grid cells per tile edge."),
-                new("Steps", 80, 20, 200, "Phase-separation time steps."),
-                new("DiffA", 0.12, 0.05, 0.25, "Interface diffusion (coarser labyrinth when larger)."),
-                new("TwistDegPerMm", 0, -2, 2, "Helical twist [deg/mm]."),
-                new("IsoLevel", 0, -0.4, 0.4, "Iso shift (> 0 favours cold)."),
+                new("DomainSizeMm", 32, 30, 44, "Periodic tile of the spinodal simulation [mm]."),
+                new("GridSize", 30, 26, 34, "Grid cells per tile edge."),
+                new("Steps", 110, 55, 110, "Phase-separation time steps."),
+                new("DiffA", 0.14, 0.10, 0.18, "Interface diffusion (coarser labyrinth when larger)."),
+                new("IsoLevel", 0, -0.15, 0.15, "Iso shift (> 0 favours cold)."),
+                new("StretchZ", 2.8, 2.0, 3.6, "Axial stretch of the sponge (flow friendliness)."),
+                new("TwistDegPerMm", 0.15, -0.45, 0.45, "Helical twist [deg/mm]."),
                 Wall
             },
-            [CppnOrganic] = new TwoFluidParameterSpec[]
+            [HybridMorph] = new TwoFluidParameterSpec[]
             {
-                new("Frequency", 2, 0.5, 6, "Input frequency of the network."),
-                new("HiddenWidth", 8, 2, 24, "Neurons per hidden layer."),
-                new("Layers", 3, 2, 3, "Hidden layers."),
-                new("WeightScale", 1.5, 0.25, 4, "Weight scale (folding)."),
-                new("RadialMix", 0.5, 0, 2, "Weight of the radial input."),
-                new("SymmetryFold", 1, 1, 12, "Rotational symmetry about the axis (1 = none)."),
+                new("MorphMode", 0, 0, 3, "0: tpms→lamella (radial), 1: tpms→gills (radial), 2: gills ends / tpms middle (axial), 3: sponge→lamella (radial)."),
+                new("BlendSplit", 0.5, 0.35, 0.65, "Normalised transition position (radial: ·53 mm, axial: ·90 mm)."),
+                new("TransitionWidthMm", 14, 8, 22, "Width of the O2 blend zone [mm]."),
+                new("ScaleFactor", 1.0, 0.85, 1.15, "Feature size multiplier of both parents."),
+                new("TwistDegPerMm", 0.15, -0.40, 0.40, "Helical twist of both parents [deg/mm]."),
                 Wall
-            },
-            [FoldedWave] = new TwoFluidParameterSpec[]
-            {
-                new("RadiusMm", 28, 10, 48, "Mean radius of the folded wall [mm]."),
-                new("LobeCount", 7, 2, 40, "Number of folds (search range, not a target)."),
-                new("FoldDepth", 10, 0, 24, "Fold amplitude [mm]."),
-                new("Harmonic2", 0, -1, 1, "Relative 2nd harmonic."),
-                new("Harmonic3", 0, -1, 1, "Relative 3rd harmonic."),
-                new("TwistDegPerMm", 0, -2, 2, "Helical twist [deg/mm]."),
-                Wall
-            },
-            [VascularCoral] = VascularCoralField.Describe().Append(Wall).ToArray(),
-            [VoronoiRibbon] = VoronoiRibbonField.Describe().Append(Wall).ToArray()
+            }
         };
 
         public static bool IsFamily(string family) => family != null && Specs.ContainsKey(family);
@@ -99,7 +94,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             return TwoFluidParameters.Resolve(specs, known);
         }
 
-        /// <summary>Wall thickness of a parameter set (clamped to ≥ 0.8 mm).</summary>
+        /// <summary>Wall thickness of a parameter set (clamped to ≥ <see cref="PortManifold.MinWallMm"/>).</summary>
         public static float WallMm(string family, IReadOnlyDictionary<string, double>? parameters)
             => (float)Math.Max(PortManifold.MinWallMm, ResolveParameters(family, parameters)[WallParameter]);
 
@@ -115,12 +110,12 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 if (IsIntegerSpec(s)) v = Math.Round(v);
                 result[s.Name] = Math.Clamp(v, s.Min, s.Max);
             }
-            if (family == TpmsHybrid && result["KindWeightGyroid"] + result["KindWeightSchwarzD"] + result["KindWeightSplitP"] < 0.05)
+            if (family == MacroTpmsHybrid && result["KindWeightGyroid"] + result["KindWeightSchwarzD"] + result["KindWeightSplitP"] < 0.05)
                 result["KindWeightGyroid"] = 1.0;
             return result;
         }
 
-        /// <summary>Builds the raw core field of a family (port bias and manifold are added by <see cref="PortManifold"/>).</summary>
+        /// <summary>Builds the raw core field of a family (hard zones / header biases are added by <see cref="PortManifold"/>).</summary>
         public static ITwoFluidField CreateField(string family, IReadOnlyDictionary<string, double>? parameters, int seed)
         {
             Dictionary<string, double> v = ResolveParameters(family, parameters);
@@ -137,48 +132,29 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                     // zero crossings every `pitch`, alternating hot / cold layers, |∇φ| = 1 on the separators
                     return new DelegateTwoFluidField(p => amp * MathF.Sin(k * Vector3.Dot(p, n)));
                 }
-                case TpmsHybrid:
+                case BioLamellaRibbon:
                 {
-                    float wg = F("KindWeightGyroid"), wd = F("KindWeightSchwarzD"), wp = F("KindWeightSplitP");
-                    if (wg + wd + wp < 1e-3f) wg = 1f;
-                    ITwoFluidField f = new TpmsField(wg, wd, wp, F("CellSizeMm"), F("StretchZ"));
+                    ITwoFluidField f = BioLamellaRibbonField.FromParameters(Strip(v), seed);
+                    float noise = F("OrganicNoiseMm");
+                    if (noise > 0f) f = TwoFluidOperators.NoiseWarp(f, noise, LamellaNoiseFreqPerMm, seed);
                     return Twist(f, F("TwistDegPerMm"));
                 }
-                case PatternSponge:
-                {
-                    var pv = new Dictionary<string, double>
-                    {
-                        ["DomainSizeMm"] = v["DomainSizeMm"], ["GridSize"] = v["GridSize"], ["Steps"] = v["Steps"],
-                        ["DiffA"] = v["DiffA"], ["IsoLevel"] = v["IsoLevel"]
-                    };
-                    return Twist(PatternFormationField.FromParameters(pv, seed), F("TwistDegPerMm"));
-                }
-                case CppnOrganic:
-                {
-                    var nv = new Dictionary<string, double>
-                    {
-                        ["Frequency"] = v["Frequency"], ["HiddenWidth"] = v["HiddenWidth"], ["Layers"] = v["Layers"],
-                        ["WeightScale"] = v["WeightScale"], ["RadialMix"] = v["RadialMix"], ["ScaleMm"] = PortManifold.CoreRadiusMm
-                    };
-                    ITwoFluidField f = NetworkPatternField.FromParameters(nv, seed);
-                    int fold = I("SymmetryFold");
-                    return fold > 1 ? TwoFluidOperators.RotationalSymmetry(f, fold, Vector3.UnitZ) : f;
-                }
-                case FoldedWave:
-                    return new FoldedWallField(F("RadiusMm"), Math.Max(1, I("LobeCount")), F("FoldDepth"), F("Harmonic2"), F("Harmonic3"),
-                        F("TwistDegPerMm") * MathF.PI / 180f, 0f, Vector3.Zero, Vector3.UnitZ);
-                case VascularCoral:
-                    return VascularCoralField.FromParameters(Strip(v), seed);
-                case VoronoiRibbon:
-                    return VoronoiRibbonField.FromParameters(Strip(v), seed);
+                case MacroTpmsHybrid:
+                    return MacroTpms(v, seed, 1f, F("TwistDegPerMm"));
+                case BranchingGills:
+                    return BranchingGillsField.FromParameters(Strip(v), seed); // twist is built in (θ′ = θ − twist·z)
+                case FlowSponge:
+                    return Sponge(v, seed, 1f, F("TwistDegPerMm"));
+                case HybridMorph:
+                    return Morph(I("MorphMode"), F("BlendSplit"), F("TransitionWidthMm"), F("ScaleFactor"), F("TwistDegPerMm"), seed);
                 default:
                     throw new ArgumentException($"Unknown family '{family}'.", nameof(family));
             }
         }
 
         /// <summary>
-        /// Phase-3 crossover: both parents are gradient-normalised and blended with a constant weight
-        /// (0 = pure A, 1 = pure B) via <see cref="TwoFluidOperators.BlendNormalized(ITwoFluidField, ITwoFluidField, float, float, float)"/>.
+        /// Crossover: both parents are gradient-normalised and blended with a constant weight (0 = pure A, 1 = pure B) via
+        /// <see cref="TwoFluidOperators.BlendNormalized(ITwoFluidField, ITwoFluidField, float, float, float)"/>.
         /// </summary>
         public static ITwoFluidField CreateCrossoverField(string familyA, IReadOnlyDictionary<string, double>? parametersA, int seedA,
             string familyB, IReadOnlyDictionary<string, double>? parametersB, int seedB, float weight)
@@ -190,6 +166,94 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         }
 
         // -------------------------------------------------------------------------------------------------------------
+        private static ITwoFluidField MacroTpms(IReadOnlyDictionary<string, double> v, int seed, float scale, float twistDegPerMm)
+        {
+            float wg = (float)v["KindWeightGyroid"], wd = (float)v["KindWeightSchwarzD"], wp = (float)v["KindWeightSplitP"];
+            if (wg + wd + wp < 1e-3f) wg = 1f;
+            ITwoFluidField f = new TpmsField(wg, wd, wp, (float)v["CellSizeMm"] * scale, (float)v["StretchZ"]);
+            float warp = (float)v["OrganicWarpMm"] * scale;
+            if (warp > 0f) f = TwoFluidOperators.NoiseWarp(f, warp, TpmsNoiseFreqPerMm / scale, seed);
+            return Twist(f, twistDegPerMm);
+        }
+
+        private static ITwoFluidField Sponge(IReadOnlyDictionary<string, double> v, int seed, float scale, float twistDegPerMm)
+        {
+            var pv = new Dictionary<string, double>
+            {
+                ["DomainSizeMm"] = v["DomainSizeMm"] * scale, ["GridSize"] = v["GridSize"], ["Steps"] = v["Steps"],
+                ["DiffA"] = v["DiffA"], ["IsoLevel"] = v["IsoLevel"]
+            };
+            ITwoFluidField f = PatternFormationField.FromParameters(pv, seed);
+            // soften the trilinear facet kinks (steadier |∇φ| → walls keep their thickness after the single normalisation)
+            f = new BoxSmoothedField(f, (float)(v["DomainSizeMm"] * scale / Math.Round(v["GridSize"])));
+            f = TwoFluidOperators.Stretch(f, new Vector3(1f, 1f, (float)v["StretchZ"]));
+            f = Twist(f, twistDegPerMm);
+            // The interpolated spinodal field is curvature-rich: its single-pass distance D reaches |∇D| ≈ 1.15–1.2 on curved
+            // walls (thin spots under the 1.0 mm EDT gate). Normalise exactly once here and divide by the constant bound so the
+            // true separator is ≥ WallMm everywhere (marked normalised → no consumer divides by |∇| again, K1).
+            return new LipschitzCorrectedField(TwoFluidOperators.NormalizeDistance(f, 0.1f, 0.05f), _ => SpongeLipschitzBound);
+        }
+
+        /// <summary>Constant Lipschitz bound of the normalised flow_sponge distance (measured, see the 0.5 mm EDT gate).</summary>
+        public const float SpongeLipschitzBound = 1.2f;
+
+        private static ITwoFluidField Gills(int seed, float scale, float twistDegPerMm)
+        {
+            Dictionary<string, double> g = DefaultParameters(BranchingGills);
+            g["TwistDegPerMm"] = twistDegPerMm;
+            ITwoFluidField f = BranchingGillsField.FromParameters(Strip(g), seed);
+            return scale == 1f ? f : TwoFluidOperators.Scale(f, 1f / scale);
+        }
+
+        private static ITwoFluidField Lamella(int seed, float scale, float twistDegPerMm)
+        {
+            Dictionary<string, double> l = DefaultParameters(BioLamellaRibbon);
+            l["PitchMm"] = Math.Clamp(l["PitchMm"] * scale, 3.5, 4.8);
+            ITwoFluidField f = BioLamellaRibbonField.FromParameters(Strip(l), seed);
+            f = TwoFluidOperators.NoiseWarp(f, (float)l["OrganicNoiseMm"], LamellaNoiseFreqPerMm, seed);
+            return Twist(f, twistDegPerMm);
+        }
+
+        /// <summary>
+        /// O2 showcase: position-dependent <see cref="TwoFluidOperators.BlendNormalized(ITwoFluidField, ITwoFluidField, Func{Vector3, float}, float, float)"/>
+        /// (weight 0 = inner/first parent, 1 = outer/second parent). Both parents are normalised exactly once and saturated
+        /// (±<see cref="MorphSaturationMm"/>) by <see cref="TwoFluidOperators.NormalizeDistance"/>; the blend then uses them as is (K1).
+        /// The blend adds the gradient term (d_B − d_A)·∇t, so the result is divided by its analytic Lipschitz bound
+        /// 1 + 2·S·|∇t(p)| (= 1 outside the transition zone) — a closed-form bound, never a second |∇φ| division.
+        /// </summary>
+        private static ITwoFluidField Morph(int mode, float split, float widthMm, float scale, float twistDegPerMm, int seed)
+        {
+            float s = Math.Clamp(scale, 0.5f, 2f);
+            float width = MathF.Max(1f, widthMm);
+            float rs = Math.Clamp(split, 0.1f, 0.9f) * PortManifold.HotCoreRadiusMm;
+            float zs = Math.Clamp(split, 0.1f, 0.9f) * 90f; // axial: 0.5 → |z| < 45 mm is TPMS
+            bool axialMode = Math.Clamp(mode, 0, 3) == 2;
+            // weight t = smoothstep(u), u = (coord − split)/width + ½ → |∇t| = 6u(1−u)/width
+            float Coord(Vector3 p) => axialMode ? MathF.Abs(p.Z) - zs : MathF.Sqrt(p.X * p.X + p.Y * p.Y) - rs;
+            Func<Vector3, float> weight = p => PortManifold.SmoothStep(Coord(p) / width + 0.5f);
+            Func<Vector3, float> lipschitz = p =>
+            {
+                float u = Math.Clamp(Coord(p) / width + 0.5f, 0f, 1f);
+                return 1f + 2f * MorphSaturationMm * 6f * u * (1f - u) / width;
+            };
+            Dictionary<string, double> tpms = DefaultParameters(MacroTpmsHybrid);
+            Dictionary<string, double> sponge = DefaultParameters(FlowSponge);
+            (ITwoFluidField a, ITwoFluidField b) = Math.Clamp(mode, 0, 3) switch
+            {
+                0 => (MacroTpms(tpms, seed, s, twistDegPerMm), Lamella(seed, s, twistDegPerMm)),
+                1 => (MacroTpms(tpms, seed, s, twistDegPerMm), Gills(seed, s, twistDegPerMm)),
+                2 => (MacroTpms(tpms, seed, s, twistDegPerMm), Gills(seed, s, twistDegPerMm)),
+                _ => (Sponge(sponge, seed, s, twistDegPerMm), Lamella(seed, s, twistDegPerMm))
+            };
+            BlendField blend = TwoFluidOperators.BlendNormalized(
+                TwoFluidOperators.NormalizeDistance(a, 0.1f, 0.05f, MorphSaturationMm),
+                TwoFluidOperators.NormalizeDistance(b, 0.1f, 0.05f, MorphSaturationMm), weight);
+            return new LipschitzCorrectedField(blend, lipschitz);
+        }
+
+        /// <summary>Saturation of the hybrid_morph parents [mm] (≫ half wall, bounds |d_B − d_A| ≤ 2·S in the blend zone).</summary>
+        public const float MorphSaturationMm = 2.5f;
+
         private static TwoFluidParameterSpec[] GetSpecs(string family)
         {
             ArgumentNullException.ThrowIfNull(family);
@@ -204,8 +268,63 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         private static ITwoFluidField Twist(ITwoFluidField f, float degPerMm)
             => degPerMm == 0f ? f : TwoFluidOperators.Twist(f, Vector3.UnitZ, degPerMm * MathF.PI / 180f);
 
-        private static bool IsIntegerSpec(TwoFluidParameterSpec s) => s.Name is
-            "GridSize" or "Steps" or "HiddenWidth" or "Layers" or "SymmetryFold" or "LobeCount" or
-            "PrimaryCount" or "BranchDepth" or "CellCount" or "Neighbours";
+        private static bool IsIntegerSpec(TwoFluidParameterSpec s) => s.Name is "GridSize" or "Steps" or "N0" or "MorphMode";
+    }
+
+    /// <summary>
+    /// Distance-normalised field divided by an analytic, position-dependent Lipschitz bound L(p) ≥ 1 (sign-preserving; walls
+    /// keep their true thickness where an operator raised |∇d| above 1). Marked normalised. Immutable → thread-safe.
+    /// </summary>
+    public sealed class LipschitzCorrectedField : INormalizedTwoFluidField
+    {
+        private readonly ITwoFluidField _inner;
+        private readonly Func<Vector3, float> _lipschitz;
+
+        public LipschitzCorrectedField(ITwoFluidField normalizedInner, Func<Vector3, float> lipschitzBound)
+        {
+            _inner = normalizedInner ?? throw new ArgumentNullException(nameof(normalizedInner));
+            _lipschitz = lipschitzBound ?? throw new ArgumentNullException(nameof(lipschitzBound));
+            if (!TwoFluidFieldNormalization.IsNormalized(normalizedInner))
+                throw new ArgumentException("Inner field must already be distance-normalised.", nameof(normalizedInner));
+        }
+
+        public ITwoFluidField Inner => _inner;
+
+        public float Evaluate(Vector3 p)
+        {
+            float d = _inner.Evaluate(p);
+            if (!float.IsFinite(d)) return 0f;
+            float l = _lipschitz(p);
+            return float.IsFinite(l) && l > 1f ? d / l : d;
+        }
+    }
+
+    /// <summary>
+    /// Discrete separable tent filter [¼, ½, ¼] at ±½ cell (27 samples): splits every gradient kink of a piecewise-trilinear
+    /// grid field into three softened kinks (smoother facets, steadier |∇φ| for the single normalisation → walls keep their
+    /// thickness). Symmetric, so features do not move. Raw (not normalised). Immutable → thread-safe.
+    /// </summary>
+    public sealed class BoxSmoothedField : ITwoFluidField
+    {
+        private static readonly float[] W = { 0.25f, 0.5f, 0.25f };
+        private readonly ITwoFluidField _inner;
+        private readonly float _q;
+
+        public BoxSmoothedField(ITwoFluidField inner, float cellMm)
+        {
+            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            if (!(cellMm > 0f) || !float.IsFinite(cellMm)) throw new ArgumentOutOfRangeException(nameof(cellMm));
+            _q = 0.5f * cellMm;
+        }
+
+        public float Evaluate(Vector3 p)
+        {
+            float q = _q, acc = 0f;
+            for (int k = -1; k <= 1; k++)
+                for (int j = -1; j <= 1; j++)
+                    for (int i = -1; i <= 1; i++)
+                        acc += W[i + 1] * W[j + 1] * W[k + 1] * _inner.Evaluate(p + q * new Vector3(i, j, k));
+            return acc;
+        }
     }
 }

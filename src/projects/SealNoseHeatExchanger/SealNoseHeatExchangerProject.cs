@@ -13,8 +13,8 @@ using FluidForge.Kernels.PicoGk.HeatExchanger;
 namespace FluidForge.Projects.SealNoseHeatExchanger
 {
     /// <summary>
-    /// SealNoseHeatExchanger: air-to-air two-fluid heat exchanger, Ø110 × 200 mm core + common 4-stub manifold.
-    /// Registers all seven form families as named generators (equal rank). The default generator (no <c>GeneratorName</c>)
+    /// SealNoseHeatExchanger: air-to-air two-fluid heat exchanger, Ø110 × 200 mm core + common V2 4-port manifold
+    /// (axial hot bells, cold ring plena with Ø40 side stubs). Registers all six V2 form families as named generators (equal rank). The default generator (no <c>GeneratorName</c>)
     /// is run 0, <c>plates_baseline</c>, unless <c>OptimizationTargets.FamilyIndex</c> selects another family.
     /// </summary>
     public sealed class SealNoseHeatExchangerProject : OpenFoamProjectDefinition, IWorkflowProjectDefinition, IHiresExportProvider
@@ -177,12 +177,21 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             Func<Vector3, float> hotInner = Inner(hotPorts), coldInner = Inner(coldPorts);
             float W(Vector3 p) => 0.5f * MathF.Max(spec.MinWallFloorMm, spec.WallThicknessMm(p));
 
-            Func<Vector3, float> hot = p => MathF.Max(hotInner(p), W(p) - D(p));
-            Func<Vector3, float> cold = p => MathF.Max(coldInner(p), D(p) + W(p));
-            Func<Vector3, float> core = p => MathF.Max(dom(p), -MathF.Min(hot(p), cold(p)));
+            Func<Vector3, float> hot, cold, core;
+            if (spec.Field is SealNoseManifoldField)
+            {
+                // V2 manifold specs: PortManifold.BuildFluidSdfs is the single source of truth (hard hot/cold zones, D once)
+                (hot, cold, core) = PortManifold.BuildFluidSdfs(spec);
+            }
+            else
+            {
+                hot = p => MathF.Max(hotInner(p), W(p) - D(p));
+                cold = p => MathF.Max(coldInner(p), D(p) + W(p));
+                Func<Vector3, float> h0 = hot, c0 = cold;
+                core = p => MathF.Max(dom(p), -MathF.Min(h0(p), c0(p)));
+            }
 
-            SurfaceReinforcementSpec shellSpec = SealNoseShellRibs.BuildFemShellSpec(ribMode);
-            Func<Vector3, float> reinforced = SurfaceReinforcementBuilder.BuildReinforcedSdf(shellSpec);
+            Func<Vector3, float> reinforced = SealNoseShellRibs.OuterBodySdf(ribMode); // ribs + explicit flange
             // ribs + flange only (outside the domain); the skin itself is part of the core solid
             Func<Vector3, float> ribs = p => MathF.Max(reinforced(p), -dom(p));
             // the flange must not plug the stubs: keep the fluids free

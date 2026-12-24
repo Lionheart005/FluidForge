@@ -1,17 +1,29 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
 using FluidForge.Core;
 using FluidForge.Kernels.PicoGk.HeatExchanger;
 using FluidForge.Projects.SealNoseHeatExchanger;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace FluidForge.Tests.SealNose
 {
     public sealed class SealNoseExplorationTests
     {
         private static readonly Vector3[] Probes = BuildProbes();
+        private readonly ITestOutputHelper _out;
+
+        public SealNoseExplorationTests(ITestOutputHelper output) => _out = output;
+
+        public static IEnumerable<object[]> V2Families()
+        {
+            foreach (string f in SealNoseFamilyGenerators.AllFamilies) yield return new object[] { f };
+        }
 
         private static Vector3[] BuildProbes()
         {
@@ -25,15 +37,36 @@ namespace FluidForge.Tests.SealNose
             return list.ToArray();
         }
 
-        [Fact]
-        public void All_Seven_Families_Describe_Themselves_And_Are_Deterministic()
+        private static (TwoFluidFieldSpec Spec, SealNoseManifoldField Field) FullSpec(string family)
         {
-            Assert.Equal(7, SealNoseFamilyGenerators.AllFamilies.Count);
+            Dictionary<string, double> prm = SealNoseFamilyGenerators.DefaultParameters(family);
+            TwoFluidFieldSpec spec = PortManifold.BuildFullSpec(SealNoseFamilyGenerators.CreateField(family, prm, 0),
+                SealNoseFamilyGenerators.WallMm(family, prm));
+            return (spec, Assert.IsType<SealNoseManifoldField>(spec.Field));
+        }
+
+        private static (TwoFluidFieldSpec Spec, SealNoseManifoldField Field) SliceSpec(string family, float halfLen = 20f)
+        {
+            Dictionary<string, double> prm = SealNoseFamilyGenerators.DefaultParameters(family);
+            TwoFluidFieldSpec spec = PortManifold.BuildSliceSpec(SealNoseFamilyGenerators.CreateField(family, prm, 0),
+                SealNoseFamilyGenerators.WallMm(family, prm), halfLen);
+            return (spec, Assert.IsType<SealNoseManifoldField>(spec.Field));
+        }
+
+        // =============================================================================================================
+        // Families
+        // =============================================================================================================
+
+        [Fact]
+        public void All_Six_V2_Families_Describe_Themselves_And_Are_Deterministic()
+        {
+            Assert.Equal(6, SealNoseFamilyGenerators.AllFamilies.Count);
             foreach (string family in SealNoseFamilyGenerators.AllFamilies)
             {
                 IReadOnlyList<TwoFluidParameterSpec> specs = SealNoseFamilyGenerators.DescribeParameters(family);
                 Assert.InRange(specs.Count, 3, 11);
-                Assert.Contains(specs, s => s.Name == SealNoseFamilyGenerators.WallParameter && s.Min >= PortManifold.MinWallMm);
+                TwoFluidParameterSpec wall = Assert.Single(specs, s => s.Name == SealNoseFamilyGenerators.WallParameter);
+                Assert.True(wall.Min >= 1.1 - 1e-9 && wall.Max <= 1.4 + 1e-9 && Math.Abs(wall.Default - 1.2) < 1e-9, $"{family}: WallMm range");
                 foreach (TwoFluidParameterSpec s in specs) Assert.True(s.Min <= s.Default && s.Default <= s.Max, $"{family}.{s.Name}");
 
                 Dictionary<string, double> sample = SealNoseFamilyGenerators.SampleRandomParameters(family, 5);
@@ -54,6 +87,7 @@ namespace FluidForge.Tests.SealNose
 
                 TwoFluidFieldSpec spec = PortManifold.BuildFullSpec(a, SealNoseFamilyGenerators.WallMm(family, sample));
                 spec.Validate();
+                Assert.True(spec.IsFieldNormalized, $"{family}: manifold field must be marked normalised (K1)");
                 Assert.Equal(4, spec.Ports.Count);
             }
         }
@@ -62,30 +96,61 @@ namespace FluidForge.Tests.SealNose
         public void Crossover_Blends_Two_Families()
         {
             ITwoFluidField x = SealNoseFamilyGenerators.CreateCrossoverField(
-                SealNoseFamilyGenerators.VascularCoral, null, 1, SealNoseFamilyGenerators.TpmsHybrid, null, 2, 0.5f);
+                SealNoseFamilyGenerators.BranchingGills, null, 1, SealNoseFamilyGenerators.MacroTpmsHybrid, null, 2, 0.5f);
             foreach (Vector3 p in Probes) Assert.True(float.IsFinite(x.Evaluate(p)));
+            Assert.True(TwoFluidFieldNormalization.IsNormalized(x));
+            for (int mode = 0; mode <= 3; mode++)
+            {
+                var prm = new Dictionary<string, double> { ["MorphMode"] = mode };
+                ITwoFluidField m = SealNoseFamilyGenerators.CreateField(SealNoseFamilyGenerators.HybridMorph, prm, 3);
+                Assert.True(TwoFluidFieldNormalization.IsNormalized(m), $"hybrid_morph mode {mode}: blend must stay the outermost (normalised) operator");
+                foreach (Vector3 p in Probes) Assert.True(float.IsFinite(m.Evaluate(p)));
+            }
         }
 
+        // =============================================================================================================
+        // Manifold geometry
+        // =============================================================================================================
+
         [Fact]
-        public void Full_Domain_Has_Core_Loft_And_Separate_Stubs()
+        public void V2_Manifold_Has_Core_Bells_Plena_And_Flat_Port_Faces()
         {
-            Assert.True(PortManifold.FullDomainSdf(Vector3.Zero) < 0f);
-            Assert.True(PortManifold.FullDomainSdf(new Vector3(54f, 0f, 0f)) < 0f);
-            Assert.True(PortManifold.FullDomainSdf(new Vector3(56f, 0f, 0f)) > 0f);
-            foreach (float z in new[] { -144f, 144f })
+            Func<Vector3, float> d = PortManifold.FullDomainSdf;
+            Assert.True(d(Vector3.Zero) < 0f);
+            Assert.True(d(new Vector3(54f, 0f, 0f)) < 0f);
+            Assert.True(d(new Vector3(56f, 0f, 0f)) > 0f, "core skin ends at r = 55 outside the plena");
+            // bells: Ø40 flat at z = ±155
+            foreach (float z in new[] { -154.5f, 154.5f })
             {
-                Assert.True(PortManifold.FullDomainSdf(new Vector3(-25f, 0f, z)) < 0f);
-                Assert.True(PortManifold.FullDomainSdf(new Vector3(25f, 0f, z)) < 0f);
-                Assert.True(PortManifold.FullDomainSdf(new Vector3(0f, 0f, z)) > 0f, "10 mm web between the stubs");
-                Assert.True(PortManifold.FullDomainSdf(new Vector3(-25f, 21f, z)) > 0f);
+                Assert.True(d(new Vector3(0f, 0f, z)) < 0f);
+                Assert.True(d(new Vector3(19.5f, 0f, z)) < 0f);
+                Assert.True(d(new Vector3(23f, 0f, z)) > 0f);
             }
-            Assert.True(PortManifold.FullDomainSdf(new Vector3(0f, 0f, 146f)) > 0f);
-            Assert.True(PortManifold.FullDomainSdf(new Vector3(0f, 0f, 101f)) < 0f, "loft starts smoothly from the full core");
-            Assert.True(PortManifold.CoreDomainSdf(new Vector3(0f, 0f, 120f)) > 0f);
+            Assert.True(d(new Vector3(0f, 0f, 155.5f)) > 0f && d(new Vector3(0f, 0f, -155.5f)) > 0f);
+            Assert.InRange(PortManifold.BodyRadius(127.5f, out _), 36f, 39f); // S-curve midpoint (55 + 20) / 2
+            // plena (outer skin r = 71) and side stubs flat at x = ±100
+            Assert.True(d(new Vector3(0f, 70.5f, 73f)) < 0f && d(new Vector3(0f, 71.5f, 73f)) > 0f);
+            Assert.True(d(new Vector3(0f, 70.5f, -73f)) < 0f);
+            Assert.True(d(new Vector3(99.5f, 0f, 73f)) < 0f && d(new Vector3(100.5f, 0f, 73f)) > 0f);
+            Assert.True(d(new Vector3(-99.5f, 0f, -73f)) < 0f && d(new Vector3(-100.5f, 0f, -73f)) > 0f);
+            Assert.True(d(new Vector3(-99.5f, 0f, 73f)) > 0f, "top stub only towards +x");
+            Assert.True(d(new Vector3(99.5f, 0f, -73f)) > 0f, "bottom stub only towards −x");
+            Assert.True(d(new Vector3(0f, 60f, 30f)) > 0f, "no plenum around the visible core");
+
+            Assert.Equal(588f, PortManifold.ColdPlenumHalfRingAreaMm2, 3);
+            Assert.Equal(new Vector3(-100f, -71f, -155f), PortManifold.FullBoundsMin);
+            Assert.Equal(new Vector3(100f, 71f, 155f), PortManifold.FullBoundsMax);
             Assert.True(PortManifold.SliceDomainSdf(new Vector3(0f, 0f, 19f)) < 0f);
             Assert.True(PortManifold.SliceDomainSdf(new Vector3(0f, 0f, 21f)) > 0f);
-            PortManifold.BuildCoreSpec(new DelegateTwoFluidField(p => -p.X), 1f).Validate();
-            PortManifold.BuildSliceSpec(new DelegateTwoFluidField(p => -p.X), 1f).Validate();
+            PortManifold.BuildSliceSpec(new DelegateTwoFluidField(p => -p.X), 1.2f).Validate();
+            PortManifold.BuildFullSpec(new DelegateTwoFluidField(p => -p.X), 1.2f).Validate();
+
+            // header biases never overlap
+            for (float z = 0f; z <= 155f; z += 0.25f)
+            {
+                var p = new Vector3(50f, 0f, z);
+                Assert.False(PortManifold.ColdHeaderBias(p) != 0f && PortManifold.HotHeaderBias(p) != 0f, $"biases overlap at z = {z}");
+            }
         }
 
         [Fact]
@@ -98,8 +163,216 @@ namespace FluidForge.Tests.SealNose
             Assert.True(s.EstimatedMinorLossPa > 0f && s.EstimatedMinorLossPa < 2f * s.DynamicHeadPa);
         }
 
+        // =============================================================================================================
+        // Hard CI gate 1: full part — leak + box-face exclusivity
+        // =============================================================================================================
+
+        private sealed class GridStats
+        {
+            public int Leak, Hot, Cold;
+            public float MinColdSdfAtHot = float.PositiveInfinity, MinEdtMm = float.PositiveInfinity;
+            public float HotMaxAbsX, HotMaxAbsY, ColdMaxAbsZ, ColdMaxAbsY, HotMaxZ = float.NegativeInfinity, HotMinZ = float.PositiveInfinity;
+            public float ColdMaxX = float.NegativeInfinity, ColdMinX = float.PositiveInfinity;
+            public Vector3 WorstAt;
+        }
+
+        /// <summary>Samples hot / cold on a cell-centred grid, accumulates separation + extents, then the exact 3D EDT hot→cold.</summary>
+        private static void SampleGrid(SealNoseManifoldField f, Vector3 min, Vector3 max, float dx, GridStats s)
+        {
+            int nx = Math.Max(1, (int)MathF.Round((max.X - min.X) / dx)), ny = Math.Max(1, (int)MathF.Round((max.Y - min.Y) / dx)),
+                nz = Math.Max(1, (int)MathF.Round((max.Z - min.Z) / dx));
+            int n = nx * ny * nz;
+            var label = new sbyte[n];
+            var minSep = new float[nz];
+            var lockObj = new object();
+            Parallel.For(0, nz, k =>
+            {
+                float localSep = float.PositiveInfinity;
+                int leak = 0, hot = 0, cold = 0;
+                float hx = 0, hy = 0, cz = 0, cy = 0, hzMax = float.NegativeInfinity, hzMin = float.PositiveInfinity, cxMax = float.NegativeInfinity, cxMin = float.PositiveInfinity;
+                for (int j = 0; j < ny; j++)
+                    for (int i = 0; i < nx; i++)
+                    {
+                        var p = min + dx * new Vector3(i + 0.5f, j + 0.5f, k + 0.5f);
+                        (float h, float c) = f.EvaluateFluids(p);
+                        int idx = (k * ny + j) * nx + i;
+                        if (h < 0f && c < 0f) { leak++; continue; }
+                        if (h < 0f)
+                        {
+                            label[idx] = 1; hot++;
+                            localSep = MathF.Min(localSep, c);
+                            hx = MathF.Max(hx, MathF.Abs(p.X)); hy = MathF.Max(hy, MathF.Abs(p.Y));
+                            hzMax = MathF.Max(hzMax, p.Z); hzMin = MathF.Min(hzMin, p.Z);
+                        }
+                        else if (c < 0f)
+                        {
+                            label[idx] = -1; cold++;
+                            cz = MathF.Max(cz, MathF.Abs(p.Z)); cy = MathF.Max(cy, MathF.Abs(p.Y));
+                            cxMax = MathF.Max(cxMax, p.X); cxMin = MathF.Min(cxMin, p.X);
+                        }
+                    }
+                lock (lockObj)
+                {
+                    s.Leak += leak; s.Hot += hot; s.Cold += cold;
+                    s.MinColdSdfAtHot = MathF.Min(s.MinColdSdfAtHot, localSep);
+                    s.HotMaxAbsX = MathF.Max(s.HotMaxAbsX, hx); s.HotMaxAbsY = MathF.Max(s.HotMaxAbsY, hy);
+                    s.ColdMaxAbsZ = MathF.Max(s.ColdMaxAbsZ, cz); s.ColdMaxAbsY = MathF.Max(s.ColdMaxAbsY, cy);
+                    s.HotMaxZ = MathF.Max(s.HotMaxZ, hzMax); s.HotMinZ = MathF.Min(s.HotMinZ, hzMin);
+                    s.ColdMaxX = MathF.Max(s.ColdMaxX, cxMax); s.ColdMinX = MathF.Min(s.ColdMinX, cxMin);
+                }
+            });
+            var notCold = new bool[n];
+            for (int idx = 0; idx < n; idx++) notCold[idx] = label[idx] != -1;
+            double[] d2 = TwoFluidScreeningSolver.ExactEdtSquared(notCold, nx, ny, nz);
+            double best = double.PositiveInfinity;
+            int bestIdx = -1;
+            for (int idx = 0; idx < n; idx++)
+                if (label[idx] == 1 && d2[idx] < best) { best = d2[idx]; bestIdx = idx; }
+            if (best < 1e19 && (float)(Math.Sqrt(best) * dx) < s.MinEdtMm)
+            {
+                s.MinEdtMm = (float)(Math.Sqrt(best) * dx);
+                s.WorstAt = min + dx * new Vector3(bestIdx % nx + 0.5f, bestIdx / nx % ny + 0.5f, bestIdx / (nx * ny) + 0.5f);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(V2Families))]
+        public void All_V2_Families_Pass_Hard_FullPart_Leak_And_BoxFace_Gates(string family)
+        {
+            (_, SealNoseManifoldField f) = FullSpec(family);
+            Vector3 bmin = PortManifold.FullBoundsMin, bmax = PortManifold.FullBoundsMax;
+
+            // (a) whole part at dx = 2.0 mm
+            var coarse = new GridStats();
+            SampleGrid(f, bmin, bmax, 2.0f, coarse);
+            // (b) critical plenum / bell transitions |z| ∈ [48, 104] at dx = 1.5 mm (both ends)
+            var crit = new GridStats();
+            SampleGrid(f, new Vector3(bmin.X, bmin.Y, 48f), new Vector3(bmax.X, bmax.Y, 104f), 1.5f, crit);
+            SampleGrid(f, new Vector3(bmin.X, bmin.Y, -104f), new Vector3(bmax.X, bmax.Y, -48f), 1.5f, crit);
+            // (c) fine 0.5 mm slabs through both stub junctions, the transition ring and the bell entry
+            var fine = new GridStats();
+            SampleGrid(f, new Vector3(0f, -4f, 46f), new Vector3(75f, 4f, 104f), 0.5f, fine);
+            SampleGrid(f, new Vector3(-75f, -4f, -104f), new Vector3(0f, 4f, -46f), 0.5f, fine);
+
+            _out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{family}: leak {coarse.Leak}/{crit.Leak}/{fine.Leak} | minColdSdf@hot {MathF.Min(coarse.MinColdSdfAtHot, MathF.Min(crit.MinColdSdfAtHot, fine.MinColdSdfAtHot)):F3} mm | "
+                + $"EDT minDist(hot,cold) 2.0: {coarse.MinEdtMm:F2} / 1.5: {crit.MinEdtMm:F2} / 0.5: {fine.MinEdtMm:F2} mm (at {fine.WorstAt}) | "
+                + $"hot |x|max {coarse.HotMaxAbsX:F1} |y|max {coarse.HotMaxAbsY:F1} z [{coarse.HotMinZ:F1}, {coarse.HotMaxZ:F1}] | "
+                + $"cold |z|max {coarse.ColdMaxAbsZ:F1} |y|max {coarse.ColdMaxAbsY:F1} x [{coarse.ColdMinX:F1}, {coarse.ColdMaxX:F1}]"));
+
+            if (fine.MinEdtMm < 1.0f)
+                for (int k = -1; k <= 1; k++)
+                    for (int j = -1; j <= 1; j++)
+                        for (int i = -1; i <= 1; i++)
+                        {
+                            Vector3 q = fine.WorstAt + 0.5f * new Vector3(i, j, k);
+                            (float hh, float cc) = f.EvaluateFluids(q);
+                            _out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"DBG {q}: r {MathF.Sqrt(q.X * q.X + q.Y * q.Y):F2} D {f.Distance(q):F3} hot {hh:F3} cold {cc:F3}"));
+                        }
+            foreach ((string name, GridStats s) in new[] { ("coarse", coarse), ("critical", crit), ("fine", fine) })
+            {
+                Assert.True(s.Leak == 0, $"{family}/{name}: {s.Leak} leak voxels (hot ∩ cold)");
+                Assert.True(s.MinColdSdfAtHot >= 1.0f, $"{family}/{name}: hot/cold SDF separation {s.MinColdSdfAtHot:F3} mm < 1.0 mm");
+                Assert.True(s.MinEdtMm >= 1.0f - 1e-3f, $"{family}/{name}: EDT minDist(hot, cold) {s.MinEdtMm:F3} mm < 1.0 mm");
+                Assert.True(s.HotMaxAbsX < 98f && s.HotMaxAbsY < 70f, $"{family}/{name}: hot reaches |x| {s.HotMaxAbsX} / |y| {s.HotMaxAbsY}");
+                Assert.True(s.ColdMaxAbsZ < 100f && s.ColdMaxAbsY < 70f, $"{family}/{name}: cold reaches |z| {s.ColdMaxAbsZ} / |y| {s.ColdMaxAbsY}");
+            }
+            Assert.True(coarse.Hot > 0 && coarse.Cold > 0);
+            // box-face exclusivity: hot touches z = ±155 (zmin / zmax), cold touches x = ±100 (xmin / xmax)
+            Assert.True(coarse.HotMinZ <= -154f && coarse.HotMaxZ >= 154f, $"{family}: hot z range [{coarse.HotMinZ}, {coarse.HotMaxZ}]");
+            Assert.True(coarse.ColdMinX <= -99f && coarse.ColdMaxX >= 99f, $"{family}: cold x range [{coarse.ColdMinX}, {coarse.ColdMaxX}]");
+            Assert.True(f.Hot(new Vector3(0f, 0f, -154.95f)) < 0f && f.Hot(new Vector3(0f, 0f, 154.95f)) < 0f, $"{family}: hot stubs must be open");
+            Assert.True(f.Cold(new Vector3(99.95f, 0f, 73f)) < 0f && f.Cold(new Vector3(-99.95f, 0f, -73f)) < 0f, $"{family}: cold stubs must be open");
+            Assert.True(f.Cold(new Vector3(0f, 0f, -154.95f)) > 0f && f.Hot(new Vector3(99.95f, 0f, 73f)) > 0f, $"{family}: ports must be exclusive");
+        }
+
+        // =============================================================================================================
+        // Hard CI gate 2: 40 mm slice — solid fraction, balance, O6 screening
+        // =============================================================================================================
+
+        [Theory]
+        [MemberData(nameof(V2Families))]
+        public void All_V2_Families_Meet_SolidFraction_Balance_And_Screening_Gates(string family)
+        {
+            (TwoFluidFieldSpec spec, SealNoseManifoldField f) = SliceSpec(family);
+            const float dx = 1.2f, half = 20f, rr = PortManifold.CoreRadiusMm;
+            int n = (int)MathF.Round(2f * rr / dx), nz = (int)MathF.Round(2f * half / dx);
+            long inside = 0, hot = 0, cold = 0;
+            var gate = new object();
+            Parallel.For(0, nz, k =>
+            {
+                long li = 0, lh = 0, lc = 0;
+                for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                    {
+                        var p = new Vector3(-rr + (i + 0.5f) * dx, -rr + (j + 0.5f) * dx, -half + (k + 0.5f) * dx);
+                        if (PortManifold.SliceDomainSdf(p, half) > 0f) continue;
+                        li++;
+                        (float h, float c) = f.EvaluateFluids(p);
+                        if (h < 0f) lh++; else if (c < 0f) lc++;
+                    }
+                lock (gate) { inside += li; hot += lh; cold += lc; }
+            });
+            float solid = 1f - (float)(hot + cold) / inside;
+            float balance = (float)hot / (hot + cold);
+
+            TwoFluidScreeningResult r = TwoFluidScreeningSolver.Run(spec, SealNoseExplorer.ScreeningOptions(dx));
+            _out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{family}: SolidFraction {solid:F3} | Hot/(Hot+Cold) {balance:F3} | O6 dx {r.CellSizeMm:F2}: hotConn {r.HotConnected} coldConn {r.ColdConnected} "
+                + $"conv {r.ThermalConverged} dP {r.MaxPressureDropPa:F2} Pa rec {r.HeatRecoveryCold:F3} EB {r.EnergyBalanceErrorPct:F2} %"));
+
+            Assert.InRange(solid, 0.24f, 0.48f);
+            Assert.InRange(balance, 0.38f, 0.62f);
+            Assert.True(r.HotConnected && r.ColdConnected, $"{family}: both fluids must be connected");
+            Assert.True(r.ThermalConverged, $"{family}: O6 thermal solution not converged / unphysical");
+            Assert.True(r.MaxPressureDropPa < 60f, $"{family}: dP {r.MaxPressureDropPa} Pa");
+            Assert.True(r.HeatRecoveryCold > 0.05f, $"{family}: recovery {r.HeatRecoveryCold}");
+        }
+
+        // =============================================================================================================
+        // Hard CI gate 3: branching_gills — constant gap over all radii (Auflage 2)
+        // =============================================================================================================
+
         [Fact]
-        public void Helical_Diagrid_Adds_Material_Over_The_Smooth_Shell()
+        public void BranchingGills_Has_Consistent_Gap_Across_Radii()
+        {
+            (_, SealNoseManifoldField f) = SliceSpec(SealNoseFamilyGenerators.BranchingGills);
+            float Band(float r0, float r1)
+            {
+                double fluidArc = 0; long channels = 0;
+                for (float r = r0; r <= r1 + 1e-3f; r += 1f)
+                {
+                    int m = (int)MathF.Ceiling(2f * MathF.PI * r / 0.05f);
+                    float dTh = 2f * MathF.PI / m;
+                    var fluid = new bool[m];
+                    for (int i = 0; i < m; i++)
+                    {
+                        float th = i * dTh;
+                        (float h, float c) = f.EvaluateFluids(new Vector3(r * MathF.Cos(th), r * MathF.Sin(th), 0f));
+                        fluid[i] = h < 0f || c < 0f;
+                    }
+                    for (int i = 0; i < m; i++)
+                    {
+                        if (!fluid[i]) continue;
+                        fluidArc += r * dTh;
+                        if (!fluid[(i + m - 1) % m]) channels++;
+                    }
+                }
+                return channels > 0 ? (float)(fluidArc / channels) : float.PositiveInfinity;
+            }
+            float inner = Band(13f, 25f), mid = Band(25f, 38f), outer = Band(38f, 51f);
+            _out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"branching_gills mean gap: inner {inner:F2} | mid {mid:F2} | outer {outer:F2} mm"));
+            Assert.InRange(inner, 2.0f, 5.2f);
+            Assert.InRange(mid, 2.0f, 5.2f);
+            Assert.InRange(outer, 2.0f, 5.2f);
+        }
+
+        // =============================================================================================================
+        // Shell, renderer, K1
+        // =============================================================================================================
+
+        [Fact]
+        public void Helical_Diagrid_Adds_Material_Over_The_Smooth_Shell_And_Fades_Before_The_Plena()
         {
             Func<Vector3, float> smooth = SealNoseShellRibs.OuterBodySdf(SealNoseShellRibs.Smooth, withFlange: false);
             Func<Vector3, float> ribbed = SealNoseShellRibs.OuterBodySdf(SealNoseShellRibs.HelicalDiagrid, withFlange: false);
@@ -118,8 +391,27 @@ namespace FluidForge.Tests.SealNose
             }
             Assert.True(vr > vs, $"ribbed {vr} vs smooth {vs}");
 
+            // no rib beyond |z| = 50 (plena) and none around the side stubs
+            foreach (string mode in new[] { SealNoseShellRibs.HelicalDiagrid, SealNoseShellRibs.LoadPathTapered, SealNoseShellRibs.OrganicVein })
+            {
+                IReinforcementSource src = SealNoseShellRibs.CreateRibSource(mode, 5f, 4f, 8)!;
+                for (float z = -155f; z <= 155f; z += 1f)
+                    for (float th = 0f; th < 2f * MathF.PI; th += 0.05f)
+                    {
+                        var p = new Vector3(55f * MathF.Cos(th), 55f * MathF.Sin(th), z);
+                        if (MathF.Abs(z) >= SealNoseShellRibs.RibFadeEndAbsZMm) Assert.Equal(0f, src.EvaluateHeightMm(p));
+                    }
+                Assert.Equal(0f, src.EvaluateHeightMm(new Vector3(80f, 0f, 73f)));
+                Assert.Equal(0f, src.EvaluateHeightMm(new Vector3(-80f, 0f, -73f)));
+            }
+            Assert.Equal(0f, SealNoseShellRibs.NozzleFade(new Vector3(70f, 0f, 60f)));
+
             Func<Vector3, float> flanged = SealNoseShellRibs.OuterBodySdf(SealNoseShellRibs.Smooth, withFlange: true);
-            Assert.True(flanged(new Vector3(64f, 0f, -100f)) < 0f);
+            Assert.True(flanged(new Vector3(72f, 0f, -103f)) < 0f);
+            Assert.True(flanged(new Vector3(72f, 0f, -96f)) > 0f, "flange stays below the lower plenum");
+            Vector3 bmin = SealNoseShellRibs.BoundsMin, bmax = SealNoseShellRibs.BoundsMax;
+            Assert.Equal(new Vector3(-103f, -78f, -158f), bmin);
+            Assert.Equal(new Vector3(103f, 78f, 158f), bmax);
             foreach (string mode in SealNoseShellRibs.AllModes) SealNoseShellRibs.BuildFemShellSpec(mode).Validate();
         }
 
@@ -190,6 +482,19 @@ namespace FluidForge.Tests.SealNose
 
             float fRaw = SolidFraction(raw), fBiased = SolidFraction(biased);
             Assert.InRange(fBiased, fRaw - 0.02f, fRaw + 0.02f);
+        }
+
+        [Fact]
+        public void Sdfs_From_Uses_The_Manifold_Single_Source_Of_Truth()
+        {
+            (TwoFluidFieldSpec spec, SealNoseManifoldField f) = FullSpec(SealNoseFamilyGenerators.PlatesBaseline);
+            SealNoseSdfs s = SealNoseSdfs.From(spec, SealNoseShellRibs.Smooth);
+            foreach (Vector3 p in Probes)
+            {
+                Assert.Equal(f.Hot(p), s.Hot(p));
+                Assert.Equal(f.Cold(p), s.Cold(p));
+                Assert.Equal(MathF.Max(spec.DomainSdf(p), -MathF.Min(f.Hot(p), f.Cold(p))), s.CoreSolid(p));
+            }
         }
 
         [Fact]

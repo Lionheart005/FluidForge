@@ -131,30 +131,29 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
 
         private static readonly (string Name, string Family, DeepRange[] Ranges)[] DeepFamilies =
         {
-            ("tpms_hybrid_deep", SealNoseFamilyGenerators.TpmsHybrid, new[]
+            // V2 (Phase 2A): minimal re-mapping onto the six V2 families; the full V2 deepening follows in Phase 2B.
+            ("macro_tpms_hybrid_deep", SealNoseFamilyGenerators.MacroTpmsHybrid, new[]
             {
-                new DeepRange("CellSizeMm", 4.5, 11.0), new DeepRange("StretchZ", 0.8, 3.0), new DeepRange("TwistDegPerMm", -1.5, 1.5),
-                new DeepRange("KindWeightGyroid", 0.3, 1.0), new DeepRange("KindWeightSchwarzD", 0.0, 0.7), new DeepRange("KindWeightSplitP", 0.0, 0.5),
-                new DeepRange("WallMm", 0.8, 1.1)
+                new DeepRange("CellSizeMm", 8.5, 13.0), new DeepRange("StretchZ", 1.8, 3.4), new DeepRange("TwistDegPerMm", -0.45, 0.45),
+                new DeepRange("KindWeightGyroid", 0.3, 1.0), new DeepRange("KindWeightSchwarzD", 0.0, 0.7), new DeepRange("KindWeightSplitP", 0.0, 0.3),
+                new DeepRange("WallMm", 1.1, 1.4)
             }),
-            ("pattern_sponge_deep", SealNoseFamilyGenerators.PatternSponge, new[]
+            ("flow_sponge_deep", SealNoseFamilyGenerators.FlowSponge, new[]
             {
-                new DeepRange("DomainSizeMm", 14, 28), new DeepRange("GridSize", 36, 36, true), new DeepRange("Steps", 50, 140, true),
-                new DeepRange("DiffA", 0.06, 0.16), new DeepRange("TwistDegPerMm", -1.0, 1.0), new DeepRange("IsoLevel", -0.15, 0.15),
-                new DeepRange("WallMm", 0.8, 1.1)
+                new DeepRange("DomainSizeMm", 30, 44), new DeepRange("GridSize", 26, 34, true), new DeepRange("Steps", 55, 110, true),
+                new DeepRange("DiffA", 0.10, 0.18), new DeepRange("TwistDegPerMm", -0.45, 0.45), new DeepRange("IsoLevel", -0.15, 0.15),
+                new DeepRange("WallMm", 1.1, 1.4)
             }),
-            ("folded_wave_deep", SealNoseFamilyGenerators.FoldedWave, new[]
+            ("bio_lamella_ribbon_deep", SealNoseFamilyGenerators.BioLamellaRibbon, new[]
             {
-                new DeepRange("RadiusMm", 26, 38), new DeepRange("LobeCount", 24, 48, true), new DeepRange("FoldDepth", 16, 26),
-                new DeepRange("Harmonic2", -0.6, 0.6), new DeepRange("Harmonic3", -0.8, 0.8), new DeepRange("TwistDegPerMm", -1.0, 1.0),
-                new DeepRange("WallMm", 0.8, 1.1)
+                new DeepRange("PitchMm", 3.5, 4.8), new DeepRange("WaveAmpMm", 2.0, 8.0), new DeepRange("WavePeriodMm", 28, 65),
+                new DeepRange("OrganicNoiseMm", 0.5, 3.5), new DeepRange("BreathAmp", 0.0, 0.25), new DeepRange("TwistDegPerMm", -0.45, 0.45),
+                new DeepRange("WallMm", 1.1, 1.4)
             }),
-            ("vascular_coral_deep", SealNoseFamilyGenerators.VascularCoral, new[]
+            ("branching_gills_deep", SealNoseFamilyGenerators.BranchingGills, new[]
             {
-                new DeepRange("PrimaryCount", 10, 14, true), new DeepRange("BranchDepth", 2, 4, true), new DeepRange("SecondaryFreq", 0.1, 0.3),
-                new DeepRange("TwistDegPerMm", -1.5, 1.5), new DeepRange("CounterRotation", 0.4, 1.5), new DeepRange("AxialModulation", 0.1, 0.35),
-                new DeepRange("RadialBias", -0.2, 0.3), new DeepRange("HubRadiusMm", 4, 10), new DeepRange("TwigSpreadDeg", 25, 55),
-                new DeepRange("Jitter", 0.2, 0.7), new DeepRange("WallMm", 0.8, 1.1)
+                new DeepRange("HubRadiusMm", 8, 12), new DeepRange("N0", 7, 10, true), new DeepRange("SwayDeg", 0, 18),
+                new DeepRange("RippleAmp", 0, 0.35), new DeepRange("TwistDegPerMm", -0.45, 0.45), new DeepRange("WallMm", 1.1, 1.4)
             })
         };
 
@@ -165,16 +164,16 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             return d;
         }
 
-        private static Dictionary<string, double> TpmsParent() => P(("CellSizeMm", 7), ("StretchZ", 2.0), ("KindWeightGyroid", 1),
-            ("KindWeightSchwarzD", 0), ("KindWeightSplitP", 0), ("TwistDegPerMm", 0), ("WallMm", 1.0));
+        private static Dictionary<string, double> TpmsParent() => P(("CellSizeMm", 10.5), ("StretchZ", 2.5), ("KindWeightGyroid", 1),
+            ("KindWeightSchwarzD", 0.3), ("KindWeightSplitP", 0), ("TwistDegPerMm", 0), ("WallMm", 1.2));
 
         private static (string FamA, Dictionary<string, double> PA, string FamB, Dictionary<string, double> PB)[] CrossoverPairs() => new[]
         {
-            (SealNoseFamilyGenerators.TpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.PlatesBaseline, P(("PitchMm", 2.4), ("WallMm", 1.0))),
-            (SealNoseFamilyGenerators.TpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.VascularCoral, P(("PrimaryCount", 12), ("BranchDepth", 3), ("WallMm", 1.0))),
-            (SealNoseFamilyGenerators.TpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.PatternSponge, P(("DomainSizeMm", 22), ("WallMm", 1.0))),
-            (SealNoseFamilyGenerators.TpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.FoldedWave, P(("LobeCount", 32), ("FoldDepth", 20), ("WallMm", 1.0))),
-            (SealNoseFamilyGenerators.PatternSponge, P(("DomainSizeMm", 22), ("WallMm", 1.0)), SealNoseFamilyGenerators.CppnOrganic, P(("Frequency", 4), ("SymmetryFold", 6), ("WallMm", 1.0)))
+            (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.PlatesBaseline, P(("PitchMm", 4.0), ("WallMm", 1.2))),
+            (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.BranchingGills, P(("N0", 10), ("WallMm", 1.2))),
+            (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.FlowSponge, P(("DomainSizeMm", 36), ("WallMm", 1.2))),
+            (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.BioLamellaRibbon, P(("PitchMm", 4.1), ("WallMm", 1.2))),
+            (SealNoseFamilyGenerators.FlowSponge, P(("DomainSizeMm", 36), ("WallMm", 1.2)), SealNoseFamilyGenerators.BioLamellaRibbon, P(("PitchMm", 4.1), ("WallMm", 1.2)))
         };
 
         // =============================================================================================================
@@ -231,8 +230,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 }
             }
 
-            // optional plates reference (Pitch 2.4)
-            res.PlatesReference = NewVariant("plates_baseline_ref_p2.4", "reference", SealNoseFamilyGenerators.PlatesBaseline, P(("PitchMm", 2.4), ("WallMm", 1.0)), 0);
+            // optional plates reference (V2 default: Pitch 4.0, wall 1.2)
+            res.PlatesReference = NewVariant("plates_baseline_ref_p4.0", "reference", SealNoseFamilyGenerators.PlatesBaseline, P(("PitchMm", 4.0), ("WallMm", 1.2)), 0);
             Screen(res.PlatesReference, cellSizeMm, out _);
             Console.WriteLine($"[phase3/ref] {Row(res.PlatesReference)}");
 

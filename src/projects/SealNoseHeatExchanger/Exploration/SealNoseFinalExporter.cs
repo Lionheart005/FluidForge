@@ -23,7 +23,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
     /// </summary>
     public static class SealNoseFinalExporter
     {
-        public const string DefaultVariantId = "tpms_hybrid_deep_08";
+        public const string DefaultVariantId = "macro_tpms_hybrid_default";
 
         private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -106,27 +106,18 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             return FallbackWinner();
         }
 
-        /// <summary>Resolved parameters of tpms_hybrid_deep_08 as stored in phase3_results.json.</summary>
+        /// <summary>V2 placeholder fallback (Phase 2A): macro_tpms_hybrid defaults, seed 0. The real winner comes from Phase 3.</summary>
         public static SealNosePhase3Variant FallbackWinner()
         {
-            var prm = new Dictionary<string, double>(StringComparer.Ordinal)
-            {
-                ["KindWeightGyroid"] = 0.659540132776711,
-                ["KindWeightSchwarzD"] = 0.5542394153043358,
-                ["KindWeightSplitP"] = 0.06027259009841507,
-                ["CellSizeMm"] = 6.617826209361159,
-                ["StretchZ"] = 2.868498442591239,
-                ["TwistDegPerMm"] = -0.7508400561376057,
-                ["WallMm"] = 0.9125015663194407
-            };
+            Dictionary<string, double> prm = SealNoseFamilyGenerators.DefaultParameters(SealNoseFamilyGenerators.MacroTpmsHybrid);
             return new SealNosePhase3Variant
             {
                 Id = DefaultVariantId,
-                Stage = "deep",
-                Family = SealNoseFamilyGenerators.TpmsHybrid,
+                Stage = "default",
+                Family = SealNoseFamilyGenerators.MacroTpmsHybrid,
                 Parameters = prm,
-                Seed = 109,
-                WallMm = 0.9125016f
+                Seed = 0,
+                WallMm = SealNoseFamilyGenerators.WallMm(SealNoseFamilyGenerators.MacroTpmsHybrid, prm)
             };
         }
 

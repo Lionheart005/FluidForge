@@ -1,19 +1,22 @@
 {
   // SealNoseHeatExchanger -- Project Settings (Single Source of Truth). Brief: .plans/brief_seal_nose_heat_exchanger.md
+  // V2 (plan_seal_nose_v2_rebuild.md): 4-port manifold (axial hot bells z = ±155, cold ring plena + Ø40 side stubs x = ±100)
+  // and six large-cell families (wall 1.1–1.4 mm, gap 2.4–4.5 mm, solid 25–48 %).
   // Default generator = run 0 (plates_baseline). Every other family runs through its named generator in workflow.json
   // with its own BaseParameters / ParameterBounds (SealNoseFamilyGenerators.DescribeParameters). No family has precedence.
   "$schema": "../../../schemas/project.schema.json",
   "BaseParameters": {
-    "PitchMm": 3.2,
+    "PitchMm": 4.0,
     "RotationDeg": 0.0,
-    "WallMm": 1.0
+    "WallMm": 1.2
   },
   "ParameterBounds": {
-    "PitchMm":     { "Min": 2.0, "Max": 8.0 },
+    "PitchMm":     { "Min": 3.4, "Max": 4.8 },
     "RotationDeg": { "Min": 0.0, "Max": 180.0 },
-    "WallMm":      { "Min": 0.8, "Max": 2.0 }
+    "WallMm":      { "Min": 1.1, "Max": 1.4 }
   },
-  // FamilyIndex: default generator family (0 = plates_baseline … 6 = voronoi_ribbon)
+  // FamilyIndex: default generator family (0 plates_baseline, 1 bio_lamella_ribbon, 2 macro_tpms_hybrid,
+  //              3 branching_gills, 4 flow_sponge, 5 hybrid_morph)
   // Seed: base seed (the effective seed per variant is stored as metric SealNose_Seed)
   // RibModeIndex: shell for --export-hires (0 smooth, 1 helical_diagrid, 2 load_path_tapered, 3 organic_vein)
   "OptimizationTargets": {
