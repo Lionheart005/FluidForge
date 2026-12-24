@@ -497,6 +497,142 @@ namespace FluidForge.Tests.SealNose
             }
         }
 
+        // =============================================================================================================
+        // Phase 2B
+        // =============================================================================================================
+
+        [Fact]
+        public void CfdRunner_BuildOptions_Uses_Stabilized_K2_And_FourRegion_Ambient_For_FullPart()
+        {
+            SealNoseCfdSettings s = SealNoseCfdSettings.FullPartPreset();
+            Assert.Equal(1.4f, s.BaseCellSizeMm);
+            Assert.Equal((1, 1), (s.SurfaceLevelMin, s.SurfaceLevelMax));
+            Assert.Equal((8, 1200), (s.MpiCores, s.MaxIterations));
+            FluidForge.Solvers.OpenFoam.OpenFoamOptions o = SealNoseCfdRunner.BuildOptions(s, "hot.stl", "cold.stl", "solid.stl", 0.005f, 1e-3f);
+            var cht = o.Cht!;
+            Assert.True(cht.Enabled);
+            Assert.True(cht.UseCellLimitedGrad);
+            Assert.Equal(0.333f, cht.LaplacianLimiter);
+            Assert.Equal(2, cht.NonOrthogonalCorrectors);
+            Assert.False(cht.UseFirstOrderConvection);
+            Assert.Equal((0.2f, 0.5f, 0.7f), (cht.RelaxationP, cht.RelaxationU, cht.RelaxationH));
+            Assert.Equal(60, cht.SnappyMaxNonOrtho);
+            Assert.Equal(3f, cht.SnappyMaxInternalSkewness);
+            Assert.Equal(5, cht.SnappyNSmoothPatch);
+            Assert.Equal(4, cht.Regions.Count);
+
+            var hot = Assert.Single(cht.Regions, r => r.Name == "hot");
+            Assert.Equal(("Fluid", "Air_5C", "laminar", "hot.stl"), (hot.Kind, hot.MaterialPreset, hot.TurbulenceModel, hot.SurfaceFile));
+            Assert.Equal(new[] { "zmin" }, hot.InletPatches);
+            Assert.Equal(new[] { "zmax" }, hot.OutletPatches);
+            Assert.Equal(new[] { 0f, 0f, 1f }, hot.InletDirection);
+            Assert.Equal(15f / 3600f, hot.VolumetricFlowRate, 6);
+            Assert.Equal(293.15f, hot.InletTemperatureK, 3);
+
+            var cold = Assert.Single(cht.Regions, r => r.Name == "cold");
+            Assert.Equal(("Fluid", "Air_5C", "laminar", "cold.stl"), (cold.Kind, cold.MaterialPreset, cold.TurbulenceModel, cold.SurfaceFile));
+            Assert.Equal(new[] { "xmax" }, cold.InletPatches);
+            Assert.Equal(new[] { "xmin" }, cold.OutletPatches);
+            Assert.Equal(new[] { -1f, 0f, 0f }, cold.InletDirection);
+            Assert.Equal(15f / 3600f, cold.VolumetricFlowRate, 6);
+            Assert.Equal(268.15f, cold.InletTemperatureK, 3);
+
+            var solid = Assert.Single(cht.Regions, r => r.Name == "solid");
+            Assert.Equal(("Solid", "PA12", "solid.stl"), (solid.Kind, solid.MaterialPreset, solid.SurfaceFile));
+
+            var amb = Assert.Single(cht.Regions, r => r.Name == "ambient");
+            Assert.Equal(("Solid", "Custom", ""), (amb.Kind, amb.MaterialPreset, amb.SurfaceFile));
+            Assert.Equal(1e-4f, amb.CustomThermalConductivityWmK);
+            Assert.Equal(1.2f, amb.CustomDensityKgM3);
+            Assert.Equal(1005f, amb.CustomSpecificHeatJkgK);
+            Assert.Equal(new[] { 0.095f, 0.068f, 0.150f }, amb.InsidePoint);
+            var ip = new Vector3(amb.InsidePoint[0], amb.InsidePoint[1], amb.InsidePoint[2]) * 1000f;
+            Assert.True(PortManifold.FullDomainSdf(ip) > 5f, "ambient seed must lie outside the part");
+            var sliceAmb = Assert.Single(SealNoseCfdRunner.BuildOptions(SealNoseCfdSettings.SlicePreset(), "h", "c", "s", 0.005f, 1e-3f).Cht!.Regions, r => r.Name == "ambient");
+            Assert.Equal(new[] { 0.052f, 0.052f, 0.0f }, sliceAmb.InsidePoint);
+            Assert.True(PortManifold.SliceDomainSdf(new Vector3(52f, 52f, 0f)) > 5f);
+
+            // slice preset: 0.40 mm walls, cold counterflow zmax → zmin, ambient background too
+            SealNoseCfdSettings sl = SealNoseCfdSettings.SlicePreset();
+            Assert.Equal(0.40f, sl.BaseCellSizeMm / (1 << sl.SurfaceLevelMax), 3);
+            var sliceCold = Assert.Single(SealNoseCfdRunner.BuildOptions(sl, "h", "c", "s", 0.005f, 1e-3f).Cht!.Regions, r => r.Name == "cold");
+            Assert.Equal(new[] { "zmax" }, sliceCold.InletPatches);
+            Assert.Equal(new[] { 0f, 0f, -1f }, sliceCold.InletDirection);
+
+            // conservative retry numerics + trigger
+            SealNoseCfdSettings r2 = s.ConservativeRetry();
+            Assert.True(r2.UseFirstOrderConvection);
+            Assert.Equal((3, 0.15f, 0.4f, 0.6f, 1200), (r2.NonOrthogonalCorrectors, r2.RelaxationP, r2.RelaxationU, r2.RelaxationH, r2.MaxIterations));
+            Assert.False(r2.AutoRetry);
+            Assert.NotNull(SealNoseCfdRunner.NeedsRetry(new SealNoseCfdRecord { Error = "Solver failed: SIGFPE" }, s));
+            Assert.NotNull(SealNoseCfdRunner.NeedsRetry(new SealNoseCfdRecord { CfdHeatRecovery = 0.3f, CfdPressureDropPa = 5f, CfdEnergyBalanceErrorPct = 3.1f }, s));
+            Assert.Null(SealNoseCfdRunner.NeedsRetry(new SealNoseCfdRecord { CfdHeatRecovery = 0.3f, CfdPressureDropPa = 5f, CfdEnergyBalanceErrorPct = 1.0f }, s));
+        }
+
+        [Fact]
+        public void FinalExporter_Rejects_Coarse_VoxelSize_Above_0p30mm()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "ff-sealnose-final-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Assert.Throws<ArgumentOutOfRangeException>(() => SealNoseFinalExporter.ExportFinalBundle(root, voxelSizeMm: 0.65f));
+                Assert.Throws<ArgumentOutOfRangeException>(() => SealNoseFinalExporter.ExportFinalBundle(root, voxelSizeMm: 0.31f));
+                Assert.False(Directory.Exists(root), "the guard must fire before any file is written");
+                SealNoseFinalExporter.ValidateVoxelSize(0.22f);
+                SealNoseFinalExporter.ValidateVoxelSize(0.30f);
+                Assert.Equal(0.22f, SealNoseFinalExporter.DefaultVoxelSizeMm);
+                Assert.Equal(4, SealNoseFinalExporter.CutVariants.Count);
+                Assert.InRange(SealNoseFinalExporter.CoreSolidFraction(35, 30, 35), 0.349, 0.351);
+                // core-zone fraction: hot x > 1, cold x < −1 → solid slab |x| ≤ 1 of a r = 53 disc ≈ 2·2·53 / (π·53²) ≈ 0.024
+                double cz = SealNoseFinalExporter.CoreZoneSolidFraction(p => 1f - p.X, p => p.X + 1f, 1f);
+                Assert.InRange(cz, 0.015, 0.035);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        [Fact]
+        public void Phase2B_Helpers_TrappedFluid_B8Filter_And_Fem_Clamp()
+        {
+            // two disconnected boxes along z; only the one touching z ≥ 9 is seeded → half the fluid is trapped
+            Func<Vector3, float> two = p => MathF.Min(
+                MathF.Max(MathF.Abs(p.X) - 3f, MathF.Max(MathF.Abs(p.Y) - 3f, MathF.Abs(p.Z - 6f) - 4f)),
+                MathF.Max(MathF.Abs(p.X) - 3f, MathF.Max(MathF.Abs(p.Y) - 3f, MathF.Abs(p.Z + 6f) - 4f)));
+            float trapped = SealNoseExplorer.TrappedFluidFraction(two, new Vector3(-5f, -5f, -10f), new Vector3(5f, 5f, 10f), 1f, p => p.Z >= 9f);
+            Assert.InRange(trapped, 0.35f, 0.55f);
+            Assert.Equal(0f, SealNoseExplorer.TrappedFluidFraction(two, new Vector3(-5f, -5f, -10f), new Vector3(5f, 5f, 10f), 1f, p => MathF.Abs(p.Z) >= 9f));
+
+            var ok = new SealNoseVariantRecord
+            {
+                Id = "x", Family = SealNoseFamilyGenerators.FlowSponge, ThermalConverged = true, HotConnected = true, ColdConnected = true,
+                EnergyBalanceErrorPct = 1f, HeatRecoveryCold = 0.3f, MaxPressureDropPa = 10f,
+                Descriptors = { [SealNoseExplorer.DescriptorPrefix + "SolidFraction"] = 0.35f, [SealNoseExplorer.DescriptorPrefix + "HotColdBalance"] = 0.5f }
+            };
+            Assert.True(SealNoseExplorer.PassesB8Filter(ok));
+            ok.ThermalConverged = false;
+            Assert.False(SealNoseExplorer.PassesB8Filter(ok));
+
+            Assert.Equal((-107f, -99f), (SealNoseFemRunner.FixZMin, SealNoseFemRunner.FixZMax));
+            Assert.Equal(1.8f, SealNoseFemRunner.VoxelStepMm);
+            Assert.True(SealNoseFemRunner.LoadZMin < PortManifold.TotalHalfLengthMm && SealNoseFemRunner.LoadZMin >= PortManifold.TotalHalfLengthMm - 20f);
+            foreach (string mode in SealNoseShellRibs.AllModes)
+            {
+                Func<Vector3, float> shell = SealNoseFemRunner.ShellSdf(mode);
+                Assert.True(shell(new Vector3(SealNoseShellRibs.BoltCircleRadiusMm + 5f, 0f, SealNoseShellRibs.FlangeZMm)) < 0f, $"{mode}: flange solid at the clamp band");
+                float zLoad = PortManifold.TotalHalfLengthMm - 5f;
+                float rWall = PortManifold.BodyRadius(zLoad, out _) - 0.5f * SealNoseFemRunner.ShellWallMm; // mid-plane of the 2.6 mm stub wall
+                Assert.True(shell(new Vector3(0f, rWall, zLoad)) < 0f, $"{mode}: top stub wall in the load band");
+            }
+
+            // hot header bias: |∇b| analytic, ramp only in |z| ∈ (97, 101)
+            PortManifold.HotHeaderBias(new Vector3(0f, 0f, 99f), out float g);
+            Assert.InRange(g, 11f, 11.5f);
+            PortManifold.HotHeaderBias(new Vector3(0f, 0f, 102f), out float g2);
+            Assert.Equal(0f, g2);
+        }
+
         [Fact]
         public void Streaming_Stl_Renderers_Write_NonEmpty_Png_From_Binary_Stl()
         {

@@ -30,6 +30,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public float MaxPressureDropPa { get; set; }
         public float TotalHeatTransferW { get; set; }
         public float EnergyBalanceErrorPct { get; set; }
+        /// <summary>O6 thermal solution converged and physical (K3/B8 flag of <see cref="TwoFluidScreeningResult"/>).</summary>
+        public bool ThermalConverged { get; set; }
         public double RuntimeMs { get; set; }
         public int Cells { get; set; }
         public float CellSizeMm { get; set; }
@@ -67,7 +69,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public static string ScreeningDir(string repoRoot) => Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "screening");
 
         /// <summary>Air_5C + PA12 at 15 m³/h per fluid, 293.15 K hot / 268.15 K cold.</summary>
-        public static TwoFluidScreeningOptions ScreeningOptions(float cellSizeMm)
+        public static TwoFluidScreeningOptions ScreeningOptions(float cellSizeMm, int maxTotalCells = 250_000)
         {
             FluidThermalProperties air = ThermalMaterials.Air5C;
             return new TwoFluidScreeningOptions
@@ -82,7 +84,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 HotInletTempK = PortManifold.HotInletTempK,
                 ColdInletTempK = PortManifold.ColdInletTempK,
                 TargetCellSizeMm = cellSizeMm,
-                MaxTotalCells = 250_000
+                MaxTotalCells = Math.Max(10_000, maxTotalCells)
             };
         }
 
@@ -184,7 +186,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public static List<SealNoseVariantRecord> LoadPhase1Results(string path)
             => JsonSerializer.Deserialize<List<SealNoseVariantRecord>>(File.ReadAllText(path), Json) ?? new List<SealNoseVariantRecord>();
 
-        public static SealNoseVariantRecord ScreenVariant(string family, int seed, Dictionary<string, double> parameters, float cellSizeMm)
+        public static SealNoseVariantRecord ScreenVariant(string family, int seed, Dictionary<string, double> parameters, float cellSizeMm,
+            int maxTotalCells = 250_000)
         {
             var rec = new SealNoseVariantRecord
             {
@@ -196,7 +199,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             try
             {
                 TwoFluidFieldSpec spec = BuildVariantSliceSpec(family, rec.Parameters, seed);
-                TwoFluidScreeningResult r = TwoFluidScreeningSolver.Run(spec, ScreeningOptions(cellSizeMm));
+                TwoFluidScreeningResult r = TwoFluidScreeningSolver.Run(spec, ScreeningOptions(cellSizeMm, maxTotalCells));
+                rec.ThermalConverged = r.ThermalConverged;
                 rec.HotConnected = r.HotConnected;
                 rec.ColdConnected = r.ColdConnected;
                 rec.HeatRecoveryCold = r.HeatRecoveryCold;
@@ -516,6 +520,471 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             };
             File.WriteAllText(Path.Combine(outputDir, "descriptor.json"), JsonSerializer.Serialize(desc, Json));
             Console.WriteLine(Inv($"[p2_fast] {v.Id}: {sw.Elapsed.TotalSeconds:F1} s | tris H={sHot.TriangleCount} C={sCold.TriangleCount} S={sSolid.TriangleCount} | open H={hOpen} C={cOpen} S={sOpen} | nm H={hNm} C={cNm} S={sNm} | volS={sSolid.VolumeMm3:F0} volF={sHot.VolumeMm3 + sCold.VolumeMm3:F0}"));
+        }
+
+        // =============================================================================================================
+        // Phase 2B — 3.1 Visual / geometry survey (6 families × 4 seeds)
+        // =============================================================================================================
+
+        /// <summary>Seed 0 = family defaults, seeds 1..3 = <see cref="SealNoseFamilyGenerators.SampleRandomParameters"/>.</summary>
+        public static readonly int[] V2SurveySeeds = { 0, 1, 2, 3 };
+        /// <summary>Uniform 40 mm core slice (halfLen = 20 mm) for O6 screening AND 3D slice CFD (identical geometry).</summary>
+        public const float V2SliceHalfLenMm = 20f;
+        public const float V2ScreeningCellMm = 1.1f;
+        public const int V2ScreeningMaxCells = 600_000;
+
+        // hard pre-CFD gates
+        public const float GateSolidMin = 0.25f, GateSolidMax = 0.48f;
+        public const float GateBalanceMin = 0.40f, GateBalanceMax = 0.60f;
+        public const float GateGapMinMm = 2.0f, GateGapMaxMm = 5.0f;
+
+        public static string Phase3Dir(string repoRoot) => Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase3");
+
+        /// <summary>One survey row (gates + paths).</summary>
+        public sealed class SurveyEntry
+        {
+            public string Id { get; set; } = "";
+            public string Family { get; set; } = "";
+            public int Seed { get; set; }
+            public Dictionary<string, double> Parameters { get; set; } = new(StringComparer.Ordinal);
+            public float SolidFraction { get; set; }
+            public float HotColdBalance { get; set; }
+            public float GapP50Mm { get; set; }
+            public int HotColdLeakVoxels { get; set; }
+            public bool PassSolid { get; set; }
+            public bool PassBalance { get; set; }
+            public bool PassGap { get; set; }
+            public bool PassLeak { get; set; }
+            public bool PassAll { get; set; }
+            public string? Error { get; set; }
+        }
+
+        /// <summary>Hard pre-CFD gates (pure function, also used by the tests).</summary>
+        public static (bool Solid, bool Balance, bool Gap, bool Leak) EvaluatePreCfdGates(float solid, float balance, float gapP50, int leaks)
+            => (solid >= GateSolidMin && solid <= GateSolidMax,
+                balance >= GateBalanceMin && balance <= GateBalanceMax,
+                gapP50 >= GateGapMinMm && gapP50 <= GateGapMaxMm,
+                leaks == 0);
+
+        /// <summary>
+        /// Phase 3.1: renders per family the 2×2 seed contact sheet (z = 0), the full-part XZ section (y = 0, bells, both ring
+        /// plena, ±X cold stubs) and a 3D cut of the core, checks the hard pre-CFD gates for all 24 variants and writes
+        /// <c>phase3/survey_summary.json</c> + <c>logbook/v2_survey.md</c>.
+        /// </summary>
+        public static List<SurveyEntry> RunVisualSurvey(string repoRoot, float gateCellMm = 1.5f, float leakCellMm = 2.0f)
+        {
+            string media = MediaDir(repoRoot);
+            Directory.CreateDirectory(media);
+            var entries = new List<SurveyEntry>();
+            foreach (string family in SealNoseFamilyGenerators.AllFamilies)
+            {
+                var sw = Stopwatch.StartNew();
+                var fullSpecs = new List<TwoFluidFieldSpec>();
+                foreach (int seed in V2SurveySeeds)
+                {
+                    Dictionary<string, double> prm = VariantParameters(family, seed);
+                    var e = new SurveyEntry
+                    {
+                        Id = Inv($"{family}_s{seed:000}"), Family = family, Seed = seed,
+                        Parameters = new Dictionary<string, double>(SealNoseFamilyGenerators.ResolveParameters(family, prm), StringComparer.Ordinal)
+                    };
+                    try
+                    {
+                        TwoFluidFieldSpec full = BuildVariantFullSpec(family, e.Parameters, seed);
+                        fullSpecs.Add(full);
+                        SealNoseVariantRecord r = ScreenVariant(family, seed, e.Parameters, gateCellMm);
+                        if (r.Error != null) throw new InvalidOperationException(r.Error);
+                        e.SolidFraction = D(r, "SolidFraction");
+                        e.HotColdBalance = D(r, "HotColdBalance");
+                        e.GapP50Mm = D(r, "GapP50Mm");
+                        e.HotColdLeakVoxels = CountLeakVoxels(full, PortManifold.FullBoundsMin, PortManifold.FullBoundsMax, leakCellMm);
+                    }
+                    catch (Exception ex) { e.Error = ex.GetType().Name + ": " + ex.Message; }
+                    (e.PassSolid, e.PassBalance, e.PassGap, e.PassLeak) = EvaluatePreCfdGates(e.SolidFraction, e.HotColdBalance, e.GapP50Mm, e.HotColdLeakVoxels);
+                    e.PassAll = e.Error == null && e.PassSolid && e.PassBalance && e.PassGap && e.PassLeak;
+                    entries.Add(e);
+                    Console.WriteLine(Inv($"[3.1] {e.Id}: solid {e.SolidFraction:F3} bal {e.HotColdBalance:F3} gapP50 {e.GapP50Mm:F2} leak {e.HotColdLeakVoxels} → {(e.PassAll ? "PASS" : "FAIL")} {e.Error}"));
+                }
+
+                try
+                {
+                    if (fullSpecs.Count > 0)
+                    {
+                        WriteSeedContactSheet(fullSpecs, Path.Combine(media, $"v2_survey_{family}_seeds.png"), 360);
+                        WriteFluidPlaneSection(fullSpecs[0], Path.Combine(media, $"v2_survey_{family}_manifold_xz.png"), 520, 790,
+                            (u, v) => new Vector3(u, 0f, v), -103f, 103f, -158f, 158f);
+                        (Func<Vector3, float> hot, Func<Vector3, float> cold, Func<Vector3, float> core) = PortManifold.BuildFluidSdfs(fullSpecs[0]);
+                        Vector3 cmin = new(-PortManifold.CoreRadiusMm - 2f, -PortManifold.CoreRadiusMm - 2f, -PortManifold.CoreHalfLengthMm);
+                        SealNoseStlRenderer.RenderSdf(
+                            new[]
+                            {
+                                new RenderSdfLayer(p => MathF.Max(hot(p), MathF.Abs(p.Z) - PortManifold.CoreHalfLengthMm), SealNoseStlRenderer.HotColor),
+                                new RenderSdfLayer(p => MathF.Max(cold(p), MathF.Abs(p.Z) - PortManifold.CoreHalfLengthMm), SealNoseStlRenderer.ColdColor),
+                                new RenderSdfLayer(p => MathF.Max(core(p), MathF.Abs(p.Z) - PortManifold.CoreHalfLengthMm), SealNoseStlRenderer.SolidColor)
+                            },
+                            cmin, -cmin, Path.Combine(media, $"v2_survey_{family}_3d.png"),
+                            new RenderOptions { Width = 1000, Height = 640, SdfResolutionScale = 0.45f, SdfMaxSteps = 160, SectionZ = 0f, IsoCutY = 0f });
+                    }
+                }
+                catch (Exception ex) { Console.WriteLine($"[3.1] {family}: render failed: {ex.GetType().Name}: {ex.Message}"); }
+                Console.WriteLine(Inv($"[3.1] {family}: {sw.Elapsed.TotalSeconds:F1} s"));
+            }
+
+            string dir = Phase3Dir(repoRoot);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "survey_summary.json"), JsonSerializer.Serialize(entries, Json));
+
+            var md = new StringBuilder();
+            md.AppendLine("# V2 survey (Phase 3.1) — 6 families × 4 seeds");
+            md.AppendLine();
+            md.AppendLine(Inv($"Seed 0 = defaults, 1–3 = random samples. Gates: solid ∈ [{GateSolidMin:F2}, {GateSolidMax:F2}], hot/(hot+cold) ∈ [{GateBalanceMin:F2}, {GateBalanceMax:F2}], GapP50 ∈ [{GateGapMinMm:F1}, {GateGapMaxMm:F1}] mm (O6 label grid {gateCellMm:F2} mm, 40 mm slice), leak voxels = 0 (full part, {leakCellMm:F1} mm). Passed: {entries.Count(e => e.PassAll)}/{entries.Count}."));
+            md.AppendLine();
+            md.AppendLine("| Id | Solid | Balance | GapP50 [mm] | Leak | Pass |");
+            md.AppendLine("|---|---:|---:|---:|---:|---|");
+            foreach (SurveyEntry e in entries)
+                md.AppendLine(Inv($"| {e.Id} | {e.SolidFraction:F3} | {e.HotColdBalance:F3} | {e.GapP50Mm:F2} | {e.HotColdLeakVoxels} | {(e.PassAll ? "✔" : "✘ " + (e.Error ?? ""))} |"));
+            md.AppendLine();
+            md.AppendLine("Images per family: `media/v2_survey_<family>_seeds.png`, `_manifold_xz.png`, `_3d.png`.");
+            Directory.CreateDirectory(LogbookDir(repoRoot));
+            File.WriteAllText(Path.Combine(LogbookDir(repoRoot), "v2_survey.md"), md.ToString());
+            return entries;
+        }
+
+        /// <summary>Counts cell centres that are hot AND cold at the same time (must be 0).</summary>
+        public static int CountLeakVoxels(TwoFluidFieldSpec spec, Vector3 bmin, Vector3 bmax, float dx)
+        {
+            (Func<Vector3, float> hot, Func<Vector3, float> cold, _) = PortManifold.BuildFluidSdfs(spec);
+            int nx = Math.Max(1, (int)MathF.Ceiling((bmax.X - bmin.X) / dx)), ny = Math.Max(1, (int)MathF.Ceiling((bmax.Y - bmin.Y) / dx)),
+                nz = Math.Max(1, (int)MathF.Ceiling((bmax.Z - bmin.Z) / dx));
+            int leaks = 0;
+            Parallel.For(0, nz, k =>
+            {
+                int local = 0;
+                for (int j = 0; j < ny; j++)
+                    for (int i = 0; i < nx; i++)
+                    {
+                        Vector3 p = bmin + dx * new Vector3(i + 0.5f, j + 0.5f, k + 0.5f);
+                        if (hot(p) < 0f && cold(p) < 0f) local++;
+                    }
+                System.Threading.Interlocked.Add(ref leaks, local);
+            });
+            return leaks;
+        }
+
+        // =============================================================================================================
+        // Phase 2B — 3.2 O6 screening (6 × 32 on the 40 mm core slice) + B8 filter + selection
+        // =============================================================================================================
+
+        /// <summary>Hard B8 filter of the slice CFD selection.</summary>
+        public static bool PassesB8Filter(SealNoseVariantRecord r)
+        {
+            float solid = r.Descriptors.GetValueOrDefault(DescriptorPrefix + "SolidFraction", float.NaN);
+            float bal = r.Descriptors.GetValueOrDefault(DescriptorPrefix + "HotColdBalance", float.NaN);
+            return r.Error == null && r.ThermalConverged && r.HotConnected && r.ColdConnected
+                   && r.EnergyBalanceErrorPct <= 5.0f
+                   && r.HeatRecoveryCold >= 0.02f && r.HeatRecoveryCold <= 1.0f
+                   && r.MaxPressureDropPa <= 50.0f
+                   && solid >= GateSolidMin && solid <= GateSolidMax
+                   && bal >= GateBalanceMin && bal <= GateBalanceMax;
+        }
+
+        /// <summary>Phase 3.2: 6 families × (1 default + 31 random) on the 40 mm core slice at dx = 1.1 mm.</summary>
+        public static List<SealNoseVariantRecord> RunO6Screening(string repoRoot, int variantsPerFamily = 32, float cellSizeMm = V2ScreeningCellMm)
+        {
+            if (variantsPerFamily < 1) throw new ArgumentOutOfRangeException(nameof(variantsPerFamily));
+            var all = new List<SealNoseVariantRecord>();
+            var clock = Stopwatch.StartNew();
+            foreach (string family in SealNoseFamilyGenerators.AllFamilies)
+                for (int seed = 0; seed < variantsPerFamily; seed++)
+                {
+                    SealNoseVariantRecord r = ScreenVariant(family, seed, VariantParameters(family, seed), cellSizeMm, V2ScreeningMaxCells);
+                    all.Add(r);
+                    Console.WriteLine(Inv($"[3.2] {all.Count}/{SealNoseFamilyGenerators.AllFamilies.Count * variantsPerFamily} {clock.Elapsed.TotalSeconds:F0} s | conv {Yn(r.ThermalConverged)} B8 {Yn(PassesB8Filter(r))} | {FormatRow(r)}"));
+                }
+
+            string dir = Phase3Dir(repoRoot);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "o6_screening.json"), JsonSerializer.Serialize(all, Json));
+            List<SealNoseVariantRecord> picked = SelectSliceCfdCandidates(all);
+            string candDir = Path.Combine(dir, "candidates");
+            Directory.CreateDirectory(candDir);
+            foreach (SealNoseVariantRecord r in picked)
+                File.WriteAllText(Path.Combine(candDir, r.Id + ".json"), JsonSerializer.Serialize(r, Json));
+
+            var md = new StringBuilder();
+            md.AppendLine("# V2 O6 screening (Phase 3.2)");
+            md.AppendLine();
+            md.AppendLine(Inv($"{all.Count} variants, 40 mm core slice (halfLen {V2SliceHalfLenMm:F0} mm), dx {cellSizeMm:F2} mm, B8 filter passed: {all.Count(PassesB8Filter)}. Selected for slice CFD: {picked.Count}."));
+            md.AppendLine();
+            md.AppendLine("| Family | B8 pass | Best id | Recovery | dP [Pa] |");
+            md.AppendLine("|---|---:|---|---:|---:|");
+            foreach (string family in SealNoseFamilyGenerators.AllFamilies)
+            {
+                List<SealNoseVariantRecord> ok = all.Where(r => r.Family == family && PassesB8Filter(r)).ToList();
+                SealNoseVariantRecord? b = ok.OrderByDescending(r => r.HeatRecoveryCold).FirstOrDefault();
+                md.AppendLine(b == null ? $"| {family} | 0 | – | – | – |"
+                    : Inv($"| {family} | {ok.Count}/{all.Count(r => r.Family == family)} | {b.Id} | {b.HeatRecoveryCold:F4} | {b.MaxPressureDropPa:F2} |"));
+            }
+            md.AppendLine();
+            md.AppendLine("Selected: " + string.Join(", ", picked.Select(p => "`" + p.Id + "`")));
+            Directory.CreateDirectory(LogbookDir(repoRoot));
+            File.WriteAllText(Path.Combine(LogbookDir(repoRoot), "v2_o6_screening.md"), md.ToString());
+            return all;
+        }
+
+        /// <summary>
+        /// 9 slice-CFD candidates: the B8-valid champion (max cold recovery) of every family, then <paramref name="count"/> − champions
+        /// further picks via DiverseTopK on the Desc_ features, preferring families / parameters not yet chosen.
+        /// </summary>
+        public static List<SealNoseVariantRecord> SelectSliceCfdCandidates(IReadOnlyList<SealNoseVariantRecord> all, int count = 9, float diversityWeight = 0.6f)
+        {
+            List<SealNoseVariantRecord> ok = all.Where(PassesB8Filter).ToList();
+            var picked = new List<SealNoseVariantRecord>();
+            foreach (string fam in SealNoseFamilyGenerators.AllFamilies)
+            {
+                SealNoseVariantRecord? best = ok.Where(r => r.Family == fam)
+                    .OrderByDescending(r => r.HeatRecoveryCold).ThenBy(r => r.MaxPressureDropPa).ThenBy(r => r.Seed).FirstOrDefault();
+                if (best != null && picked.Count < count) picked.Add(best);
+            }
+            int extra = count - picked.Count;
+            if (extra <= 0) return picked;
+            var ids = new HashSet<string>(picked.Select(p => p.Id), StringComparer.Ordinal);
+            var famCount = picked.GroupBy(p => p.Family).ToDictionary(g => g.Key, g => g.Count());
+            var remaining = ok.Where(r => !ids.Contains(r.Id)).Select(r =>
+            {
+                // mild family-diversity bonus: families with fewer picks rank higher
+                float bonus = 0.02f / (1 + famCount.GetValueOrDefault(r.Family));
+                var c = new CandidateRecord { CandidateId = r.Id, SourceStepId = "3.2", Fitness = r.HeatRecoveryCold + bonus, Feasible = true };
+                foreach ((string k, float v) in r.Descriptors) c.Metrics[k] = v;
+                return c;
+            }).ToList();
+            if (remaining.Count == 0) return picked;
+            List<CandidateRecord> chosen = CandidateSelector.Select(remaining,
+                new WorkflowStepConfig { Strategy = "DiverseTopK", Count = Math.Min(extra, remaining.Count), DiversityWeight = diversityWeight, DiversityFeaturePrefix = DescriptorPrefix });
+            foreach (CandidateRecord c in chosen) picked.Add(ok.First(r => r.Id == c.CandidateId));
+            return picked;
+        }
+
+        // =============================================================================================================
+        // Phase 2B — fast O12 STL export for CFD (slice + full part)
+        // =============================================================================================================
+
+        public const float CfdExportVoxelMm = 0.45f;
+        public const float TrappedFluidGridMm = 1.5f;
+
+        private static HiresExportOptions CfdExportOptions(float voxelSizeMm) => new()
+        {
+            VoxelSizeMm = voxelSizeMm,
+            SlabHeightMm = 10f,
+            SimplifyFlatRegions = true,
+            MaxSimplificationErrorMm = MathF.Max(0.01f, 0.05f * voxelSizeMm),
+            ProjectToSdf = true,
+            ProjectionIterations = 3
+        };
+
+        private static float BoxSdf(Vector3 p, Vector3 min, Vector3 max)
+            => MathF.Max(MathF.Max(MathF.Max(min.X - p.X, p.X - max.X), MathF.Max(min.Y - p.Y, p.Y - max.Y)), MathF.Max(min.Z - p.Z, p.Z - max.Z));
+
+        public static SealNoseVariantRecord LoadVariantRecord(string path)
+            => JsonSerializer.Deserialize<SealNoseVariantRecord>(File.ReadAllText(path), Json)
+               ?? throw new InvalidDataException($"Cannot read variant '{path}'.");
+
+        /// <summary>
+        /// Exports hot/cold/solid.stl + descriptor.json of every candidate JSON (40 mm core slice, flat open ends at z = ±20)
+        /// into <c>phase3/slices/&lt;id&gt;</c>. Returns the written directories.
+        /// </summary>
+        public static List<string> ExportSliceStlsForCfd(string repoRoot, IEnumerable<string> candidateJsonPaths, float voxelSizeMm = CfdExportVoxelMm)
+        {
+            var dirs = new List<string>();
+            foreach (string path in candidateJsonPaths)
+            {
+                SealNoseVariantRecord v = LoadVariantRecord(path);
+                string outDir = Path.Combine(Phase3Dir(repoRoot), "slices", v.Id);
+                TwoFluidFieldSpec spec = PortManifold.BuildSliceSpec(SealNoseFamilyGenerators.CreateField(v.Family, v.Parameters, v.Seed),
+                    SealNoseFamilyGenerators.WallMm(v.Family, v.Parameters), V2SliceHalfLenMm);
+                float h = V2SliceHalfLenMm;
+                Vector3 fmin = new(-PortManifold.CoreRadiusMm, -PortManifold.CoreRadiusMm, -h), fmax = -fmin;
+                ExportRegionStls(v, spec, fmin, fmax, outDir, voxelSizeMm,
+                    hotSeed: p => MathF.Abs(p.Z) >= h - TrappedFluidGridMm, coldSeed: p => MathF.Abs(p.Z) >= h - TrappedFluidGridMm,
+                    checkBoxFaces: false);
+                dirs.Add(outDir);
+            }
+            return dirs;
+        }
+
+        /// <summary>
+        /// Full-part CFD STLs exactly in the frame [−100, 100] × [−71, 71] × [−155, 155] (geometry clipped to the frame, no
+        /// padding of the part: hot.stl is flat on z = ±155, cold.stl flat on x = ±100). Checks box-face exclusivity (hot only
+        /// zmin/zmax, cold only xmin/xmax; throws on violation) and the trapped-fluid fraction (1.5 mm flood fill).
+        /// </summary>
+        public static Dictionary<string, object?> ExportFullPartStlsForCfd(string variantJsonPath, string outDir, float voxelSizeMm = CfdExportVoxelMm)
+        {
+            SealNoseVariantRecord v = LoadVariantRecord(variantJsonPath);
+            TwoFluidFieldSpec spec = BuildVariantFullSpec(v.Family, v.Parameters, v.Seed);
+            float zEnd = PortManifold.TotalHalfLengthMm - TrappedFluidGridMm, xEnd = PortManifold.ColdStubEndXMm - TrappedFluidGridMm;
+            return ExportRegionStls(v, spec, PortManifold.FullBoundsMin, PortManifold.FullBoundsMax, outDir, voxelSizeMm,
+                hotSeed: p => MathF.Abs(p.Z) >= zEnd, coldSeed: p => MathF.Abs(p.X) >= xEnd, checkBoxFaces: true);
+        }
+
+        private static Dictionary<string, object?> ExportRegionStls(SealNoseVariantRecord v, TwoFluidFieldSpec spec, Vector3 fmin, Vector3 fmax,
+            string outDir, float voxelSizeMm, Func<Vector3, bool> hotSeed, Func<Vector3, bool> coldSeed, bool checkBoxFaces)
+        {
+            if (!(voxelSizeMm > 0f) || !float.IsFinite(voxelSizeMm)) throw new ArgumentOutOfRangeException(nameof(voxelSizeMm));
+            (Func<Vector3, float> hot0, Func<Vector3, float> cold0, Func<Vector3, float> core0) = PortManifold.BuildFluidSdfs(spec);
+            Func<Vector3, float> hot = p => MathF.Max(hot0(p), BoxSdf(p, fmin, fmax));
+            Func<Vector3, float> cold = p => MathF.Max(cold0(p), BoxSdf(p, fmin, fmax));
+            Func<Vector3, float> solid = p => MathF.Max(core0(p), BoxSdf(p, fmin, fmax));
+
+            Directory.CreateDirectory(outDir);
+            HiresExportOptions opt = CfdExportOptions(voxelSizeMm);
+            var sw = Stopwatch.StartNew();
+            HiresStlStats sHot = TwoFluidHiresExporter.ExportSdfSlabbed(hot, fmin, fmax, Path.Combine(outDir, "hot.stl"), opt);
+            HiresStlStats sCold = TwoFluidHiresExporter.ExportSdfSlabbed(cold, fmin, fmax, Path.Combine(outDir, "cold.stl"), opt);
+            HiresStlStats sSolid = TwoFluidHiresExporter.ExportSdfSlabbed(solid, fmin, fmax, Path.Combine(outDir, "solid.stl"), opt);
+            double exportSec = sw.Elapsed.TotalSeconds;
+
+            StlWatertightnessReport wH = TwoFluidHiresExporter.CheckBinaryStlWatertightness(sHot.Path, bucketCount: 32);
+            StlWatertightnessReport wC = TwoFluidHiresExporter.CheckBinaryStlWatertightness(sCold.Path, bucketCount: 32);
+            StlWatertightnessReport wS = TwoFluidHiresExporter.CheckBinaryStlWatertightness(sSolid.Path, bucketCount: 32);
+
+            float tol = MathF.Max(0.5f, 1.5f * voxelSizeMm);
+            bool hotFaces = sHot.BoundsMin.Z <= fmin.Z + tol && sHot.BoundsMax.Z >= fmax.Z - tol
+                            && sHot.BoundsMin.X > fmin.X + tol && sHot.BoundsMax.X < fmax.X - tol
+                            && sHot.BoundsMin.Y > fmin.Y + tol && sHot.BoundsMax.Y < fmax.Y - tol;
+            bool coldFaces = sCold.BoundsMin.X <= fmin.X + tol && sCold.BoundsMax.X >= fmax.X - tol
+                             && sCold.BoundsMin.Z > fmin.Z + tol && sCold.BoundsMax.Z < fmax.Z - tol
+                             && sCold.BoundsMin.Y > fmin.Y + tol && sCold.BoundsMax.Y < fmax.Y - tol;
+
+            float trappedHot = TrappedFluidFraction(hot, fmin, fmax, TrappedFluidGridMm, hotSeed);
+            float trappedCold = TrappedFluidFraction(cold, fmin, fmax, TrappedFluidGridMm, coldSeed);
+            double vFluid = sHot.VolumeMm3 + sCold.VolumeMm3, vTot = vFluid + sSolid.VolumeMm3;
+            float gapP50 = v.Descriptors.GetValueOrDefault(DescriptorPrefix + "GapP50Mm", 2.8f);
+
+            var desc = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["Id"] = v.Id, ["Family"] = v.Family, ["Seed"] = v.Seed, ["Parameters"] = v.Parameters,
+                ["Exporter"] = "O12_ExportSdfSlabbed",
+                ["Frame"] = new[] { fmin.X, fmin.Y, fmin.Z, fmax.X, fmax.Y, fmax.Z },
+                ["VoxelSizeMm"] = voxelSizeMm,
+                ["ExportRuntimeSec"] = exportSec,
+                ["HydraulicDiameterMm"] = MathF.Max(PortManifold.MinGapMm, 2f * gapP50),
+                ["Porosity"] = vTot > 0 ? vFluid / vTot : double.NaN,
+                ["SolidFraction"] = vTot > 0 ? sSolid.VolumeMm3 / vTot : double.NaN,
+                ["HotVolumeMm3"] = sHot.VolumeMm3,
+                ["ColdVolumeMm3"] = sCold.VolumeMm3,
+                ["SolidVolumeMm3"] = sSolid.VolumeMm3,
+                ["TrappedFluidFraction"] = MathF.Max(trappedHot, trappedCold),
+                ["TrappedHotFraction"] = trappedHot,
+                ["TrappedColdFraction"] = trappedCold,
+                ["HotBoundsMin"] = new[] { sHot.BoundsMin.X, sHot.BoundsMin.Y, sHot.BoundsMin.Z },
+                ["HotBoundsMax"] = new[] { sHot.BoundsMax.X, sHot.BoundsMax.Y, sHot.BoundsMax.Z },
+                ["ColdBoundsMin"] = new[] { sCold.BoundsMin.X, sCold.BoundsMin.Y, sCold.BoundsMin.Z },
+                ["ColdBoundsMax"] = new[] { sCold.BoundsMax.X, sCold.BoundsMax.Y, sCold.BoundsMax.Z },
+                // port-face deviations [mm] (0 = flush): hot vs. z = ±frame, cold vs. x = ±frame
+                ["HotZminDeviationMm"] = sHot.BoundsMin.Z - fmin.Z,
+                ["HotZmaxDeviationMm"] = fmax.Z - sHot.BoundsMax.Z,
+                ["ColdXminDeviationMm"] = sCold.BoundsMin.X - fmin.X,
+                ["ColdXmaxDeviationMm"] = fmax.X - sCold.BoundsMax.X,
+                ["HotTouchesOnlyZFaces"] = checkBoxFaces ? hotFaces : null,
+                ["ColdTouchesOnlyXFaces"] = checkBoxFaces ? coldFaces : null,
+                ["HotWatertight"] = wH.IsWatertight, ["ColdWatertight"] = wC.IsWatertight, ["SolidWatertight"] = wS.IsWatertight,
+                ["HotTriangles"] = sHot.TriangleCount, ["ColdTriangles"] = sCold.TriangleCount, ["SolidTriangles"] = sSolid.TriangleCount,
+                ["O6HeatRecoveryCold"] = v.HeatRecoveryCold, ["O6MaxPressureDropPa"] = v.MaxPressureDropPa
+            };
+            File.WriteAllText(Path.Combine(outDir, "descriptor.json"), JsonSerializer.Serialize(desc, Json));
+            Console.WriteLine(Inv($"[cfd-stl] {v.Id} → {outDir}: {exportSec:F1} s, trapped H {trappedHot:P2} C {trappedCold:P2}, watertight {wH.IsWatertight}/{wC.IsWatertight}/{wS.IsWatertight}{(checkBoxFaces ? $", faces hot {hotFaces} cold {coldFaces}" : "")}"));
+            if (checkBoxFaces && !(hotFaces && coldFaces))
+                throw new InvalidOperationException(Inv($"{v.Id}: box-face exclusivity violated (hot z-only {hotFaces}, cold x-only {coldFaces}); see descriptor.json."));
+            return desc;
+        }
+
+        /// <summary>
+        /// Fraction of fluid cells (sdf &lt; 0 at the cell centre of a <paramref name="dx"/> grid) that are NOT 6-connected to
+        /// any seed cell (port faces). 0 = no trapped pockets.
+        /// </summary>
+        public static float TrappedFluidFraction(Func<Vector3, float> fluidSdf, Vector3 bmin, Vector3 bmax, float dx, Func<Vector3, bool> isSeed)
+        {
+            int nx = Math.Max(1, (int)MathF.Ceiling((bmax.X - bmin.X) / dx)), ny = Math.Max(1, (int)MathF.Ceiling((bmax.Y - bmin.Y) / dx)),
+                nz = Math.Max(1, (int)MathF.Ceiling((bmax.Z - bmin.Z) / dx));
+            int n = nx * ny * nz;
+            var fluid = new bool[n];
+            Parallel.For(0, nz, k =>
+            {
+                for (int j = 0; j < ny; j++)
+                    for (int i = 0; i < nx; i++)
+                        fluid[(k * ny + j) * nx + i] = fluidSdf(bmin + dx * new Vector3(i + 0.5f, j + 0.5f, k + 0.5f)) < 0f;
+            });
+            var seen = new bool[n];
+            var q = new Queue<int>();
+            int total = 0;
+            for (int idx = 0; idx < n; idx++)
+            {
+                if (!fluid[idx]) continue;
+                total++;
+                int i = idx % nx, j = idx / nx % ny, k = idx / (nx * ny);
+                if (isSeed(bmin + dx * new Vector3(i + 0.5f, j + 0.5f, k + 0.5f))) { seen[idx] = true; q.Enqueue(idx); }
+            }
+            if (total == 0) return 0f;
+            int reached = q.Count;
+            while (q.Count > 0)
+            {
+                int c = q.Dequeue();
+                int i = c % nx, j = c / nx % ny, k = c / (nx * ny);
+                void Visit(int ii, int jj, int kk)
+                {
+                    if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) return;
+                    int m = (kk * ny + jj) * nx + ii;
+                    if (!fluid[m] || seen[m]) return;
+                    seen[m] = true; reached++; q.Enqueue(m);
+                }
+                Visit(i - 1, j, k); Visit(i + 1, j, k); Visit(i, j - 1, k); Visit(i, j + 1, k); Visit(i, j, k - 1); Visit(i, j, k + 1);
+            }
+            return 1f - (float)reached / total;
+        }
+
+        /// <summary>Hot / cold / solid / outside colour of a point from the manifold fluid SDFs (single source of truth).</summary>
+        private static Func<Vector3, Vector3> FluidClassifier(TwoFluidFieldSpec spec)
+        {
+            (Func<Vector3, float> hot, Func<Vector3, float> cold, _) = PortManifold.BuildFluidSdfs(spec);
+            Func<Vector3, float> dom = spec.DomainSdf;
+            return p => dom(p) > 0f ? new Vector3(0.10f, 0.11f, 0.14f)
+                : hot(p) < 0f ? SealNoseStlRenderer.HotColor
+                : cold(p) < 0f ? SealNoseStlRenderer.ColdColor
+                : SealNoseStlRenderer.SolidColor;
+        }
+
+        private static Vector3[] SampleFluidPlane(TwoFluidFieldSpec spec, int w, int h, Func<float, float, Vector3> map, float u0, float u1, float v0, float v1)
+        {
+            Func<Vector3, Vector3> cls = FluidClassifier(spec);
+            var img = new Vector3[w * h];
+            Parallel.For(0, h, y =>
+            {
+                float v = v1 - (y + 0.5f) / h * (v1 - v0);
+                for (int x = 0; x < w; x++) img[x + y * w] = cls(map(u0 + (x + 0.5f) / w * (u1 - u0), v));
+            });
+            return img;
+        }
+
+        /// <summary>Plane section with explicit hot / cold / solid colours from the manifold fluid SDFs.</summary>
+        public static void WriteFluidPlaneSection(TwoFluidFieldSpec spec, string png, int w, int h, Func<float, float, Vector3> map, float u0, float u1, float v0, float v1)
+            => SealNoseStlRenderer.WritePng(png, SampleFluidPlane(spec, w, h, map, u0, u1, v0, v1), w, h);
+
+        /// <summary>2×2 contact sheet (z = 0 sections) of up to four specs, <paramref name="panel"/> px each, 2 px separators.</summary>
+        public static void WriteSeedContactSheet(IReadOnlyList<TwoFluidFieldSpec> specs, string png, int panel)
+        {
+            int w = 2 * panel, h = 2 * panel;
+            var sheet = new Vector3[w * h];
+            Array.Fill(sheet, new Vector3(0.6f));
+            float r = PortManifold.CoreRadiusMm + 2f;
+            for (int s = 0; s < Math.Min(4, specs.Count); s++)
+            {
+                Vector3[] img = SampleFluidPlane(specs[s], panel, panel, (u, v) => new Vector3(u, v, 0f), -r, r, -r, r);
+                int ox = s % 2 * panel, oy = s / 2 * panel;
+                for (int y = 1; y < panel - 1; y++)
+                    for (int x = 1; x < panel - 1; x++)
+                        sheet[ox + x + (oy + y) * w] = img[x + y * panel];
+            }
+            SealNoseStlRenderer.WritePng(png, sheet, w, h);
         }
 
         /// <summary>Printability limits of the project (overhang / floating-start gates off: measured, not enforced).</summary>

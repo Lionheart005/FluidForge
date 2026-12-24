@@ -78,8 +78,15 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public const double ForceXN = 100.0;             // transverse, free end (ASSUMPTION)
         public const double ForceZN = 200.0;             // axial, free end (ASSUMPTION)
         public const double GravityMmS2 = 9810.0;        // self weight in −z (ASSUMPTION: axis vertical)
-        public const float FixZMin = -104f, FixZMax = -96f, FixRMin = 56f;
-        public const float LoadZMin = 140f;
+        /// <summary>Default C3D8I voxel step (≥ 1.4 elements through the 2.6 mm skin).</summary>
+        public const float VoxelStepMm = 1.8f;
+        /// <summary>Clamp at the flange (z = FlangeZMm ± FlangeHalfThicknessMm = [−107, −99]).</summary>
+        public const float FixZMin = SealNoseShellRibs.FlangeZMm - SealNoseShellRibs.FlangeHalfThicknessMm;
+        public const float FixZMax = SealNoseShellRibs.FlangeZMm + SealNoseShellRibs.FlangeHalfThicknessMm;
+        public const float FixRMin = 56f;
+        /// <summary>Load band at the free top stub end (z = +155): all nodes with z ≥ 155 − 15 mm.</summary>
+        public const float LoadBandMm = 15f;
+        public const float LoadZMin = PortManifold.TotalHalfLengthMm - LoadBandMm;
 
         public static int CcxTimeoutSec { get; set; } = 3600;
 
@@ -103,14 +110,14 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         }
 
         // =============================================================================================================
-        public static SealNoseFemStudy RunFemStudy(string repoRoot, float meshSizeMm = 3.0f, float voxelSizeMm = 1.0f)
+        public static SealNoseFemStudy RunFemStudy(string repoRoot, float meshSizeMm = VoxelStepMm, float voxelSizeMm = 1.0f)
         {
-            float dx = Math.Clamp(meshSizeMm, 2.0f, 5.0f); // hex step size [mm]
+            float dx = Math.Clamp(meshSizeMm, 1.4f, 5.0f); // hex step size [mm]
             meshSizeMm = dx;
             var study = new SealNoseFemStudy
             {
                 Assumptions = "ASSUMPTION (no customer load spec): PA12_SLS E=1700 MPa, nu=0.40, rho=930 kg/m3, sigma_y=48 MPa, SF>=2.0 (sigma_allow=24 MPa); " +
-                              "fixed XYZ at flange/bolt ring z in [-104,-96] and r>=56 mm; F_x=100 N + F_z=200 N distributed equally over all nodes z>=+140 mm; " +
+                              Inv($"fixed XYZ at flange/bolt ring z in [{FixZMin:F0},{FixZMax:F0}] and r>={FixRMin:F0} mm; F_x=100 N + F_z=200 N distributed equally over all nodes z>=+{LoadZMin:F0} mm (top stub end z=+{PortManifold.TotalHalfLengthMm:F0}); ") +
                               "self weight g=9810 mm/s2 in -z. Linear static, small strain, isotropic (SLS anisotropy ignored).",
                 MeshSizeMm = meshSizeMm,
                 VoxelSizeMm = voxelSizeMm,
@@ -187,7 +194,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                         "Voxel-hex C3D8I mesh at dx = {0:F2} mm (cell active if SDF(center) <= 0, largest 6-connected component kept, {1} loose voxels dropped{2}). " +
                         "Staircase boundary: wall thickness quantised to multiples of dx, mass = n_el*dx^3*rho deviates from the STL volume; " +
                         "expect artificial stress peaks at voxel edges/corners — compare modes, do not certify.",
-                        dx, hex.DroppedElements, hex.FixBandWidened ? ", fixation band widened to z in [-105,-95], r>=54" : "");
+                        dx, hex.DroppedElements, hex.FixBandWidened ? Inv($", fixation band widened to z in [{FixZMin - 1f:F0},{FixZMax + 1f:F0}], r>=54") : "");
                     Console.WriteLine(Inv($"[fem] {mode}: hex mesh {hex.Elements} el / {hex.Nodes} nodes, fixed {hex.FixedNodes}, load {hex.LoadNodes}, dropped {hex.DroppedElements}, {r.MeshSec:F1} s"));
                     if (hex.FixedNodes == 0 || hex.LoadNodes == 0)
                         throw new InvalidOperationException($"Empty node set (fixed {hex.FixedNodes}, load {hex.LoadNodes}).");
@@ -334,7 +341,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             }
             List<int> fix = SelectFix(FixZMin, FixZMax, FixRMin);
             bool widened = false;
-            if (fix.Count == 0) { fix = SelectFix(-105f, -95f, 54f); widened = true; }
+            if (fix.Count == 0) { fix = SelectFix(FixZMin - 1f, FixZMax + 1f, 54f); widened = true; }
             var load = new List<int>();
             for (int n = 0; n < nodePos.Count; n++) if (nodePos[n].Z >= LoadZMin) load.Add(n + 1);
             Console.WriteLine(Inv($"[fem] hex: dx={dx:F2} grid {nx}x{ny}x{nz}, active {totalActive}, kept {bestSize}, nodes {nodePos.Count}, fixedNodes {fix.Count}{(widened ? " (widened band)" : "")}, loadNodes {load.Count}"));

@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Text;
-using FluidForge.Kernels.PicoGk.HeatExchanger;
+using System.Linq;
+using System.Text.Json;
 using FluidForge.Projects.SealNoseHeatExchanger;
 using Xunit;
 using Xunit.Abstractions;
@@ -12,8 +12,11 @@ using Xunit.Abstractions;
 namespace FluidForge.Tests.SealNose
 {
     /// <summary>
-    /// On-demand runner for SealNoseHeatExchanger exploration phases (guarded by SEALNOSE_PHASE env var so normal
-    /// dotnet test runs return immediately with zero overhead).
+    /// On-demand runner for the SealNose V2 phases (guarded by <c>SEALNOSE_PHASE</c>, so normal test runs return immediately).
+    /// Phases: <c>3_1_survey</c>, <c>3_2_screen</c>, <c>3_2_export</c> (slice STLs of the 3.2 selection),
+    /// <c>3_4_export</c> (full-part STLs of the top-3 slice-CFD finalists), <c>3_3_slice_cfd</c> / <c>3_4_full_cfd</c>
+    /// (optional <c>SEALNOSE_CANDIDATE=&lt;id&gt;</c>), <c>4_fem</c>, <c>5_cut_study</c>, <c>5_export_final</c>
+    /// (<c>SEALNOSE_VARIANT=&lt;json|path|id&gt;</c>, <c>SEALNOSE_RIB_MODE</c>, <c>SEALNOSE_CUT</c>, <c>SEALNOSE_VOXEL_MM</c>).
     /// </summary>
     [Collection(ProcessWideStateCollection.Name)]
     public sealed class SealNoseExplorationRunnerTests
@@ -31,219 +34,84 @@ namespace FluidForge.Tests.SealNose
             string repoRoot = FindRepoRoot();
             _output.WriteLine($"[SealNose] Running phase '{phase}' in {repoRoot}");
             var sw = Stopwatch.StartNew();
+            string? candidate = SealNoseCfdRunner.CandidateFromEnv();
+            string variant = Environment.GetEnvironmentVariable("SEALNOSE_VARIANT") ?? SealNoseFinalExporter.DefaultVariantId;
+            string rib = Environment.GetEnvironmentVariable("SEALNOSE_RIB_MODE") ?? SealNoseShellRibs.HelicalDiagrid;
 
             switch (phase.Trim().ToLowerInvariant())
             {
-                case "0":
-                    SealNoseExplorer.RunPhase0Survey(repoRoot, ParseFloatEnv("SEALNOSE_CELL_MM", 1.5f));
+                case "3_1_survey":
+                    SealNoseExplorer.RunVisualSurvey(repoRoot);
                     break;
 
-                case "0_baseline":
-                    RunBaselineBuild(repoRoot);
+                case "3_2_screen":
+                    SealNoseExplorer.RunO6Screening(repoRoot, ParseIntEnv("SEALNOSE_VARIANTS", 32), ParseFloatEnv("SEALNOSE_CELL_MM", SealNoseExplorer.V2ScreeningCellMm));
                     break;
 
-                case "1":
+                case "3_2_export":
                 {
-                    int perFamily = ParseIntEnv("SEALNOSE_VARIANTS", 32);
-                    float cellMm = ParseFloatEnv("SEALNOSE_CELL_MM", 2.0f);
-                    SealNoseExplorer.RunPhase1Screening(repoRoot, perFamily, cellMm);
+                    string candDir = Path.Combine(SealNoseExplorer.Phase3Dir(repoRoot), "candidates");
+                    IEnumerable<string> paths = Directory.GetFiles(candDir, "*.json").OrderBy(p => p, StringComparer.Ordinal);
+                    if (candidate != null) paths = paths.Where(p => Path.GetFileNameWithoutExtension(p) == candidate);
+                    List<string> dirs = SealNoseExplorer.ExportSliceStlsForCfd(repoRoot, paths, ParseFloatEnv("SEALNOSE_VOXEL_MM", SealNoseExplorer.CfdExportVoxelMm));
+                    _output.WriteLine($"[3.2] exported {dirs.Count} slice STL sets.");
                     break;
                 }
 
-                case "2_export":
+                case "3_3_slice_cfd":
+                    SealNoseCfdRunner.RunSliceCfdBatch(repoRoot, null, candidate, _output.WriteLine);
+                    break;
+
+                case "3_4_export":
                 {
-                    string phase1Json = Path.Combine(SealNoseExplorer.ScreeningDir(repoRoot), "phase1_results.json");
-                    string candDir = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase2", "candidates");
-                    string stlRoot = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase2", "slices");
-                    int count = ParseIntEnv("SEALNOSE_P2_COUNT", 8);
-                    int outliers = ParseIntEnv("SEALNOSE_P2_OUTLIERS", 2);
-                    float vox = ParseFloatEnv("SEALNOSE_VOX_MM", 0.5f);
-
-                    List<string> paths = SealNoseExplorer.SelectPhase2Candidates(phase1Json, candDir, count, outliers);
-                    _output.WriteLine($"[SealNose] Selected {paths.Count} candidates (incl. {outliers} outliers).");
-
-                    // Always include plates_baseline default for fair Run 0 calibration comparison.
-                    string baselineJson = Path.Combine(candDir, "plates_baseline_s000.json");
-                    if (!paths.Exists(p => Path.GetFileName(p) == "plates_baseline_s000.json"))
-                    {
-                        SealNoseVariantRecord baseRec = SealNoseExplorer.ScreenVariant(
-                            SealNoseFamilyGenerators.PlatesBaseline, 0,
-                            SealNoseFamilyGenerators.DefaultParameters(SealNoseFamilyGenerators.PlatesBaseline),
-                            ParseFloatEnv("SEALNOSE_CELL_MM", 2.0f));
-                        File.WriteAllText(baselineJson, System.Text.Json.JsonSerializer.Serialize(baseRec, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-                        paths.Add(baselineJson);
-                    }
-
-                    VascularVoxelBuilderTests.RunPicoGk(vox, () =>
-                    {
-                        foreach (string jsonPath in paths)
-                        {
-                            string id = Path.GetFileNameWithoutExtension(jsonPath);
-                            string outDir = Path.Combine(stlRoot, id);
-                            try
-                            {
-                                var r = SealNoseExplorer.ExportCandidateSliceStls(jsonPath, outDir, vox);
-                                _output.WriteLine($"[p2_export] {id}: leaks={r.HotColdLeakVoxels} wtS={r.SolidWatertight} wtF={r.FluidWatertight} conn={r.InletOutletConnected} Dh={r.HydraulicDiameterMm:F2}mm");
-                            }
-                            catch (Exception ex)
-                            {
-                                _output.WriteLine($"[p2_export] {id}: FAILED {ex.Message}");
-                                File.WriteAllText(Path.Combine(outDir, "error.txt"), ex.ToString());
-                            }
-                        }
-                    });
+                    string p3 = SealNoseExplorer.Phase3Dir(repoRoot);
+                    List<string> ids = candidate != null ? new List<string> { candidate } : TopSliceCfdIds(Path.Combine(p3, "slice_cfd_results.json"), 3);
+                    float vox = ParseFloatEnv("SEALNOSE_VOXEL_MM", SealNoseExplorer.CfdExportVoxelMm);
+                    foreach (string id in ids)
+                        SealNoseExplorer.ExportFullPartStlsForCfd(Path.Combine(p3, "candidates", id + ".json"), Path.Combine(p3, "full", id), vox);
                     break;
                 }
 
-                case "2_export_fast":
-                {
-                    string phase1Json = Path.Combine(SealNoseExplorer.ScreeningDir(repoRoot), "phase1_results.json");
-                    string candDir = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase2", "candidates");
-                    string stlRoot = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase2", "slices");
-                    int count = ParseIntEnv("SEALNOSE_P2_COUNT", 8);
-                    int outliers = ParseIntEnv("SEALNOSE_P2_OUTLIERS", 2);
-                    float vox = ParseFloatEnv("SEALNOSE_VOX_MM", 0.5f);
-
-                    List<string> paths = SealNoseExplorer.SelectPhase2Candidates(phase1Json, candDir, count, outliers);
-                    string baselineJson = Path.Combine(candDir, "plates_baseline_s000.json");
-                    if (!paths.Exists(p => Path.GetFileName(p) == "plates_baseline_s000.json"))
-                    {
-                        SealNoseVariantRecord baseRec = SealNoseExplorer.ScreenVariant(
-                            SealNoseFamilyGenerators.PlatesBaseline, 0,
-                            SealNoseFamilyGenerators.DefaultParameters(SealNoseFamilyGenerators.PlatesBaseline),
-                            ParseFloatEnv("SEALNOSE_CELL_MM", 1.4f));
-                        File.WriteAllText(baselineJson, System.Text.Json.JsonSerializer.Serialize(baseRec, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-                        paths.Add(baselineJson);
-                    }
-                    _output.WriteLine($"[SealNose] Fast-exporting {paths.Count} slices at vox={vox:F2} mm via O12.");
-                    foreach (string jsonPath in paths)
-                    {
-                        string id = Path.GetFileNameWithoutExtension(jsonPath);
-                        string outDir = Path.Combine(stlRoot, id);
-                        SealNoseExplorer.ExportCandidateSliceStlsFast(jsonPath, outDir, vox);
-                    }
+                case "3_4_full_cfd":
+                    SealNoseCfdRunner.RunFullPartCfd(repoRoot, null, candidate, ParseBoolEnv("SEALNOSE_KEEP_WINNER_VTK", false), _output.WriteLine);
                     break;
-                }
 
-                case "2_cfd":
-                {
-                    // Phase 2 screening: 1.5 mm base cell, surface level [1,1], no layers (documented deviation from StandardFine).
-                    SealNoseCfdSettings s = CfdSettingsFromEnv(baseCellMm: 1.5f, surfMax: 1, maxIters: 800, addLayers: false);
-                    List<SealNoseCfdRecord> recs = SealNoseCfdRunner.RunPhase2Calibration(repoRoot, s, _output.WriteLine);
-                    _output.WriteLine($"[p2_cfd] {recs.Count} cases -> results/SealNoseHeatExchanger/phase2/calibration_results.json");
+                case "4_fem":
+                    SealNoseFemRunner.RunFemStudy(repoRoot, ParseFloatEnv("SEALNOSE_FEM_MESH_MM", SealNoseFemRunner.VoxelStepMm), ParseFloatEnv("SEALNOSE_FEM_VOX_MM", 1.0f));
                     break;
-                }
 
-                case "4_cfd":
-                {
-                    // Phase 4 finals: every subdirectory of phase4/candidates/<id> with hot/cold/solid.stl (e.g. winner, plates_baseline).
-                    SealNoseCfdSettings s = CfdSettingsFromEnv(baseCellMm: 1.0f, surfMax: 2, maxIters: 1500, addLayers: true);
-                    string p4 = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase4");
-                    string inRoot = Path.Combine(p4, "candidates");
-                    if (!Directory.Exists(inRoot))
-                        throw new DirectoryNotFoundException($"No Phase 4 candidates at '{inRoot}'.");
-                    foreach (string dir in Directory.GetDirectories(inRoot))
-                    {
-                        string id = Path.GetFileName(dir);
-                        SealNoseCfdRecord r = SealNoseCfdRunner.RunChtCase(repoRoot, dir, Path.Combine(p4, "cfd", id), s);
-                        _output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                            $"[p4_cfd] {id}: HR={r.CfdHeatRecovery:F4} dp={r.CfdPressureDropPa:F1} Pa EB={r.CfdEnergyBalanceErrorPct:F2}% cells={r.CellCount} t={r.RuntimeSec:F0}s grade={r.ResultGrade} {r.Error ?? "OK"}"));
-                    }
+                case "5_cut_study":
+                    SealNoseFinalExporter.RenderCutawayStudy(repoRoot, variant, rib);
                     break;
-                }
 
-                case "3":
+                case "5_export_final":
                 {
-                    float cellMm = ParseFloatEnv("SEALNOSE_CELL_MM", 1.4f);
-                    SealNosePhase3.RunPhase3(repoRoot, cellMm);
-                    break;
-                }
-
-                case "fem":
-                {
-                    float meshMm = ParseFloatEnv("SEALNOSE_FEM_MESH_MM", 4.5f);
-                    float voxMm = ParseFloatEnv("SEALNOSE_FEM_VOX_MM", 1.0f);
-                    SealNoseFemRunner.RunFemStudy(repoRoot, meshMm, voxMm);
-                    break;
-                }
-
-                case "cuts":
-                {
-                    string vid = Environment.GetEnvironmentVariable("SEALNOSE_VARIANT_ID") ?? "tpms_hybrid_deep_08";
-                    string rib = Environment.GetEnvironmentVariable("SEALNOSE_RIB_MODE") ?? SealNoseShellRibs.HelicalDiagrid;
-                    SealNoseFinalExporter.RenderCutVariants(repoRoot, vid, rib);
-                    break;
-                }
-
-                case "4_export_slice":
-                {
-                    string vid = Environment.GetEnvironmentVariable("SEALNOSE_VARIANT_ID") ?? "tpms_hybrid_deep_08";
-                    float vox = ParseFloatEnv("SEALNOSE_VOX_MM", 0.75f);
-                    string p3Json = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase3", "phase3_results.json");
-                    SealNosePhase3Variant? v = SealNosePhase3.LoadVariant(p3Json, vid)
-                        ?? throw new InvalidDataException($"Variant '{vid}' not found in {p3Json}.");
-                    string outDir = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase4", "candidates", vid);
-                    SealNosePhase3.ExportWinnerSliceOrFull(repoRoot, v, outDir, vox, openAxialEnds: true);
-                    // Write descriptor.json so SealNoseCfdRunner picks up realistic Dh / porosity.
-                    float gapP50 = 2.8f; // from Phase 3 descriptor / CellSize=5-7mm TPMS
-                    float dhMm = 2f * gapP50;
-                    string descJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>
-                    {
-                        ["Id"] = v.Id, ["Family"] = v.Family, ["Seed"] = v.Seed, ["Parameters"] = v.Parameters,
-                        ["HydraulicDiameterMm"] = dhMm, ["Porosity"] = 0.60f, ["VoxelSizeMm"] = vox
-                    }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-                    File.WriteAllText(Path.Combine(outDir, "descriptor.json"), descJson);
-                    break;
-                }
-
-                case "final":
-                {
-                    string vid = Environment.GetEnvironmentVariable("SEALNOSE_VARIANT_ID") ?? "tpms_hybrid_deep_08";
-                    string rib = Environment.GetEnvironmentVariable("SEALNOSE_RIB_MODE") ?? SealNoseShellRibs.HelicalDiagrid;
-                    string cut = Environment.GetEnvironmentVariable("SEALNOSE_CUT_NAME") ?? "v2_helical_window";
-                    float vox = ParseFloatEnv("SEALNOSE_FINAL_VOX_MM", 0.55f);
-                    SealNoseFinalExporter.ExportFinalBundle(repoRoot, vid, rib, cut, vox);
+                    string cut = Environment.GetEnvironmentVariable("SEALNOSE_CUT") ?? "v2_helical_window";
+                    float vox = ParseFloatEnv("SEALNOSE_VOXEL_MM", SealNoseFinalExporter.DefaultVoxelSizeMm);
+                    SealNoseFinalExporter.ExportFinalBundle(repoRoot, variant, rib, cut, vox);
                     break;
                 }
 
                 default:
-                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 0, 0_baseline, 1, 2_export, 2_export_fast, 2_cfd, 3, 4_cfd, fem, cuts, final.");
+                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 3_1_survey, 3_2_screen, 3_2_export, 3_3_slice_cfd, 3_4_export, 3_4_full_cfd, 4_fem, 5_cut_study, 5_export_final.");
             }
 
             _output.WriteLine($"[SealNose] Phase '{phase}' completed in {sw.Elapsed.TotalSeconds:F1} s.");
         }
 
-        private void RunBaselineBuild(string repoRoot)
+        /// <summary>Top-N ids by CFD heat recovery from slice_cfd_results.json.</summary>
+        private static List<string> TopSliceCfdIds(string json, int n)
         {
-            float vox = ParseFloatEnv("SEALNOSE_VOX_MM", 0.5f);
-            string outDir = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "baseline");
-            Directory.CreateDirectory(outDir);
-
-            Dictionary<string, double> defaults = SealNoseFamilyGenerators.DefaultParameters(SealNoseFamilyGenerators.PlatesBaseline);
-            TwoFluidFieldSpec spec = SealNoseExplorer.BuildVariantFullSpec(SealNoseFamilyGenerators.PlatesBaseline, defaults, 0);
-
-            HeatExchangerBuildResult r = null!;
-            var sw = Stopwatch.StartNew();
-            VascularVoxelBuilderTests.RunPicoGk(vox, () =>
+            if (!File.Exists(json)) throw new FileNotFoundException($"Run 3_3_slice_cfd first ({json}).", json);
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(json));
+            var rows = new List<(string Id, double Hr)>();
+            foreach (JsonElement r in doc.RootElement.GetProperty("Records").EnumerateArray())
             {
-                r = HeatExchangerPartAssembler.Build(spec, SealNoseExplorer.Printability(vox),
-                    new HeatExchangerAssemblyOptions(outDir, "plates_baseline_full") { ComputeShapeDescriptor = true });
-            });
-            sw.Stop();
-
-            var md = new StringBuilder();
-            md.AppendLine("# Run 0 — `plates_baseline` Full Build");
-            md.AppendLine();
-            md.AppendLine(string.Create(CultureInfo.InvariantCulture,
-                $"- VoxelSize: {vox:F2} mm | Runtime: {sw.Elapsed.TotalSeconds:F1} s\n" +
-                $"- SolidWatertight: {r.SolidWatertight} | FluidWatertight: {r.FluidWatertight}\n" +
-                $"- InletOutletConnected: {r.InletOutletConnected} | HotColdLeakVoxels: {r.HotColdLeakVoxels}\n" +
-                $"- SolidVolume (voxel): {r.SolidVolumeMm3:F0} mm³ | FluidVolume (voxel): {r.FluidVolumeMm3:F0} mm³\n" +
-                $"- WettedSurface: {r.WettedSurfaceMm2:F0} mm² | HydraulicDiameter: {r.HydraulicDiameterMm:F2} mm | Porosity: {r.Porosity:F3}\n" +
-                $"- OverhangAreaFraction: {r.OverhangAreaFraction:F3} | FloatingStartCount: {r.FloatingStartCount}"));
-            Directory.CreateDirectory(SealNoseExplorer.LogbookDir(repoRoot));
-            File.WriteAllText(Path.Combine(SealNoseExplorer.LogbookDir(repoRoot), "baseline_build.md"), md.ToString());
-            _output.WriteLine(md.ToString());
+                if (r.TryGetProperty("Error", out JsonElement e) && e.ValueKind == JsonValueKind.String) continue;
+                if (r.GetProperty("CfdHeatRecovery").ValueKind != JsonValueKind.Number) continue;
+                rows.Add((r.GetProperty("Id").GetString() ?? "", r.GetProperty("CfdHeatRecovery").GetDouble()));
+            }
+            return rows.OrderByDescending(r => r.Hr).Take(n).Select(r => r.Id).ToList();
         }
 
         private static string FindRepoRoot()
@@ -259,21 +127,6 @@ namespace FluidForge.Tests.SealNose
 
         private static int ParseIntEnv(string name, int fallback)
             => int.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v > 0 ? v : fallback;
-
-        private static SealNoseCfdSettings CfdSettingsFromEnv(float baseCellMm, int surfMax, int maxIters, bool addLayers)
-        {
-            int sMax = ParseIntEnv("SEALNOSE_SURF_MAX", surfMax);
-            return new SealNoseCfdSettings
-            {
-                BaseCellSizeMm = ParseFloatEnv("SEALNOSE_BASE_CELL_MM", baseCellMm),
-                SurfaceLevelMin = Math.Min(1, sMax),
-                SurfaceLevelMax = sMax,
-                MaxIterations = ParseIntEnv("SEALNOSE_MAX_ITERS", maxIters),
-                MpiCores = ParseIntEnv("SEALNOSE_MPI_CORES", 8),
-                AddLayers = ParseBoolEnv("SEALNOSE_ADD_LAYERS", addLayers),
-                CleanupHeavyFiles = ParseBoolEnv("SEALNOSE_CLEANUP", true)
-            };
-        }
 
         private static bool ParseBoolEnv(string name, bool fallback)
         {

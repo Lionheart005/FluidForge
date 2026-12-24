@@ -131,7 +131,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
 
         private static readonly (string Name, string Family, DeepRange[] Ranges)[] DeepFamilies =
         {
-            // V2 (Phase 2A): minimal re-mapping onto the six V2 families; the full V2 deepening follows in Phase 2B.
+            // V2 deepening ranges (optional helper around the Phase 3.2 champions). Only V2 families are used; every
+            // value is clamped by ResolveParameters to the generator limits. The main V2 pipeline is SealNoseExplorer
+            // RunVisualSurvey (3.1) → RunO6Screening (3.2) → SealNoseCfdRunner (3.3 / 3.4); FromRecord bridges its records.
             ("macro_tpms_hybrid_deep", SealNoseFamilyGenerators.MacroTpmsHybrid, new[]
             {
                 new DeepRange("CellSizeMm", 8.5, 13.0), new DeepRange("StretchZ", 1.8, 3.4), new DeepRange("TwistDegPerMm", -0.45, 0.45),
@@ -281,6 +283,30 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         // =============================================================================================================
         // Field / spec construction
         // =============================================================================================================
+        /// <summary>
+        /// V2 bridge: converts a Phase 3.2 O6 record (<see cref="SealNoseVariantRecord"/>, one of the six V2 families) into a
+        /// Phase-3 variant so slice/full CFD, FEM and the final exporter share one variant type (deepening helper input).
+        /// </summary>
+        public static SealNosePhase3Variant FromRecord(SealNoseVariantRecord r)
+        {
+            ArgumentNullException.ThrowIfNull(r);
+            if (!SealNoseFamilyGenerators.IsFamily(r.Family)) throw new ArgumentException($"Unknown V2 family '{r.Family}'.", nameof(r));
+            var v = NewVariant(r.Id, "o6", r.Family, r.Parameters, r.Seed);
+            v.HotConnected = r.HotConnected;
+            v.ColdConnected = r.ColdConnected;
+            v.HeatRecoveryCold = r.HeatRecoveryCold;
+            v.HeatRecoveryHot = r.HeatRecoveryHot;
+            v.MaxPressureDropPa = r.MaxPressureDropPa;
+            v.TotalHeatTransferW = r.TotalHeatTransferW;
+            v.EnergyBalanceErrorPct = r.EnergyBalanceErrorPct;
+            v.RuntimeMs = r.RuntimeMs;
+            v.Cells = r.Cells;
+            v.CellSizeMm = r.CellSizeMm;
+            v.Descriptors = new Dictionary<string, float>(r.Descriptors, StringComparer.Ordinal);
+            v.Error = r.Error;
+            return v;
+        }
+
         private static SealNosePhase3Variant NewVariant(string id, string stage, string family, Dictionary<string, double> prm, int seed) => new()
         {
             Id = id,

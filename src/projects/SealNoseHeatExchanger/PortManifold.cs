@@ -286,10 +286,17 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             * MathF.Sqrt(1f / Sq(ColdHeaderRampZMm) + 1f / Sq(CoreRadiusMm - ColdHeaderRMinMm));
 
         /// <summary>Hot header bias (≥ 0, mm): turns the whole bell into hot fluid from |z| = 97 on.</summary>
-        public static float HotHeaderBias(Vector3 p)
+        public static float HotHeaderBias(Vector3 p) => HotHeaderBias(p, out _);
+
+        /// <summary>Hot header bias and its exact local gradient magnitude |∇b| = |db/dz| (analytic, axial only).</summary>
+        public static float HotHeaderBias(Vector3 p, out float gradMagnitude)
         {
+            gradMagnitude = 0f;
             float az = MathF.Abs(p.Z);
-            return az <= HotHeaderStartAbsZMm ? 0f : HotHeaderStrengthMm * SmoothStep((az - HotHeaderStartAbsZMm) / HotHeaderRampMm);
+            if (az <= HotHeaderStartAbsZMm) return 0f;
+            float t = (az - HotHeaderStartAbsZMm) / HotHeaderRampMm;
+            gradMagnitude = HotHeaderStrengthMm * SmoothStepDerivative(t) / HotHeaderRampMm;
+            return HotHeaderStrengthMm * SmoothStep(t);
         }
 
         // =============================================================================================================
@@ -409,8 +416,12 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 float d = TwoFluidFieldNormalization.Saturate(Distance(p), PortManifold.HeaderSaturationMm);
                 float hws = _halfWallSaturated;
                 float bc = PortManifold.ColdHeaderBias(p, out float gb);
-                float e = (d + bc) / (1f + gb) + PortManifold.HotHeaderBias(p);
-                hot = MathF.Max(hotZone, hws - e);
+                float bh = PortManifold.HotHeaderBias(p, out float gh);
+                float e = (d + bc) / (1f + gb) + bh;
+                // Phase 2B polish: the hot ramp (|z| ∈ [97, 101], slope up to ~11 mm/mm) is normalised like the cold header
+                // by its own analytic gradient (1 + |∇b_h|): sign (= zero set) preserved → leak gate and box-face exclusivity
+                // unchanged, but the hot SDF stays Lipschitz-bounded so O12 projection throws no steps in the ramp.
+                hot = MathF.Max(hotZone, (hws - e) / (1f + gh));
                 coldField = MathF.Max(coldCoreZone, (e + hws) / _coldLip);
             }
             float cold = MathF.Max(MathF.Min(coldField, pure), az - PortManifold.ColdMaxAbsZMm);
