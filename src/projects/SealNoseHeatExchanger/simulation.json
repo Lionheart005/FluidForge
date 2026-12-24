@@ -1,0 +1,12 @@
+{
+  // SealNoseHeatExchanger -- Framework Settings. Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
+  "$schema": "../../../schemas/simulation.schema.json",
+  "Preset": "Thermal:CHTLaminar:StandardFine",
+  // 0.4 mm voxels: the voxel wall check needs VoxelSizeMm <= 0.5 x MinWall (0.8 mm).
+  "BaseVoxelResolution": 0.4,
+  "AutoVoxelResolution": false,
+  // Optimizer budget belongs to the project (presets set accuracy only).
+  "MaxIterations": 6,
+  "VariantsPerIteration": 6,
+  "MpiCores": 8
+}

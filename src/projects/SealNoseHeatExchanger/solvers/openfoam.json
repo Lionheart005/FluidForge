@@ -1,0 +1,47 @@
+{
+  // SealNoseHeatExchanger -- OpenFOAM CHT. Mesh/solver numerics come from the preset Thermal:CHTLaminar:*.
+  // 15 m3/h per direction; exhaust (hot) 293.15 K, supply (cold) 268.15 K, dry air (Air_5C), solid PA12.
+  // Stub analytics (PortManifold.StubHydraulicStats): v = 3.316 m/s in Ø40, Re ~ 9600 -> the stubs themselves are
+  // turbulent; the laminar CHT model is meant for the narrow core channels (Re check: Cht_MaxRe_Est / Cht_LaminarRegimeExceeded).
+  "$schema": "../../../../schemas/openfoam.schema.json",
+  "Application": "chtMultiRegionSimpleFoam",
+  "TurbulenceModel": "laminar",
+  "Cht": {
+    "Enabled": true,
+    "InitialTemperatureK": 280.65,
+    "Regions": [
+      {
+        "Name": "hot",
+        "Kind": "Fluid",
+        "SurfaceFile": "hot.stl",
+        "MaterialPreset": "Air_5C",
+        "HydraulicDiameterM": 0.0032,
+        "ReynoldsReferenceAreaM2": 0.0033,
+        "InletPatches": [ "zmin" ],
+        "OutletPatches": [ "zmax" ],
+        "InletTemperatureK": 293.15,
+        "VolumetricFlowRate": 0.0041667,
+        "InletDirection": [ 0.0, 0.0, 1.0 ]
+      },
+      {
+        "Name": "cold",
+        "Kind": "Fluid",
+        "SurfaceFile": "cold.stl",
+        "MaterialPreset": "Air_5C",
+        "HydraulicDiameterM": 0.0032,
+        "ReynoldsReferenceAreaM2": 0.0033,
+        "InletPatches": [ "zmax" ],
+        "OutletPatches": [ "zmin" ],
+        "InletTemperatureK": 268.15,
+        "VolumetricFlowRate": 0.0041667,
+        "InletDirection": [ 0.0, 0.0, -1.0 ]
+      },
+      {
+        "Name": "solid",
+        "Kind": "Solid",
+        "SurfaceFile": "solid.stl",
+        "MaterialPreset": "PA12"
+      }
+    ]
+  }
+}

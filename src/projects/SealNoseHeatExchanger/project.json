@@ -1,0 +1,37 @@
+{
+  // SealNoseHeatExchanger -- Project Settings (Single Source of Truth). Brief: .plans/brief_seal_nose_heat_exchanger.md
+  // Default generator = run 0 (plates_baseline). Every other family runs through its named generator in workflow.json
+  // with its own BaseParameters / ParameterBounds (SealNoseFamilyGenerators.DescribeParameters). No family has precedence.
+  "$schema": "../../../schemas/project.schema.json",
+  "BaseParameters": {
+    "PitchMm": 3.2,
+    "RotationDeg": 0.0,
+    "WallMm": 1.0
+  },
+  "ParameterBounds": {
+    "PitchMm":     { "Min": 2.0, "Max": 8.0 },
+    "RotationDeg": { "Min": 0.0, "Max": 180.0 },
+    "WallMm":      { "Min": 0.8, "Max": 2.0 }
+  },
+  // FamilyIndex: default generator family (0 = plates_baseline … 6 = voronoi_ribbon)
+  // Seed: base seed (the effective seed per variant is stored as metric SealNose_Seed)
+  // RibModeIndex: shell for --export-hires (0 smooth, 1 helical_diagrid, 2 load_path_tapered, 3 organic_vein)
+  "OptimizationTargets": {
+    "FamilyIndex": 0,
+    "Seed": 1,
+    "RibModeIndex": 0
+  },
+  "Objectives": [
+    { "Name": "HeatRecovery", "Metric": "Cht_HeatRecovery", "Direction": "Maximize" },
+    { "Name": "PressureDrop", "Metric": "PressureDrop", "Direction": "Minimize", "Unit": "Pa" }
+  ],
+  // Wide plausibility rails (not from a standard); early exploration runs may miss them.
+  "Constraints": [
+    { "Name": "MinRecovery", "Metric": "Cht_HeatRecovery", "AtLeast": 0.50 },
+    { "Name": "MaxPressureDropPa", "Metric": "PressureDrop", "AtMost": 60.0, "Unit": "Pa" },
+    { "Name": "HotColdLeakVoxels", "Metric": "HotColdLeakVoxels", "AtMost": 0 },
+    { "Name": "OrphanInterfaceFaces", "Metric": "Cht_OrphanInterfaceFaces", "AtMost": 0 },
+    { "Name": "EnergyBalanceErrorPct", "Metric": "Cht_EnergyBalanceErrorPct", "AtMost": 2.0, "Unit": "%" }
+  ],
+  "DimensionalParameters": []
+}

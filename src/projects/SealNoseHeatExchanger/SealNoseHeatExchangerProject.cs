@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Text.Json;
+using FluidForge.Cli;
+using FluidForge.Composition;
+using FluidForge.Core;
+using FluidForge.Core.Workflow;
+using FluidForge.Kernels.PicoGk.HeatExchanger;
+
+namespace FluidForge.Projects.SealNoseHeatExchanger
+{
+    /// <summary>
+    /// SealNoseHeatExchanger: air-to-air two-fluid heat exchanger, Ø110 × 200 mm core + common 4-stub manifold.
+    /// Registers all seven form families as named generators (equal rank). The default generator (no <c>GeneratorName</c>)
+    /// is run 0, <c>plates_baseline</c>, unless <c>OptimizationTargets.FamilyIndex</c> selects another family.
+    /// </summary>
+    public sealed class SealNoseHeatExchangerProject : OpenFoamProjectDefinition, IWorkflowProjectDefinition, IHiresExportProvider
+    {
+        public const string ProjectName = "SealNoseHeatExchanger";
+
+        public override string Name => ProjectName;
+
+        public override IGeometryGenerator CreateGeometry(ProjectContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string family = SealNoseFamilyGenerators.PlatesBaseline;
+            if (context.Project.OptimizationTargets.TryGetValue("FamilyIndex", out float fi) && float.IsFinite(fi))
+            {
+                int i = (int)MathF.Round(fi);
+                if (i >= 0 && i < SealNoseFamilyGenerators.AllFamilies.Count) family = SealNoseFamilyGenerators.AllFamilies[i];
+            }
+            return new SealNoseHeatExchangerGeometryGenerator(family, context.Project);
+        }
+
+        public override IFitnessCalculator CreateFitness(ProjectContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            return new SealNoseHeatExchangerFitnessCalculator(context.Project);
+        }
+
+        // ---- named generators (one per family) ----
+        public IGeometryGenerator? CreateGenerator(string name, ProjectContext context)
+            => SealNoseFamilyGenerators.IsFamily(name) ? new SealNoseHeatExchangerGeometryGenerator(name, context?.Project) : null;
+
+        public IReadOnlyCollection<string> RegisteredGenerators => SealNoseFamilyGenerators.AllFamilies.ToArray();
+
+        // =============================================================================================================
+        // O12 hires export
+        // =============================================================================================================
+
+        /// <summary>
+        /// <paramref name="variantId"/>: <c>family</c> (defaults), <c>family:seed</c> (seeded random sample), or a path to a JSON
+        /// file <c>{ "Family": "...", "Seed": 123, "Parameters": { ... }, "RibMode": "smooth" }</c> (relative paths are resolved
+        /// against the project directory).
+        /// </summary>
+        public HiresAssembly CreateHiresAssembly(ProjectContext context, string variantId, HiresExportOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            SealNoseVariant v = SealNoseVariant.Resolve(variantId, context.ProjectDirectory, context.Project);
+            return BuildAssembly(v, variantId);
+        }
+
+        public static HiresAssembly BuildAssembly(SealNoseVariant v, string variantId)
+        {
+            ITwoFluidField field = SealNoseFamilyGenerators.CreateField(v.Family, v.Parameters, v.Seed);
+            float wall = SealNoseFamilyGenerators.WallMm(v.Family, v.Parameters);
+            TwoFluidFieldSpec spec = PortManifold.BuildFullSpec(field, wall);
+            SealNoseSdfs sdfs = SealNoseSdfs.From(spec, v.RibMode);
+            return new HiresAssembly
+            {
+                ProjectName = ProjectName,
+                VariantId = variantId,
+                Full = sdfs.Full,
+                Core = sdfs.CoreSolid,
+                Shell = sdfs.ShellAndRibs,
+                FluidHot = sdfs.Hot,
+                FluidCold = sdfs.Cold,
+                BoundsMin = SealNoseShellRibs.BoundsMin,
+                BoundsMax = SealNoseShellRibs.BoundsMax
+            };
+        }
+    }
+
+    /// <summary>Reproducible variant description (family, parameters, seed, shell rib mode).</summary>
+    public sealed record SealNoseVariant(string Family, IReadOnlyDictionary<string, double> Parameters, int Seed, string RibMode)
+    {
+        public static SealNoseVariant Resolve(string variantId, string? projectDirectory, ProjectConfig? project = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(variantId);
+            string id = variantId.Trim();
+            string rib = SealNoseShellRibs.Smooth;
+            if (project?.OptimizationTargets != null && project.OptimizationTargets.TryGetValue("RibModeIndex", out float ri)
+                && (int)ri >= 0 && (int)ri < SealNoseShellRibs.AllModes.Count)
+                rib = SealNoseShellRibs.AllModes[(int)ri];
+
+            string? path = id.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? (Path.IsPathRooted(id) || projectDirectory == null ? id : Path.Combine(projectDirectory, id))
+                : null;
+            if (path != null)
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
+                JsonElement root = doc.RootElement;
+                string family = root.GetProperty("Family").GetString() ?? throw new InvalidDataException("Family missing.");
+                int seed = root.TryGetProperty("Seed", out JsonElement s) ? s.GetInt32() : 0;
+                var pars = new Dictionary<string, double>(StringComparer.Ordinal);
+                if (root.TryGetProperty("Parameters", out JsonElement pe))
+                    foreach (JsonProperty p in pe.EnumerateObject()) pars[p.Name] = p.Value.GetDouble();
+                if (root.TryGetProperty("RibMode", out JsonElement rm) && rm.GetString() is { } r) rib = r;
+                return new SealNoseVariant(family, SealNoseFamilyGenerators.ResolveParameters(family, pars), seed, rib);
+            }
+
+            string[] parts = id.Split(':');
+            string fam = parts[0];
+            if (!SealNoseFamilyGenerators.IsFamily(fam))
+                throw new ArgumentException($"Unknown variant '{id}'. Use <family>, <family>:<seed> or a variant JSON file. Families: {string.Join(", ", SealNoseFamilyGenerators.AllFamilies)}.");
+            if (parts.Length > 1 && int.TryParse(parts[1], out int sd))
+                return new SealNoseVariant(fam, SealNoseFamilyGenerators.SampleRandomParameters(fam, sd), sd, rib);
+            return new SealNoseVariant(fam, SealNoseFamilyGenerators.DefaultParameters(fam), 0, rib);
+        }
+    }
+
+    /// <summary>
+    /// Analytic (voxel-free, thread-safe) SDFs of a built spec for hires export and rendering: hot / cold fluid, core solid
+    /// (separator + skin), shell ribs + flange and the full part. Mirrors <see cref="TwoFluidFieldBuilder"/>: d = φ / max(|∇φ|, 0.05),
+    /// hot = max(inner, t/2 − d), cold = max(inner, d + t/2); the skin is opened inside each fluid's own stub ports.
+    /// </summary>
+    public sealed class SealNoseSdfs
+    {
+        private SealNoseSdfs() { }
+
+        public Func<Vector3, float> Domain { get; private init; } = null!;
+        public Func<Vector3, float> Hot { get; private init; } = null!;
+        public Func<Vector3, float> Cold { get; private init; } = null!;
+        public Func<Vector3, float> CoreSolid { get; private init; } = null!;
+        public Func<Vector3, float> ShellAndRibs { get; private init; } = null!;
+        public Func<Vector3, float> Full { get; private init; } = null!;
+
+        public static SealNoseSdfs From(TwoFluidFieldSpec spec, string ribMode, float probeMm = 0.1f)
+        {
+            ArgumentNullException.ThrowIfNull(spec);
+            ITwoFluidField field = spec.Field;
+            Func<Vector3, float> dom = spec.DomainSdf;
+            float shell = spec.OuterShellThicknessMm;
+            float h = probeMm;
+
+            float D(Vector3 p)
+            {
+                float phi = field.Evaluate(p);
+                if (!float.IsFinite(phi)) return 0f;
+                float gx = field.Evaluate(p + new Vector3(h, 0, 0)) - field.Evaluate(p - new Vector3(h, 0, 0));
+                float gy = field.Evaluate(p + new Vector3(0, h, 0)) - field.Evaluate(p - new Vector3(0, h, 0));
+                float gz = field.Evaluate(p + new Vector3(0, 0, h)) - field.Evaluate(p - new Vector3(0, 0, h));
+                float g = MathF.Sqrt(gx * gx + gy * gy + gz * gz) / (2f * h);
+                return phi / MathF.Max(float.IsFinite(g) ? g : 0f, spec.MinGradientMagnitude);
+            }
+
+            TwoFluidPort[] hotPorts = spec.Ports.Where(p => p.Fluid == TwoFluidPort.Hot).ToArray();
+            TwoFluidPort[] coldPorts = spec.Ports.Where(p => p.Fluid == TwoFluidPort.Cold).ToArray();
+            Func<Vector3, float> Inner(TwoFluidPort[] ports) => p =>
+            {
+                float d = dom(p);
+                if (!(shell > 0f)) return d;
+                if (MathF.Abs(d) <= 2f * shell)
+                    foreach (TwoFluidPort port in ports)
+                    {
+                        // open the skin through the full port cylinder depth (axial stub ends)
+                        PortRegionSpec r = port.RegionSpec;
+                        Vector3 v = p - r.Origin;
+                        float t = Vector3.Dot(v, port.Outward);
+                        if ((v - t * port.Outward).Length() <= r.RadiusMm && t >= -2f * shell - r.HalfLengthMm) return d;
+                    }
+                return d + shell;
+            };
+            Func<Vector3, float> hotInner = Inner(hotPorts), coldInner = Inner(coldPorts);
+            float W(Vector3 p) => 0.5f * MathF.Max(spec.MinWallFloorMm, spec.WallThicknessMm(p));
+
+            Func<Vector3, float> hot = p => MathF.Max(hotInner(p), W(p) - D(p));
+            Func<Vector3, float> cold = p => MathF.Max(coldInner(p), D(p) + W(p));
+            Func<Vector3, float> core = p => MathF.Max(dom(p), -MathF.Min(hot(p), cold(p)));
+
+            SurfaceReinforcementSpec shellSpec = SealNoseShellRibs.BuildFemShellSpec(ribMode);
+            Func<Vector3, float> reinforced = SurfaceReinforcementBuilder.BuildReinforcedSdf(shellSpec);
+            // ribs + flange only (outside the domain); the skin itself is part of the core solid
+            Func<Vector3, float> ribs = p => MathF.Max(reinforced(p), -dom(p));
+            // the flange must not plug the stubs: keep the fluids free
+            // Note: SealNoseSdfs bypasses FillTrappedFluid (O1); hires export volume is cross-checked against voxel build.
+            Func<Vector3, float> full = p => MathF.Max(MathF.Min(core(p), ribs(p)), -MathF.Min(hot(p), cold(p)));
+
+            return new SealNoseSdfs { Domain = dom, Hot = hot, Cold = cold, CoreSolid = core, ShellAndRibs = ribs, Full = full };
+        }
+    }
+}

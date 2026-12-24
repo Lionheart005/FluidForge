@@ -37,11 +37,25 @@ Collected autonomously during implementation of `.plans/plan_open_two_fluid_kern
    - **Rule of thumb:** Normalize **once** (only `ApplyNormalized` at the outer level, plain `Blend` inside); dropped `p3` from 214 s → **41 s** (5.2× faster) and screening 27 s → **7.0 s**!
 5. **Sharp opposing port-edge transition (`EdgeBlendMm = 1 mm`):**
    - Adjacent hot/cold ports on the same face with `Strength = 2 mm` and `EdgeBlendMm = 1 mm` create `|∇bias| = 4`, triggering thin separator spots (15 leak voxels at `Wall = 1.2 mm`). Using `EdgeBlendMm >= 2 mm` (or physical divider rib between ports) keeps walls clean and leak-free.
-6. **O7 local Re estimate (`ṁ·D_h/(μ·A_min)`):**
-   - Currently `OpenFoamChtPostProcessor` estimates `Re` from `U_in` and `D_h`. Narrow internal feeders can exceed `Re = 2000` locally even when `U_in` is laminar. Using `A_min` from `TwoFluidShapeDescriptor` is recommended as a follow-up.
+6. **O7 `EstimateRegionReynolds` ignores `VolumetricFlowRate` (found in SealNose scaffold review):**
+   - `OpenFoamChtPostProcessor.EstimateRegionReynolds` (`OpenFoamChtPostProcessor.cs:650`) requires `region.InletVelocityMs > 0`. Cases using `VolumetricFlowRate` (`flowRateInletVelocity`, like `SealNoseHeatExchanger`) always emit `Cht_ReynoldsUnknown = 1`, downgrading even laminar core winners to `Exploration`. Setting `InletVelocityMs` is NOT a workaround because `OpenFoamChtCaseWriter` switches the BC from `flowRateInletVelocity` to fixed velocity.
+   - **Recommended fix:** Add optional `ReynoldsReferenceAreaM2` (or read measured inlet patch area) and compute `Re = rho * (Q / A_ref) * D_h / mu` when `InletVelocityMs <= 0 && VolumetricFlowRate > 0`. Also add `A_min` from `TwoFluidShapeDescriptor` to catch narrow internal feeders.
+   - Note for `SealNoseHeatExchanger`: in the Ø40 mm hose stubs, `Re_stub ≈ 9,600` (turbulent!), whereas inside the Ø110 × 200 mm core `Re_core ≈ 200–350` (laminar!). Always report stub turbulence & analytical minor losses separately alongside the laminar core CHT result.
 7. **O12 triangle count on Ø110 × 200–290 mm at 0.2 mm:**
    - Full TPMS-like area (~2–3 m²? No, ~0.2–0.3 m²) at 0.2 mm Marching Tetrahedra produces many tens of millions of triangles (>25 M target without QEM). Document actual voxel/decimation choice in `export-manifest.json`.
 8. **Environment notes:**
    - Global `python3` in WSL has no `numpy` (use stdlib `math`/`struct` or Blender Python).
    - Non-login `claude-worker.sh` shell lacks `/home/leonardo/.dotnet` on `PATH` (Supervisor runs `dotnet build`/`dotnet test`).
    - Full `FluidForge.Tests` without `--filter` takes >19 min in Debug due to heavy PicoGK/Vascular sweeps.
+9. **`OpenFoamChtMesher.WriteSnappyHexMeshDict` hardcodes `addLayers false`:**
+   - Even when `AddLayers = true` is configured on `OpenFoamOptions` (e.g. `Thermal:CHTLaminar:StandardFine`), the CHT mesher currently writes `addLayers false` in `snappyHexMeshDict`. Documented as a limitation / deviation in Phase 4 reports.
+10. **`SealNoseHeatExchanger` Phase 0 findings (visual inspection + O6 physics check):**
+    - `HalfFacePorts` on the 40 mm axial slice split purely axial families (`plates_baseline`, `folded_wave`, `vascular_coral`) along `x = 0`, cutting off channels and collapsing `rec` to `0.000–0.014` (`plates_baseline` `bal = 191 %` at `dx = 2.0 mm` aliasing). Fix: switch slice spec to unbiased `FullFacePorts` (pure counterflow across full disc) → `plates_baseline` jumped to `0.283`, `tpms_hybrid` to `0.306`, all 7 families `bal = 0.00 %`!
+    - `PortBias` `12 mm` left stray opposite-fluid islands inside `cppn_organic`, `pattern_sponge`, `voronoi_ribbon`, `folded_wave` stub mouths. Raised to `RangeMm = 25 mm, Strength = 25 mm` (`ApplyNormalized`).
+    - Full Ø110×290 mm `plates_baseline` build at `vox = 0.5 mm` with `MinWall = 0.8 mm` ran >360 s (709 % CPU) with empty output dir because (a) `SignedDistance` (7×) × `BlendNormalized` (7×) × `BoundaryNormal` (7×) exploded to billions of evals (fixed by O3b `06ce945`), and (b) `vox = 0.5 mm` with `MinWall = 0.8 mm` triggers the hard wall-resolvability gate after meshing before `CreateDirectory`! Use `vox = 0.4 mm` (or `MinWall >= 1.0 mm` for `vox = 0.5 mm`).
+11. **O6 `TwoFluidScreeningSolver` non-physical recovery on severely choked geometries (Phase 1):**
+    - Out of 252 Phase 1 variants, 12 connected variants hit extreme pressure drop (>60 Pa) or energy balance error (>5 %); worst case `cppn_organic_s017` reported `HeatRecoveryCold = 18.601` at `dP = 351.07 Pa` (`bal = 0.00 %`!). `folded_wave_s014` reported `dP = 2069.56 Pa, bal = 144.52 %`.
+    - **Mitigation:** Always filter O6 screening outputs by `rec ∈ [0, 1] && bal <= 5 % && dP <= 60 Pa` before `DiverseTopK` ranking (applied in `SealNoseExplorer.SelectPhase2Candidates`).
+12. **`HeatExchangerPartAssembler.Build` scales poorly on Ø110 mm dense multi-plate slices (`vox = 0.4 mm`):**
+    - Even a 40 mm slice of `plates_baseline_s033` (~55 dense plates) ran >600 s with 4.9 GiB RAM and empty output dir because `FloatingStartDetector`, `FluidConnectivityAnalyzer`, and `TwoFluidShapeAnalyzer` run single-threaded on multi-million-triangle meshes before `Directory.CreateDirectory` (line 291).
+    - **Workaround:** Use O12 `TwoFluidHiresExporter.ExportSdfSlabbed` (`ExportCandidateSliceStlsFast`) for fast, streaming, multi-threaded watertight STL export directly from the SDF.

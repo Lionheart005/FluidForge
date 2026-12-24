@@ -1,0 +1,154 @@
+{
+  // SealNoseHeatExchanger -- Phases (brief section 4).
+  // Phase 1: one Optimize step per family (7 equal-rank generators, coarse CHT screening FastAndDirty, 6 x 6 = 36 variants each).
+  // Phase 2: DiverseTopK over ALL families (Shape_ descriptors from O5; FeasibleOnly=false keeps outsiders reachable;
+  //          Count 10 = 8 good + diverse picks + room for 2 outsiders).
+  // Phase 3: all picks re-run with Thermal:CHTLaminar:StandardFine (final grading). The FieldFeedback deepening / crossover of
+  //          the best 2-3 families is appended after phase 2 once they are known (not fixed in advance = no target shape).
+  "$schema": "../../../schemas/workflow.schema.json",
+  "WorkflowName": "SealNoseHeatExchanger_Explore",
+  "Steps": [
+    {
+      "Id": "p1_plates_baseline",
+      "Type": "Optimize",
+      "GeneratorName": "plates_baseline",
+      "BaseParameters": { "PitchMm": 3.2, "RotationDeg": 0.0, "WallMm": 1.0 },
+      "ParameterBounds": {
+        "PitchMm": { "Min": 2.0, "Max": 8.0 },
+        "RotationDeg": { "Min": 0.0, "Max": 180.0 },
+        "WallMm": { "Min": 0.8, "Max": 2.0 }
+      },
+      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
+      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+    },
+    {
+      "Id": "p1_tpms_hybrid",
+      "Type": "Optimize",
+      "GeneratorName": "tpms_hybrid",
+      "BaseParameters": { "KindWeightGyroid": 1.0, "KindWeightSchwarzD": 0.0, "KindWeightSplitP": 0.0, "CellSizeMm": 8.0, "StretchZ": 1.0, "TwistDegPerMm": 0.0, "WallMm": 1.0 },
+      "ParameterBounds": {
+        "KindWeightGyroid": { "Min": 0.0, "Max": 1.0 },
+        "KindWeightSchwarzD": { "Min": 0.0, "Max": 1.0 },
+        "KindWeightSplitP": { "Min": 0.0, "Max": 1.0 },
+        "CellSizeMm": { "Min": 4.0, "Max": 30.0 },
+        "StretchZ": { "Min": 0.5, "Max": 4.0 },
+        "TwistDegPerMm": { "Min": -2.0, "Max": 2.0 },
+        "WallMm": { "Min": 0.8, "Max": 2.0 }
+      },
+      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
+      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+    },
+    {
+      "Id": "p1_pattern_sponge",
+      "Type": "Optimize",
+      "GeneratorName": "pattern_sponge",
+      "BaseParameters": { "DomainSizeMm": 32.0, "GridSize": 28.0, "Steps": 80.0, "DiffA": 0.12, "TwistDegPerMm": 0.0, "IsoLevel": 0.0, "WallMm": 1.0 },
+      "ParameterBounds": {
+        "DomainSizeMm": { "Min": 16.0, "Max": 120.0 },
+        "GridSize": { "Min": 16.0, "Max": 40.0 },
+        "Steps": { "Min": 20.0, "Max": 200.0 },
+        "DiffA": { "Min": 0.05, "Max": 0.25 },
+        "TwistDegPerMm": { "Min": -2.0, "Max": 2.0 },
+        "IsoLevel": { "Min": -0.4, "Max": 0.4 },
+        "WallMm": { "Min": 0.8, "Max": 2.0 }
+      },
+      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
+      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+    },
+    {
+      "Id": "p1_cppn_organic",
+      "Type": "Optimize",
+      "GeneratorName": "cppn_organic",
+      "BaseParameters": { "Frequency": 2.0, "HiddenWidth": 8.0, "Layers": 3.0, "WeightScale": 1.5, "RadialMix": 0.5, "SymmetryFold": 1.0, "WallMm": 1.0 },
+      "ParameterBounds": {
+        "Frequency": { "Min": 0.5, "Max": 6.0 },
+        "HiddenWidth": { "Min": 2.0, "Max": 24.0 },
+        "Layers": { "Min": 2.0, "Max": 3.0 },
+        "WeightScale": { "Min": 0.25, "Max": 4.0 },
+        "RadialMix": { "Min": 0.0, "Max": 2.0 },
+        "SymmetryFold": { "Min": 1.0, "Max": 12.0 },
+        "WallMm": { "Min": 0.8, "Max": 2.0 }
+      },
+      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
+      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+    },
+    {
+      "Id": "p1_folded_wave",
+      "Type": "Optimize",
+      "GeneratorName": "folded_wave",
+      "BaseParameters": { "RadiusMm": 28.0, "LobeCount": 7.0, "FoldDepth": 10.0, "Harmonic2": 0.0, "Harmonic3": 0.0, "TwistDegPerMm": 0.0, "WallMm": 1.0 },
+      "ParameterBounds": {
+        "RadiusMm": { "Min": 10.0, "Max": 48.0 },
+        "LobeCount": { "Min": 2.0, "Max": 40.0 },
+        "FoldDepth": { "Min": 0.0, "Max": 24.0 },
+        "Harmonic2": { "Min": -1.0, "Max": 1.0 },
+        "Harmonic3": { "Min": -1.0, "Max": 1.0 },
+        "TwistDegPerMm": { "Min": -2.0, "Max": 2.0 },
+        "WallMm": { "Min": 0.8, "Max": 2.0 }
+      },
+      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
+      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+    },
+    {
+      "Id": "p1_vascular_coral",
+      "Type": "Optimize",
+      "GeneratorName": "vascular_coral",
+      "BaseParameters": { "PrimaryCount": 7.0, "BranchDepth": 2.0, "SecondaryFreq": 0.08, "TwistDegPerMm": 0.5, "CounterRotation": 1.0, "AxialModulation": 0.15, "RadialBias": 0.0, "HubRadiusMm": 6.0, "TwigSpreadDeg": 40.0, "Jitter": 0.3, "WallMm": 1.0 },
+      "ParameterBounds": {
+        "PrimaryCount": { "Min": 3.0, "Max": 14.0 },
+        "BranchDepth": { "Min": 0.0, "Max": 4.0 },
+        "SecondaryFreq": { "Min": 0.0, "Max": 0.3 },
+        "TwistDegPerMm": { "Min": -2.0, "Max": 2.0 },
+        "CounterRotation": { "Min": 0.0, "Max": 1.5 },
+        "AxialModulation": { "Min": 0.0, "Max": 0.4 },
+        "RadialBias": { "Min": -0.5, "Max": 0.5 },
+        "HubRadiusMm": { "Min": 2.0, "Max": 15.0 },
+        "TwigSpreadDeg": { "Min": 15.0, "Max": 70.0 },
+        "Jitter": { "Min": 0.0, "Max": 1.0 },
+        "WallMm": { "Min": 0.8, "Max": 2.0 }
+      },
+      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
+      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+    },
+    {
+      "Id": "p1_voronoi_ribbon",
+      "Type": "Optimize",
+      "GeneratorName": "voronoi_ribbon",
+      "BaseParameters": { "CellCount": 24.0, "TileLengthMm": 90.0, "FlowStretchZ": 1.6, "Neighbours": 3.0, "TwistDegPerMm": 0.3, "SmoothnessMm": 2.0, "RadialBias": 0.0, "Bias": 0.0, "WallMm": 1.0 },
+      "ParameterBounds": {
+        "CellCount": { "Min": 8.0, "Max": 60.0 },
+        "TileLengthMm": { "Min": 40.0, "Max": 300.0 },
+        "FlowStretchZ": { "Min": 0.5, "Max": 4.0 },
+        "Neighbours": { "Min": 1.0, "Max": 5.0 },
+        "TwistDegPerMm": { "Min": -2.0, "Max": 2.0 },
+        "SmoothnessMm": { "Min": 0.0, "Max": 6.0 },
+        "RadialBias": { "Min": -0.5, "Max": 0.5 },
+        "Bias": { "Min": -3.0, "Max": 3.0 },
+        "WallMm": { "Min": 0.8, "Max": 2.0 }
+      },
+      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
+      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+    },
+    {
+      "Id": "p2_select_diverse",
+      "Type": "Select",
+      "InputSteps": [
+        "p1_plates_baseline", "p1_tpms_hybrid", "p1_pattern_sponge", "p1_cppn_organic",
+        "p1_folded_wave", "p1_vascular_coral", "p1_voronoi_ribbon"
+      ],
+      "Strategy": "DiverseTopK",
+      "Count": 10,
+      "DiversityWeight": 0.5,
+      "DiversityFeaturePrefix": "Shape_",
+      "FeasibleOnly": false
+    },
+    {
+      "Id": "p3_standardfine",
+      "Type": "Evaluate",
+      "InputStep": "p2_select_diverse",
+      "PreserveArtifacts": true,
+      "ComputeFinalRanking": true,
+      "Stages": [ { "Id": "ChtFinal", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:StandardFine" } ]
+    }
+  ]
+}
