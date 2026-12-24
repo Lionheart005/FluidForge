@@ -45,6 +45,57 @@ namespace FluidForge.Tests
             return (open, nonManifold, MeshMetrics.SignedVolume(triangles), triangles);
         }
 
+        private string ExportSphere(string name)
+        {
+            string path = Path.Combine(_directory, name);
+            var bound = new Vector3(11f);
+            TwoFluidHiresExporter.ExportSdfSlabbed(p => p.Length() - 10f, -bound, bound, path, new HiresExportOptions { VoxelSizeMm = 1.0f });
+            return path;
+        }
+
+        // smallFileThreshold = 0 forces the real multi-bucket path even on a small test file.
+        private static StlWatertightnessReport CheckBuckets(string path, int buckets)
+            => TwoFluidHiresExporter.CheckBinaryStlWatertightnessCore(path, 1e-4f, buckets, smallFileThreshold: 0);
+
+        [Fact]
+        public void StreamingWatertightnessCheck_ClosedBody_SameResultFor1And8Buckets()
+        {
+            string path = ExportSphere("wt_sphere.stl");
+            var (_, _, volume, triangles) = Check(path);
+
+            StlWatertightnessReport one = CheckBuckets(path, 1);
+            StlWatertightnessReport eight = CheckBuckets(path, 8);
+            StlWatertightnessReport publicApi = TwoFluidHiresExporter.CheckBinaryStlWatertightness(path, bucketCount: 8);
+
+            foreach (StlWatertightnessReport r in new[] { one, eight, publicApi })
+            {
+                Assert.True(r.IsWatertight);
+                Assert.Equal(0, r.OpenEdges);
+                Assert.Equal(0, r.NonManifoldEdges);
+                Assert.Equal((ulong)triangles.Count, r.TriangleCount);
+                Assert.Equal(volume, r.SignedVolumeMm3, 3);
+            }
+            Assert.Equal(one, eight);
+            Assert.InRange(one.SignedVolumeMm3, 4.0 / 3.0 * Math.PI * 1000.0 * 0.98, 4.0 / 3.0 * Math.PI * 1000.0 * 1.01);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(4)]
+        public void StreamingWatertightnessCheck_RemovedTriangle_ReportsThreeOpenEdges(int buckets)
+        {
+            IReadOnlyList<StlTriangle> tris = StlWriter.ReadTriangles(ExportSphere($"hole_src_{buckets}.stl"));
+            string holed = Path.Combine(_directory, $"hole_{buckets}.stl");
+            using (var w = new StreamingBinaryStlWriter(holed))
+                for (int i = 1; i < tris.Count; i++) w.WriteTriangle(tris[i]);
+
+            StlWatertightnessReport r = CheckBuckets(holed, buckets);
+            Assert.False(r.IsWatertight);
+            Assert.Equal(3, r.OpenEdges);
+            Assert.Equal(0, r.NonManifoldEdges);
+            Assert.Equal((ulong)(tris.Count - 1), r.TriangleCount);
+        }
+
         [Fact]
         public void HalvedCube_IsWatertight_AndHasHalfTheVolume()
         {

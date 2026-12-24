@@ -221,6 +221,12 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         }
     }
 
+    /// <summary>Result of <see cref="TwoFluidHiresExporter.CheckBinaryStlWatertightness"/> (edges counted after welding).</summary>
+    public sealed record StlWatertightnessReport(ulong TriangleCount, long OpenEdges, long NonManifoldEdges, long DegenerateTriangles, double SignedVolumeMm3)
+    {
+        public bool IsWatertight => TriangleCount > 0 && OpenEdges == 0 && NonManifoldEdges == 0;
+    }
+
     /// <summary>
     /// O12: high-resolution, watertight STL export of arbitrary SDF fields, independent of the PicoGK voxel scope.
     ///
@@ -242,6 +248,111 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
     /// </summary>
     public static class TwoFluidHiresExporter
     {
+        // =============================================================================================================
+        // O12 / K4: memory-bounded watertightness check for arbitrarily large binary STLs
+        // =============================================================================================================
+
+        private readonly record struct QuantizedVertex(long X, long Y, long Z)
+        {
+            public int CompareTo(QuantizedVertex o) => X != o.X ? X.CompareTo(o.X) : Y != o.Y ? Y.CompareTo(o.Y) : Z.CompareTo(o.Z);
+        }
+
+        private readonly record struct EdgeKey(QuantizedVertex A, QuantizedVertex B);
+
+        /// <summary>
+        /// Streams a binary STL in up to <paramref name="bucketCount"/> passes; each pass only counts the welded, undirected
+        /// edges whose 64-bit hash falls into that bucket, so peak RAM is ~ (edges / buckets) dictionary entries plus a 4 MB
+        /// read buffer. Deterministic. Vertices are welded by rounding to a grid of <paramref name="weldToleranceMm"/>.
+        /// Files with ≤ 200k triangles use a single pass.
+        /// </summary>
+        public static StlWatertightnessReport CheckBinaryStlWatertightness(string stlPath, float weldToleranceMm = 1e-4f, int bucketCount = 16)
+            => CheckBinaryStlWatertightnessCore(stlPath, weldToleranceMm, bucketCount, smallFileThreshold: 200_000);
+
+        /// <summary>Test hook: same as <see cref="CheckBinaryStlWatertightness"/> with a configurable single-pass threshold.</summary>
+        internal static StlWatertightnessReport CheckBinaryStlWatertightnessCore(string stlPath, float weldToleranceMm, int bucketCount, uint smallFileThreshold)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(stlPath);
+            if (!(weldToleranceMm > 0f)) throw new ArgumentOutOfRangeException(nameof(weldToleranceMm));
+            const int RecordSize = 50;
+            uint triCount;
+            using (var probe = new FileStream(stlPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (probe.Length < 84) throw new InvalidDataException($"'{stlPath}' is too short for a binary STL.");
+                byte[] head = new byte[84];
+                probe.ReadExactly(head);
+                triCount = BitConverter.ToUInt32(head, 80);
+                if (84L + (long)RecordSize * triCount > probe.Length)
+                    throw new InvalidDataException($"'{stlPath}': header announces {triCount} triangles but the file is truncated.");
+            }
+
+            int effectiveBuckets = triCount <= smallFileThreshold ? 1 : Math.Clamp(bucketCount, 1, 64);
+            double inv = 1.0 / weldToleranceMm;
+            long open = 0, nonManifold = 0, degenerate = 0;
+            double volume = 0.0;
+            const int TrisPerChunk = 80_000; // 4 MB
+            byte[] buffer = new byte[TrisPerChunk * RecordSize];
+            var q = new QuantizedVertex[3];
+            var p = new double[9];
+
+            for (int b = 0; b < effectiveBuckets; b++)
+            {
+                var counts = new Dictionary<EdgeKey, int>();
+                using (var stream = new FileStream(stlPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 22, FileOptions.SequentialScan))
+                {
+                    stream.Seek(84, SeekOrigin.Begin);
+                    uint remaining = triCount;
+                    while (remaining > 0)
+                    {
+                        int n = (int)Math.Min(remaining, (uint)TrisPerChunk);
+                        stream.ReadExactly(buffer, 0, n * RecordSize);
+                        remaining -= (uint)n;
+                        for (int i = 0; i < n; i++)
+                        {
+                            int off = i * RecordSize + 12;
+                            for (int c = 0; c < 9; c++) p[c] = BitConverter.ToSingle(buffer, off + 4 * c);
+                            for (int k = 0; k < 3; k++)
+                                q[k] = new QuantizedVertex((long)Math.Round(p[3 * k] * inv), (long)Math.Round(p[3 * k + 1] * inv), (long)Math.Round(p[3 * k + 2] * inv));
+                            if (b == 0)
+                                volume += (p[0] * (p[4] * p[8] - p[5] * p[7]) + p[1] * (p[5] * p[6] - p[3] * p[8]) + p[2] * (p[3] * p[7] - p[4] * p[6])) / 6.0;
+                            if (q[0] == q[1] || q[1] == q[2] || q[0] == q[2])
+                            {
+                                if (b == 0) degenerate++;
+                                continue;
+                            }
+                            for (int e = 0; e < 3; e++)
+                            {
+                                QuantizedVertex u = q[e], v = q[(e + 1) % 3];
+                                EdgeKey key = u.CompareTo(v) <= 0 ? new EdgeKey(u, v) : new EdgeKey(v, u);
+                                if (effectiveBuckets > 1 && (int)(EdgeHash(key) % (ulong)effectiveBuckets) != b) continue;
+                                counts[key] = counts.TryGetValue(key, out int cnt) ? cnt + 1 : 1;
+                            }
+                        }
+                    }
+                }
+                foreach (int c in counts.Values)
+                {
+                    if (c == 1) open++;
+                    else if (c > 2) nonManifold++;
+                }
+            }
+            return new StlWatertightnessReport(triCount, open, nonManifold, degenerate, volume);
+        }
+
+        private static ulong EdgeHash(EdgeKey k)
+        {
+            ulong h = 0x9E3779B97F4A7C15UL;
+            h = Mix(h ^ (ulong)k.A.X); h = Mix(h ^ (ulong)k.A.Y); h = Mix(h ^ (ulong)k.A.Z);
+            h = Mix(h ^ (ulong)k.B.X); h = Mix(h ^ (ulong)k.B.Y); h = Mix(h ^ (ulong)k.B.Z);
+            return h;
+
+            static ulong Mix(ulong z)
+            {
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                return z ^ (z >> 31);
+            }
+        }
+
         /// <summary>Fractional grid shift (in voxels) so axis-aligned faces at "round" coordinates never hit grid points exactly.</summary>
         private const float GridShiftFraction = 0.0137f;
 
