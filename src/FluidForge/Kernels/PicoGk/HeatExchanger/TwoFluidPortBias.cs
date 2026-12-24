@@ -154,6 +154,11 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             {
                 TwoFluidPortBiasOptions o = e.Options;
                 if (d >= o.MinBoundaryDistanceMm + o.RangeMm || o.Strength == 0f) continue;
+                // Lossless prefilter: |proj - p| <= d, so for a 1-Lipschitz region SDF
+                // SignedDistance(proj) >= SignedDistance(p) - d. If that bound exceeds Edge, the
+                // smoothstep region weight is exactly 0 — skip before the costly BoundaryNormal.
+                if (e.Port.CustomRegion == null && e.Port.RegionSpec.CustomRegion == null
+                    && e.Port.RegionSpec.SignedDistance(p) - d > e.Edge) continue;
                 if (!haveNormal)
                 {
                     normal = BoundaryNormal(p, domainSdf);

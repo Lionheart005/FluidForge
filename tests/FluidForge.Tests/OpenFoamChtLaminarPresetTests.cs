@@ -59,6 +59,58 @@ namespace FluidForge.Tests
             Assert.Null(OpenFoamChtPostProcessor.EstimateRegionReynolds(region, options)); // no default D_h guessed
         }
 
+        private static (Dictionary<string, float> Metrics, bool HasNonFinite) EvaluateFlowRateRegion(float areaM2)
+        {
+            var options = Options("laminar");
+            options.Cht = new OpenFoamChtOptions { Enabled = true };
+            options.Cht.Regions.Add(new ChtRegionSpec
+            {
+                Name = "hot", Kind = "Fluid", MaterialPreset = "Water_20C",
+                VolumetricFlowRate = 1e-5f, ReynoldsReferenceAreaM2 = areaM2, HydraulicDiameterM = 0.004f
+            });
+            var metrics = new Dictionary<string, float>();
+            bool hasNonFinite = false;
+            OpenFoamChtPostProcessor.EvaluateReynoldsEstimates(options, metrics, ref hasNonFinite);
+            return (metrics, hasNonFinite);
+        }
+
+        [Fact]
+        public void EstimateRegionReynolds_Uses_VolumetricFlowRate_Over_Reference_Area()
+        {
+            var options = Options("laminar");
+            // Q = 1e-5 m³/s, A_ref = 1e-4 m² → u = 0.1 m/s → Re ≈ 998 * 0.1 * 0.004 / 1.002e-3 ≈ 398
+            var region = new ChtRegionSpec
+            {
+                Name = "hot", Kind = "Fluid", MaterialPreset = "Water_20C",
+                VolumetricFlowRate = 1e-5f, ReynoldsReferenceAreaM2 = 1e-4f, HydraulicDiameterM = 0.004f
+            };
+            double? re = OpenFoamChtPostProcessor.EstimateRegionReynolds(region, options);
+            Assert.NotNull(re);
+            Assert.InRange(re!.Value, 350.0, 450.0);
+            Assert.Equal(1e-4f, region.Clone().ReynoldsReferenceAreaM2);
+
+            var (laminar, nf1) = EvaluateFlowRateRegion(1e-4f);
+            Assert.False(nf1);
+            Assert.False(laminar.ContainsKey(OpenFoamChtPostProcessor.ReynoldsUnknownKey));
+            Assert.False(laminar.ContainsKey(OpenFoamChtPostProcessor.LaminarRegimeExceededKey));
+            Assert.InRange(laminar[OpenFoamChtPostProcessor.MaxReynoldsKey], 350f, 450f);
+
+            // Without A_ref the estimate stays honestly unknown.
+            region.ReynoldsReferenceAreaM2 = 0f;
+            Assert.Null(OpenFoamChtPostProcessor.EstimateRegionReynolds(region, options));
+            var (unknown, nf2) = EvaluateFlowRateRegion(0f);
+            Assert.False(nf2);
+            Assert.Equal(1f, unknown[OpenFoamChtPostProcessor.ReynoldsUnknownKey]);
+            Assert.False(unknown.ContainsKey(OpenFoamChtPostProcessor.MaxReynoldsKey));
+
+            // Small A_ref → u = 10 m/s → Re ≈ 39800 > 2000 → laminar regime exceeded.
+            var (exceeded, nf3) = EvaluateFlowRateRegion(1e-6f);
+            Assert.False(nf3);
+            Assert.True(exceeded[OpenFoamChtPostProcessor.MaxReynoldsKey] > 2000f);
+            Assert.Equal(1f, exceeded[OpenFoamChtPostProcessor.LaminarRegimeExceededKey]);
+            Assert.False(exceeded.ContainsKey(OpenFoamChtPostProcessor.ReynoldsUnknownKey));
+        }
+
         [Fact]
         public void Laminar_Run_Without_Velocity_Or_Hydraulic_Diameter_Is_Reynolds_Unknown_And_Exploration()
         {

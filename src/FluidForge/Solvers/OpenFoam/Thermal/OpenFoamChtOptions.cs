@@ -153,6 +153,10 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         [NativeKey("0/<region>/epsilon", "internalField / boundaryField.<inlet>.value")]
         public float HydraulicDiameterM { get; set; } = 0f;
 
+        /// <summary>Reference cross-sectional area [m²] for estimating laminar Re = rho * (Q / A_ref) * D_h / mu when VolumetricFlowRate is used without InletVelocityMs (0 = unset).</summary>
+        [Setting(SettingKind.Derived, "Used only by post-processing Re estimate when InletVelocityMs <= 0 and VolumetricFlowRate > 0.")]
+        public float ReynoldsReferenceAreaM2 { get; set; } = 0f;
+
         /// <summary>Returns true if this region is a solid region.</summary>
         public bool IsSolid => string.Equals(Kind?.Trim(), "Solid", StringComparison.OrdinalIgnoreCase);
 
