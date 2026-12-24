@@ -647,7 +647,13 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             ArgumentNullException.ThrowIfNull(region);
             ArgumentNullException.ThrowIfNull(options);
             if (region.IsSolid) return null;
-            double u = region.InletVelocityMs;
+            double u;
+            if (region.InletVelocityMs > 0f)
+                u = region.InletVelocityMs;
+            else if (region.VolumetricFlowRate > 0f && region.ReynoldsReferenceAreaM2 > 0f)
+                u = (double)region.VolumetricFlowRate / region.ReynoldsReferenceAreaM2;
+            else
+                return null;
             if (!(u > 0.0) || !double.IsFinite(u)) return null;
 
             double dh = region.HydraulicDiameterM > 0f && float.IsFinite(region.HydraulicDiameterM)

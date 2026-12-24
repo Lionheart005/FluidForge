@@ -247,6 +247,11 @@
                 "default": 1,
                 "description": "OpenFOAM: system/snappyHexMeshDict \u2192 castellatedMeshControls.refinementSurfaces.\u003Cregion\u003E.level (written 1:1). First value of refinementSurfaces.\u003Cregion\u003E.level."
               },
+              "ReynoldsReferenceAreaM2": {
+                "type": "number",
+                "default": 0,
+                "description": "OpenFOAM: value computed by FluidForge. Used only by post-processing Re estimate when InletVelocityMs \u003C= 0 and VolumetricFlowRate \u003E 0."
+              },
               "SurfaceFile": {
                 "type": "string",
                 "default": "",
