@@ -12,6 +12,82 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
     /// <summary>Sign selects fluid (&gt; 0 hot, &lt; 0 cold); zero level set is the separator wall centre. Need not be an exact SDF.</summary>
     public interface ITwoFluidField { float Evaluate(Vector3 p); }
 
+    /// <summary>
+    /// Marker: the field values are already approximate signed distances in mm (|∇φ| ≈ 1 near the separator), so
+    /// consumers must NOT divide by |∇φ| again (B1: double normalisation).
+    /// </summary>
+    public interface INormalizedTwoFluidField : ITwoFluidField { }
+
+    /// <summary>
+    /// Single source of truth for converting a sign field into an approximate signed distance [mm]. Used by
+    /// <see cref="TwoFluidFieldBuilder"/>, <see cref="TwoFluidScreeningSolver"/>, <see cref="BlendField"/> and
+    /// <see cref="NormalizedTwoFluidField"/>, so a field is normalised exactly once.
+    /// </summary>
+    public static class TwoFluidFieldNormalization
+    {
+        /// <summary>
+        /// True if <paramref name="field"/> already yields signed distances in mm. Recognised: the
+        /// <see cref="INormalizedTwoFluidField"/> marker, normalising <see cref="BlendField"/>s (or blends of two normalised
+        /// inputs) and <see cref="BiasField"/>s over a normalised field. Non-isometric wrappers (<see cref="WarpField"/>,
+        /// <see cref="ScaleField"/>, <see cref="ModulateField"/>, …) deliberately reset the state to false, since they break the
+        /// distance metric; set <see cref="TwoFluidFieldSpec.FieldIsDistanceNormalized"/> = true to override. This walks the
+        /// operator tree — evaluate it once per field, never per sample.
+        /// </summary>
+        public static bool IsNormalized(ITwoFluidField? field) => field switch
+        {
+            null => false,
+            INormalizedTwoFluidField => true,
+            BlendField b => b.IsNormalizing || (IsNormalized(b.A) && IsNormalized(b.B)),
+            BiasField b => IsNormalized(b.Inner),
+            _ => false
+        };
+
+        /// <summary>Central-difference gradient magnitude (NaN/∞ → 0).</summary>
+        public static float GradientMagnitude(ITwoFluidField f, Vector3 p, float h)
+        {
+            float gx = f.Evaluate(p + new Vector3(h, 0, 0)) - f.Evaluate(p - new Vector3(h, 0, 0));
+            float gy = f.Evaluate(p + new Vector3(0, h, 0)) - f.Evaluate(p - new Vector3(0, h, 0));
+            float gz = f.Evaluate(p + new Vector3(0, 0, h)) - f.Evaluate(p - new Vector3(0, 0, h));
+            float g = MathF.Sqrt(gx * gx + gy * gy + gz * gz) / (2f * h);
+            return float.IsFinite(g) ? g : 0f;
+        }
+
+        /// <summary>
+        /// Approximate signed distance [mm]. Normalised fields are returned unchanged (no gradient probes). Otherwise
+        /// <c>d = φ / sqrt(|∇φ|² + g_min²)</c> (kink-free regularisation), optionally saturated smoothly with
+        /// <c>s·tanh(d/s)</c> (<paramref name="saturationMm"/> &gt; 0) and clamped to ±<paramref name="plateauClampMm"/>
+        /// where <c>|∇φ| &lt; g_min</c>. Non-finite φ → 0 (wall centre, i.e. solid).
+        /// </summary>
+        public static float EvaluateSignedDistance(ITwoFluidField field, Vector3 p, float probeStepMm, float minGradient, float saturationMm = 0f, float? plateauClampMm = null)
+        {
+            if (IsNormalized(field))
+            {
+                float phi = field.Evaluate(p);
+                return float.IsFinite(phi) ? phi : 0f;
+            }
+            return DivideByGradient(field, p, probeStepMm, minGradient, saturationMm, plateauClampMm);
+        }
+
+        /// <summary>
+        /// Gradient path of <see cref="EvaluateSignedDistance"/> WITHOUT the <see cref="IsNormalized"/> tree walk — for hot
+        /// loops that cached the normalisation state once (callers must ensure the field is not normalised).
+        /// </summary>
+        public static float DivideByGradient(ITwoFluidField field, Vector3 p, float probeStepMm, float minGradient, float saturationMm = 0f, float? plateauClampMm = null)
+        {
+            float phi = field.Evaluate(p);
+            if (!float.IsFinite(phi)) return 0f;
+            float g = GradientMagnitude(field, p, probeStepMm);
+            float d = phi / MathF.Sqrt(g * g + minGradient * minGradient);
+            if (saturationMm > 0f) d = Saturate(d, saturationMm);
+            if (plateauClampMm.HasValue && g < minGradient)
+                d = Math.Clamp(d, -plateauClampMm.Value, plateauClampMm.Value);
+            return d;
+        }
+
+        /// <summary>Smooth saturation <c>s·tanh(d/s)</c> (identity for s ≤ 0).</summary>
+        public static float Saturate(float d, float saturationMm) => saturationMm > 0f ? saturationMm * MathF.Tanh(d / saturationMm) : d;
+    }
+
     /// <summary>Wraps a delegate as <see cref="ITwoFluidField"/>.</summary>
     public sealed class DelegateTwoFluidField(Func<Vector3, float> eval) : ITwoFluidField
     {
@@ -252,6 +328,10 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public Vector3 BuildDirection { get; init; } = Vector3.UnitZ;
         /// <summary>Lower clamp of <see cref="WallThicknessMm"/> (protects against ≤ 0 values).</summary>
         public float MinWallFloorMm { get; init; } = 0.1f;
+        /// <summary>Declares that <see cref="Field"/> already yields signed distances in mm (skip the gradient division).</summary>
+        public bool FieldIsDistanceNormalized { get; init; } = false;
+        /// <summary>True if the field must not be divided by |∇φ| again (explicit flag or detected marker).</summary>
+        public bool IsFieldNormalized => FieldIsDistanceNormalized || TwoFluidFieldNormalization.IsNormalized(Field);
 
         public void Validate()
         {
@@ -300,7 +380,7 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
 
     /// <summary>
     /// Builds a <see cref="HeatExchangerGeometry"/> (hot / cold fluid + solid separator) from an arbitrary
-    /// <see cref="ITwoFluidField"/>. The field is normalised by its central-difference gradient, d = φ / max(|∇φ|, g_min),
+    /// <see cref="ITwoFluidField"/>. The field is normalised by its central-difference gradient, d = φ / sqrt(|∇φ|² + g_min²) (skipped for already normalised fields, see <see cref="TwoFluidFieldNormalization"/>),
     /// so the separator {|d| ≤ t(p)/2} has the true local thickness t(p); solid = domain − hot − cold (exact complement).
     /// Must run inside an active PicoGK <c>Library.Go</c> scope.
     /// </summary>
@@ -324,23 +404,19 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
             Func<Vector3, float> domainSdf = p => MathF.Max(userDomain(p), HeatExchangerGeometryOps.BoxSdf(p, bmin, bmax));
             ITwoFluidField field = spec.Field;
 
-            float Gradient(Vector3 p)
-            {
-                float gx = field.Evaluate(p + new Vector3(h, 0, 0)) - field.Evaluate(p - new Vector3(h, 0, 0));
-                float gy = field.Evaluate(p + new Vector3(0, h, 0)) - field.Evaluate(p - new Vector3(0, h, 0));
-                float gz = field.Evaluate(p + new Vector3(0, 0, h)) - field.Evaluate(p - new Vector3(0, 0, h));
-                return MathF.Sqrt(gx * gx + gy * gy + gz * gz) / (2f * h);
-            }
+            float Gradient(Vector3 p) => TwoFluidFieldNormalization.GradientMagnitude(field, p, h);
 
+            bool alreadyNormalized = spec.IsFieldNormalized;
+            float plateauClampMm = 4f * MathF.Max(vox, h);
             float SignedDistance(Vector3 p)
             {
-                float phi = field.Evaluate(p);
-                float grad = Gradient(p);
-                if (!float.IsFinite(phi)) return 0f; // undefined field → treated as wall centre (solid), never as fluid
-                if (grad >= gMin && float.IsFinite(grad)) return phi / MathF.Max(grad, gMin);
-                // plateau / saddle: stable fallback, clamped so the narrow band stays bounded
-                float clampMm = 4f * MathF.Max(vox, h);
-                return Math.Clamp(MathF.Sign(phi) * MathF.Abs(phi) / gMin, -clampMm, clampMm);
+                // B1: an already distance-normalised field is used as is (never divided by |∇ψ| a second time)
+                if (alreadyNormalized)
+                {
+                    float phi = field.Evaluate(p);
+                    return float.IsFinite(phi) ? phi : 0f; // undefined field → wall centre (solid)
+                }
+                return TwoFluidFieldNormalization.DivideByGradient(field, p, h, gMin, 0f, plateauClampMm);
             }
 
             float HalfWall(Vector3 p)
@@ -431,7 +507,8 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 coldTrapped = HeatExchangerGeometryOps.FillDisconnectedFluid(env, solid, coldDomain);
             }
 
-            (long n, long flat) = SampleLowGradient(spec, domainSdf, Gradient, gMin);
+            // normalised (possibly tanh-saturated) fields have flat channel centres by design → no plateau fallback, report 0
+            (long n, long flat) = alreadyNormalized ? (0L, 0L) : SampleLowGradient(spec, domainSdf, Gradient, gMin);
             var diagnostics = new TwoFluidBuildDiagnostics(
                 hotTrapped, coldTrapped, n > 0 ? (float)flat / n : 0f, shell)
             {

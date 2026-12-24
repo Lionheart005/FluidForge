@@ -409,5 +409,50 @@ namespace FluidForge.Tests
             }
             Assert.True(File.Exists(Path.Combine(dir, HeatExchangerPartAssembler.ZonesManifestFileName)));
         }
+
+        /// <summary>
+        /// B1 regression: a port-biased field from <see cref="TwoFluidPortBias.ApplyNormalized"/> is already in mm and must
+        /// not be divided by |∇ψ| a second time. Far from the ports (bias = 0) the solid fraction must match the raw field.
+        /// </summary>
+        [Fact]
+        public void ApplyNormalized_DoesNotDoubleNormalize_SolidFractionMatchesRaw()
+        {
+            const float r = 40f, zHalf = 15f, wall = 0.91f, slab = 4f;
+            ITwoFluidField raw = TwoFluidOperators.Stretch(new TpmsField(1f, 1f, 0f, 6.6f), new Vector3(1f, 1f, 2.87f));
+            Func<Vector3, float> cyl = p => MathF.Max(MathF.Sqrt(p.X * p.X + p.Y * p.Y) - r, MathF.Abs(p.Z) - zHalf);
+            var top = PortRegionSpec.HalfSpace(new Vector3(0, 0, zHalf - 2f), Vector3.UnitZ);
+            var bottom = PortRegionSpec.HalfSpace(new Vector3(0, 0, -zHalf + 2f), -Vector3.UnitZ);
+            var ports = new[]
+            {
+                new TwoFluidPort(TwoFluidPort.Hot, TwoFluidPort.Inlet, Vector3.UnitZ, top),
+                new TwoFluidPort(TwoFluidPort.Hot, TwoFluidPort.Outlet, -Vector3.UnitZ, bottom),
+                new TwoFluidPort(TwoFluidPort.Cold, TwoFluidPort.Inlet, -Vector3.UnitZ, bottom),
+                new TwoFluidPort(TwoFluidPort.Cold, TwoFluidPort.Outlet, Vector3.UnitZ, top)
+            };
+            ITwoFluidField biased = TwoFluidPortBias.ApplyNormalized(raw, ports, cyl, new TwoFluidPortBiasOptions(RangeMm: 8f, Strength: 4f));
+            var opt = new TwoFluidScreeningOptions
+            {
+                TargetCellSizeMm = 0.5f, MinCellSizeMm = 0.5f, MaxCellsPerAxis = 200, MaxTotalCells = 600_000,
+                MaxPressureIterations = 1, MaxThermalIterations = 1
+            };
+
+            float SolidFraction(ITwoFluidField f)
+            {
+                var spec = new TwoFluidFieldSpec(cyl, new Vector3(-r - 1f, -r - 1f, -slab), new Vector3(r + 1f, r + 1f, slab), f, _ => wall, ports);
+                TwoFluidScreeningResult res = TwoFluidScreeningSolver.Run(spec, opt);
+                long inside = 0, solid = 0;
+                foreach (sbyte l in res.CellLabel)
+                {
+                    if (l == 2) continue; // outside
+                    inside++;
+                    if (l == 0) solid++;
+                }
+                return (float)solid / inside;
+            }
+
+            float fRaw = SolidFraction(raw), fBiased = SolidFraction(biased);
+            _output.WriteLine($"solid fraction raw={fRaw:P2} biased(ApplyNormalized)={fBiased:P2}");
+            Assert.InRange(fBiased, fRaw - 0.02f, fRaw + 0.02f);
+        }
     }
 }

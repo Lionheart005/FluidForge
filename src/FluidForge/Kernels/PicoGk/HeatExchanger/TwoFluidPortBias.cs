@@ -18,7 +18,8 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
     /// <paramref name="MinBoundaryDistanceMm"/>: plateau depth with full strength before the falloff starts;
     /// <paramref name="EdgeBlendMm"/>: half width of the soft transition at the port region rim
     /// (0 = auto: <c>max(1, 0.25·RangeMm)</c>); <paramref name="NormalizeBaseField"/>: divide the base field by
-    /// <c>max(|∇φ|, 0.05)</c> first, so φ and Strength are approximate distances in mm (evaluated by
+    /// <c>sqrt(|∇φ|² + 0.05²)</c> once (<see cref="TwoFluidOperators.NormalizeDistance"/>, tanh-saturated at ±8 mm) first,
+    /// so φ and Strength are approximate distances in mm and the result is marked as normalised (evaluated by
     /// <see cref="TwoFluidPortBias.Apply"/>; <see cref="TwoFluidPortBias.ApplyPerPort"/> takes an explicit flag).
     /// </summary>
     public sealed record TwoFluidPortBiasOptions(
@@ -57,6 +58,9 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
         public const float FacingLow = 0.35f, FacingHigh = 0.65f;
         private const float ProbeStepMm = 0.1f;
         private const float NormalizeProbeStepMm = 0.25f, NormalizeMinGradient = 0.05f;
+        // smooth tanh saturation of the normalised base field: 8·tanh(0.6/8) = 0.5989 mm (< 0.2 % at typical half walls),
+        // and |d| ≤ 8 mm in channel centres (no plateau spikes for the port bias to fight against)
+        private const float NormalizeSaturationMm = 8f;
 
         /// <summary>Same <paramref name="options"/> for every port; Strength in units of φ unless <c>options.NormalizeBaseField</c>.</summary>
         public static ITwoFluidField Apply(ITwoFluidField baseField, IReadOnlyList<TwoFluidPort> ports, Func<Vector3, float> domainSdf, TwoFluidPortBiasOptions options)
@@ -104,7 +108,7 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 entries[i] = new Entry(port, opt, sign, Vector3.Normalize(port.Outward), opt.EffectiveEdgeBlendMm);
             }
             ITwoFluidField field = normalizeBaseField
-                ? TwoFluidOperators.BlendNormalized(baseField, baseField, 0f, NormalizeProbeStepMm, NormalizeMinGradient)
+                ? TwoFluidOperators.NormalizeDistance(baseField, NormalizeProbeStepMm, NormalizeMinGradient, NormalizeSaturationMm)
                 : baseField;
             if (entries.Length == 0) return new BiasField(field, _ => 0f);
             return new BiasField(field, p => Offset(p, entries, domainSdf));
