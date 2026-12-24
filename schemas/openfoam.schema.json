@@ -95,6 +95,11 @@
           "default": 293.15,
           "description": "OpenFOAM: 0/\u003Cregion\u003E/T \u2192 internalField (written 1:1). Initial uniform temperature T across solid and fluid regions unless overridden by region InletTemperatureK."
         },
+        "LaplacianLimiter": {
+          "type": "number",
+          "default": 0.5,
+          "description": "OpenFOAM: system/\u003Cregion\u003E/fvSchemes \u2192 laplacianSchemes.default; system/\u003Cregion\u003E/fvSchemes \u2192 snGradSchemes.default (written 1:1). Written (clamped [0, 1]) as laplacianSchemes \u0027Gauss linear limited \u003Cval\u003E\u0027 and snGradSchemes \u0027limited \u003Cval\u003E\u0027 in fluid and solid fvSchemes."
+        },
         "MaxCoupledEnergyBalanceErrorPercent": {
           "type": "number",
           "default": 2,
@@ -109,6 +114,11 @@
           "type": "string",
           "default": "SnappyHexMesh",
           "description": "FluidForge only (no OpenFOAM keyword). Selects conformal multi-region meshing Dict generation: SnappyHexMesh (cellZoneInside inside) or BlockMeshTopoSet (structured topoSet cellZones)."
+        },
+        "NonOrthogonalCorrectors": {
+          "type": "integer",
+          "default": 1,
+          "description": "OpenFOAM: system/\u003Cregion\u003E/fvSolution \u2192 SIMPLE.nNonOrthogonalCorrectors (written 1:1). Written (clamped \u003E= 0) to SIMPLE.nNonOrthogonalCorrectors in system/\u003Cregion\u003E/fvSolution of fluid and solid regions."
         },
         "OuterIterations": {
           "type": "integer",
@@ -250,7 +260,7 @@
               "ReynoldsReferenceAreaM2": {
                 "type": "number",
                 "default": 0,
-                "description": "OpenFOAM: value computed by FluidForge. Used only by post-processing Re estimate when InletVelocityMs \u003C= 0 and VolumetricFlowRate \u003E 0."
+                "description": "FluidForge only (no OpenFOAM keyword). Used only by post-processing Re estimate when InletVelocityMs \u003C= 0 and VolumetricFlowRate \u003E 0."
               },
               "SurfaceFile": {
                 "type": "string",
@@ -277,10 +287,40 @@
           },
           "description": "OpenFOAM: constant/regionProperties \u2192 regions (value computed by FluidForge). Each entry defines a cellZone/region under fluid(...) or solid(...) in constant/regionProperties."
         },
+        "RelaxationH": {
+          "type": "number",
+          "default": 0,
+          "description": "OpenFOAM: system/\u003Cfluid\u003E/fvSolution \u2192 relaxationFactors.equations.\u0022(h|e)\u0022 (written 1:1). Fluid only: 0 = automatic (0.9 when buoyancy/non-rhoConst else 0.95); \u003E 0 written (clamped (0.05, 1]) to relaxationFactors.equations.\u0022(h|e)\u0022. Solid h relaxation stays 1."
+        },
+        "RelaxationP": {
+          "type": "number",
+          "default": 0,
+          "description": "OpenFOAM: system/\u003Cfluid\u003E/fvSolution \u2192 relaxationFactors.fields.p_rgh (written 1:1). 0 = automatic 0.3; \u003E 0 written (clamped (0.05, 1]) to relaxationFactors.fields.p_rgh in fluid fvSolution."
+        },
+        "RelaxationU": {
+          "type": "number",
+          "default": 0,
+          "description": "OpenFOAM: system/\u003Cfluid\u003E/fvSolution \u2192 relaxationFactors.equations.U (written 1:1). 0 = automatic 0.7; \u003E 0 written (clamped (0.05, 1]) to relaxationFactors.equations.U in fluid fvSolution."
+        },
         "ResidualTarget": {
           "type": "number",
           "default": 1E-05,
           "description": "OpenFOAM: system/\u003Cregion\u003E/fvSolution \u2192 SIMPLE.residualControl (written 1:1). Written to SIMPLE.residualControl in system/\u003Cregion\u003E/fvSolution."
+        },
+        "SnappyMaxInternalSkewness": {
+          "type": "number",
+          "default": 4,
+          "description": "OpenFOAM: system/snappyHexMeshDict \u2192 meshQualityControls.maxInternalSkewness (written 1:1). Written to meshQualityControls.maxInternalSkewness in the CHT snappyHexMeshDict."
+        },
+        "SnappyMaxNonOrtho": {
+          "type": "integer",
+          "default": 65,
+          "description": "OpenFOAM: system/snappyHexMeshDict \u2192 meshQualityControls.maxNonOrtho (written 1:1). Written to meshQualityControls.maxNonOrtho in the CHT snappyHexMeshDict."
+        },
+        "SnappyNSmoothPatch": {
+          "type": "integer",
+          "default": 3,
+          "description": "OpenFOAM: system/snappyHexMeshDict \u2192 snapControls.nSmoothPatch (written 1:1). Written to snapControls.nSmoothPatch in the CHT snappyHexMeshDict."
         },
         "SplitCellZonesOnly": {
           "type": "boolean",
@@ -291,6 +331,16 @@
           "type": "number",
           "default": 0.85,
           "description": "OpenFOAM: constant/\u003Cfluid\u003E/turbulenceProperties \u2192 RAS.\u003Cmodel\u003ECoeffs.Prt; 0/\u003Cfluid\u003E/alphat \u2192 boundaryField.\u003Cwall\u003E.Prt (written 1:1). Written to RAS turbulence coefficients and alphat wall functions of turbulent fluid regions."
+        },
+        "UseCellLimitedGrad": {
+          "type": "boolean",
+          "default": false,
+          "description": "OpenFOAM: system/\u003Cregion\u003E/fvSchemes \u2192 gradSchemes.default (value computed by FluidForge). true writes gradSchemes.default cellLimited Gauss linear 1 in fluid and solid fvSchemes; false keeps Gauss linear."
+        },
+        "UseFirstOrderConvection": {
+          "type": "boolean",
+          "default": false,
+          "description": "OpenFOAM: system/\u003Cfluid\u003E/fvSchemes \u2192 divSchemes.div(phi,U) / div(phi,h) / div(phi,K) (value computed by FluidForge). true writes bounded Gauss upwind for div(phi,U), div(phi,h), div(phi,K) in fluid fvSchemes; false keeps bounded Gauss linearUpwind."
         },
         "WriteInterval": {
           "type": "integer",

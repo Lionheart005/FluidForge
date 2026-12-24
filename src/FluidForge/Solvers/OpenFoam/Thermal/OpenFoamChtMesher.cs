@@ -53,6 +53,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
 
         /// <summary>Total cell count over all regions parsed from <c>checkMesh -allRegions</c>.</summary>
         public int TotalCells { get; init; }
+
+        /// <summary>Per-region cell counts parsed from <c>checkMesh -allRegions</c> (empty when the log has no region headers).</summary>
+        public IReadOnlyDictionary<string, int> RegionCells { get; init; } = new Dictionary<string, int>();
     }
 
     /// <summary>
@@ -308,7 +311,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             // snapControls — multiRegionFeatureSnap preserves shared interface edges cleanly.
             sb.AppendLine("snapControls");
             sb.AppendLine("{");
-            sb.AppendLine("    nSmoothPatch            3;");
+            sb.AppendLine($"    nSmoothPatch            {Math.Max(0, cht.SnappyNSmoothPatch)};");
             sb.AppendLine("    tolerance               2.0;");
             sb.AppendLine("    nSolveIter              50;");
             sb.AppendLine("    nRelaxIter              5;");
@@ -344,9 +347,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
 
             sb.AppendLine("meshQualityControls");
             sb.AppendLine("{");
-            sb.AppendLine("    maxNonOrtho         65;");
+            sb.AppendLine($"    maxNonOrtho         {cht.SnappyMaxNonOrtho};");
             sb.AppendLine("    maxBoundarySkewness 20;");
-            sb.AppendLine("    maxInternalSkewness 4;");
+            sb.AppendLine($"    maxInternalSkewness {cht.SnappyMaxInternalSkewness.ToString(CultureInfo.InvariantCulture)};");
             sb.AppendLine("    maxConcave          80;");
             sb.AppendLine("    minVol              1e-18;");
             sb.AppendLine("    minTetQuality       1e-15;");
@@ -581,7 +584,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             string caseDir,
             OpenFoamOptions options,
             IOpenFoamCommandRunner runner,
-            int mpiCores = 1)
+            int mpiCores = 1,
+            bool refreshCaseFieldsAfterSplit = true)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(caseDir);
             ArgumentNullException.ThrowIfNull(options);
@@ -626,6 +630,40 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             if (checkRes.ExitCode != 0)
                 return new ChtMeshResult(false, null, $"checkMesh -allRegions failed (exit code {checkRes.ExitCode}).");
 
+            // B9: a configured region with 0 cells after the split crashes decomposePar later — fail clearly here.
+            (IReadOnlyDictionary<string, int> regionCells, string? cellProblem) =
+                ReadRegionCellCounts(caseDir, cht, checkRes.CombinedOutput, mpiCores);
+            if (cellProblem != null)
+            {
+                return new ChtMeshResult(false, null, cellProblem)
+                {
+                    CheckMeshLog = checkRes.CombinedOutput,
+                    RegionCells = regionCells
+                };
+            }
+
+            // B7: rewrite 0/<region>/* (and system/controlDict) from the real post-split boundary files so every
+            // external patch (e.g. xmin, xmax, solid_to_hot) has a boundary condition before decomposePar.
+            if (refreshCaseFieldsAfterSplit
+                && Directory.Exists(Path.Combine(caseDir, "0"))
+                && (cht.Regions ?? new List<ChtRegionSpec>()).Any(r => !string.IsNullOrWhiteSpace(r.Name)
+                    && File.Exists(Path.Combine(caseDir, "constant", r.Name, "polyMesh", "boundary"))))
+            {
+                int? endTime = ReadControlDictEndTime(caseDir);
+                try
+                {
+                    OpenFoamChtCaseWriter.WriteCase(caseDir, options, maxSolverIterations: endTime);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or UnauthorizedAccessException)
+                {
+                    return new ChtMeshResult(false, null, $"Post-split case refresh failed: {ex.Message}")
+                    {
+                        CheckMeshLog = checkRes.CombinedOutput,
+                        RegionCells = regionCells
+                    };
+                }
+            }
+
             ChtInterfaceAudit audit = VerifyInterfaces(caseDir, options, requireAtLeastOneInterface: true);
             if (!audit.Passed)
             {
@@ -634,15 +672,147 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     : $"OrphanFaces={audit.OrphanFaces} > MaxAllowed={audit.MaxAllowedOrphanFaces}";
                 return new ChtMeshResult(false, audit, $"Interface integrity gate failed: {detail}")
                 {
-                    CheckMeshLog = checkRes.CombinedOutput
+                    CheckMeshLog = checkRes.CombinedOutput,
+                    RegionCells = regionCells
                 };
             }
 
             return new ChtMeshResult(true, audit, null)
             {
                 CheckMeshLog = checkRes.CombinedOutput,
-                TotalCells = ParseTotalCells(checkRes.CombinedOutput)
+                TotalCells = ParseTotalCells(checkRes.CombinedOutput),
+                RegionCells = regionCells
             };
+        }
+
+        private static readonly Regex OwnerNCellsRegex = new(@"nCells:\s*(\d+)", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>
+        /// Reads <c>nCells</c> from the <c>note</c> header of <c>constant/&lt;region&gt;/polyMesh/owner</c>
+        /// (OpenFOAM v2506: <c>note "nPoints:... nCells:12345 nFaces:... nInternalFaces:...";</c>), scanning the first 32 lines.
+        /// </summary>
+        public static bool TryReadRegionCellCountFromOwner(string caseDir, string regionName, out int nCells)
+        {
+            nCells = 0;
+            if (string.IsNullOrWhiteSpace(caseDir) || string.IsNullOrWhiteSpace(regionName)) return false;
+            string path = Path.Combine(caseDir, "constant", regionName, "polyMesh", "owner");
+            if (!File.Exists(path)) return false;
+            try
+            {
+                foreach (string line in File.ReadLines(path).Take(32))
+                {
+                    Match m = OwnerNCellsRegex.Match(line);
+                    if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n))
+                    {
+                        nCells = n;
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Per-region cell counts for the pre-<c>decomposePar</c> sanity gate. Prefers the real
+        /// <c>constant/&lt;region&gt;/polyMesh/owner</c> headers; when at least one exists, every configured region must have one
+        /// with <c>nCells &gt; 0</c>. Without any owner file (mock runs) falls back to <see cref="ParseRegionCellCounts"/>.
+        /// With <paramref name="mpiCores"/> &gt; 1 a region with fewer cells than cores fails (empty processor parts in decomposePar).
+        /// Returns the counts and a failure reason (<c>null</c> = OK).
+        /// </summary>
+        public static (IReadOnlyDictionary<string, int> Cells, string? Problem) ReadRegionCellCounts(
+            string caseDir, OpenFoamChtOptions cht, string? checkMeshLog, int mpiCores = 1)
+        {
+            ArgumentNullException.ThrowIfNull(cht);
+            var names = (cht.Regions ?? new List<ChtRegionSpec>())
+                .Select(r => r.Name)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .ToList();
+
+            var fromOwner = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var missing = new List<string>();
+            foreach (string name in names)
+            {
+                if (TryReadRegionCellCountFromOwner(caseDir, name, out int n)) fromOwner[name] = n;
+                else missing.Add(name);
+            }
+
+            IReadOnlyDictionary<string, int> cells;
+            if (fromOwner.Count > 0)
+            {
+                cells = fromOwner;
+                foreach (string name in missing)
+                    return (cells, $"Region '{name}' is missing or has 0 cells after splitMeshRegions (no readable constant/{name}/polyMesh/owner; would crash decomposePar).");
+                foreach (string name in names)
+                    if (fromOwner[name] <= 0)
+                        return (cells, $"Region '{name}' is missing or has 0 cells after splitMeshRegions (would crash decomposePar).");
+            }
+            else
+            {
+                cells = ParseRegionCellCounts(checkMeshLog);
+                foreach (string name in names)
+                    if (cells.TryGetValue(name, out int n) && n <= 0)
+                        return (cells, $"Region '{name}' has 0 cells after splitMeshRegions (would crash decomposePar).");
+            }
+
+            if (mpiCores > 1)
+            {
+                foreach (string name in names)
+                    if (cells.TryGetValue(name, out int n) && n < mpiCores)
+                        return (cells, $"Region '{name}' has only {n} cells, fewer than mpiCores={mpiCores}; would fail decomposePar.");
+            }
+            return (cells, null);
+        }
+
+        /// <summary><c>endTime</c> from <c>system/controlDict</c> (positive integer), else <c>null</c>.</summary>
+        private static int? ReadControlDictEndTime(string caseDir)
+        {
+            string path = Path.Combine(caseDir, "system", "controlDict");
+            if (!File.Exists(path)) return null;
+            Match m = Regex.Match(StripFoamComments(File.ReadAllText(path)), @"^\s*endTime\s+(\d+)\s*;", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            return m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v > 0
+                ? v
+                : null;
+        }
+
+        private static readonly Regex RegionHeaderRegex = new(
+            @"^\s*(?:Create\s+(?:poly)?[Mm]esh\s+(?:for\s+region\s+)?(?<r>[A-Za-z_][\w.\-]*)\s+for\s+time"
+            + @"|Create\s+(?:poly)?[Mm]esh\s+for\s+time\s*=\s*\S+\s*,?\s*regionName\s*[=:]?\s*(?<r>[A-Za-z_][\w.\-]*)"
+            + @"|(?:Checking|Check)\s+(?:mesh\s+)?(?:for\s+)?region\s*[:=]?\s*(?<r>[A-Za-z_][\w.\-]*))",
+            RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        private static readonly Regex CellsLineRegex = new(
+            @"^\s*cells:\s+(\d+)", RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>
+        /// Per-region cell counts from <c>checkMesh -allRegions</c> output. A region section starts at a header such as
+        /// <c>Create mesh &lt;region&gt; for time = 0</c> (OpenFOAM v2506), <c>Create mesh for time = 0, regionName = &lt;region&gt;</c>
+        /// or <c>Checking region &lt;region&gt;</c>; the first <c>cells: N</c> line of its <c>Mesh stats</c> block is assigned to it
+        /// (the last occurrence wins when a region is checked for several times). Logs without region headers (e.g. a bare
+        /// <c>cells: 100</c>) yield an empty dictionary.
+        /// </summary>
+        public static IReadOnlyDictionary<string, int> ParseRegionCellCounts(string? checkMeshAllRegionsLog)
+        {
+            var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(checkMeshAllRegionsLog)) return result;
+
+            List<Match> headers = RegionHeaderRegex.Matches(checkMeshAllRegionsLog).ToList();
+            for (int i = 0; i < headers.Count; i++)
+            {
+                string region = headers[i].Groups["r"].Value;
+                if (string.IsNullOrEmpty(region)) continue;
+                int start = headers[i].Index + headers[i].Length;
+                int end = i + 1 < headers.Count ? headers[i + 1].Index : checkMeshAllRegionsLog.Length;
+                Match cells = CellsLineRegex.Match(checkMeshAllRegionsLog, start, end - start);
+                if (cells.Success && int.TryParse(cells.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n))
+                    result[region] = n;
+                else if (!result.ContainsKey(region))
+                    result[region] = 0; // header present but no cells reported: treat as empty region
+            }
+            return result;
         }
 
         /// <summary>Sum of <c>cells:</c> over all regions reported by <c>checkMesh -allRegions</c> (0 if none parsed).</summary>

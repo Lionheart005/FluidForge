@@ -840,6 +840,15 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, "system/fvSolution", sol.ToString(), options);
         }
 
+        private static string GradScheme(OpenFoamChtOptions cht)
+            => cht.UseCellLimitedGrad ? "cellLimited Gauss linear 1" : "Gauss linear";
+
+        private static string Limiter(OpenFoamChtOptions cht)
+            => Fs(float.IsFinite(cht.LaplacianLimiter) ? Math.Clamp(cht.LaplacianLimiter, 0f, 1f) : 0.5f);
+
+        /// <summary>Shortest round-trip float formatting (0.3f -> "0.3", not the widened-double "0.300000012").</summary>
+        private static string Fs(float v) => v.ToString(CultureInfo.InvariantCulture);
+
         private static void WriteFluidSystemFiles(
             string caseDir,
             OpenFoamOptions options,
@@ -849,7 +858,10 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         {
             string res = F(Math.Max(cht.ResidualTarget, 1e-8f));
             bool coupled = cht.EnableBuoyancy || !ResolveEquationOfState(r, cht, fluid).Equals("rhoConst", StringComparison.Ordinal);
-            string hRelax = coupled ? "0.9" : "0.95";
+            string hRelax = Fs(OpenFoamChtOptions.ResolveRelaxation(cht.RelaxationH, coupled ? 0.9f : 0.95f));
+            string pRelax = Fs(OpenFoamChtOptions.ResolveRelaxation(cht.RelaxationP, 0.3f));
+            string uRelax = Fs(OpenFoamChtOptions.ResolveRelaxation(cht.RelaxationU, 0.7f));
+            string? conv = cht.UseFirstOrderConvection ? "bounded Gauss upwind" : null;
 
             // Turbulence convection: linearUpwind with SecondOrderTurbulence (as Phase 7B), else bounded upwind.
             string Turb(string field) => options.SecondOrderTurbulence
@@ -859,22 +871,22 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             var sch = new StringBuilder();
             OpenFoamCaseGenerator.AppendFoamHeader(sch, "dictionary", $"system/{r.Name}", "fvSchemes");
             sch.AppendLine("ddtSchemes\n{\n    default         steadyState;\n}");
-            sch.AppendLine("gradSchemes\n{\n    default         Gauss linear;\n}");
+            sch.AppendLine($"gradSchemes\n{{\n    default         {GradScheme(cht)};\n}}");
             sch.AppendLine("divSchemes");
             sch.AppendLine("{");
             sch.AppendLine("    default         none;");
-            sch.AppendLine("    div(phi,U)      bounded Gauss linearUpwind grad(U);");
-            sch.AppendLine("    div(phi,h)      bounded Gauss linearUpwind grad(h);");
-            sch.AppendLine("    div(phi,K)      bounded Gauss linearUpwind default;");
+            sch.AppendLine($"    div(phi,U)      {conv ?? "bounded Gauss linearUpwind grad(U)"};");
+            sch.AppendLine($"    div(phi,h)      {conv ?? "bounded Gauss linearUpwind grad(h)"};");
+            sch.AppendLine($"    div(phi,K)      {conv ?? "bounded Gauss linearUpwind default"};");
             sch.AppendLine("    div(phid,p)     bounded Gauss upwind;");
             sch.AppendLine($"    div(phi,k)      {Turb("k")};");
             sch.AppendLine($"    div(phi,omega)  {Turb("omega")};");
             sch.AppendLine($"    div(phi,epsilon) {Turb("epsilon")};");
             sch.AppendLine("    div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;");
             sch.AppendLine("}");
-            sch.AppendLine("laplacianSchemes\n{\n    default         Gauss linear limited 0.5;\n}");
+            sch.AppendLine($"laplacianSchemes\n{{\n    default         Gauss linear limited {Limiter(cht)};\n}}");
             sch.AppendLine("interpolationSchemes\n{\n    default         linear;\n}");
-            sch.AppendLine("snGradSchemes\n{\n    default         limited 0.5;\n}");
+            sch.AppendLine($"snGradSchemes\n{{\n    default         limited {Limiter(cht)};\n}}");
             sch.AppendLine("fluxRequired\n{\n    default         no;\n    p_rgh           ;\n}");
             sch.AppendLine("wallDist\n{\n    method          meshWave;\n}");
             OpenFoamCaseGenerator.AppendFoamFooter(sch);
@@ -910,7 +922,7 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sol.AppendLine("SIMPLE");
             sol.AppendLine("{");
             sol.AppendLine("    momentumPredictor yes;");
-            sol.AppendLine("    nNonOrthogonalCorrectors 1;");
+            sol.AppendLine($"    nNonOrthogonalCorrectors {Math.Max(0, cht.NonOrthogonalCorrectors)};");
             sol.AppendLine("    residualControl");
             sol.AppendLine("    {");
             sol.AppendLine($"        p_rgh           {res};");
@@ -921,8 +933,8 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sol.AppendLine("}");
             sol.AppendLine("relaxationFactors");
             sol.AppendLine("{");
-            sol.AppendLine("    fields\n    {\n        rho             1;\n        p_rgh           0.3;\n    }");
-            sol.AppendLine($"    equations\n    {{\n        U               0.7;\n        \"(h|e)\"         {hRelax};\n        \"(k|omega|epsilon)\" 0.7;\n    }}");
+            sol.AppendLine($"    fields\n    {{\n        rho             1;\n        p_rgh           {pRelax};\n    }}");
+            sol.AppendLine($"    equations\n    {{\n        U               {uRelax};\n        \"(h|e)\"         {hRelax};\n        \"(k|omega|epsilon)\" 0.7;\n    }}");
             sol.AppendLine("}");
             OpenFoamCaseGenerator.AppendFoamFooter(sol);
             OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"system/{r.Name}/fvSolution", sol.ToString(), options);
@@ -939,11 +951,11 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             var sch = new StringBuilder();
             OpenFoamCaseGenerator.AppendFoamHeader(sch, "dictionary", $"system/{r.Name}", "fvSchemes");
             sch.AppendLine("ddtSchemes\n{\n    default         steadyState;\n}");
-            sch.AppendLine("gradSchemes\n{\n    default         Gauss linear;\n}");
+            sch.AppendLine($"gradSchemes\n{{\n    default         {GradScheme(cht)};\n}}");
             sch.AppendLine("divSchemes\n{\n    default         Gauss linear;\n}");
-            sch.AppendLine("laplacianSchemes\n{\n    default         Gauss linear limited 0.5;\n}");
+            sch.AppendLine($"laplacianSchemes\n{{\n    default         Gauss linear limited {Limiter(cht)};\n}}");
             sch.AppendLine("interpolationSchemes\n{\n    default         linear;\n}");
-            sch.AppendLine("snGradSchemes\n{\n    default         limited 0.5;\n}");
+            sch.AppendLine($"snGradSchemes\n{{\n    default         limited {Limiter(cht)};\n}}");
             OpenFoamCaseGenerator.AppendFoamFooter(sch);
             OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"system/{r.Name}/fvSchemes", sch.ToString(), options);
 
@@ -962,12 +974,13 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sol.AppendLine("}");
             sol.AppendLine("SIMPLE");
             sol.AppendLine("{");
-            sol.AppendLine("    nNonOrthogonalCorrectors 1;");
+            sol.AppendLine($"    nNonOrthogonalCorrectors {Math.Max(0, cht.NonOrthogonalCorrectors)};");
             sol.AppendLine("    residualControl");
             sol.AppendLine("    {");
             sol.AppendLine($"        \"(h|e)\"         {res};");
             sol.AppendLine("    }");
             sol.AppendLine("}");
+            // Solid conduction is linear (PCG): keep h relaxation at 1 so fluid tuning (RelaxationH) never slows it down.
             sol.AppendLine("relaxationFactors\n{\n    fields {}\n    equations\n    {\n        h               1;\n    }\n}");
             OpenFoamCaseGenerator.AppendFoamFooter(sol);
             OpenFoamCaseGenerator.WriteDictionaryWithOverrides(caseDir, $"system/{r.Name}/fvSolution", sol.ToString(), options);
