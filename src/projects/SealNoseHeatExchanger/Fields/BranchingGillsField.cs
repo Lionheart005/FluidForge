@@ -6,8 +6,8 @@ using FluidForge.Kernels.PicoGk.HeatExchanger;
 namespace FluidForge.Projects.SealNoseHeatExchanger
 {
     /// <summary>
-    /// V2 form source <c>branching_gills</c> (seal-nose turbinate look): a small clean hot hub (r &lt; <c>HubRadiusMm</c>)
-    /// from which alternating hot / cold gills radiate outwards. To keep the gap nearly constant over all radii the gill
+    /// V2 form source <c>branching_gills</c> (seal-nose turbinate look): a closed solid core rod (r &lt; 5 mm, φ faded to 0
+    /// up to <c>HubRadiusMm</c>; no open hot hub → no hydraulic short-circuit) from which alternating hot / cold gills radiate outwards. To keep the gap nearly constant over all radii the gill
     /// count grows in four soft bands by ~1.5× per stage: N0, N1 = round(1.5·N0), N2 = round(2.3·N0), N3 = round(3.3·N0).
     /// A band switches where the arc spacing π·r/N of the lower band reaches <see cref="BandSwitchSpacingMm"/>
     /// (r_b = 5.85·N_b/π; ≈ 19 / 28 / 43 mm for N0 = 10) with a logistic transition over Δr ≈ 5 mm — the overlapping
@@ -24,7 +24,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
 
         private static readonly TwoFluidParameterSpec[] Specs =
         {
-            new("HubRadiusMm", 10, 8, 12, "Radius of the clean hot central hub [mm]."),
+            new("HubRadiusMm", 6.5, 5.5, 8.0, "Radius up to which the gills fade into the closed solid core rod (r < 5 mm solid) [mm]."),
             new("N0", 10, 7, 10, "Gill pairs of the innermost band (N1 = 1.5·N0, N2 = 2.3·N0, N3 = 3.3·N0)."),
             new("SwayDeg", 8, 0, 18, "Organic azimuthal sway of the gills along z [deg]."),
             new("RippleAmp", 0.15, 0, 0.35, "Radial waviness of the gills (fraction of the local half pitch)."),
@@ -84,9 +84,14 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             float phi = 0f;
             for (int b = 0; b < 4; b++)
                 if (w[b] > 1e-5f) phi += w[b] * (r / _n[b]) * MathF.Sin(_n[b] * th);
-            // clean hot hub, merged by a smooth max (k = 1.5 mm)
-            return -PortManifold.SmoothMin(-phi, -(_hub - r), 1.5f);
+            // closed solid PA12 core (no open hot hub → no axial hot short-circuit): φ = 0 (separator/solid) for
+            // r < SolidCoreRadiusMm, gills fade in smoothly up to HubRadiusMm with alternating hot/cold tips
+            float span = MathF.Max(_hub - SolidCoreRadiusMm, 0.5f);
+            return phi * PortManifold.SmoothStep((r - SolidCoreRadiusMm) / span);
         }
+
+        /// <summary>Radius of the always-solid central rod [mm] (d = 0 inside).</summary>
+        public const float SolidCoreRadiusMm = 5f;
 
         private static float Logistic(float x) => 1f / (1f + MathF.Exp(-x));
     }

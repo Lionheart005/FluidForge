@@ -142,8 +142,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             }),
             ("flow_sponge_deep", SealNoseFamilyGenerators.FlowSponge, new[]
             {
-                new DeepRange("DomainSizeMm", 30, 44), new DeepRange("GridSize", 26, 34, true), new DeepRange("Steps", 55, 110, true),
-                new DeepRange("DiffA", 0.10, 0.18), new DeepRange("TwistDegPerMm", -0.45, 0.45), new DeepRange("IsoLevel", -0.15, 0.15),
+                new DeepRange("DomainSizeMm", 18, 28), new DeepRange("GridSize", 26, 34, true), new DeepRange("Steps", 45, 95, true),
+                new DeepRange("DiffA", 0.09, 0.15), new DeepRange("TwistDegPerMm", -0.45, 0.45), new DeepRange("IsoLevel", -0.15, 0.15),
                 new DeepRange("WallMm", 1.1, 1.4)
             }),
             ("bio_lamella_ribbon_deep", SealNoseFamilyGenerators.BioLamellaRibbon, new[]
@@ -154,7 +154,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             }),
             ("branching_gills_deep", SealNoseFamilyGenerators.BranchingGills, new[]
             {
-                new DeepRange("HubRadiusMm", 8, 12), new DeepRange("N0", 7, 10, true), new DeepRange("SwayDeg", 0, 18),
+                new DeepRange("HubRadiusMm", 5.5, 8.0), new DeepRange("N0", 7, 10, true), new DeepRange("SwayDeg", 0, 18),
                 new DeepRange("RippleAmp", 0, 0.35), new DeepRange("TwistDegPerMm", -0.45, 0.45), new DeepRange("WallMm", 1.1, 1.4)
             })
         };
@@ -173,9 +173,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         {
             (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.PlatesBaseline, P(("PitchMm", 4.0), ("WallMm", 1.2))),
             (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.BranchingGills, P(("N0", 10), ("WallMm", 1.2))),
-            (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.FlowSponge, P(("DomainSizeMm", 36), ("WallMm", 1.2))),
+            (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.FlowSponge, P(("DomainSizeMm", 22), ("WallMm", 1.2))),
             (SealNoseFamilyGenerators.MacroTpmsHybrid, TpmsParent(), SealNoseFamilyGenerators.BioLamellaRibbon, P(("PitchMm", 4.1), ("WallMm", 1.2))),
-            (SealNoseFamilyGenerators.FlowSponge, P(("DomainSizeMm", 36), ("WallMm", 1.2)), SealNoseFamilyGenerators.BioLamellaRibbon, P(("PitchMm", 4.1), ("WallMm", 1.2)))
+            (SealNoseFamilyGenerators.FlowSponge, P(("DomainSizeMm", 22), ("WallMm", 1.2)), SealNoseFamilyGenerators.BioLamellaRibbon, P(("PitchMm", 4.1), ("WallMm", 1.2)))
         };
 
         // =============================================================================================================

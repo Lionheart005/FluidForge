@@ -47,6 +47,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public const float ColdStubBlendMm = 10f;
         public const float ColdMaxAbsZMm = 95f;       // hard axial barrier: cold never beyond |z| = 95
         public const float PlenumCornerRadiusMm = 5f;
+        /// <summary>SmoothMin blend width of the outer skin between body (core + bells) and plena/stubs [mm].</summary>
+        public const float OuterFilletMm = 11f;
 
         // ---- header biases (non-overlapping) ----
         public const float HotHeaderStartAbsZMm = 97f;
@@ -150,7 +152,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             float rb = BodyRadius(p.Z, out float slope);
             float body = MathF.Max((r - rb) / MathF.Sqrt(1f + slope * slope), MathF.Abs(p.Z) - TotalHalfLengthMm);
             float cold = PlenumAndStubRawSdf(p) - DefaultShellMm; // exact 2 mm offset of the smooth union
-            return MathF.Max(MathF.Min(body, cold), MathF.Abs(p.X) - ColdStubEndXMm);
+            // organic outer fillet between core cylinder / bells and ring plena + stubs (adds solid only in the concave
+            // junctions, ≤ k/4 = 2.75 mm, never beyond r = 71 or the x = ±100 / z = ±155 faces)
+            return MathF.Max(SmoothMin(body, cold, OuterFilletMm), MathF.Abs(p.X) - ColdStubEndXMm);
         }
 
         /// <summary>Pure core cylinder Ø110 × 200 mm.</summary>

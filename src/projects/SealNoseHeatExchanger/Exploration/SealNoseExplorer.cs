@@ -614,7 +614,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                         WriteFluidPlaneSection(fullSpecs[0], Path.Combine(media, $"v2_survey_{family}_manifold_xz.png"), 520, 790,
                             (u, v) => new Vector3(u, 0f, v), -103f, 103f, -158f, 158f);
                         (Func<Vector3, float> hot, Func<Vector3, float> cold, Func<Vector3, float> core) = PortManifold.BuildFluidSdfs(fullSpecs[0]);
-                        Vector3 cmin = new(-PortManifold.CoreRadiusMm - 2f, -PortManifold.CoreRadiusMm - 2f, -PortManifold.CoreHalfLengthMm);
+                        // full ring-plenum bounds (r ≤ 71 + fillet margin) so the outer skin is not clipped
+                        float rxy = PortManifold.ColdPlenumOuterRadiusMm + 2f; // 73 mm
+                        Vector3 cmin = new(-rxy, -rxy, -PortManifold.CoreHalfLengthMm);
                         SealNoseStlRenderer.RenderSdf(
                             new[]
                             {

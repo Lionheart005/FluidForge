@@ -48,7 +48,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             {
                 new("KindWeightGyroid", 1, 0, 1, "Gyroid weight."),
                 new("KindWeightSchwarzD", 0.3, 0, 1, "Schwarz-D weight."),
-                new("KindWeightSplitP", 0, 0, 1, "Split-P weight."),
+                new("KindWeightSplitP", 0.10, 0, 0.40, "Split-P weight (capped: Split-P has a negative mean → hot/cold imbalance)."),
                 new("CellSizeMm", 10.5, 8.5, 13.0, "Unit cell edge length [mm]."),
                 new("StretchZ", 2.5, 1.8, 3.4, "Cell stretch along the flow axis."),
                 new("OrganicWarpMm", 1.0, 0.0, 2.2, "Gentle low-frequency noise warp [mm] (0.025 /mm)."),
@@ -58,10 +58,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             [BranchingGills] = BranchingGillsField.Describe().Append(Wall).ToArray(),
             [FlowSponge] = new TwoFluidParameterSpec[]
             {
-                new("DomainSizeMm", 32, 30, 44, "Periodic tile of the spinodal simulation [mm]."),
+                new("DomainSizeMm", 22, 18, 28, "Periodic tile of the spinodal simulation [mm]."),
                 new("GridSize", 30, 26, 34, "Grid cells per tile edge."),
-                new("Steps", 110, 55, 110, "Phase-separation time steps."),
-                new("DiffA", 0.14, 0.10, 0.18, "Interface diffusion (coarser labyrinth when larger)."),
+                new("Steps", 70, 45, 95, "Phase-separation time steps."),
+                new("DiffA", 0.12, 0.09, 0.15, "Interface diffusion (coarser labyrinth when larger)."),
                 new("IsoLevel", 0, -0.15, 0.15, "Iso shift (> 0 favours cold)."),
                 new("StretchZ", 2.8, 2.0, 3.6, "Axial stretch of the sponge (flow friendliness)."),
                 new("TwistDegPerMm", 0.15, -0.45, 0.45, "Helical twist [deg/mm]."),
@@ -170,10 +170,32 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         {
             float wg = (float)v["KindWeightGyroid"], wd = (float)v["KindWeightSchwarzD"], wp = (float)v["KindWeightSplitP"];
             if (wg + wd + wp < 1e-3f) wg = 1f;
-            ITwoFluidField f = new TpmsField(wg, wd, wp, (float)v["CellSizeMm"] * scale, (float)v["StretchZ"]);
+            float cell = (float)v["CellSizeMm"] * scale, stretch = (float)v["StretchZ"];
+            var tpms = new TpmsField(wg, wd, wp, cell, stretch);
+            ITwoFluidField f = tpms;
+            if (wp > 0f)
+            {
+                // Split-P is skewed (its zero level set does not halve the volume) → shift by the median over one unit cell
+                // so every gyroid / D / split-P mix splits hot : cold 50 : 50.
+                float median = PeriodMedian(tpms, cell, stretch);
+                f = new DelegateTwoFluidField(p => tpms.Evaluate(p) - median);
+            }
             float warp = (float)v["OrganicWarpMm"] * scale;
             if (warp > 0f) f = TwoFluidOperators.NoiseWarp(f, warp, TpmsNoiseFreqPerMm / scale, seed);
             return Twist(f, twistDegPerMm);
+        }
+
+        private static float PeriodMedian(TpmsField tpms, float cellMm, float stretchZ)
+        {
+            const int n = 24;
+            var samples = new float[n * n * n];
+            float h = cellMm / n;
+            for (int k = 0, idx = 0; k < n; k++)
+                for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                        samples[idx++] = tpms.Evaluate(new Vector3((i + 0.5f) * h, (j + 0.5f) * h, (k + 0.5f) * h * stretchZ));
+            Array.Sort(samples);
+            return 0.5f * (samples[samples.Length / 2 - 1] + samples[samples.Length / 2]);
         }
 
         private static ITwoFluidField Sponge(IReadOnlyDictionary<string, double> v, int seed, float scale, float twistDegPerMm)
@@ -195,7 +217,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         }
 
         /// <summary>Constant Lipschitz bound of the normalised flow_sponge distance (measured, see the 0.5 mm EDT gate).</summary>
-        public const float SpongeLipschitzBound = 1.2f;
+        public const float SpongeLipschitzBound = 1.4f; // finer 22 mm tile (Phase 3.1 re-tune) → more curvature than the 32 mm tile
 
         private static ITwoFluidField Gills(int seed, float scale, float twistDegPerMm)
         {
