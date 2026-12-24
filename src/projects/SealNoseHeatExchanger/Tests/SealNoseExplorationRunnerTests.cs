@@ -152,8 +152,62 @@ namespace FluidForge.Tests.SealNose
                     break;
                 }
 
+                case "3":
+                {
+                    float cellMm = ParseFloatEnv("SEALNOSE_CELL_MM", 1.4f);
+                    SealNosePhase3.RunPhase3(repoRoot, cellMm);
+                    break;
+                }
+
+                case "fem":
+                {
+                    float meshMm = ParseFloatEnv("SEALNOSE_FEM_MESH_MM", 4.5f);
+                    float voxMm = ParseFloatEnv("SEALNOSE_FEM_VOX_MM", 1.0f);
+                    SealNoseFemRunner.RunFemStudy(repoRoot, meshMm, voxMm);
+                    break;
+                }
+
+                case "cuts":
+                {
+                    string vid = Environment.GetEnvironmentVariable("SEALNOSE_VARIANT_ID") ?? "tpms_hybrid_deep_08";
+                    string rib = Environment.GetEnvironmentVariable("SEALNOSE_RIB_MODE") ?? SealNoseShellRibs.HelicalDiagrid;
+                    SealNoseFinalExporter.RenderCutVariants(repoRoot, vid, rib);
+                    break;
+                }
+
+                case "4_export_slice":
+                {
+                    string vid = Environment.GetEnvironmentVariable("SEALNOSE_VARIANT_ID") ?? "tpms_hybrid_deep_08";
+                    float vox = ParseFloatEnv("SEALNOSE_VOX_MM", 0.75f);
+                    string p3Json = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase3", "phase3_results.json");
+                    SealNosePhase3Variant? v = SealNosePhase3.LoadVariant(p3Json, vid)
+                        ?? throw new InvalidDataException($"Variant '{vid}' not found in {p3Json}.");
+                    string outDir = Path.Combine(repoRoot, "results", "SealNoseHeatExchanger", "phase4", "candidates", vid);
+                    SealNosePhase3.ExportWinnerSliceOrFull(repoRoot, v, outDir, vox, openAxialEnds: true);
+                    // Write descriptor.json so SealNoseCfdRunner picks up realistic Dh / porosity.
+                    float gapP50 = 2.8f; // from Phase 3 descriptor / CellSize=5-7mm TPMS
+                    float dhMm = 2f * gapP50;
+                    string descJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>
+                    {
+                        ["Id"] = v.Id, ["Family"] = v.Family, ["Seed"] = v.Seed, ["Parameters"] = v.Parameters,
+                        ["HydraulicDiameterMm"] = dhMm, ["Porosity"] = 0.60f, ["VoxelSizeMm"] = vox
+                    }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                    File.WriteAllText(Path.Combine(outDir, "descriptor.json"), descJson);
+                    break;
+                }
+
+                case "final":
+                {
+                    string vid = Environment.GetEnvironmentVariable("SEALNOSE_VARIANT_ID") ?? "tpms_hybrid_deep_08";
+                    string rib = Environment.GetEnvironmentVariable("SEALNOSE_RIB_MODE") ?? SealNoseShellRibs.HelicalDiagrid;
+                    string cut = Environment.GetEnvironmentVariable("SEALNOSE_CUT_NAME") ?? "v2_helical_window";
+                    float vox = ParseFloatEnv("SEALNOSE_FINAL_VOX_MM", 0.55f);
+                    SealNoseFinalExporter.ExportFinalBundle(repoRoot, vid, rib, cut, vox);
+                    break;
+                }
+
                 default:
-                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 0, 0_baseline, 1, 2_export, 2_cfd, 4_cfd.");
+                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 0, 0_baseline, 1, 2_export, 2_export_fast, 2_cfd, 3, 4_cfd, fem, cuts, final.");
             }
 
             _output.WriteLine($"[SealNose] Phase '{phase}' completed in {sw.Elapsed.TotalSeconds:F1} s.");

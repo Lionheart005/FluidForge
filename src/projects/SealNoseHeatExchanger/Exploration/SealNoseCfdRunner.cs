@@ -194,6 +194,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 if (!mesh.Success)
                     throw new InvalidOperationException($"CHT meshing failed: {mesh.FailureReason}");
 
+                // Refresh 0/<region>/* using the actual patches discovered in constant/<region>/polyMesh/boundary after splitMeshRegions.
+                OpenFoamChtCaseWriter.WriteCase(caseDir, effective, maxSolverIterations: request.MaxSolverIterations);
+
                 // 3. Solve + native post-processing (chtMultiRegionSimpleFoam, residuals, OpenFoamChtPostProcessor.Evaluate, gates).
                 var model = new ModelRecord();
                 var solver = new OpenFoamSimpleSolver(effective, runner);

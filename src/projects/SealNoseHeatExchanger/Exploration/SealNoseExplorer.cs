@@ -466,7 +466,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 MinWallFloorMm = spec.MinWallFloorMm,
                 BuildDirection = spec.BuildDirection
             };
-            (Func<Vector3, float> hot, Func<Vector3, float> cold, Func<Vector3, float> solid) = FluidSdfs(normSpec, wall);
+            (Func<Vector3, float> hot, Func<Vector3, float> cold, Func<Vector3, float> solid) = FluidSdfs(normSpec, wall, openAxialEnds: true, halfLenMm: 20f);
 
             Directory.CreateDirectory(outputDir);
             var opt = new HiresExportOptions
@@ -530,18 +530,30 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         // Image helpers (pure CPU sampling, Parallel.For)
         // =============================================================================================================
 
-        /// <summary>Hot / cold / solid SDF approximations of a spec (field treated as ~mm-normalised; shell = inner skin).</summary>
-        public static (Func<Vector3, float> Hot, Func<Vector3, float> Cold, Func<Vector3, float> Solid) FluidSdfs(TwoFluidFieldSpec spec, float wallMm)
+        /// <summary>
+        /// Hot / cold / solid SDF approximations of a spec (field treated as ~mm-normalised; shell = inner skin).
+        /// When <paramref name="openAxialEnds"/> is true (for axial OpenFOAM slices), the outer shell wraps ONLY the radial
+        /// cylinder wall so hot and cold reach the flat z = ±halfLenMm inlet/outlet planes flush (exposing zmin/zmax patches).
+        /// </summary>
+        public static (Func<Vector3, float> Hot, Func<Vector3, float> Cold, Func<Vector3, float> Solid) FluidSdfs(
+            TwoFluidFieldSpec spec, float wallMm, bool openAxialEnds = false, float halfLenMm = 20f)
         {
             float half = 0.5f * wallMm, shell = spec.OuterShellThicknessMm;
             Func<Vector3, float> dom = spec.DomainSdf;
+            Func<Vector3, float> inner = openAxialEnds
+                ? (Vector3 p) => MathF.Max(MathF.Sqrt(p.X * p.X + p.Y * p.Y) - (PortManifold.CoreRadiusMm - shell), MathF.Abs(p.Z) - halfLenMm)
+                : (Vector3 p) => dom(p) + shell;
             ITwoFluidField f = spec.Field;
-            float Hot(Vector3 p) => MathF.Max(dom(p) + shell, half - f.Evaluate(p));
-            float Cold(Vector3 p) => MathF.Max(dom(p) + shell, f.Evaluate(p) + half);
+            float Hot(Vector3 p) => MathF.Max(inner(p), half - f.Evaluate(p));
+            float Cold(Vector3 p) => MathF.Max(inner(p), f.Evaluate(p) + half);
             float Solid(Vector3 p)
             {
                 float d = dom(p);
-                return MathF.Min(MathF.Max(d, MathF.Abs(f.Evaluate(p)) - half), MathF.Max(d, -d - shell));
+                float walls = MathF.Max(d, MathF.Abs(f.Evaluate(p)) - half);
+                float skin = openAxialEnds
+                    ? MathF.Max(d, -(MathF.Sqrt(p.X * p.X + p.Y * p.Y) - PortManifold.CoreRadiusMm) - shell)
+                    : MathF.Max(d, -d - shell);
+                return MathF.Min(walls, skin);
             }
             return (Hot, Cold, Solid);
         }
