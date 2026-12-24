@@ -42,7 +42,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public static readonly Vector3 SolidColor = new(0.40f, 0.42f, 0.46f); // titanium anthracite
         public static readonly Vector3 WhiteColor = new(0.90f, 0.90f, 0.88f);
 
-        private enum ViewKind { Iso, Front, Side, TopSection }
+        private enum ViewKind { Iso, Front, Side, TopSection, Zoom }
 
         private readonly struct View
         {
@@ -128,6 +128,132 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public static void RenderSdf(Func<Vector3, float> sdf, Vector3 boundsMin, Vector3 boundsMax, string pngPath, Vector3? color = null, RenderOptions? options = null)
             => RenderSdf(new[] { new RenderSdfLayer(sdf, color ?? SolidColor) }, boundsMin, boundsMax, pngPath, options);
 
+        /// <summary>
+        /// Like <see cref="RenderStlFiles"/> but never materialises the meshes: pass 1 streams all files for the global AABB,
+        /// pass 2 streams every triangle straight into the four panel z-buffers (same lighting / colours / flat normals as
+        /// <see cref="RenderMeshes"/>). RAM is bounded by the panels (~115 MB at 1600×1000, supersample 2), independent of triangle count.
+        /// </summary>
+        public static void RenderStlFilesStreaming(IReadOnlyList<string> stlPaths, string pngPath, IReadOnlyList<Vector3>? colors = null, RenderOptions? options = null)
+        {
+            ArgumentNullException.ThrowIfNull(stlPaths);
+            RenderOptions o = options ?? new RenderOptions();
+            var defaults = new[] { SolidColor, HotColor, ColdColor, WhiteColor };
+            var palette = new Vector3[stlPaths.Count];
+            for (int i = 0; i < palette.Length; i++) palette[i] = colors != null && i < colors.Count ? colors[i] : defaults[i % defaults.Length];
+
+            Vector3 bmin = new(float.MaxValue), bmax = new(float.MinValue);
+            foreach (string path in stlPaths)
+                foreach (StlTriangle t in StreamStl(path))
+                {
+                    bmin = Vector3.Min(bmin, Vector3.Min(t.A, Vector3.Min(t.B, t.C)));
+                    bmax = Vector3.Max(bmax, Vector3.Max(t.A, Vector3.Max(t.B, t.C)));
+                }
+            if (bmin.X > bmax.X) { bmin = -Vector3.One; bmax = Vector3.One; }
+
+            int ss = Math.Clamp(o.Supersample, 1, 3);
+            int pw = o.Width / 2, ph = o.Height / 2;
+            View[] views = Views();
+            var panels = new ZPanel[4];
+            for (int v = 0; v < 4; v++) panels[v] = new ZPanel(views[v], bmin, bmax, pw * ss, ph * ss, o, palette);
+            for (int i = 0; i < stlPaths.Count; i++)
+                foreach (StlTriangle t in StreamStl(stlPaths[i]))
+                    for (int v = 0; v < 4; v++) panels[v].Add(t.A, t.B, t.C, i);
+
+            var sheet = new Vector3[o.Width * o.Height];
+            for (int v = 0; v < 4; v++)
+            {
+                Vector3[] img = panels[v].Shade();
+                panels[v] = null!; // release the z-buffer before resampling the next panel
+                Blit(sheet, o.Width, Resample(img, pw * ss, ph * ss, pw, ph), pw, ph, (v % 2) * pw, (v / 2) * ph);
+            }
+            WritePng(pngPath, sheet, o.Width, o.Height);
+        }
+
+        /// <summary>
+        /// Streams an STL (binary or ASCII) and renders only the triangles whose AABB meets the cube
+        /// <c>[center − boxSizeMm/2, center + boxSizeMm/2]</c>, orthographically along <paramref name="cameraDir"/>, with flat
+        /// triangle normals (facets / stairs stay visible) and pixels clipped to the cube. 2× supersampling for sizePx ≤ 1200.
+        /// Returns the number of triangles rasterised.
+        /// </summary>
+        public static int RenderStlZoom(string stlPath, Vector3 center, float boxSizeMm, Vector3 cameraDir, string pngPath, int sizePx = 1200, Vector3? color = null)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(stlPath);
+            if (!(boxSizeMm > 0f)) throw new ArgumentOutOfRangeException(nameof(boxSizeMm));
+            if (sizePx < 8) throw new ArgumentOutOfRangeException(nameof(sizePx));
+            if (cameraDir.LengthSquared() < 1e-12f) throw new ArgumentException("cameraDir must be non-zero.", nameof(cameraDir));
+            Vector3 dir = Vector3.Normalize(cameraDir);
+            Vector3 up = MathF.Abs(dir.Z) > 0.95f ? Vector3.UnitY : Vector3.UnitZ;
+            var view = new View(ViewKind.Zoom, dir, up);
+            Vector3 half = 0.5f * boxSizeMm * Vector3.One;
+            Vector3 boxMin = center - half, boxMax = center + half;
+
+            int ss = sizePx <= 1200 ? 2 : 1;
+            int n = sizePx * ss;
+            var panel = new ZPanel(view, boxMin, boxMax, n, n, new RenderOptions(), new[] { color ?? SolidColor }, clipToBounds: true);
+            int rendered = 0;
+            foreach (StlTriangle t in StreamStl(stlPath))
+            {
+                Vector3 tmin = Vector3.Min(t.A, Vector3.Min(t.B, t.C)), tmax = Vector3.Max(t.A, Vector3.Max(t.B, t.C));
+                if (tmax.X < boxMin.X || tmax.Y < boxMin.Y || tmax.Z < boxMin.Z || tmin.X > boxMax.X || tmin.Y > boxMax.Y || tmin.Z > boxMax.Z) continue;
+                panel.Add(t.A, t.B, t.C, 0);
+                rendered++;
+            }
+            WritePng(pngPath, Resample(panel.Shade(), n, n, sizePx, sizePx), sizePx, sizePx);
+            return rendered;
+        }
+
+        /// <summary>Streams the triangles of a binary or ASCII STL with a bounded buffer (never loads the whole file).</summary>
+        public static IEnumerable<StlTriangle> StreamStl(string path)
+        {
+            const int RecordSize = 50, TrisPerChunk = 40_000;
+            bool binary = false;
+            uint count = 0;
+            using (var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (probe.Length >= 84)
+                {
+                    var head = new byte[84];
+                    probe.ReadExactly(head);
+                    count = BitConverter.ToUInt32(head, 80);
+                    binary = 84 + (long)RecordSize * count == probe.Length;
+                }
+            }
+
+            if (binary)
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 22, FileOptions.SequentialScan);
+                fs.Seek(84, SeekOrigin.Begin);
+                var buf = new byte[TrisPerChunk * RecordSize];
+                uint remaining = count;
+                while (remaining > 0)
+                {
+                    int k = (int)Math.Min(remaining, (uint)TrisPerChunk);
+                    fs.ReadExactly(buf, 0, k * RecordSize);
+                    remaining -= (uint)k;
+                    for (int i = 0; i < k; i++)
+                    {
+                        int off = RecordSize * i + 12;
+                        yield return new StlTriangle(ReadVec(buf, off), ReadVec(buf, off + 12), ReadVec(buf, off + 24));
+                    }
+                }
+                yield break;
+            }
+
+            using var reader = new StreamReader(path, Encoding.ASCII);
+            var verts = new Vector3[3];
+            int nv = 0;
+            string? raw;
+            while ((raw = reader.ReadLine()) != null)
+            {
+                string line = raw.Trim();
+                if (!line.StartsWith("vertex", StringComparison.OrdinalIgnoreCase)) continue;
+                string[] s = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (s.Length < 4) continue;
+                verts[nv++] = new Vector3(ParseF(s[1]), ParseF(s[2]), ParseF(s[3]));
+                if (nv == 3) { yield return new StlTriangle(verts[0], verts[1], verts[2]); nv = 0; }
+            }
+        }
+
         /// <summary>Reads a binary or ASCII STL.</summary>
         public static List<StlTriangle> ReadStl(string path)
         {
@@ -199,69 +325,109 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         // =============================================================================================================
         private static Vector3[] RasterPanel(IReadOnlyList<RenderMesh> meshes, View view, Vector3 bmin, Vector3 bmax, int w, int h, RenderOptions o)
         {
-            var f = new Frame(view, bmin, bmax, w, h);
-            var depth = new float[w * h];
-            var normal = new Vector3[w * h];
-            var color = new Vector3[w * h];
-            var backFace = new bool[w * h];
-            Array.Fill(depth, float.MaxValue);
-            float clipZ = o.SectionZ ?? 0.5f * (bmin.Z + bmax.Z);
-            bool section = view.Kind == ViewKind.TopSection;
-            bool isoCut = view.Kind == ViewKind.Iso && o.IsoCutY.HasValue;
-            float cutY = o.IsoCutY ?? 0f;
+            var palette = new Vector3[meshes.Count];
+            for (int i = 0; i < meshes.Count; i++) palette[i] = meshes[i].Color;
+            var panel = new ZPanel(view, bmin, bmax, w, h, o, palette);
+            for (int i = 0; i < meshes.Count; i++)
+                foreach (StlTriangle t in meshes[i].Triangles) panel.Add(t.A, t.B, t.C, i);
+            return panel.Shade();
+        }
 
-            foreach (RenderMesh m in meshes)
+        /// <summary>
+        /// Z-buffer of one orthographic panel with flat triangle normals. Per pixel: depth + normal + palette index + back-face
+        /// flag (~18 B), so four 1600×1000 panels fit in ~115 MB. Optional world-space clip box (zoom renders).
+        /// </summary>
+        private sealed class ZPanel
+        {
+            private readonly View _view;
+            private readonly Frame _f;
+            private readonly int _w, _h;
+            private readonly float[] _depth;
+            private readonly Vector3[] _normal;
+            private readonly byte[] _colorIdx;
+            private readonly bool[] _back;
+            private readonly Vector3[] _palette;
+            private readonly bool _section, _isoCut;
+            private readonly float _clipZ, _cutY;
+            private readonly Vector3? _boxMin, _boxMax;
+
+            public ZPanel(View view, Vector3 bmin, Vector3 bmax, int w, int h, RenderOptions o, Vector3[] palette, bool clipToBounds = false)
             {
-                foreach (StlTriangle t in m.Triangles)
+                if (palette.Length > 256) throw new ArgumentException("At most 256 colour layers are supported.", nameof(palette));
+                _view = view; _w = w; _h = h; _palette = palette;
+                _f = new Frame(view, bmin, bmax, w, h);
+                _depth = new float[w * h];
+                _normal = new Vector3[w * h];
+                _colorIdx = new byte[w * h];
+                _back = new bool[w * h];
+                Array.Fill(_depth, float.MaxValue);
+                _clipZ = o.SectionZ ?? 0.5f * (bmin.Z + bmax.Z);
+                _section = view.Kind == ViewKind.TopSection;
+                _isoCut = view.Kind == ViewKind.Iso && o.IsoCutY.HasValue;
+                _cutY = o.IsoCutY ?? 0f;
+                if (clipToBounds) { _boxMin = bmin; _boxMax = bmax; }
+            }
+
+            public void Add(Vector3 A, Vector3 B, Vector3 C, int colorIndex)
+            {
+                Vector3 n = Vector3.Cross(B - A, C - A);
+                float len = n.Length();
+                if (!(len > 0f) || !float.IsFinite(len)) return;
+                n /= len;
+                View view = _view;
+                Frame f = _f;
+                int w = _w, h = _h;
+                Vector2 a = Project(A, view, f), b = Project(B, view, f), c = Project(C, view, f);
+                float da = Vector3.Dot(A - f.Center, view.Dir), db = Vector3.Dot(B - f.Center, view.Dir), dc = Vector3.Dot(C - f.Center, view.Dir);
+                int x0 = Math.Max(0, (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))));
+                int x1 = Math.Min(w - 1, (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))));
+                int y0 = Math.Max(0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))));
+                int y1 = Math.Min(h - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
+                float area = Edge(a, b, c);
+                if (MathF.Abs(area) < 1e-9f) return;
+                bool back = Vector3.Dot(n, view.Dir) > 0f;
+                bool clipBox = _boxMin.HasValue;
+                for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
                 {
-                    Vector3 n = t.Normal;
-                    if (n == Vector3.Zero) continue;
-                    Vector2 a = Project(t.A, view, f), b = Project(t.B, view, f), c = Project(t.C, view, f);
-                    float da = Vector3.Dot(t.A - f.Center, view.Dir), db = Vector3.Dot(t.B - f.Center, view.Dir), dc = Vector3.Dot(t.C - f.Center, view.Dir);
-                    int x0 = Math.Max(0, (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))));
-                    int x1 = Math.Min(w - 1, (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))));
-                    int y0 = Math.Max(0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))));
-                    int y1 = Math.Min(h - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
-                    float area = Edge(a, b, c);
-                    if (MathF.Abs(area) < 1e-9f) continue;
-                    bool back = Vector3.Dot(n, view.Dir) > 0f;
-                    for (int y = y0; y <= y1; y++)
-                    for (int x = x0; x <= x1; x++)
+                    Vector2 pp = new(x + 0.5f, y + 0.5f);
+                    float w0 = Edge(b, c, pp) / area, w1 = Edge(c, a, pp) / area, w2 = Edge(a, b, pp) / area;
+                    if (w0 < 0f || w1 < 0f || w2 < 0f) continue;
+                    float d = w0 * da + w1 * db + w2 * dc;
+                    int idx = x + y * w;
+                    if (d >= _depth[idx]) continue;
+                    if (_section || _isoCut || clipBox)
                     {
-                        Vector2 pp = new(x + 0.5f, y + 0.5f);
-                        float w0 = Edge(b, c, pp) / area, w1 = Edge(c, a, pp) / area, w2 = Edge(a, b, pp) / area;
-                        if (w0 < 0f || w1 < 0f || w2 < 0f) continue;
-                        float d = w0 * da + w1 * db + w2 * dc;
-                        int idx = x + y * w;
-                        if (d >= depth[idx]) continue;
-                        if (section || isoCut)
-                        {
-                            Vector3 wp = w0 * t.A + w1 * t.B + w2 * t.C;
-                            if (section && wp.Z > clipZ) continue;
-                            if (isoCut && wp.Y < cutY) continue;
-                        }
-                        depth[idx] = d;
-                        normal[idx] = back ? -n : n;
-                        color[idx] = m.Color;
-                        backFace[idx] = back;
+                        Vector3 wp = w0 * A + w1 * B + w2 * C;
+                        if (_section && wp.Z > _clipZ) continue;
+                        if (_isoCut && wp.Y < _cutY) continue;
+                        if (clipBox && (Vector3.Min(wp, _boxMin!.Value) != _boxMin.Value || Vector3.Max(wp, _boxMax!.Value) != _boxMax.Value)) continue;
                     }
+                    _depth[idx] = d;
+                    _normal[idx] = back ? -n : n;
+                    _colorIdx[idx] = (byte)colorIndex;
+                    _back[idx] = back;
                 }
             }
 
-            var img = new Vector3[w * h];
-            Parallel.For(0, h, y =>
+            public Vector3[] Shade()
             {
-                for (int x = 0; x < w; x++)
+                int w = _w, h = _h;
+                var img = new Vector3[w * h];
+                Parallel.For(0, h, y =>
                 {
-                    int idx = x + y * w;
-                    if (depth[idx] == float.MaxValue) { img[idx] = Background(x, y, w, h); continue; }
-                    float dn = Math.Clamp(0.5f + 0.5f * depth[idx] / f.Depth, 0f, 1f);
-                    Vector3 c = Shade(color[idx], normal[idx], view, dn);
-                    if (backFace[idx]) c *= 0.55f; // interior seen through a cut
-                    img[idx] = c;
-                }
-            });
-            return img;
+                    for (int x = 0; x < w; x++)
+                    {
+                        int idx = x + y * w;
+                        if (_depth[idx] == float.MaxValue) { img[idx] = Background(x, y, w, h); continue; }
+                        float dn = Math.Clamp(0.5f + 0.5f * _depth[idx] / _f.Depth, 0f, 1f);
+                        Vector3 c = SealNoseStlRenderer.Shade(_palette[_colorIdx[idx]], _normal[idx], _view, dn);
+                        if (_back[idx]) c *= 0.55f; // interior seen through a cut
+                        img[idx] = c;
+                    }
+                });
+                return img;
+            }
         }
 
         private static Vector2 Project(Vector3 p, View v, Frame f)

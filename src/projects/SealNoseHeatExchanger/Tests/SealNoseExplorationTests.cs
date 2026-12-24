@@ -154,7 +154,7 @@ namespace FluidForge.Tests.SealNose
             }
         }
 
-        /// <summary>K1/B1: SealNoseSdfs.From must not divide an ApplyNormalized field by |∇ψ| a second time.</summary>
+        /// <summary>K1/B1: SealNoseSdfs.From must not divide an ApplyNormalized field by |∇ψ| a second time (sampled inside |z|<=4, r<=20 where port bias is 0).</summary>
         [Fact]
         public void Sdfs_From_ApplyNormalized_Field_Matches_Raw_Solid_Fraction()
         {
@@ -190,6 +190,38 @@ namespace FluidForge.Tests.SealNose
 
             float fRaw = SolidFraction(raw), fBiased = SolidFraction(biased);
             Assert.InRange(fBiased, fRaw - 0.02f, fRaw + 0.02f);
+        }
+
+        [Fact]
+        public void Streaming_Stl_Renderers_Write_NonEmpty_Png_From_Binary_Stl()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ff-sealnose-render-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string stl = Path.Combine(dir, "sphere.stl");
+                var bound = new Vector3(11f);
+                TwoFluidHiresExporter.ExportSdfSlabbed(p => p.Length() - 10f, -bound, bound, stl, new HiresExportOptions { VoxelSizeMm = 1.5f });
+
+                string zoom = Path.Combine(dir, "zoom.png");
+                int rendered = SealNoseStlRenderer.RenderStlZoom(stl, new Vector3(0f, 0f, 10f), 6f, new Vector3(0f, 0f, -1f), zoom, sizePx: 128);
+                Assert.True(rendered > 0);
+                Assert.Equal(0, SealNoseStlRenderer.RenderStlZoom(stl, new Vector3(100f), 2f, Vector3.UnitX, Path.Combine(dir, "empty.png"), sizePx: 64));
+
+                string sheet = Path.Combine(dir, "sheet.png");
+                SealNoseStlRenderer.RenderStlFilesStreaming(new[] { stl }, sheet, options: new RenderOptions { Width = 320, Height = 200, Supersample = 1 });
+
+                byte[] signature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+                foreach (string png in new[] { zoom, sheet })
+                {
+                    byte[] bytes = File.ReadAllBytes(png);
+                    Assert.True(bytes.Length > 1024, png);
+                    Assert.Equal(signature, bytes[..8]);
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
         }
     }
 }
