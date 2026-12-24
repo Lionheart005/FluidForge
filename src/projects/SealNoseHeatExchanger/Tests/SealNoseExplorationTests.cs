@@ -153,5 +153,43 @@ namespace FluidForge.Tests.SealNose
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             }
         }
+
+        /// <summary>K1/B1: SealNoseSdfs.From must not divide an ApplyNormalized field by |∇ψ| a second time.</summary>
+        [Fact]
+        public void Sdfs_From_ApplyNormalized_Field_Matches_Raw_Solid_Fraction()
+        {
+            const float r = 40f, zHalf = 15f, wall = 0.91f;
+            ITwoFluidField raw = TwoFluidOperators.Stretch(new TpmsField(1f, 1f, 0f, 6.6f), new Vector3(1f, 1f, 2.87f));
+            Func<Vector3, float> cyl = p => MathF.Max(MathF.Sqrt(p.X * p.X + p.Y * p.Y) - r, MathF.Abs(p.Z) - zHalf);
+            var top = PortRegionSpec.HalfSpace(new Vector3(0, 0, zHalf - 2f), Vector3.UnitZ);
+            var bottom = PortRegionSpec.HalfSpace(new Vector3(0, 0, -zHalf + 2f), -Vector3.UnitZ);
+            var ports = new[]
+            {
+                new TwoFluidPort(TwoFluidPort.Hot, TwoFluidPort.Inlet, Vector3.UnitZ, top),
+                new TwoFluidPort(TwoFluidPort.Hot, TwoFluidPort.Outlet, -Vector3.UnitZ, bottom),
+                new TwoFluidPort(TwoFluidPort.Cold, TwoFluidPort.Inlet, -Vector3.UnitZ, bottom),
+                new TwoFluidPort(TwoFluidPort.Cold, TwoFluidPort.Outlet, Vector3.UnitZ, top)
+            };
+            ITwoFluidField biased = TwoFluidPortBias.ApplyNormalized(raw, ports, cyl, new TwoFluidPortBiasOptions(RangeMm: 8f, Strength: 4f));
+
+            float SolidFraction(ITwoFluidField f)
+            {
+                var spec = new TwoFluidFieldSpec(cyl, new Vector3(-r - 1f, -r - 1f, -zHalf - 1f), new Vector3(r + 1f, r + 1f, zHalf + 1f), f, _ => wall, ports);
+                SealNoseSdfs s = SealNoseSdfs.From(spec, SealNoseShellRibs.Smooth);
+                long inside = 0, solid = 0;
+                for (float z = -4f; z <= 4f; z += 0.5f)
+                    for (float y = -20f; y <= 20f; y += 0.5f)
+                        for (float x = -20f; x <= 20f; x += 0.5f)
+                        {
+                            var p = new Vector3(x, y, z);
+                            inside++;
+                            if (s.Hot(p) >= 0f && s.Cold(p) >= 0f) solid++;
+                        }
+                return (float)solid / inside;
+            }
+
+            float fRaw = SolidFraction(raw), fBiased = SolidFraction(biased);
+            Assert.InRange(fBiased, fRaw - 0.02f, fRaw + 0.02f);
+        }
     }
 }

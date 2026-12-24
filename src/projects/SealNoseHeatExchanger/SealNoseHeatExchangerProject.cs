@@ -124,7 +124,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
 
     /// <summary>
     /// Analytic (voxel-free, thread-safe) SDFs of a built spec for hires export and rendering: hot / cold fluid, core solid
-    /// (separator + skin), shell ribs + flange and the full part. Mirrors <see cref="TwoFluidFieldBuilder"/>: d = φ / max(|∇φ|, 0.05),
+    /// (separator + skin), shell ribs + flange and the full part. Mirrors <see cref="TwoFluidFieldBuilder"/>: d via TwoFluidFieldNormalization (normalised fields used as is),
     /// hot = max(inner, t/2 − d), cold = max(inner, d + t/2); the skin is opened inside each fluid's own stub ports.
     /// </summary>
     public sealed class SealNoseSdfs
@@ -146,15 +146,15 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             float shell = spec.OuterShellThicknessMm;
             float h = probeMm;
 
+            bool alreadyNormalized = spec.IsFieldNormalized;
             float D(Vector3 p)
             {
-                float phi = field.Evaluate(p);
-                if (!float.IsFinite(phi)) return 0f;
-                float gx = field.Evaluate(p + new Vector3(h, 0, 0)) - field.Evaluate(p - new Vector3(h, 0, 0));
-                float gy = field.Evaluate(p + new Vector3(0, h, 0)) - field.Evaluate(p - new Vector3(0, h, 0));
-                float gz = field.Evaluate(p + new Vector3(0, 0, h)) - field.Evaluate(p - new Vector3(0, 0, h));
-                float g = MathF.Sqrt(gx * gx + gy * gy + gz * gz) / (2f * h);
-                return phi / MathF.Max(float.IsFinite(g) ? g : 0f, spec.MinGradientMagnitude);
+                if (alreadyNormalized)
+                {
+                    float phi = field.Evaluate(p); // already in mm: never divide by |∇ψ| a second time (K1/B1)
+                    return float.IsFinite(phi) ? phi : 0f;
+                }
+                return TwoFluidFieldNormalization.DivideByGradient(field, p, h, spec.MinGradientMagnitude);
             }
 
             TwoFluidPort[] hotPorts = spec.Ports.Where(p => p.Fluid == TwoFluidPort.Hot).ToArray();
