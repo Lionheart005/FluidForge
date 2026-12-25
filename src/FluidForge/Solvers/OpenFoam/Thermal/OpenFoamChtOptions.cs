@@ -316,6 +316,19 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
         [NativeKey("system/snappyHexMeshDict", "snapControls.nSmoothPatch")]
         public int SnappyNSmoothPatch { get; set; } = 3;
 
+        /// <summary>
+        /// K2b: before <c>splitMeshRegions</c>, moves fluid cells not reachable from the region's inlet AND outlet patches
+        /// (disconnected snappyHexMesh micro-pockets with <c>D[i] == 0</c> in the pressure matrix → SIGFPE) into the
+        /// background solid cellZone (default <c>true</c>; no-op without ASCII <c>constant/polyMesh/cellZones</c>).
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "true: BFS-prunes fluid cells not connected to inlet and outlet patches into the background solid cellZone before splitMeshRegions (no-op without ASCII constant/polyMesh/cellZones).")]
+        public bool PruneDisconnectedFluidPockets { get; set; } = true;
+
+        /// <summary>Uses <c>GAMG</c> (<c>GaussSeidel</c> smoother) instead of <c>PCG/DIC</c> for fluid <c>p_rgh</c> (default <c>false</c>).</summary>
+        [Setting(SettingKind.Derived, "true writes solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.01; maxIter 100 for p_rgh in fluid fvSolution; false keeps PCG/DIC.")]
+        [NativeKey("system/<fluid>/fvSolution", "solvers.p_rgh")]
+        public bool UseGamgPressureSolver { get; set; } = false;
+
         /// <summary>Clamps a relaxation override to (0.05, 1]; returns <paramref name="auto"/> when <paramref name="value"/> &lt;= 0.</summary>
         public static float ResolveRelaxation(float value, float auto)
             => value > 0f && float.IsFinite(value) ? Math.Clamp(value, 0.05f, 1f) : auto;
