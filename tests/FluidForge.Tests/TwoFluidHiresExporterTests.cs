@@ -97,6 +97,29 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void GyroidWithGridAlignedZeros_HasNoPinchEdgesOrDegenerateTriangles()
+        {
+            // Gyroid solid ∩ sphere ∩ half-space x ≤ 0: the plane x = 0 and the gyroid (zero at the origin) hit grid
+            // nodes exactly (f == 0 at corners) → without the edge clamp several edges snap onto one node.
+            const float s = 1.3f;
+            float Field(Vector3 p)
+            {
+                float g = MathF.Sin(s * p.X) * MathF.Cos(s * p.Y) + MathF.Sin(s * p.Y) * MathF.Cos(s * p.Z) + MathF.Sin(s * p.Z) * MathF.Cos(s * p.X);
+                return MathF.Max(MathF.Max(p.Length() - 6f, g), p.X);
+            }
+            var bound = new Vector3(7.2f);
+            string path = Path.Combine(_directory, "gyroid_pinch.stl");
+            TwoFluidHiresExporter.ExportSdfSlabbed(Field, -bound, bound, path, new HiresExportOptions { VoxelSizeMm = 0.45f });
+
+            StlWatertightnessReport r = TwoFluidHiresExporter.CheckBinaryStlWatertightness(path);
+            Assert.True(r.TriangleCount > 0);
+            Assert.True(r.IsWatertight);
+            Assert.Equal(0, r.OpenEdges);
+            Assert.Equal(0, r.NonManifoldEdges);
+            Assert.Equal(0, r.DegenerateTriangles);
+        }
+
+        [Fact]
         public void HalvedCube_IsWatertight_AndHasHalfTheVolume()
         {
             var min = Vector3.Zero;

@@ -669,14 +669,21 @@ namespace FluidForge.Kernels.PicoGk.HeatExchanger
                 }
                 t = a + (b - a) * Interpolate(fa, fb);
             }
-            return Vector3.Lerp(pIn, pOut, t);
+            return Vector3.Lerp(pIn, pOut, Math.Clamp(t, EdgeClampEps, 1f - EdgeClampEps));
         }
+
+        /// <summary>
+        /// Edge-parameter margin: a corner value f == 0 would otherwise snap t to exactly 0/1, so several edges collapse
+        /// onto the same grid node (±1 ULP) → degenerate triangles / non-manifold pinch edges (count 4, openEdges 0).
+        /// 2e-3 · 0.22 mm voxel = 0.44 µm (≫ weld tolerance 1e-4 mm, invisible geometrically).
+        /// </summary>
+        private const float EdgeClampEps = 2e-3f;
 
         private static float Interpolate(float fIn, float fOut)
         {
             float denominator = fIn - fOut;
             float t = denominator != 0f ? fIn / denominator : 0.5f;
-            return float.IsFinite(t) ? Math.Clamp(t, 0f, 1f) : 0.5f;
+            return float.IsFinite(t) ? Math.Clamp(t, EdgeClampEps, 1f - EdgeClampEps) : 0.5f;
         }
 
         // ---------------------------------------------------------------- slab mesh
