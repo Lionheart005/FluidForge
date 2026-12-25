@@ -621,6 +621,9 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                     return new ChtMeshResult(false, null, $"{BackgroundTopoSetCommand} failed (exit code {bgRes.ExitCode}).");
             }
 
+            if (cht.PruneDisconnectedFluidPockets)
+                PruneDisconnectedFluidCellZones(caseDir, options);
+
             string splitCmd = ResolveSplitCommand(cht);
             OpenFoamCommandResult splitRes = runner.Run(caseDir, splitCmd, options, mpiCores: 1);
             if (splitRes.ExitCode != 0)
@@ -683,6 +686,367 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
                 TotalCells = ParseTotalCells(checkRes.CombinedOutput),
                 RegionCells = regionCells
             };
+        }
+
+        /// <summary>
+        /// K2b: moves fluid cells that are not reachable (through internal faces of their own cellZone) from the region's
+        /// inlet AND outlet patches into the background solid cellZone of <c>constant/polyMesh/cellZones</c>. Removes the
+        /// disconnected snappyHexMesh micro-pockets (no outlet → <c>D[i] == 0</c> in the pressure matrix → SIGFPE).
+        /// Silently skips binary/missing/unparsable mesh files. Returns the number of moved cells per fluid region.
+        /// </summary>
+        public static IReadOnlyDictionary<string, int> PruneDisconnectedFluidCellZones(string caseDir, OpenFoamOptions options)
+        {
+            var moved = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (string.IsNullOrWhiteSpace(caseDir) || options == null) return moved;
+            OpenFoamChtOptions cht = options.Cht ?? new OpenFoamChtOptions();
+            List<ChtRegionSpec> regions = cht.Regions ?? new List<ChtRegionSpec>();
+            string? bgName = ResolveBackgroundRegion(regions)?.Name;
+            if (string.IsNullOrWhiteSpace(bgName)) return moved;
+
+            string meshDir = Path.Combine(caseDir, "constant", "polyMesh");
+            string ownerPath = Path.Combine(meshDir, "owner"), neighPath = Path.Combine(meshDir, "neighbour");
+            string boundaryPath = Path.Combine(meshDir, "boundary"), zonesPath = Path.Combine(meshDir, "cellZones");
+            if (!File.Exists(ownerPath) || !File.Exists(neighPath) || !File.Exists(boundaryPath) || !File.Exists(zonesPath))
+                return moved;
+
+            int[] owner, neighbour;
+            List<(string Name, int Start, int Count)> patches;
+            List<(string Name, List<int> Labels)> zones;
+            try
+            {
+                string ownerText = File.ReadAllText(ownerPath);
+                string neighText = File.ReadAllText(neighPath);
+                string boundaryText = File.ReadAllText(boundaryPath);
+                string zonesText = File.ReadAllText(zonesPath);
+                if (IsBinaryFoamFile(ownerText) || IsBinaryFoamFile(neighText) || IsBinaryFoamFile(zonesText) || IsBinaryFoamFile(boundaryText))
+                    return moved;
+                owner = new FoamLexer(ownerText).ReadTopLevelLabelList();
+                neighbour = new FoamLexer(neighText).ReadTopLevelLabelList();
+                patches = ParsePolyBoundary(boundaryText);
+                zones = ParseCellZones(zonesText);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or OverflowException or IndexOutOfRangeException or ArgumentException)
+            {
+                SimulationLog.Detail($"[OpenFOAM] CHT pocket pruning skipped (unreadable polyMesh: {ex.Message}).");
+                return moved;
+            }
+
+            int bgZone = zones.FindIndex(z => string.Equals(z.Name, bgName, StringComparison.Ordinal));
+            if (bgZone < 0 || neighbour.Length > owner.Length) return moved;
+
+            int nCells = 0;
+            foreach (int o in owner) if (o + 1 > nCells) nCells = o + 1;
+            foreach (int n in neighbour) if (n + 1 > nCells) nCells = n + 1;
+            foreach (var z in zones) foreach (int c in z.Labels) if (c + 1 > nCells) nCells = c + 1;
+            if (nCells == 0) return moved;
+
+            var zoneOf = new int[nCells];
+            Array.Fill(zoneOf, -1);
+            for (int zi = 0; zi < zones.Count; zi++)
+                foreach (int c in zones[zi].Labels)
+                    if (c >= 0) zoneOf[c] = zi;
+
+            // CSR adjacency over internal faces.
+            var offsets = new int[nCells + 1];
+            for (int f = 0; f < neighbour.Length; f++) { offsets[owner[f] + 1]++; offsets[neighbour[f] + 1]++; }
+            for (int c = 0; c < nCells; c++) offsets[c + 1] += offsets[c];
+            var adj = new int[offsets[nCells]];
+            var fill = (int[])offsets.Clone();
+            for (int f = 0; f < neighbour.Length; f++)
+            {
+                adj[fill[owner[f]]++] = neighbour[f];
+                adj[fill[neighbour[f]]++] = owner[f];
+            }
+
+            int fluidCount = regions.Count(r => !r.IsSolid);
+            bool changed = false;
+            var mark = new byte[nCells];
+            var queue = new int[nCells];
+            foreach (ChtRegionSpec r in regions)
+            {
+                if (r.IsSolid || string.IsNullOrWhiteSpace(r.Name)) continue;
+                int zi = zones.FindIndex(z => string.Equals(z.Name, r.Name, StringComparison.Ordinal));
+                if (zi < 0 || zi == bgZone) continue;
+
+                HashSet<string> inPatches = ResolvePrunePatches(r.InletPatches, patches, "inlet", r.Name, fluidCount);
+                HashSet<string> outPatches = ResolvePrunePatches(r.OutletPatches, patches, "outlet", r.Name, fluidCount);
+                List<int> inSeeds = CollectPatchSeeds(patches, inPatches, owner, zoneOf, zi);
+                List<int> outSeeds = CollectPatchSeeds(patches, outPatches, owner, zoneOf, zi);
+                if (outSeeds.Count == 0) continue;
+
+                // mark bit 1 = reached from outlet, bit 2 = reached from inlet.
+                Array.Clear(mark);
+                Bfs(outSeeds, 1, zi, zoneOf, offsets, adj, mark, queue);
+                byte keepMask = 1;
+                if (inSeeds.Count > 0)
+                {
+                    Bfs(inSeeds, 2, zi, zoneOf, offsets, adj, mark, queue);
+                    bool anyBoth = false;
+                    foreach (int c in zones[zi].Labels) if (mark[c] == 3) { anyBoth = true; break; }
+                    if (anyBoth) keepMask = 3;
+                }
+
+                var keep = new List<int>(zones[zi].Labels.Count);
+                int removed = 0;
+                foreach (int c in zones[zi].Labels)
+                {
+                    if ((mark[c] & keepMask) == keepMask) keep.Add(c);
+                    else { zones[bgZone].Labels.Add(c); zoneOf[c] = bgZone; removed++; }
+                }
+                if (removed > 0)
+                {
+                    zones[zi] = (zones[zi].Name, keep);
+                    moved[r.Name] = removed;
+                    changed = true;
+                    SimulationLog.Detail($"[OpenFOAM] CHT pocket pruning: moved {removed} disconnected cell(s) of fluid region '{r.Name}' into background solid '{bgName}'.");
+                }
+            }
+
+            if (changed)
+                File.WriteAllText(zonesPath, FormatCellZones(zones));
+            return moved;
+        }
+
+        private static void Bfs(List<int> seeds, byte bit, int zi, int[] zoneOf, int[] offsets, int[] adj, byte[] mark, int[] queue)
+        {
+            int head = 0, tail = 0;
+            foreach (int s in seeds)
+                if ((mark[s] & bit) == 0) { mark[s] |= bit; queue[tail++] = s; }
+            while (head < tail)
+            {
+                int c = queue[head++];
+                for (int k = offsets[c]; k < offsets[c + 1]; k++)
+                {
+                    int n = adj[k];
+                    if (zoneOf[n] == zi && (mark[n] & bit) == 0) { mark[n] |= bit; queue[tail++] = n; }
+                }
+            }
+        }
+
+        private static HashSet<string> ResolvePrunePatches(
+            string[]? configured, List<(string Name, int Start, int Count)> patches, string token, string regionName, int fluidCount)
+        {
+            var set = new HashSet<string>((configured ?? Array.Empty<string>()).Where(s => !string.IsNullOrWhiteSpace(s)), StringComparer.OrdinalIgnoreCase);
+            if (set.Count > 0) return set;
+            foreach (var p in patches)
+                if (p.Name.Contains(token, StringComparison.OrdinalIgnoreCase)) set.Add(p.Name);
+            if (set.Count == 0) set.Add(fluidCount > 1 ? $"{regionName}_{token}" : token);
+            return set;
+        }
+
+        private static List<int> CollectPatchSeeds(
+            List<(string Name, int Start, int Count)> patches, HashSet<string> names, int[] owner, int[] zoneOf, int zi)
+        {
+            var seeds = new List<int>();
+            foreach (var p in patches)
+            {
+                if (!names.Contains(p.Name)) continue;
+                int end = Math.Min(owner.Length, p.Start + p.Count);
+                for (int f = Math.Max(0, p.Start); f < end; f++)
+                    if (zoneOf[owner[f]] == zi) seeds.Add(owner[f]);
+            }
+            return seeds;
+        }
+
+        private static bool IsBinaryFoamFile(string text)
+        {
+            int idx = text.IndexOf("FoamFile", StringComparison.Ordinal);
+            if (idx < 0) return false;
+            int end = text.IndexOf('}', idx);
+            if (end < 0) return false;
+            return Regex.IsMatch(text.AsSpan(idx, end - idx).ToString(), @"\bformat\s+binary\s*;");
+        }
+
+        private static List<(string Name, int Start, int Count)> ParsePolyBoundary(string text)
+        {
+            var lex = new FoamLexer(text);
+            lex.SkipHeader();
+            var result = new List<(string, int, int)>();
+            lex.ExpectInt();
+            lex.Expect("(");
+            while (true)
+            {
+                string name = lex.Next();
+                if (name == ")") break;
+                lex.Expect("{");
+                int start = -1, count = -1, depth = 1;
+                while (depth > 0)
+                {
+                    string t = lex.Next();
+                    if (t == "{") depth++;
+                    else if (t == "}") depth--;
+                    else if (depth == 1 && t == "startFace") start = lex.ExpectInt();
+                    else if (depth == 1 && t == "nFaces") count = lex.ExpectInt();
+                }
+                if (start < 0 || count < 0) throw new FormatException($"Patch '{name}' lacks startFace/nFaces.");
+                result.Add((name, start, count));
+            }
+            return result;
+        }
+
+        private static List<(string Name, List<int> Labels)> ParseCellZones(string text)
+        {
+            var lex = new FoamLexer(text);
+            lex.SkipHeader();
+            var result = new List<(string, List<int>)>();
+            lex.ExpectInt();
+            lex.Expect("(");
+            while (true)
+            {
+                string name = lex.Next();
+                if (name == ")") break;
+                lex.Expect("{");
+                List<int>? labels = null;
+                int depth = 1;
+                while (depth > 0)
+                {
+                    string t = lex.Next();
+                    if (t == "{") depth++;
+                    else if (t == "}") depth--;
+                    else if (depth == 1 && t == "cellLabels")
+                    {
+                        if (lex.PeekWord("List<label>")) lex.Next();
+                        labels = new List<int>(lex.ReadLabelList());
+                    }
+                }
+                result.Add((name, labels ?? new List<int>()));
+            }
+            return result;
+        }
+
+        private static string FormatCellZones(List<(string Name, List<int> Labels)> zones)
+        {
+            var sb = new StringBuilder();
+            OpenFoamCaseGenerator.AppendFoamHeader(sb, "regIOobject", "constant/polyMesh", "cellZones");
+            sb.Append(zones.Count.ToString(CultureInfo.InvariantCulture)).Append('\n').Append("(\n");
+            foreach (var z in zones)
+            {
+                var labels = z.Labels.Distinct().OrderBy(c => c).ToList();
+                sb.Append(z.Name).Append("\n{\n    type cellZone;\ncellLabels      List<label> ")
+                  .Append(labels.Count.ToString(CultureInfo.InvariantCulture)).Append("\n(\n");
+                foreach (int c in labels) sb.Append(c.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                sb.Append(")\n;\n}\n\n");
+            }
+            sb.Append(")\n");
+            OpenFoamCaseGenerator.AppendFoamFooter(sb);
+            return sb.ToString();
+        }
+
+        /// <summary>Minimal OpenFOAM ASCII tokenizer (comments, words, punctuation, fast label lists).</summary>
+        private sealed class FoamLexer
+        {
+            private readonly string _s;
+            private int _p;
+            public FoamLexer(string s) { _s = s; }
+
+            private void SkipWs()
+            {
+                while (_p < _s.Length)
+                {
+                    char ch = _s[_p];
+                    if (char.IsWhiteSpace(ch)) { _p++; continue; }
+                    if (ch == '/' && _p + 1 < _s.Length && _s[_p + 1] == '/')
+                    {
+                        while (_p < _s.Length && _s[_p] != '\n') _p++;
+                        continue;
+                    }
+                    if (ch == '/' && _p + 1 < _s.Length && _s[_p + 1] == '*')
+                    {
+                        int e = _s.IndexOf("*/", _p + 2, StringComparison.Ordinal);
+                        _p = e < 0 ? _s.Length : e + 2;
+                        continue;
+                    }
+                    break;
+                }
+            }
+
+            private static bool IsPunct(char c) => c is '(' or ')' or '{' or '}' or ';';
+
+            public string Next()
+            {
+                SkipWs();
+                if (_p >= _s.Length) throw new FormatException("Unexpected end of OpenFOAM file.");
+                if (IsPunct(_s[_p])) return _s[_p++].ToString();
+                if (_s[_p] == '"')
+                {
+                    int e = _s.IndexOf('"', _p + 1);
+                    if (e < 0) throw new FormatException("Unterminated string.");
+                    string q = _s.Substring(_p, e - _p + 1);
+                    _p = e + 1;
+                    return q;
+                }
+                int st = _p;
+                while (_p < _s.Length && !char.IsWhiteSpace(_s[_p]) && !IsPunct(_s[_p])) _p++;
+                return _s.Substring(st, _p - st);
+            }
+
+            public void Expect(string tok)
+            {
+                string t = Next();
+                if (t != tok) throw new FormatException($"Expected '{tok}' but found '{t}'.");
+            }
+
+            public int ExpectInt() => int.Parse(Next(), NumberStyles.Integer, CultureInfo.InvariantCulture);
+
+            public bool PeekWord(string w)
+            {
+                SkipWs();
+                return string.CompareOrdinal(_s, _p, w, 0, w.Length) == 0;
+            }
+
+            public void SkipHeader()
+            {
+                SkipWs();
+                if (!PeekWord("FoamFile")) return;
+                Next();
+                Expect("{");
+                int depth = 1;
+                while (depth > 0)
+                {
+                    string t = Next();
+                    if (t == "{") depth++;
+                    else if (t == "}") depth--;
+                }
+            }
+
+            /// <summary>Reads <c>N ( l0 l1 ... )</c>, <c>N { v }</c> or <c>( ... )</c>.</summary>
+            public int[] ReadLabelList()
+            {
+                SkipWs();
+                int n = -1;
+                if (_p < _s.Length && char.IsDigit(_s[_p])) n = ExpectInt();
+                string open = Next();
+                if (open == "{")
+                {
+                    int v = ExpectInt();
+                    Expect("}");
+                    var u = new int[Math.Max(0, n)];
+                    Array.Fill(u, v);
+                    return u;
+                }
+                if (open != "(") throw new FormatException($"Expected label list but found '{open}'.");
+                var list = n >= 0 ? new List<int>(n) : new List<int>();
+                while (true)
+                {
+                    SkipWs();
+                    if (_p >= _s.Length) throw new FormatException("Unterminated label list.");
+                    if (_s[_p] == ')') { _p++; break; }
+                    bool neg = _s[_p] == '-';
+                    if (neg) _p++;
+                    if (_p >= _s.Length || !char.IsDigit(_s[_p])) throw new FormatException("Invalid label.");
+                    long v = 0;
+                    while (_p < _s.Length && char.IsDigit(_s[_p])) { v = v * 10 + (_s[_p] - '0'); _p++; }
+                    list.Add(checked((int)(neg ? -v : v)));
+                }
+                if (n >= 0 && list.Count != n) throw new FormatException($"Label list size {list.Count} != {n}.");
+                return list.ToArray();
+            }
+
+            public int[] ReadTopLevelLabelList()
+            {
+                SkipHeader();
+                return ReadLabelList();
+            }
         }
 
         private static readonly Regex OwnerNCellsRegex = new(@"nCells:\s*(\d+)", RegexOptions.CultureInvariant | RegexOptions.Compiled);

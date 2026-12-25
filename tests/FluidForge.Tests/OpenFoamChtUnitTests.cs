@@ -200,6 +200,76 @@ namespace FluidForge.Tests
             Assert.False(File.Exists(Path.Combine(caseDir, "0", "air", "k")));
         }
 
+        private static OpenFoamOptions K2bOptions(bool gamg = false) => new()
+        {
+            Cht = new OpenFoamChtOptions
+            {
+                Enabled = true,
+                UseGamgPressureSolver = gamg,
+                Regions = new List<ChtRegionSpec>
+                {
+                    new() { Name = "hot", Kind = "Fluid", MaterialPreset = "Water_20C", SurfaceFile = "hot.stl", InsidePoint = new[] { 0f, 0f, 0f }, InletPatches = new[] { "zmin" }, OutletPatches = new[] { "zmax" }, InletVelocityMs = 0.1f, InletDirection = new[] { 0f, 0f, 1f } },
+                    new() { Name = "solid", Kind = "Solid", MaterialPreset = "Steel_316L" }
+                }
+            }
+        };
+
+        private static string FoamHeader(string cls, string obj) =>
+            "FoamFile\n{\n    version 2.0;\n    format ascii;\n    class " + cls + ";\n    location \"constant/polyMesh\";\n    object " + obj + ";\n}\n// ***** //\n";
+
+        [Fact]
+        public void PruneDisconnectedFluidCellZones_Moves_Isolated_Pocket_Into_Background_Solid()
+        {
+            // hot: chain 0-1-2-3 (zmin at 0, zmax at 3) + isolated pocket 4-5; solid: cell 6 touching 3 and 5.
+            string mesh = Path.Combine(_dir, "constant", "polyMesh");
+            Directory.CreateDirectory(mesh);
+            File.WriteAllText(Path.Combine(mesh, "owner"), FoamHeader("labelList", "owner") + "10\n(\n0 1 2 4 3 5\n0 3 4 5\n)\n");
+            File.WriteAllText(Path.Combine(mesh, "neighbour"), FoamHeader("labelList", "neighbour") + "6\n(\n1 2 3 5 6 6\n)\n");
+            File.WriteAllText(Path.Combine(mesh, "boundary"), FoamHeader("polyBoundaryMesh", "boundary") +
+                "3\n(\n    zmin\n    {\n        type patch;\n        nFaces 1;\n        startFace 6;\n    }\n" +
+                "    zmax\n    {\n        type patch;\n        nFaces 1;\n        startFace 7;\n    }\n" +
+                "    walls\n    {\n        type wall;\n        inGroups List<word> 1(wall);\n        nFaces 2;\n        startFace 8;\n    }\n)\n");
+            File.WriteAllText(Path.Combine(mesh, "cellZones"), FoamHeader("regIOobject", "cellZones") +
+                "2\n(\nhot\n{\n    type cellZone;\n    cellLabels List<label> 6(0 1 2 3 4 5);\n}\nsolid\n{\n    type cellZone;\ncellLabels List<label> 1\n(\n6\n)\n;\n}\n)\n");
+
+            IReadOnlyDictionary<string, int> moved = OpenFoamChtMesher.PruneDisconnectedFluidCellZones(_dir, K2bOptions());
+
+            Assert.Equal(2, moved["hot"]);
+            string zones = File.ReadAllText(Path.Combine(mesh, "cellZones"));
+            Assert.Contains("FoamFile", zones);
+            Assert.Contains("object      cellZones;", zones, StringComparison.Ordinal);
+            string Body(string name)
+            {
+                int i = zones.IndexOf("\n" + name + "\n{", StringComparison.Ordinal);
+                Assert.True(i >= 0, $"zone {name} missing");
+                int e = zones.IndexOf('}', i);
+                return zones.Substring(i, e - i);
+            }
+            Assert.Contains("List<label> 4\n(\n0\n1\n2\n3\n)", Body("hot"));
+            Assert.Contains("List<label> 3\n(\n4\n5\n6\n)", Body("solid"));
+
+            // Idempotent: second pass moves nothing.
+            Assert.Empty(OpenFoamChtMesher.PruneDisconnectedFluidCellZones(_dir, K2bOptions()));
+        }
+
+        [Fact]
+        public void PruneDisconnectedFluidCellZones_Is_NoOp_Without_PolyMesh()
+            => Assert.Empty(OpenFoamChtMesher.PruneDisconnectedFluidCellZones(_dir, K2bOptions()));
+
+        [Fact]
+        public void UseGamgPressureSolver_Writes_Gamg_GaussSeidel_For_Fluid_PRgh()
+        {
+            OpenFoamChtCaseWriter.WriteCase(_dir, K2bOptions(gamg: true));
+            string sol = File.ReadAllText(Path.Combine(_dir, "system", "hot", "fvSolution"));
+            Assert.Contains("solver          GAMG;", sol);
+            Assert.Contains("smoother        GaussSeidel;", sol);
+            Assert.Contains("maxIter         100;", sol);
+
+            string dir2 = Path.Combine(_dir, "pcg");
+            OpenFoamChtCaseWriter.WriteCase(dir2, K2bOptions(gamg: false));
+            Assert.DoesNotContain("GAMG", File.ReadAllText(Path.Combine(dir2, "system", "hot", "fvSolution")));
+        }
+
         [Fact]
         public void CaseWriter_And_Mesher_Support_TwoFluid_OneSolid_Counterflow_Hx()
         {

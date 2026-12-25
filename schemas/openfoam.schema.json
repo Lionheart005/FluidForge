@@ -125,6 +125,11 @@
           "default": 1500,
           "description": "OpenFOAM: system/controlDict \u2192 endTime (written 1:1). Written to system/controlDict endTime when Cht.Enabled is true."
         },
+        "PruneDisconnectedFluidPockets": {
+          "type": "boolean",
+          "default": true,
+          "description": "FluidForge only (no OpenFOAM keyword). true: BFS-prunes fluid cells not connected to inlet and outlet patches into the background solid cellZone before splitMeshRegions (no-op without ASCII constant/polyMesh/cellZones)."
+        },
         "ReferencePressurePa": {
           "type": "number",
           "default": 101325,
@@ -341,6 +346,11 @@
           "type": "boolean",
           "default": false,
           "description": "OpenFOAM: system/\u003Cfluid\u003E/fvSchemes \u2192 divSchemes.div(phi,U) / div(phi,h) / div(phi,K) (value computed by FluidForge). true writes bounded Gauss upwind for div(phi,U), div(phi,h), div(phi,K) in fluid fvSchemes; false keeps bounded Gauss linearUpwind."
+        },
+        "UseGamgPressureSolver": {
+          "type": "boolean",
+          "default": false,
+          "description": "OpenFOAM: system/\u003Cfluid\u003E/fvSolution \u2192 solvers.p_rgh (value computed by FluidForge). true writes solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.01; maxIter 100 for p_rgh in fluid fvSolution; false keeps PCG/DIC."
         },
         "WriteInterval": {
           "type": "integer",

@@ -905,11 +905,22 @@ namespace FluidForge.Solvers.OpenFoam.Thermal
             sol.AppendLine("    }");
             sol.AppendLine("    p_rgh");
             sol.AppendLine("    {");
-            sol.AppendLine("        solver          PCG;");
-            sol.AppendLine("        preconditioner  DIC;");
-            sol.AppendLine("        tolerance       1e-7;");
-            sol.AppendLine("        relTol          0.01;");
-            sol.AppendLine("        maxIter         500;");
+            if (cht.UseGamgPressureSolver)
+            {
+                sol.AppendLine("        solver          GAMG;");
+                sol.AppendLine("        smoother        GaussSeidel;");
+                sol.AppendLine("        tolerance       1e-7;");
+                sol.AppendLine("        relTol          0.01;");
+                sol.AppendLine("        maxIter         100;");
+            }
+            else
+            {
+                sol.AppendLine("        solver          PCG;");
+                sol.AppendLine("        preconditioner  DIC;");
+                sol.AppendLine("        tolerance       1e-7;");
+                sol.AppendLine("        relTol          0.01;");
+                sol.AppendLine("        maxIter         500;");
+            }
             sol.AppendLine("    }");
             sol.AppendLine("    \"(U|h|e|k|omega|epsilon)\"");
             sol.AppendLine("    {");
