@@ -84,3 +84,12 @@ Recorded on 2026-12-24 from `results/SealNoseHeatExchanger/final/export-manifest
 - **B5 — Side-by-side end stubs (`x = ±25 mm`) incompatible with axial lamellae (HIGH):** Forced 50 % cross-flow at end faces and prevented full-part 3D CFD of axial families. V2 switches to axial hot ports + slanted `45°` side cold ports with annular plenums + mandatory full-part 3D CFD.
 - **B6 — Weak V1 families (HIGH):** `vascular_coral` (`rec = 0.022`, lumpy center), `folded_wave` (needle-spike star), `voronoi_ribbon` (`rec = 0.071`, 30 mm blobs), `cppn_organic` (choked `Re = 5753`, `EB = 79 %`). Replaced in V2 by 6 evenly-spaced organic/laminar-friendly families.
 
+## 4. V2 Findings Caught During Live Pilot #1 (2026-12-25)
+18. **Coincident `solid.stl` + `hot.stl` + `cold.stl` in `snappyHexMesh` breaks `cellZoneInside inside` and stalls snapping for 11 h:**
+    - When `solid.stl` (exact geometric complement of `hot.stl` + `cold.stl`, sharing 100 % of internal wall faces at 0.000 mm distance) was added as a 3rd `refinementSurface` alongside `hot.stl` and `cold.stl` (with `ambient` as 4th background region), `snappyHexMesh` spent **11.4 hours** on `detectNearSurfacesSnap` across 3.4 M coincident triangles and assigned `hot = 0 cells`, `solid = 0 cells`, `ambient = 4.40 M cells`, `cold = 1.82 M cells` (caught cleanly by the new K2 B9 `polyMesh/owner` guard!).
+    - **Fix:** NEVER pass a coincident `solid.stl` into `snappyHexMesh`. Pass ONLY disjoint `hot.stl` and `cold.stl` (`≥ 1.1 mm` apart everywhere), and let `solid` (`PA12`, `k = 0.23 W/(m·K)`) be the background region (`SurfaceFile = ""`), assigned via `topoSetDict.background` (`boxToCell` minus `hot` minus `cold`).
+19. **O12 `TwoFluidHiresExporter.FindZero` corner-snap pinch edges:**
+    - Clamping `t` to `[0f, 1f]` allowed exact `f == 0` grid corners to snap multiple incident cube edges to the same vertex coordinate (±1 float32 ULP ≈ 1.9 nm), producing 1–2 non-manifold `count=4` pinch edges on large curved STLs (`openEdges = 0`).
+    - **Fix:** Clamp `t` strictly inside `[2e-3f, 1f - 2e-3f]` (0.44 µm off grid corners at 0.22 mm voxel) in `FindZero`/`Interpolate` → `0` degenerate triangles, `0` non-manifold pinch edges, `0` open edges by construction.
+
+
