@@ -502,7 +502,7 @@ namespace FluidForge.Tests.SealNose
         // =============================================================================================================
 
         [Fact]
-        public void CfdRunner_BuildOptions_Uses_Stabilized_K2_And_FourRegion_Ambient_For_FullPart()
+        public void CfdRunner_BuildOptions_Uses_Stabilized_K2_And_ThreeRegion_BackgroundSolid()
         {
             SealNoseCfdSettings s = SealNoseCfdSettings.FullPartPreset();
             Assert.Equal(1.4f, s.BaseCellSizeMm);
@@ -519,7 +519,12 @@ namespace FluidForge.Tests.SealNose
             Assert.Equal(60, cht.SnappyMaxNonOrtho);
             Assert.Equal(3f, cht.SnappyMaxInternalSkewness);
             Assert.Equal(5, cht.SnappyNSmoothPatch);
-            Assert.Equal(4, cht.Regions.Count);
+            Assert.False(s.AmbientRegion);
+            Assert.False(SealNoseCfdSettings.SlicePreset().AmbientRegion);
+            Assert.Equal(3, cht.Regions.Count);
+            Assert.DoesNotContain(cht.Regions, r => r.Name == "ambient");
+            // only the two disjoint fluid STLs are snapped (no coincident solid.stl)
+            Assert.Equal(new[] { "cold.stl", "hot.stl" }, cht.Regions.Where(r => !string.IsNullOrEmpty(r.SurfaceFile)).Select(r => r.SurfaceFile).OrderBy(x => x, StringComparer.Ordinal));
 
             var hot = Assert.Single(cht.Regions, r => r.Name == "hot");
             Assert.Equal(("Fluid", "Air_5C", "laminar", "hot.stl"), (hot.Kind, hot.MaterialPreset, hot.TurbulenceModel, hot.SurfaceFile));
@@ -538,21 +543,37 @@ namespace FluidForge.Tests.SealNose
             Assert.Equal(268.15f, cold.InletTemperatureK, 3);
 
             var solid = Assert.Single(cht.Regions, r => r.Name == "solid");
-            Assert.Equal(("Solid", "PA12", "solid.stl"), (solid.Kind, solid.MaterialPreset, solid.SurfaceFile));
-
-            var amb = Assert.Single(cht.Regions, r => r.Name == "ambient");
-            Assert.Equal(("Solid", "Custom", ""), (amb.Kind, amb.MaterialPreset, amb.SurfaceFile));
-            Assert.Equal(1e-4f, amb.CustomThermalConductivityWmK);
-            Assert.Equal(1.2f, amb.CustomDensityKgM3);
-            Assert.Equal(1005f, amb.CustomSpecificHeatJkgK);
-            Assert.Equal(new[] { 0.095f, 0.068f, 0.150f }, amb.InsidePoint);
-            var ip = new Vector3(amb.InsidePoint[0], amb.InsidePoint[1], amb.InsidePoint[2]) * 1000f;
-            Assert.True(PortManifold.FullDomainSdf(ip) > 5f, "ambient seed must lie outside the part");
-            var sliceAmb = Assert.Single(SealNoseCfdRunner.BuildOptions(SealNoseCfdSettings.SlicePreset(), "h", "c", "s", 0.005f, 1e-3f).Cht!.Regions, r => r.Name == "ambient");
-            Assert.Equal(new[] { 0.052f, 0.052f, 0.0f }, sliceAmb.InsidePoint);
+            Assert.Equal(("Solid", "PA12", ""), (solid.Kind, solid.MaterialPreset, solid.SurfaceFile));
+            Assert.Equal(new[] { 0.095f, 0.068f, 0.150f }, solid.InsidePoint);
+            var ip = new Vector3(solid.InsidePoint[0], solid.InsidePoint[1], solid.InsidePoint[2]) * 1000f;
+            Assert.True(PortManifold.FullDomainSdf(ip) > 5f, "background solid seed must lie outside hot/cold");
+            var sliceRegions = SealNoseCfdRunner.BuildOptions(SealNoseCfdSettings.SlicePreset(), "h", "c", "s", 0.005f, 1e-3f).Cht!.Regions;
+            Assert.Equal(3, sliceRegions.Count);
+            var sliceSolid = Assert.Single(sliceRegions, r => r.Name == "solid");
+            Assert.Equal("", sliceSolid.SurfaceFile);
+            Assert.Equal(new[] { 0.052f, 0.052f, 0.0f }, sliceSolid.InsidePoint);
             Assert.True(PortManifold.SliceDomainSdf(new Vector3(52f, 52f, 0f)) > 5f);
 
-            // slice preset: 0.40 mm walls, cold counterflow zmax → zmin, ambient background too
+            // legacy opt-in 4-region setup still available
+            SealNoseCfdSettings legacy = SealNoseCfdSettings.FullPartPreset();
+            legacy.AmbientRegion = true;
+            var legacyRegions = SealNoseCfdRunner.BuildOptions(legacy, "hot.stl", "cold.stl", "solid.stl", 0.005f, 1e-3f).Cht!.Regions;
+            Assert.Equal(4, legacyRegions.Count);
+            Assert.Equal("solid.stl", Assert.Single(legacyRegions, r => r.Name == "solid").SurfaceFile);
+            Assert.Equal(1e-4f, Assert.Single(legacyRegions, r => r.Name == "ambient").CustomThermalConductivityWmK);
+
+            // env overrides for mesh studies
+            var env = new Dictionary<string, string?>
+            {
+                ["SEALNOSE_BASE_CELL_MM"] = "1.2", ["SEALNOSE_SURF_MIN"] = "2", ["SEALNOSE_SURF_MAX"] = "3",
+                ["SEALNOSE_MAX_ITER"] = "500", ["SEALNOSE_MPI_CORES"] = "4"
+            };
+            SealNoseCfdSettings ov = SealNoseCfdSettings.SlicePreset().ApplyEnvOverrides(k => env.GetValueOrDefault(k));
+            Assert.Equal((1.2f, 2, 3, 500, 4), (ov.BaseCellSizeMm, ov.SurfaceLevelMin, ov.SurfaceLevelMax, ov.MaxIterations, ov.MpiCores));
+            SealNoseCfdSettings none = SealNoseCfdSettings.SlicePreset().ApplyEnvOverrides(_ => null);
+            Assert.Equal((1.6f, 1, 2, 1000, 8), (none.BaseCellSizeMm, none.SurfaceLevelMin, none.SurfaceLevelMax, none.MaxIterations, none.MpiCores));
+
+            // slice preset: 0.40 mm walls, cold counterflow zmax → zmin
             SealNoseCfdSettings sl = SealNoseCfdSettings.SlicePreset();
             Assert.Equal(0.40f, sl.BaseCellSizeMm / (1 << sl.SurfaceLevelMax), 3);
             var sliceCold = Assert.Single(SealNoseCfdRunner.BuildOptions(sl, "h", "c", "s", 0.005f, 1e-3f).Cht!.Regions, r => r.Name == "cold");

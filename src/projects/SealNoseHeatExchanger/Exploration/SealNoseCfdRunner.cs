@@ -47,8 +47,12 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
 
         /// <summary>Full part: cold enters at xmax and leaves at xmin (side stubs); false = slice (cold zmax → zmin).</summary>
         public bool FullPart { get; set; } = false;
-        /// <summary>Add the 4th <c>ambient</c> background region (Custom solid, k = 1e-4 W/mK) — blocks the thermal bridge over the box corners.</summary>
-        public bool AmbientRegion { get; set; } = true;
+        /// <summary>
+        /// Legacy 4-region setup (solid.stl + <c>ambient</c> background, k = 1e-4). Default false since OpenFOAM Pilot #1:
+        /// a coincident solid.stl (identical inner-wall triangles to hot/cold) hung snappyHexMesh 11.4 h in
+        /// detectNearSurfacesSnap with hot = solid = 0 cells. Default: only hot.stl + cold.stl are snapped, PA12 solid is the background.
+        /// </summary>
+        public bool AmbientRegion { get; set; } = false;
         /// <summary>Automatic 1× conservative retry on failure (divergence / SIGFPE) or EB &gt; <see cref="RetryEnergyBalancePct"/>.</summary>
         public bool AutoRetry { get; set; } = true;
         public float RetryEnergyBalancePct { get; set; } = 2.5f;
@@ -66,6 +70,27 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         {
             BaseCellSizeMm = 1.4f, SurfaceLevelMin = 1, SurfaceLevelMax = 1, MpiCores = 8, MaxIterations = 1200, FullPart = true
         };
+
+        public const string EnvBaseCellMm = "SEALNOSE_BASE_CELL_MM";
+        public const string EnvSurfMin = "SEALNOSE_SURF_MIN";
+        public const string EnvSurfMax = "SEALNOSE_SURF_MAX";
+        public const string EnvMaxIter = "SEALNOSE_MAX_ITER";
+        public const string EnvMpiCores = "SEALNOSE_MPI_CORES";
+
+        /// <summary>Applies optional mesh-study overrides from environment variables (invalid / non-positive values are ignored).</summary>
+        public SealNoseCfdSettings ApplyEnvOverrides(Func<string, string?>? getEnv = null)
+        {
+            getEnv ??= Environment.GetEnvironmentVariable;
+            if (float.TryParse(getEnv(EnvBaseCellMm)?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float b) && b > 0f && float.IsFinite(b))
+                BaseCellSizeMm = b;
+            static int? Int(string? v) => int.TryParse(v?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) ? i : null;
+            if (Int(getEnv(EnvSurfMin)) is int smin && smin >= 0) SurfaceLevelMin = smin;
+            if (Int(getEnv(EnvSurfMax)) is int smax && smax >= 0) SurfaceLevelMax = smax;
+            if (SurfaceLevelMax < SurfaceLevelMin) SurfaceLevelMax = SurfaceLevelMin;
+            if (Int(getEnv(EnvMaxIter)) is int it && it > 0) MaxIterations = it;
+            if (Int(getEnv(EnvMpiCores)) is int mpi && mpi > 0) MpiCores = mpi;
+            return this;
+        }
 
         /// <summary>Conservative retry numerics (first-order convection, 3 non-orth correctors, lower relaxation, 1200 iterations).</summary>
         public SealNoseCfdSettings ConservativeRetry()
@@ -205,7 +230,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// </summary>
         public static List<SealNoseCfdRecord> RunSliceCfdBatch(string repoRoot, SealNoseCfdSettings? settings = null, string? candidate = null, Action<string>? log = null)
         {
-            SealNoseCfdSettings s = settings ?? SealNoseCfdSettings.SlicePreset();
+            SealNoseCfdSettings s = settings ?? SealNoseCfdSettings.SlicePreset().ApplyEnvOverrides();
             s.FullPart = false;
             string root = Path.Combine(Phase3Dir(repoRoot), "slices");
             string results = Path.Combine(Phase3Dir(repoRoot), "slice_cfd_results.json");
@@ -221,9 +246,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public static List<SealNoseCfdRecord> RunFullPartCfd(string repoRoot, SealNoseCfdSettings? settings = null, string? candidate = null,
             bool keepWinnerVtk = false, Action<string>? log = null)
         {
-            SealNoseCfdSettings s = settings ?? SealNoseCfdSettings.FullPartPreset();
+            SealNoseCfdSettings s = settings ?? SealNoseCfdSettings.FullPartPreset().ApplyEnvOverrides();
             s.FullPart = true;
-            s.AmbientRegion = true;
             string root = Path.Combine(Phase3Dir(repoRoot), "full");
             string results = Path.Combine(Phase3Dir(repoRoot), "full_cfd_results.json");
             return RunBatch(repoRoot, root, Path.Combine(Phase3Dir(repoRoot), "cfd_full"), results, s, candidate, "3.4", log, keepWinnerVtk);
@@ -504,15 +528,29 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 settings.FullPart
                     ? Fluid("cold", coldStl, PortManifold.ColdInletTempK, "xmax", "xmin", new[] { -1f, 0f, 0f }) // side stubs
                     : Fluid("cold", coldStl, PortManifold.ColdInletTempK, "zmax", "zmin", new[] { 0f, 0f, -1f }), // slice counterflow
-                new()
-                {
-                    Name = "solid",
-                    Kind = "Solid",
-                    MaterialPreset = SolidMaterial,
-                    SurfaceFile = solidStl,
-                    RefinementLevelMin = lMin,
-                    RefinementLevelMax = lMax
-                }
+                settings.AmbientRegion
+                    ? new()
+                    {
+                        // legacy 4-region: explicit (coincident) solid.stl — breaks snappyHexMesh (Pilot #1)
+                        Name = "solid",
+                        Kind = "Solid",
+                        MaterialPreset = SolidMaterial,
+                        SurfaceFile = solidStl,
+                        RefinementLevelMin = lMin,
+                        RefinementLevelMax = lMax
+                    }
+                    : new()
+                    {
+                        // default: PA12 solid = background region (no SurfaceFile); only the disjoint hot/cold STLs are snapped.
+                        // Seed lies in the connected background mesh outside hot/cold (box corner).
+                        Name = "solid",
+                        Kind = "Solid",
+                        MaterialPreset = SolidMaterial,
+                        SurfaceFile = "",
+                        InsidePoint = settings.FullPart ? FullPartAmbientInsidePointM : SliceAmbientInsidePointM,
+                        RefinementLevelMin = 0,
+                        RefinementLevelMax = 0
+                    }
             };
             if (settings.AmbientRegion)
                 regions.Add(new ChtRegionSpec
@@ -614,6 +652,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 parts.Add("AddLayers=true requested, but the native CHT snappyHexMeshDict writer emits 'addLayers false' (no layers actually added)");
             parts.Add(string.Create(CultureInfo.InvariantCulture,
                 $"BaseCell={s.BaseCellSizeMm:F2}mm, SurfLevel=[{s.SurfaceLevelMin},{s.SurfaceLevelMax}], Iter={s.MaxIterations}, MPI={s.MpiCores}"));
+            parts.Add(s.AmbientRegion
+                ? "4-region legacy (solid.stl + ambient k=1e-4): coincident solid.stl is known to break snappyHexMesh (Pilot #1)"
+                : "3 regions (hot.stl + cold.stl snapped, PA12 solid = background): box corners are PA12 (k=0.23 W/mK) instead of ambient " +
+                  "(est. <1% parasitic conduction at ~95 W total); coincident solid.stl breaks snappyHexMesh");
             if (!(dhMm > 0f) || !float.IsFinite(dhMm))
                 parts.Add(string.Create(CultureInfo.InvariantCulture, $"D_h fallback {FallbackHydraulicDiameterM * 1000f:F1} mm (descriptor D_h={dhMm})"));
             string porNote = !float.IsFinite(porosityRaw)
