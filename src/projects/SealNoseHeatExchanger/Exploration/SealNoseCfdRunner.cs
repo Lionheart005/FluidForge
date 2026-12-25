@@ -59,10 +59,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
 
         public const float AmbientConductivityWmK = 1e-4f;
 
-        /// <summary>Phase 3.3: 40 mm slices, 1.6 mm base, levels [1, 2] → 0.40 mm at the walls, 8 MPI, 1000 iterations.</summary>
+        /// <summary>Phase 3.3: 40 mm slices, 1.2 mm base, levels [1, 1] → 0.60 mm at the walls (~1.84 M cells), 8 MPI, 600 iterations.</summary>
         public static SealNoseCfdSettings SlicePreset() => new()
         {
-            BaseCellSizeMm = 1.6f, SurfaceLevelMin = 1, SurfaceLevelMax = 2, MpiCores = 8, MaxIterations = 1000, FullPart = false
+            BaseCellSizeMm = 1.2f, SurfaceLevelMin = 1, SurfaceLevelMax = 1, MpiCores = 8, MaxIterations = 600, FullPart = false
         };
 
         /// <summary>Phase 3.4: full part, 1.4 mm base, levels [1, 1] → 0.70 mm surface, 8 MPI, 1200 iterations, 4 regions.</summary>
@@ -579,6 +579,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 {
                     Enabled = true,
                     MeshingMode = "SnappyHexMesh",
+                    PruneDisconnectedFluidPockets = true,
+                    UseGamgPressureSolver = true,
                     InitialTemperatureK = 0.5f * (PortManifold.HotInletTempK + PortManifold.ColdInletTempK),
                     MaxInterfaceOrphanFaces = 0,
                     MaxCoupledEnergyBalanceErrorPercent = 2.0f,

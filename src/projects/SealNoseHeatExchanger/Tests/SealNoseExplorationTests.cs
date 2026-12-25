@@ -515,6 +515,8 @@ namespace FluidForge.Tests.SealNose
             Assert.Equal(0.333f, cht.LaplacianLimiter);
             Assert.Equal(2, cht.NonOrthogonalCorrectors);
             Assert.False(cht.UseFirstOrderConvection);
+            Assert.True(cht.UseGamgPressureSolver);
+            Assert.True(cht.PruneDisconnectedFluidPockets);
             Assert.Equal((0.2f, 0.5f, 0.7f), (cht.RelaxationP, cht.RelaxationU, cht.RelaxationH));
             Assert.Equal(60, cht.SnappyMaxNonOrtho);
             Assert.Equal(3f, cht.SnappyMaxInternalSkewness);
@@ -571,11 +573,11 @@ namespace FluidForge.Tests.SealNose
             SealNoseCfdSettings ov = SealNoseCfdSettings.SlicePreset().ApplyEnvOverrides(k => env.GetValueOrDefault(k));
             Assert.Equal((1.2f, 2, 3, 500, 4), (ov.BaseCellSizeMm, ov.SurfaceLevelMin, ov.SurfaceLevelMax, ov.MaxIterations, ov.MpiCores));
             SealNoseCfdSettings none = SealNoseCfdSettings.SlicePreset().ApplyEnvOverrides(_ => null);
-            Assert.Equal((1.6f, 1, 2, 1000, 8), (none.BaseCellSizeMm, none.SurfaceLevelMin, none.SurfaceLevelMax, none.MaxIterations, none.MpiCores));
+            Assert.Equal((1.2f, 1, 1, 600, 8), (none.BaseCellSizeMm, none.SurfaceLevelMin, none.SurfaceLevelMax, none.MaxIterations, none.MpiCores));
 
-            // slice preset: 0.40 mm walls, cold counterflow zmax → zmin
+            // slice preset: 0.60 mm walls, cold counterflow zmax → zmin
             SealNoseCfdSettings sl = SealNoseCfdSettings.SlicePreset();
-            Assert.Equal(0.40f, sl.BaseCellSizeMm / (1 << sl.SurfaceLevelMax), 3);
+            Assert.Equal(0.60f, sl.BaseCellSizeMm / (1 << sl.SurfaceLevelMax), 3);
             var sliceCold = Assert.Single(SealNoseCfdRunner.BuildOptions(sl, "h", "c", "s", 0.005f, 1e-3f).Cht!.Regions, r => r.Name == "cold");
             Assert.Equal(new[] { "zmax" }, sliceCold.InletPatches);
             Assert.Equal(new[] { 0f, 0f, -1f }, sliceCold.InletDirection);
