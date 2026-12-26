@@ -90,6 +90,10 @@ Recorded on 2026-12-24 from `results/SealNoseHeatExchanger/final/export-manifest
     - **Fix:** NEVER pass a coincident `solid.stl` into `snappyHexMesh`. Pass ONLY disjoint `hot.stl` and `cold.stl` (`≥ 1.1 mm` apart everywhere), and let `solid` (`PA12`, `k = 0.23 W/(m·K)`) be the background region (`SurfaceFile = ""`), assigned via `topoSetDict.background` (`boxToCell` minus `hot` minus `cold`).
 19. **O12 `TwoFluidHiresExporter.FindZero` corner-snap pinch edges:**
     - Clamping `t` to `[0f, 1f]` allowed exact `f == 0` grid corners to snap multiple incident cube edges to the same vertex coordinate (±1 float32 ULP ≈ 1.9 nm), producing 1–2 non-manifold `count=4` pinch edges on large curved STLs (`openEdges = 0`).
-    - **Fix:** Clamp `t` strictly inside `[2e-3f, 1f - 2e-3f]` (0.44 µm off grid corners at 0.22 mm voxel) in `FindZero`/`Interpolate` → `0` degenerate triangles, `0` non-manifold pinch edges, `0` open edges by construction.
+    - **Fix (`d6f7807`):** Clamp `t` strictly inside `[2e-3f, 1f - 2e-3f]` (0.44 µm off grid corners at 0.22 mm voxel) in `FindZero`/`Interpolate` → `0` degenerate triangles, `0` non-manifold pinch edges, `0` open edges by construction.
+20. **True root cause of B2 (`chtMultiRegionSimpleFoam` `SIGFPE` exit 136 on curved 3D walls):**
+    - Live stack trace on iteration 1 (`DICPreconditioner::calcReciprocalD`) + `checkMesh -allRegions` proved that `snappyHexMesh` produces tiny 1–15 cell disconnected fluid micro-pockets along curved outer walls (e.g. `12` cells in `hot`, `15` cells in `cold` out of `532k` cells = `0.003 %`). Because these wall-only pockets have NO inlet/outlet Dirichlet `p_rgh` patch, their pressure Laplacian diagonal is `D[i] = 0.0` → `1.0 / 0.0` `SIGFPE` on iteration 1!
+    - **Live-proven fix (K2b):** Before `splitMeshRegions`, run exact BFS over `constant/polyMesh/{owner, neighbour, boundary, cellZones}` for every fluid region, keeping only cells reachable from both inlet and outlet patches and moving disconnected micro-pockets cleanly to the background `solid` `cellZone`, plus `GAMG` (`GaussSeidel`) for `p_rgh`. On `bio_lamella_ribbon_s025` (1.84 M cells), pruning removed 1,513 dead `hot` cells (0.284 %) and 15 `cold` cells (0.003 %), eliminating `SIGFPE` completely (`1.3 s/iter` on 8 MPI cores, `GAMG` 4–7 iters, `T ∈ [268.15, 293.15] K`).
+
 
 
