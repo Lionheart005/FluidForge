@@ -1,0 +1,12 @@
+{
+  "style": "intertwined",
+  "blendRadiusMm": 8.0,
+  "flangeBlendRadiusMm": 18.0,
+  "creaseDepthMm": 3.0,
+  "muscleSwellMm": 2.0,
+  "grooveAmplitudeMm": 0.4,
+  "groovePeriodMm": 8.0,
+  "smoothBlendRadiusMm": 28.0,
+  "smoothMaxCushionMm": 2.5,
+  "strandReliefMm": 6.0
+}

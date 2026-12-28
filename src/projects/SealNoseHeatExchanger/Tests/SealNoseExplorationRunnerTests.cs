@@ -92,8 +92,16 @@ namespace FluidForge.Tests.SealNose
                     break;
                 }
 
+                case "v3_phase1":
+                    SealNoseV3Phase1Runner.RunPhase1(repoRoot, _output.WriteLine);
+                    break;
+
+                case "hull_preview":
+                    SealNoseV3Phase1Runner.RunHullPreview(repoRoot, _output.WriteLine);
+                    break;
+
                 default:
-                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 3_1_survey, 3_2_screen, 3_2_export, 3_3_slice_cfd, 3_4_export, 3_4_full_cfd, 4_fem, 5_cut_study, 5_export_final.");
+                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 3_1_survey, 3_2_screen, 3_2_export, 3_3_slice_cfd, 3_4_export, 3_4_full_cfd, 4_fem, 5_cut_study, 5_export_final, v3_phase1, hull_preview.");
             }
 
             _output.WriteLine($"[SealNose] Phase '{phase}' completed in {sw.Elapsed.TotalSeconds:F1} s.");
