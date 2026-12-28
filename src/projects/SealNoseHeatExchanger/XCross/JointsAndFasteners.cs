@@ -290,6 +290,15 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
         public static float FunctionalSolidSdf(XCrossParams p, Vector3 q, float tubeMin)
         {
             float skin = MathF.Max(tubeMin - p.OuterWallMm, XCrossDucts.EndCut(p, q.Z));
+            // Straight DN100 spigot zone: the seal bead (PipeBead) narrows the bore only. Its 45° ramp inflates the
+            // gradient-normalised skin offset (2.4 → ~3.4 mm), so the skin is clipped to the nominal OD cylinder there.
+            float zStraight = -p.HalfCoreMm - (p.FootHeightMm - p.PipeSpigotLengthMm);
+            if (q.Z < zStraight + 0.5f)
+            {
+                float rOut = 0.5f * p.PipeOuterDiameterMm;
+                float cyl = MathF.Min(MathF.Sqrt(XMath.Sq(q.X - p.PortAxisOffsetXMm) + q.Y * q.Y), MathF.Sqrt(XMath.Sq(q.X + p.PortAxisOffsetXMm) + q.Y * q.Y)) - rOut;
+                skin = MathF.Max(skin, cyl);
+            }
             float f = MathF.Min(skin, FlangesSdf(p, q));
             if (q.Z > p.ZTopMm - p.FanPlateThicknessMm - 2f) f = MathF.Min(f, FanPlatesSdf(p, q));
             if (q.Z < -p.HalfCoreMm - 10f) f = MathF.Min(f, SpigotsSdf(p, q));

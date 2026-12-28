@@ -1,8 +1,10 @@
 {
-  // SealNoseHeatExchanger -- OpenFOAM CHT. Mesh/solver numerics come from the preset Thermal:CHTLaminar:*.
-  // 15 m3/h per direction; exhaust (hot) 293.15 K, supply (cold) 268.15 K, dry air (Air_5C), solid PA12.
-  // Stub analytics (PortManifold.StubHydraulicStats): v = 3.316 m/s in Ø40, Re ~ 9600 -> the stubs themselves are
-  // turbulent; the laminar CHT model is meant for the narrow core channels (Re check: Cht_MaxRe_Est / Cht_LaminarRegimeExceeded).
+  // SealNoseHeatExchanger V3 -- OpenFOAM CHT (finalist verification + calibration slices; the optimisation itself runs
+  // on the "SealNoseMacro" stage). Mesh/solver numerics come from the preset Thermal:CHTLaminar:*.
+  // 15 m3/h per fluid (reference point; the macro stage evaluates the real Arctic P12 operating point);
+  // exhaust / indoor (hot) 293.15 K, supply / outdoor (cold) 268.15 K, dry air Air_5C, solid PA12, laminar.
+  // V3 X-cross: hot enters at the fan face (zmax side of part A) and leaves through DN100 (zmin), cold the other way
+  // round (counterflow along z through part B). V3 separator gap >= 2.4 mm -> D_h ~ 2 x gap ~ 6.4 mm at the default pitch.
   "$schema": "../../../../schemas/openfoam.schema.json",
   "Application": "chtMultiRegionSimpleFoam",
   "TurbulenceModel": "laminar",
@@ -15,26 +17,26 @@
         "Kind": "Fluid",
         "SurfaceFile": "hot.stl",
         "MaterialPreset": "Air_5C",
-        "HydraulicDiameterM": 0.0032,
-        "ReynoldsReferenceAreaM2": 0.0033,
-        "InletPatches": [ "zmin" ],
-        "OutletPatches": [ "zmax" ],
+        "HydraulicDiameterM": 0.0064,
+        "ReynoldsReferenceAreaM2": 0.0094,
+        "InletPatches": [ "zmax" ],
+        "OutletPatches": [ "zmin" ],
         "InletTemperatureK": 293.15,
         "VolumetricFlowRate": 0.0041667,
-        "InletDirection": [ 0.0, 0.0, 1.0 ]
+        "InletDirection": [ 0.0, 0.0, -1.0 ]
       },
       {
         "Name": "cold",
         "Kind": "Fluid",
         "SurfaceFile": "cold.stl",
         "MaterialPreset": "Air_5C",
-        "HydraulicDiameterM": 0.0032,
-        "ReynoldsReferenceAreaM2": 0.0033,
-        "InletPatches": [ "zmax" ],
-        "OutletPatches": [ "zmin" ],
+        "HydraulicDiameterM": 0.0064,
+        "ReynoldsReferenceAreaM2": 0.0094,
+        "InletPatches": [ "zmin" ],
+        "OutletPatches": [ "zmax" ],
         "InletTemperatureK": 268.15,
         "VolumetricFlowRate": 0.0041667,
-        "InletDirection": [ 0.0, 0.0, -1.0 ]
+        "InletDirection": [ 0.0, 0.0, 1.0 ]
       },
       {
         "Name": "solid",

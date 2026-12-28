@@ -1,0 +1,35 @@
+{
+  "Description": "Fan P/Q curves for the SealNose V3 macro model (Q in m3/h, static pressure in Pa). Conversions: 1 CFM = 1.699 m3/h, 1 mmH2O = 9.80665 Pa.",
+  "DefaultProfile": "arctic_p12_pwm_pst",
+  "Profiles": {
+    "arctic_p12_pwm_pst": {
+      "Source": "ARCTIC P12 PWM PST, 1800 RPM, official ARCTIC CFD P/Q curve (product page / datasheet, 56.3 CFM free air, 2.2 mmH2O shut-off), digitised and converted to m3/h and Pa.",
+      "RpmNominal": 1800,
+      "StallBelowM3h": 36.0,
+      "Points": [
+        [0.0, 21.57], [21.39, 20.59], [23.43, 19.61], [27.61, 18.63], [31.72, 17.65], [34.49, 16.67], [34.93, 15.69],
+        [35.36, 14.71], [45.0, 12.2], [55.0, 9.6], [65.0, 7.1], [75.0, 4.7], [85.0, 2.3], [95.7, 0.0]
+      ]
+    },
+    "arctic_p12_cybenetics": {
+      "Source": "Cybenetics Lab report AC12000067 (ARCTIC P12 PWM PST, conservative measured end points: 17.26 Pa at 0 m3/h, 88.6 m3/h at 0 Pa). Curve shape scaled from the official ARCTIC curve (approximation between the measured end points).",
+      "RpmNominal": 1800,
+      "ScaledFrom": "arctic_p12_pwm_pst",
+      "ShutoffPressurePa": 17.26,
+      "FreeAirFlowM3h": 88.6
+    },
+    "noctua_nf_a12x25_pwm": {
+      "Source": "Noctua NF-A12x25 PWM datasheet (2000 RPM: 2.34 mmH2O = 22.95 Pa, 60.1 CFM = 102.1 m3/h). Curve shape scaled from the official ARCTIC P12 curve (approximation; no official Noctua P/Q table).",
+      "RpmNominal": 2000,
+      "ScaledFrom": "arctic_p12_pwm_pst",
+      "ShutoffPressurePa": 22.95,
+      "FreeAirFlowM3h": 102.1
+    },
+    "linear_p12_start": {
+      "Source": "Comparison only: straight line between the official ARCTIC P12 end points (0, 21.57 Pa) and (95.7 m3/h, 0 Pa). No stall knee.",
+      "RpmNominal": 1800,
+      "StallBelowM3h": 0.0,
+      "Points": [[0.0, 21.57], [95.7, 0.0]]
+    }
+  }
+}

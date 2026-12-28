@@ -1,0 +1,23 @@
+{
+  "Version": 1,
+  "Source": "Start calibration from the 8 converged V2 40-mm OpenFOAM CHT slices (.old/results/SealNoseHeatExchanger_v2/phase3/slice_cfd_results.json, m = 5.02 g/s, Air_5C).",
+  "Notes": "Start values only. CK: CFD/O6 pressure-drop ratio of the nearest V2 family x 2 (CK = 2 is the exact laminar parallel-plate value); CNu: CFD/O6 heat-recovery ratio. To be re-fitted with MacroCalibrator against the new V3 OpenFOAM slices in Phase 2C (incl. oblique / cross inflow).",
+  "Default": { "CK": 2.6, "CC": 0.6, "CNu": 1.1, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
+  "Families": {
+    "plates_y": { "CK": 2.5, "CC": 0.5, "CNu": 1.0, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
+    "chevron_lamella": { "CK": 2.9, "CC": 0.7, "CNu": 1.15, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
+    "macro_tpms_hybrid": { "CK": 5.4, "CC": 0.8, "CNu": 1.2, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
+    "hybrid_morph": { "CK": 4.2, "CC": 0.8, "CNu": 1.15, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
+    "free_lattice": { "CK": 3.0, "CC": 0.7, "CNu": 1.1, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 }
+  },
+  "References": [
+    { "Id": "bio_lamella_ribbon_s025", "Family": "bio_lamella_ribbon", "CfdDeltaPPa": 3.792, "CfdHeatRecovery": 0.3406859, "MassFlowKgS": 0.0050164, "Note": "V2 slice (O6 dp 3.545 Pa, HR 0.281)" },
+    { "Id": "branching_gills_s014", "Family": "branching_gills", "CfdDeltaPPa": 6.734667, "CfdHeatRecovery": 0.30673409, "MassFlowKgS": 0.0050165, "Note": "V2 slice (O6 dp 4.020 Pa, HR 0.218)" },
+    { "Id": "hybrid_morph_s008", "Family": "hybrid_morph", "CfdDeltaPPa": 18.92075, "CfdHeatRecovery": 0.2979637, "MassFlowKgS": 0.0050172, "Note": "V2 slice (O6 dp 4.352 Pa, HR 0.234)" },
+    { "Id": "macro_tpms_hybrid_s011", "Family": "macro_tpms_hybrid", "CfdDeltaPPa": 16.498417, "CfdHeatRecovery": 0.367918, "MassFlowKgS": 0.005017, "Note": "V2 slice (O6 dp 5.154 Pa, HR 0.289)" },
+    { "Id": "macro_tpms_hybrid_s015", "Family": "macro_tpms_hybrid", "CfdDeltaPPa": 7.698, "CfdHeatRecovery": 0.37317482, "MassFlowKgS": 0.0050166, "Note": "V2 slice, V2 winner (O6 dp 3.316 Pa, HR 0.316)" },
+    { "Id": "plates_baseline_s006", "Family": "plates_baseline", "CfdDeltaPPa": 2.693, "CfdHeatRecovery": 0.3014793, "MassFlowKgS": 0.0050164, "Note": "V2 slice (O6 dp 2.064 Pa, HR 0.298)" },
+    { "Id": "plates_baseline_s012", "Family": "plates_baseline", "CfdDeltaPPa": 2.031, "CfdHeatRecovery": 0.2809463, "MassFlowKgS": 0.0050163, "Note": "V2 slice (O6 dp 1.710 Pa, HR 0.287)" },
+    { "Id": "plates_baseline_s021", "Family": "plates_baseline", "CfdDeltaPPa": 1.774, "CfdHeatRecovery": 0.26129553, "MassFlowKgS": 0.0050163, "Note": "V2 slice (O6 dp 1.653 Pa, HR 0.275)" }
+  ]
+}

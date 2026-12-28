@@ -56,6 +56,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// <summary>Automatic 1× conservative retry on failure (divergence / SIGFPE) or EB &gt; <see cref="RetryEnergyBalancePct"/>.</summary>
         public bool AutoRetry { get; set; } = true;
         public float RetryEnergyBalancePct { get; set; } = 2.5f;
+        /// <summary>Optional volume flow per fluid [m³/s] (null = <see cref="PortManifold.VolumeFlowM3S"/>, 15 m³/h); V3 calibration second flow point.</summary>
+        public float? VolumeFlowM3S { get; set; }
 
         public const float AmbientConductivityWmK = 1e-4f;
 
@@ -515,7 +517,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 InletPatches = new[] { inlet },
                 OutletPatches = new[] { outlet },
                 InletTemperatureK = tIn,
-                VolumetricFlowRate = PortManifold.VolumeFlowM3S, // no InletVelocityMs
+                VolumetricFlowRate = settings.VolumeFlowM3S is float q && q > 0f ? q : PortManifold.VolumeFlowM3S, // no InletVelocityMs
                 InletDirection = dir,
                 HydraulicDiameterM = hydraulicDiameterM,
                 ReynoldsReferenceAreaM2 = reynoldsRefAreaM2

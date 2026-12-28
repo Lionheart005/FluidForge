@@ -815,6 +815,24 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         }
 
         /// <summary>
+        /// V3 calibration slice: exports hot/cold/solid.stl + descriptor.json of an arbitrary (raw) core field in the same
+        /// Ø110 × 40 mm slice frame as the V2 slices (<see cref="PortManifold.BuildSliceSpec"/>, flat open ends at z = ±20).
+        /// </summary>
+        public static Dictionary<string, object?> ExportFieldSliceStlsForCfd(ITwoFluidField coreField, float wallMm, string id, string family, int seed,
+            Dictionary<string, double> parameters, string outDir, float voxelSizeMm = CfdExportVoxelMm, float? gapP50Mm = null)
+        {
+            ArgumentNullException.ThrowIfNull(coreField);
+            var v = new SealNoseVariantRecord { Id = id, Family = family, Seed = seed, Parameters = parameters ?? new(StringComparer.Ordinal) };
+            if (gapP50Mm is float g && g > 0f) v.Descriptors[DescriptorPrefix + "GapP50Mm"] = g;
+            TwoFluidFieldSpec spec = PortManifold.BuildSliceSpec(coreField, wallMm, V2SliceHalfLenMm);
+            float h = V2SliceHalfLenMm;
+            Vector3 fmin = new(-PortManifold.CoreRadiusMm, -PortManifold.CoreRadiusMm, -h), fmax = -fmin;
+            return ExportRegionStls(v, spec, fmin, fmax, outDir, voxelSizeMm,
+                hotSeed: p => MathF.Abs(p.Z) >= h - TrappedFluidGridMm, coldSeed: p => MathF.Abs(p.Z) >= h - TrappedFluidGridMm,
+                checkBoxFaces: false);
+        }
+
+        /// <summary>
         /// Full-part CFD STLs exactly in the frame [−100, 100] × [−71, 71] × [−155, 155] (geometry clipped to the frame, no
         /// padding of the part: hot.stl is flat on z = ±155, cold.stl flat on x = ±100). Checks box-face exclusivity (hot only
         /// zmin/zmax, cold only xmin/xmax; throws on violation) and the trapped-fluid fraction (1.5 mm flood fill).

@@ -1,12 +1,18 @@
 {
-  // SealNoseHeatExchanger -- Framework Settings. Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
+  // SealNoseHeatExchanger V3 -- Framework Settings. Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
+  // Base preset stays Thermal:CHTLaminar:StandardFine (OpenFOAM CHT verification of finalists via solvers/openfoam.json);
+  // the default stage chain is the custom macro stage "SealNoseMacro" (registered by SealNoseHeatExchangerProject).
   "$schema": "../../../schemas/simulation.schema.json",
   "Preset": "Thermal:CHTLaminar:StandardFine",
-  // 0.4 mm voxels: the voxel wall check needs VoxelSizeMm <= 0.5 x MinWall (0.8 mm).
+  "Stages": [
+    { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" }
+  ],
+  // 0.4 mm voxels: the voxel wall check needs VoxelSizeMm <= 0.5 x MinWall (V2 legacy generators / STL export floor 0.6 mm in V3).
   "BaseVoxelResolution": 0.4,
   "AutoVoxelResolution": false,
-  // Optimizer budget belongs to the project (presets set accuracy only).
-  "MaxIterations": 6,
-  "VariantsPerIteration": 6,
+  // Optimizer budget belongs to the project (presets set accuracy only); workflow steps override it (Bayes, 10 x 10).
+  "OptimizationAlgorithm": "Bayes",
+  "MaxIterations": 10,
+  "VariantsPerIteration": 10,
   "MpiCores": 8
 }

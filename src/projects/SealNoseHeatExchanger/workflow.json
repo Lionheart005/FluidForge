@@ -1,131 +1,148 @@
 {
-  // SealNoseHeatExchanger V2 -- Phases (plan_seal_nose_v2_rebuild.md).
-  // Phase 1: one Optimize step per family (6 equal-rank V2 generators, coarse CHT screening FastAndDirty, 6 x 6 = 36 variants each).
-  // Phase 2: DiverseTopK over ALL families (Shape_ descriptors from O5; FeasibleOnly=false keeps outsiders reachable;
-  //          Count 10 = 8 good + diverse picks + room for 2 outsiders).
-  // Phase 3: all picks re-run with Thermal:CHTLaminar:StandardFine (final grading).
-  // Bounds mirror SealNoseFamilyGenerators.DescribeParameters (wall 1.1–1.4 mm, gap 2.4–4.5 mm).
+  // SealNoseHeatExchanger V3 -- Round A (plan_seal_nose_v3_x_crossflow.md, Phase 2B).
+  // One Optimize step per V3 family (equal rank, no default winner): Bayes, 10 iterations x 10 variants = 100 macro
+  // evaluations per family with the custom solver stage "SealNoseMacro" (fast gates + two-fluid macro model at the fan
+  // operating point, < ~10 s per variant, no OpenFOAM). MetricPrefix "" keeps the stage metrics un-prefixed
+  // (RecoveredHeatW, Cht_HeatRecovery, gates) so project.json objectives / constraints read them directly.
+  // Start values: high-overlap large form (core 185 mm, waist 175 mm, depth 165 mm → reaches HR >= 0.50 quickly) and the V2
+  // winner (macro_tpms_hybrid s015) for the TPMS family. Bounds mirror SealNoseV3Families.Describe* (plates_y / chevron_lamella:
+  // GapMm 2.4..7.5 mm, PitchMm = WallMm + GapMm → no dead clamp plateau; legacy PitchMm input stays supported).
+  // free_lattice round A: 6 main modes L00..L05 free, L06..L11 fixed at 0 (Min = Max = 0) so 100 Bayes evaluations converge;
+  // round B (free_lattice_spatial, SealNoseV3OptimizerRunner.RunRoundB) frees all 12 modes + Warp_/Bias_ local freedom.
+  // rA_select_diverse: DiverseTopK over all families on the Shape_ descriptors (FeasibleOnly=false keeps outsiders reachable).
   "$schema": "../../../schemas/workflow.schema.json",
-  "WorkflowName": "SealNoseHeatExchanger_Explore",
+  "WorkflowName": "SealNoseHeatExchanger_V3_RoundA",
   "Steps": [
     {
-      "Id": "p1_plates_baseline",
+      "Id": "rA_plates_y",
       "Type": "Optimize",
-      "GeneratorName": "plates_baseline",
-      "BaseParameters": { "PitchMm": 4.0, "RotationDeg": 0.0, "WallMm": 1.2 },
-      "ParameterBounds": {
-        "PitchMm": { "Min": 3.4, "Max": 4.8 },
-        "RotationDeg": { "Min": 0.0, "Max": 180.0 },
-        "WallMm": { "Min": 1.1, "Max": 1.4 }
+      "GeneratorName": "plates_y",
+      "BaseParameters": {
+        "GapMm": 3.2, "TiltDeg": 0.0, "WallMm": 1.2,
+        "CoreHeightMm": 185.0, "WaistWidthMm": 175.0, "DepthMidMm": 165.0, "StrandOffsetYMm": 0.0
       },
-      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
-      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+      "ParameterBounds": {
+        "GapMm": { "Min": 2.4, "Max": 7.5 },
+        "TiltDeg": { "Min": -15.0, "Max": 15.0 },
+        "WallMm": { "Min": 1.2, "Max": 1.6 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
+        "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+      },
+      "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
+      "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
     },
     {
-      "Id": "p1_bio_lamella_ribbon",
+      "Id": "rA_chevron_lamella",
       "Type": "Optimize",
-      "GeneratorName": "bio_lamella_ribbon",
-      "BaseParameters": { "PitchMm": 4.1, "WaveAmpMm": 4.0, "WavePeriodMm": 45.0, "OrganicNoiseMm": 1.5, "BreathAmp": 0.1, "TwistDegPerMm": 0.15, "WallMm": 1.2 },
-      "ParameterBounds": {
-        "PitchMm": { "Min": 3.5, "Max": 4.8 },
-        "WaveAmpMm": { "Min": 2.0, "Max": 8.0 },
-        "WavePeriodMm": { "Min": 28.0, "Max": 65.0 },
-        "OrganicNoiseMm": { "Min": 0.5, "Max": 3.5 },
-        "BreathAmp": { "Min": 0.0, "Max": 0.25 },
-        "TwistDegPerMm": { "Min": -0.45, "Max": 0.45 },
-        "WallMm": { "Min": 1.1, "Max": 1.4 }
+      "GeneratorName": "chevron_lamella",
+      "BaseParameters": {
+        "GapMm": 3.2, "WaveAmplitudeMm": 1.6, "WaveLengthMm": 22.0, "WaveAngleDeg": 25.0, "WaveSharpness": 0.35, "AltPhaseShift": 0.0, "WallMm": 1.2,
+        "CoreHeightMm": 185.0, "WaistWidthMm": 175.0, "DepthMidMm": 165.0, "StrandOffsetYMm": 0.0
       },
-      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
-      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+      "ParameterBounds": {
+        "GapMm": { "Min": 2.4, "Max": 7.5 },
+        "WaveAmplitudeMm": { "Min": 0.0, "Max": 3.5 },
+        "WaveLengthMm": { "Min": 12.0, "Max": 40.0 },
+        "WaveAngleDeg": { "Min": -55.0, "Max": 55.0 },
+        "WaveSharpness": { "Min": 0.0, "Max": 1.0 },
+        "AltPhaseShift": { "Min": 0.0, "Max": 0.5 },
+        "WallMm": { "Min": 1.2, "Max": 1.6 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
+        "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+      },
+      "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
+      "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
     },
     {
-      "Id": "p1_macro_tpms_hybrid",
+      "Id": "rA_macro_tpms_hybrid",
       "Type": "Optimize",
       "GeneratorName": "macro_tpms_hybrid",
-      "BaseParameters": { "KindWeightGyroid": 1.0, "KindWeightSchwarzD": 0.3, "KindWeightSplitP": 0.1, "CellSizeMm": 10.5, "StretchZ": 2.5, "OrganicWarpMm": 1.0, "TwistDegPerMm": 0.2, "WallMm": 1.2 },
+      "BaseParameters": {
+        "KindWeightGyroid": 0.235, "KindWeightSchwarzD": 0.981, "KindWeightSplitP": 0.135, "CellSizeMm": 8.98, "StretchZ": 3.37,
+        "StretchX": 1.0, "TiltXZDeg": 0.0, "OrganicWarpMm": 0.53, "TwistDegPerMm": 0.34, "WallMm": 1.2,
+        "CoreHeightMm": 185.0, "WaistWidthMm": 175.0, "DepthMidMm": 165.0, "StrandOffsetYMm": 0.0
+      },
       "ParameterBounds": {
         "KindWeightGyroid": { "Min": 0.0, "Max": 1.0 },
         "KindWeightSchwarzD": { "Min": 0.0, "Max": 1.0 },
         "KindWeightSplitP": { "Min": 0.0, "Max": 0.4 },
-        "CellSizeMm": { "Min": 8.5, "Max": 13.0 },
-        "StretchZ": { "Min": 1.8, "Max": 3.4 },
-        "OrganicWarpMm": { "Min": 0.0, "Max": 2.2 },
+        "CellSizeMm": { "Min": 8.5, "Max": 18.0 },
+        "StretchZ": { "Min": 1.5, "Max": 4.5 },
+        "StretchX": { "Min": 0.7, "Max": 2.0 },
+        "TiltXZDeg": { "Min": -45.0, "Max": 45.0 },
+        "OrganicWarpMm": { "Min": 0.0, "Max": 2.5 },
         "TwistDegPerMm": { "Min": -0.45, "Max": 0.45 },
-        "WallMm": { "Min": 1.1, "Max": 1.4 }
+        "WallMm": { "Min": 1.2, "Max": 1.6 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
+        "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
       },
-      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
-      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+      "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
+      "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
     },
     {
-      "Id": "p1_branching_gills",
-      "Type": "Optimize",
-      "GeneratorName": "branching_gills",
-      "BaseParameters": { "HubRadiusMm": 6.5, "N0": 10.0, "SwayDeg": 8.0, "RippleAmp": 0.15, "TwistDegPerMm": 0.2, "WallMm": 1.2 },
-      "ParameterBounds": {
-        "HubRadiusMm": { "Min": 5.5, "Max": 8.0 },
-        "N0": { "Min": 7.0, "Max": 10.0 },
-        "SwayDeg": { "Min": 0.0, "Max": 18.0 },
-        "RippleAmp": { "Min": 0.0, "Max": 0.35 },
-        "TwistDegPerMm": { "Min": -0.45, "Max": 0.45 },
-        "WallMm": { "Min": 1.1, "Max": 1.4 }
-      },
-      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
-      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
-    },
-    {
-      "Id": "p1_flow_sponge",
-      "Type": "Optimize",
-      "GeneratorName": "flow_sponge",
-      "BaseParameters": { "DomainSizeMm": 22.0, "GridSize": 30.0, "Steps": 70.0, "DiffA": 0.12, "IsoLevel": 0.0, "StretchZ": 2.8, "TwistDegPerMm": 0.15, "WallMm": 1.2 },
-      "ParameterBounds": {
-        "DomainSizeMm": { "Min": 18.0, "Max": 28.0 },
-        "GridSize": { "Min": 26.0, "Max": 34.0 },
-        "Steps": { "Min": 45.0, "Max": 95.0 },
-        "DiffA": { "Min": 0.09, "Max": 0.15 },
-        "IsoLevel": { "Min": -0.15, "Max": 0.15 },
-        "StretchZ": { "Min": 2.0, "Max": 3.6 },
-        "TwistDegPerMm": { "Min": -0.45, "Max": 0.45 },
-        "WallMm": { "Min": 1.1, "Max": 1.4 }
-      },
-      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
-      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
-    },
-    {
-      "Id": "p1_hybrid_morph",
+      "Id": "rA_hybrid_morph",
       "Type": "Optimize",
       "GeneratorName": "hybrid_morph",
-      "BaseParameters": { "MorphMode": 0.0, "BlendSplit": 0.5, "TransitionWidthMm": 14.0, "ScaleFactor": 1.0, "TwistDegPerMm": 0.15, "WallMm": 1.2 },
-      "ParameterBounds": {
-        "MorphMode": { "Min": 0.0, "Max": 3.0 },
-        "BlendSplit": { "Min": 0.35, "Max": 0.65 },
-        "TransitionWidthMm": { "Min": 8.0, "Max": 22.0 },
-        "ScaleFactor": { "Min": 0.85, "Max": 1.15 },
-        "TwistDegPerMm": { "Min": -0.40, "Max": 0.40 },
-        "WallMm": { "Min": 1.1, "Max": 1.4 }
+      "BaseParameters": {
+        "MorphMode": 0.0, "BlendSplit": 0.5, "TransitionWidthMm": 20.0, "ScaleFactor": 1.0, "WallMm": 1.2,
+        "CoreHeightMm": 185.0, "WaistWidthMm": 175.0, "DepthMidMm": 165.0, "StrandOffsetYMm": 0.0
       },
-      "SimulationOverrides": { "MaxIterations": 6, "VariantsPerIteration": 6 },
-      "Stages": [ { "Id": "ChtScreen", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:FastAndDirty" } ]
+      "ParameterBounds": {
+        "MorphMode": { "Min": 0.0, "Max": 2.0 },
+        "BlendSplit": { "Min": 0.25, "Max": 0.75 },
+        "TransitionWidthMm": { "Min": 10.0, "Max": 35.0 },
+        "ScaleFactor": { "Min": 0.75, "Max": 1.6 },
+        "WallMm": { "Min": 1.2, "Max": 1.6 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
+        "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+      },
+      "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
+      "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
     },
     {
-      "Id": "p2_select_diverse",
+      "Id": "rA_free_lattice",
+      "Type": "Optimize",
+      "GeneratorName": "free_lattice",
+      "BaseParameters": {
+        "L00": 0.0, "L01": 0.0, "L02": 0.0, "L03": 0.0, "L04": 0.0, "L05": 0.0,
+        "L06": 0.0, "L07": 0.0, "L08": 0.0, "L09": 0.0, "L10": 0.0, "L11": 0.0,
+        "CellScaleMm": 14.0, "CarrierTiltDeg": 0.0, "GyroidMix": 0.15, "WallMm": 1.25,
+        "CoreHeightMm": 185.0, "WaistWidthMm": 175.0, "DepthMidMm": 165.0, "StrandOffsetYMm": 0.0
+      },
+      "ParameterBounds": {
+        "L00": { "Min": -1.0, "Max": 1.0 }, "L01": { "Min": -1.0, "Max": 1.0 }, "L02": { "Min": -1.0, "Max": 1.0 },
+        "L03": { "Min": -1.0, "Max": 1.0 }, "L04": { "Min": -1.0, "Max": 1.0 }, "L05": { "Min": -1.0, "Max": 1.0 },
+        "L06": { "Min": 0.0, "Max": 0.0 }, "L07": { "Min": 0.0, "Max": 0.0 }, "L08": { "Min": 0.0, "Max": 0.0 },
+        "L09": { "Min": 0.0, "Max": 0.0 }, "L10": { "Min": 0.0, "Max": 0.0 }, "L11": { "Min": 0.0, "Max": 0.0 },
+        "CellScaleMm": { "Min": 10.0, "Max": 24.0 },
+        "CarrierTiltDeg": { "Min": -45.0, "Max": 45.0 },
+        "GyroidMix": { "Min": 0.0, "Max": 0.6 },
+        "WallMm": { "Min": 1.2, "Max": 1.6 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
+        "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+      },
+      "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
+      "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
+    },
+    {
+      "Id": "rA_select_diverse",
       "Type": "Select",
-      "InputSteps": [
-        "p1_plates_baseline", "p1_bio_lamella_ribbon", "p1_macro_tpms_hybrid",
-        "p1_branching_gills", "p1_flow_sponge", "p1_hybrid_morph"
-      ],
+      "InputSteps": [ "rA_plates_y", "rA_chevron_lamella", "rA_macro_tpms_hybrid", "rA_hybrid_morph", "rA_free_lattice" ],
       "Strategy": "DiverseTopK",
-      "Count": 10,
+      "Count": 12,
       "DiversityWeight": 0.5,
       "DiversityFeaturePrefix": "Shape_",
       "FeasibleOnly": false
-    },
-    {
-      "Id": "p3_standardfine",
-      "Type": "Evaluate",
-      "InputStep": "p2_select_diverse",
-      "PreserveArtifacts": true,
-      "ComputeFinalRanking": true,
-      "Stages": [ { "Id": "ChtFinal", "Solver": "OpenFoam", "Preset": "Thermal:CHTLaminar:StandardFine" } ]
     }
   ]
 }

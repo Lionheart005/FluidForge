@@ -356,6 +356,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
         public static float TubeSdf(XCrossParams p, Vector3 q, bool hot)
         {
             DuctSection s = Section(p, q.Z, hot);
+            // straight DN100 spigot (circle, only the seal bead varies with z): exact radial distance. The gradient-
+            // normalised form below would shrink the distance on the 45° bead ramp by ~√2 and inflate the outer skin.
+            if (q.Z <= -p.HalfCoreMm - MathF.Max(1f, p.FootHeightMm - p.PipeSpigotLengthMm))
+                return MathF.Sqrt(XMath.Sq(q.X - s.Cx) + XMath.Sq(q.Y - s.Cy)) - s.A;
             DuctSection s1 = Section(p, q.Z + DerivStep, hot), s0 = Section(p, q.Z - DerivStep, hot);
             float inv = 1f / (2f * DerivStep);
             float dcx = (s1.Cx - s0.Cx) * inv, dcy = (s1.Cy - s0.Cy) * inv, da = (s1.A - s0.A) * inv, db = (s1.B - s0.B) * inv;

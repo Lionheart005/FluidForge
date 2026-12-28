@@ -5,21 +5,22 @@ using FluidForge.Core;
 namespace FluidForge.Projects.SealNoseHeatExchanger
 {
     /// <summary>
-    /// Two objectives — maximise <c>Cht_HeatRecovery</c>, minimise <c>PressureDrop</c> (whole part) — plus the gates from
-    /// <c>project.json</c> (MinRecovery, MaxPressureDropPa, HotColdLeakVoxels, OrphanInterfaceFaces, EnergyBalanceErrorPct).
-    /// Objectives and constraints are data: evaluation is delegated to <see cref="DeclarativeObjectiveEvaluator"/>; this class
-    /// only adds the required-metric check so a run without CHT metrics aborts early instead of ranking garbage.
+    /// V3 objectives — maximise <c>RecoveredHeatW</c> and <c>Cht_HeatRecovery</c> (fan operating point, whole part) — plus
+    /// the hard gates from <c>project.json</c> (leaks, min wall, printer envelope, core overhang / floating starts, flow
+    /// balance, joint mechanics). Objectives and constraints are data: evaluation is delegated to
+    /// <see cref="DeclarativeObjectiveEvaluator"/>; this class only adds the required-metric check so a run without the
+    /// macro / CHT metrics aborts early instead of ranking garbage.
     /// </summary>
     public sealed class SealNoseHeatExchangerFitnessCalculator : ObjectiveEvaluatorBase
     {
-        private static readonly string[] Required = { "Cht_HeatRecovery", "PressureDrop" };
+        public static readonly string[] Required = { "RecoveredHeatW", "Cht_HeatRecovery" };
         private readonly DeclarativeObjectiveEvaluator _inner;
 
         public SealNoseHeatExchangerFitnessCalculator(ProjectConfig project)
         {
             ArgumentNullException.ThrowIfNull(project);
             if (project.Objectives is not { Count: > 0 })
-                throw new InvalidOperationException("[CONFIG] SealNoseHeatExchanger: project.json must declare the objectives HeatRecovery and PressureDrop.");
+                throw new InvalidOperationException("[CONFIG] SealNoseHeatExchanger: project.json must declare the objectives RecoveredHeat (RecoveredHeatW) and HeatRecovery (Cht_HeatRecovery).");
             _inner = new DeclarativeObjectiveEvaluator(project);
         }
 

@@ -395,6 +395,58 @@ namespace FluidForge.Tests.SealNose
             }
         }
 
+        /// <summary>
+        /// Reviewer requirement: the sub-voxel support re-check (<c>FineSupported</c>) must never bridge a REAL air gap. A 4 × 4
+        /// × 3 mm island floats above a bed-supported slab with a true gap of 0.5·vox resp. 1.0·vox. (a) Direct check of
+        /// <c>FineSupported</c> for 10 sub-voxel phases of the island bottom (positive control: gap 0 → supported). (b) End to
+        /// end through <see cref="XCrossManifoldField.EvaluatePartPrintability"/> with the island as a coarse candidate.
+        /// </summary>
+        [Theory]
+        [InlineData(0.5f)]
+        [InlineData(1.0f)]
+        public void FineSupported_CatchesRealFloatingIslands(float gapInVoxels)
+        {
+            const float vox = 1.0f;
+            float gap = gapInVoxels * vox;
+            static Func<Vector3, float> Scene(float islandBottom, float gapMm) => q =>
+            {
+                float slab = Box(q, new Vector3(0f, 0f, 0.5f * (islandBottom - gapMm - 1f)), new Vector3(10f, 10f, 0.5f * (islandBottom - gapMm + 1f)));
+                float island = Box(q, new Vector3(0f, 0f, islandBottom + 1.5f), new Vector3(2f, 2f, 1.5f));
+                return MathF.Min(slab, island);
+            };
+            var fine = typeof(XCrossManifoldField).GetMethod("FineSupported", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                ?? throw new MissingMethodException("XCrossManifoldField.FineSupported");
+            bool Supported(Func<Vector3, float> sdf, Vector3 c) => (bool)fine.Invoke(null, new object[] { sdf, c, vox })!;
+
+            // (a) candidate voxel centre c at the first island layer; island bottom c.z − φ·vox for φ ∈ [0, 1)
+            var c = new Vector3(0.1f, -0.2f, 6.25f);
+            for (int s = 0; s < 10; s++)
+            {
+                float phi = 0.02f + 0.097f * s;
+                float zb = c.Z - phi * vox;
+                Assert.False(Supported(Scene(zb, gap), c), $"gap {gapInVoxels}·vox, phase {phi:F2}: floating island reported as supported");
+                Assert.True(Supported(Scene(zb, 0f), c), $"control: attached island (phase {phi:F2}) must be supported");
+            }
+
+            // (b) end to end: the island bottom phase is chosen so the coarse layer below is air (candidate → fine re-check)
+            const int firstLayer = 6;
+            float zK = 0.25f * vox + firstLayer * vox;
+            float phase = gapInVoxels < 0.9f ? 0.6f : 0.1f; // φ + gap > 1 → layer below empty
+            Func<Vector3, float> scene = Scene(zK - phase * vox, gap);
+            XCrossPrintReport r = XCrossManifoldField.EvaluatePartPrintability(scene, new Vector3(-10f, -10f, 0f), new Vector3(10f, 10f, 12f), vox, 12f);
+            _out.WriteLine($"gap {gapInVoxels}·vox: floating starts {r.FloatingStarts}");
+            Assert.True(r.FloatingStarts >= 1, $"gap {gapInVoxels}·vox: real floating island not detected");
+            XCrossPrintReport ok = XCrossManifoldField.EvaluatePartPrintability(Scene(zK - phase * vox, 0f), new Vector3(-10f, -10f, 0f), new Vector3(10f, 10f, 12f), vox, 12f);
+            Assert.Equal(0, ok.FloatingStarts);
+        }
+
+        private static float Box(Vector3 q, Vector3 centre, Vector3 half)
+        {
+            Vector3 d = Vector3.Abs(q - centre) - half;
+            Vector3 o = Vector3.Max(d, Vector3.Zero);
+            return o.Length() + MathF.Min(MathF.Max(d.X, MathF.Max(d.Y, d.Z)), 0f);
+        }
+
         [Theory]
         [InlineData(135f)]
         [InlineData(200f)]

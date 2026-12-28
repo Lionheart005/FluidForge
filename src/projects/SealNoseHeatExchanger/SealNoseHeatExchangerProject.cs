@@ -9,6 +9,9 @@ using FluidForge.Composition;
 using FluidForge.Core;
 using FluidForge.Core.Workflow;
 using FluidForge.Kernels.PicoGk.HeatExchanger;
+using FluidForge.Projects.SealNoseHeatExchanger.HullStyles;
+using FluidForge.Projects.SealNoseHeatExchanger.Macro;
+using FluidForge.Projects.SealNoseHeatExchanger.XCross;
 
 namespace FluidForge.Projects.SealNoseHeatExchanger
 {
@@ -21,18 +24,24 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
     {
         public const string ProjectName = "SealNoseHeatExchanger";
 
+        /// <summary>Registers the custom <c>"SealNoseMacro"</c> solver stage before any workflow / --check validation.</summary>
+        static SealNoseHeatExchangerProject() => SealNoseMacroStage.EnsureRegistered();
+
+        public SealNoseHeatExchangerProject() => SealNoseMacroStage.EnsureRegistered();
+
         public override string Name => ProjectName;
 
+        /// <summary>Default generator: V3 family <c>OptimizationTargets.FamilyIndex</c> (0 plates_y … 4 free_lattice).</summary>
         public override IGeometryGenerator CreateGeometry(ProjectContext context)
         {
             ArgumentNullException.ThrowIfNull(context);
-            string family = SealNoseFamilyGenerators.PlatesBaseline;
+            string family = SealNoseV3Families.PlatesY;
             if (context.Project.OptimizationTargets.TryGetValue("FamilyIndex", out float fi) && float.IsFinite(fi))
             {
                 int i = (int)MathF.Round(fi);
-                if (i >= 0 && i < SealNoseFamilyGenerators.AllFamilies.Count) family = SealNoseFamilyGenerators.AllFamilies[i];
+                if (i >= 0 && i < SealNoseV3Families.AllFamilies.Count) family = SealNoseV3Families.AllFamilies[i];
             }
-            return new SealNoseHeatExchangerGeometryGenerator(family, context.Project);
+            return SealNoseHeatExchangerGeometryGenerator.ForV3(family, context.Project);
         }
 
         public override IFitnessCalculator CreateFitness(ProjectContext context)
@@ -41,11 +50,15 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             return new SealNoseHeatExchangerFitnessCalculator(context.Project);
         }
 
-        // ---- named generators (one per family) ----
+        // ---- named generators: the five V3 families + <family>_spatial aliases (V3 wins on shared names); V2-only names kept until Phase 7 ----
         public IGeometryGenerator? CreateGenerator(string name, ProjectContext context)
-            => SealNoseFamilyGenerators.IsFamily(name) ? new SealNoseHeatExchangerGeometryGenerator(name, context?.Project) : null;
+        {
+            if (SealNoseV3Families.IsFamily(name)) return SealNoseHeatExchangerGeometryGenerator.ForV3(name, context?.Project);
+            return SealNoseFamilyGenerators.IsFamily(name) ? new SealNoseHeatExchangerGeometryGenerator(name, context?.Project) : null;
+        }
 
-        public IReadOnlyCollection<string> RegisteredGenerators => SealNoseFamilyGenerators.AllFamilies.ToArray();
+        public IReadOnlyCollection<string> RegisteredGenerators
+            => SealNoseV3Families.AllGeneratorNames.Concat(SealNoseFamilyGenerators.AllFamilies.Where(f => !SealNoseV3Families.IsFamily(f))).ToArray();
 
         // =============================================================================================================
         // O12 hires export
@@ -59,8 +72,56 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public HiresAssembly CreateHiresAssembly(ProjectContext context, string variantId, HiresExportOptions options)
         {
             ArgumentNullException.ThrowIfNull(context);
+            SealNoseVariantSpec? v3 = TryResolveV3(variantId, context.ProjectDirectory);
+            if (v3 != null)
+            {
+                IHullStyle hull = HullStyleRegistry.Create(HullStyleConfig.Load(Path.Combine(context.ProjectDirectory ?? ".", HullStyleConfig.FileName)));
+                return BuildV3Assembly(v3, variantId, hull);
+            }
             SealNoseVariant v = SealNoseVariant.Resolve(variantId, context.ProjectDirectory, context.Project);
             return BuildAssembly(v, variantId);
+        }
+
+        /// <summary>
+        /// V3 variant from <c>family</c>, <c>family:seed</c> or a <c>*.json</c> (<see cref="SealNoseVariantSpec"/>) — null when the
+        /// id is not a V3 variant (V2 ids stay on <see cref="BuildAssembly"/>).
+        /// </summary>
+        public static SealNoseVariantSpec? TryResolveV3(string variantId, string? projectDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(variantId)) return null;
+            string id = variantId.Trim();
+            if (id.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                string path = Path.IsPathRooted(id) || projectDirectory == null ? id : Path.Combine(projectDirectory, id);
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                string? fam = doc.RootElement.TryGetProperty("Family", out JsonElement f) ? f.GetString() : null;
+                return SealNoseV3Families.IsFamily(fam) ? SealNoseVariantSpec.Load(path) : null;
+            }
+            string[] parts = id.Split(':');
+            if (!SealNoseV3Families.IsFamily(parts[0])) return null;
+            int seed = parts.Length > 1 && int.TryParse(parts[1], out int s) ? s : 0;
+            return new SealNoseVariantSpec { Family = parts[0], Seed = seed, Parameters = SealNoseV3Families.DefaultParameters(SealNoseV3Families.BaseFamily(parts[0])) };
+        }
+
+        /// <summary>V3 X-cross assembly (A + B + C, hull style) as analytic SDFs for the hires export.</summary>
+        public static HiresAssembly BuildV3Assembly(SealNoseVariantSpec v, string variantId, IHullStyle? hull)
+        {
+            ArgumentNullException.ThrowIfNull(v);
+            XCrossParams p = SealNoseV3Families.ExtractXCrossParams(v.Parameters);
+            ITwoFluidField core = SealNoseV3Families.CreateCoreField(v.Family, v.Parameters, v.Seed);
+            XCrossAssemblySdfs a = XCrossAssemblyBuilder.Build(p, core, hull);
+            return new HiresAssembly
+            {
+                ProjectName = ProjectName,
+                VariantId = variantId,
+                Full = a.FullSolid,
+                Core = a.PartB_Core,
+                Shell = q => MathF.Min(a.PartA_Head(q), a.PartC_Foot(q)),
+                FluidHot = a.Hot,
+                FluidCold = a.Cold,
+                BoundsMin = a.BoundsMin,
+                BoundsMax = a.BoundsMax
+            };
         }
 
         public static HiresAssembly BuildAssembly(SealNoseVariant v, string variantId)

@@ -100,8 +100,53 @@ namespace FluidForge.Tests.SealNose
                     SealNoseV3Phase1Runner.RunHullPreview(repoRoot, _output.WriteLine);
                     break;
 
+                case "v3_phase2_calibrate":
+                    // 11 V3 OpenFOAM calibration slices (resumable; SEALNOSE_CANDIDATE=<id> re-runs one), then fit + report
+                    SealNoseV3CalibrationRunner.RunCalibrationSlices(repoRoot, candidate, _output.WriteLine);
+                    SealNoseV3CalibrationRunner.FitCalibrationAndReport(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase2_fit_only":
+                    SealNoseV3CalibrationRunner.FitCalibrationAndReport(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase3_round_a":
+                    // Bayes (ParEGO) 100/family + equal random baseline + DiverseTopK 10+2 + exact 0.5 mm gates + sketch pack (resumable)
+                    SealNoseV3OptimizerRunner.RunRoundA(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase4_round_b":
+                    // Pymoo NSGA-II (opt-py) 200/family on the round-A top 3 with local freedom, boundary expansion, top 6 (resumable)
+                    SealNoseV3OptimizerRunner.RunRoundB(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase4_recal_polish":
+                    // top-6 OpenFOAM core samples → MacroClosure refit → 120-eval re-run → O8 polish → finalists.json
+                    SealNoseV3OptimizerRunner.RunRoundBRecalibrationAndPolish(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase5_mesh_pilot":
+                    // mesh-only (no solver) core 3a + full part 3b with RSS sampling and the automatic §6.2 RAM ladder
+                    SealNoseV3CfdAndExportRunner.RunMeshPilot(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase5_cfd_3a":
+                    // 3 finalists + plates_y at two flows (core 3a, resumable) → Δp fit × fan curve → winner_3a.json
+                    SealNoseV3CfdAndExportRunner.RunStage3aCoreCfd(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase5_cfd_3b":
+                    // winner as full part (or documented §6.2 split) at Q_op and 15 m³/h (resumable)
+                    SealNoseV3CfdAndExportRunner.RunStage3bFullCfd(repoRoot, _output.WriteLine);
+                    break;
+
+                case "v3_phase6_export":
+                    // render/ print/ coupons/ + direct STL verification, renders, manifest, parts list, winner summary
+                    SealNoseV3CfdAndExportRunner.RunPhase6Export(repoRoot, Environment.GetEnvironmentVariable("SEALNOSE_VARIANT"), _output.WriteLine);
+                    break;
+
                 default:
-                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 3_1_survey, 3_2_screen, 3_2_export, 3_3_slice_cfd, 3_4_export, 3_4_full_cfd, 4_fem, 5_cut_study, 5_export_final, v3_phase1, hull_preview.");
+                    throw new ArgumentException($"Unknown SEALNOSE_PHASE '{phase}'. Expected: 3_1_survey, 3_2_screen, 3_2_export, 3_3_slice_cfd, 3_4_export, 3_4_full_cfd, 4_fem, 5_cut_study, 5_export_final, v3_phase1, hull_preview, v3_phase2_calibrate, v3_phase2_fit_only, v3_phase3_round_a, v3_phase4_round_b, v3_phase4_recal_polish, v3_phase5_mesh_pilot, v3_phase5_cfd_3a, v3_phase5_cfd_3b, v3_phase6_export.");
             }
 
             _output.WriteLine($"[SealNose] Phase '{phase}' completed in {sw.Elapsed.TotalSeconds:F1} s.");

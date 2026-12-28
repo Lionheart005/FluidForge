@@ -1,40 +1,47 @@
 {
-  // SealNoseHeatExchanger -- Project Settings (Single Source of Truth). Brief: .plans/brief_seal_nose_heat_exchanger.md
-  // V2 (plan_seal_nose_v2_rebuild.md): 4-port manifold (axial hot bells z = ±155, cold ring plena + Ø40 side stubs x = ±100)
-  // and six large-cell families (wall 1.1–1.4 mm, gap 2.4–4.5 mm, solid 25–48 %).
-  // Default generator = run 0 (plates_baseline). Every other family runs through its named generator in workflow.json
-  // with its own BaseParameters / ParameterBounds (SealNoseFamilyGenerators.DescribeParameters). No family has precedence.
+  // SealNoseHeatExchanger V3 -- Project Settings (Single Source of Truth). Plan: .plans/plan_seal_nose_v3_x_crossflow.md
+  // V3: X-cross manifold (parts A / B / C), five equal-rank core families (plates_y, chevron_lamella, macro_tpms_hybrid,
+  // hybrid_morph, free_lattice; each also as <family>_spatial with Warp_/Bias_ round-B freedom), evaluated at the real
+  // fan operating point (Arctic P12, fan_curves.json) by the custom solver stage "SealNoseMacro" (two-fluid macro model,
+  // calibrated in macro_calibration.json). Default generator = OptimizationTargets.FamilyIndex (0 = plates_y).
   "$schema": "../../../schemas/project.schema.json",
   "BaseParameters": {
-    "PitchMm": 4.0,
-    "RotationDeg": 0.0,
+    "GapMm": 3.2,
+    "TiltDeg": 0.0,
     "WallMm": 1.2
   },
+  // GapMm: open plate gap (PitchMm = WallMm + GapMm, ≥ 2.4 mm hard) — no dead clamp plateau at Pitch 3.6 / Wall 1.6.
   "ParameterBounds": {
-    "PitchMm":     { "Min": 3.4, "Max": 4.8 },
-    "RotationDeg": { "Min": 0.0, "Max": 180.0 },
-    "WallMm":      { "Min": 1.1, "Max": 1.4 }
+    "GapMm": { "Min": 2.4, "Max": 7.5 },
+    "TiltDeg": { "Min": -15.0, "Max": 15.0 },
+    "WallMm":  { "Min": 1.2, "Max": 1.6 }
   },
-  // FamilyIndex: default generator family (0 plates_baseline, 1 bio_lamella_ribbon, 2 macro_tpms_hybrid,
-  //              3 branching_gills, 4 flow_sponge, 5 hybrid_morph)
+  // FamilyIndex: default V3 generator family (0 plates_y, 1 chevron_lamella, 2 macro_tpms_hybrid, 3 hybrid_morph, 4 free_lattice)
   // Seed: base seed (the effective seed per variant is stored as metric SealNose_Seed)
-  // RibModeIndex: shell for --export-hires (0 smooth, 1 helical_diagrid, 2 load_path_tapered, 3 organic_vein)
+  // RibModeIndex: V2 shell for --export-hires of legacy V2 variants (0 smooth, 1 helical_diagrid, 2 load_path_tapered, 3 organic_vein)
   "OptimizationTargets": {
     "FamilyIndex": 0,
     "Seed": 1,
     "RibModeIndex": 0
   },
   "Objectives": [
-    { "Name": "HeatRecovery", "Metric": "Cht_HeatRecovery", "Direction": "Maximize" },
-    { "Name": "PressureDrop", "Metric": "PressureDrop", "Direction": "Minimize", "Unit": "Pa" }
+    { "Name": "RecoveredHeat", "Metric": "RecoveredHeatW", "Direction": "Maximize", "Weight": 0.5, "Unit": "W" },
+    { "Name": "HeatRecovery", "Metric": "Cht_HeatRecovery", "Direction": "Maximize", "Weight": 0.5 }
   ],
-  // Wide plausibility rails (not from a standard); early exploration runs may miss them.
+  // Hard V3 gates (SealNoseMacro stage metrics: fast SDF gates, envelope, joint hand calculation, macro flow balance).
   "Constraints": [
-    { "Name": "MinRecovery", "Metric": "Cht_HeatRecovery", "AtLeast": 0.50 },
-    { "Name": "MaxPressureDropPa", "Metric": "PressureDrop", "AtMost": 60.0, "Unit": "Pa" },
-    { "Name": "HotColdLeakVoxels", "Metric": "HotColdLeakVoxels", "AtMost": 0 },
-    { "Name": "OrphanInterfaceFaces", "Metric": "Cht_OrphanInterfaceFaces", "AtMost": 0 },
-    { "Name": "EnergyBalanceErrorPct", "Metric": "Cht_EnergyBalanceErrorPct", "AtMost": 2.0, "Unit": "%" }
+    { "Name": "MinHeatRecovery", "Metric": "Cht_HeatRecovery", "AtLeast": 0.50 },
+    { "Name": "ZeroLeaks", "Metric": "HotColdLeakVoxels", "AtMost": 0 },
+    { "Name": "MinWall", "Metric": "MeasuredMinWallMm", "AtLeast": 1.1, "Unit": "mm" },
+    { "Name": "FitsBed", "Metric": "FitsPrinterEnvelope", "AtLeast": 1 },
+    { "Name": "NoCoreOverhang", "Metric": "CoreOverhangViolations", "AtMost": 0 },
+    { "Name": "NoFloatingStarts", "Metric": "CoreFloatingStarts", "AtMost": 0 },
+    { "Name": "FlowBalance", "Metric": "FlowImbalancePct", "AtMost": 10, "Unit": "%" },
+    { "Name": "MechanicsSf", "Metric": "MechanicsSafetyFactor", "AtLeast": 3.0 },
+    { "Name": "MechanicsDeflection", "Metric": "MechanicsDeflectionOk", "AtLeast": 1 },
+    { "Name": "LamellaFreeJoints", "Metric": "JointHasLamellae", "AtMost": 0 }
   ],
+  // InFanStallZone stays a reported diagnostic metric, NOT a hard constraint: plan §10 explicitly expects 20–30 m³/h at
+  // the Arctic P12 and its curve falls strictly monotonically (no true stall hump to avoid).
   "DimensionalParameters": []
 }
