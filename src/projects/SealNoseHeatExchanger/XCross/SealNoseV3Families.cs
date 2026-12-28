@@ -26,8 +26,11 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
         public const string WallParameter = "WallMm";
         public const string WarpPrefix = "Warp_";
         public const string BiasPrefix = "Bias_";
-        /// <summary>Upper limit of the strand y offset in V3 (&gt; 4 mm creates floating plates).</summary>
-        public const float MaxStrandOffsetYMm = 3f;
+        /// <summary>
+        /// Upper limit of the strand y offset in V3: pinned to 0 — any offset &gt; 0 creates floating plate edges (Runde A);
+        /// the intertwined look comes from the hull only (<c>IntertwinedHullStyle.StrandReliefMm</c> = 6 mm).
+        /// </summary>
+        public const float MaxStrandOffsetYMm = 0f;
         public const int FreeLatticeModes = 12;
         /// <summary>Spatial-freedom alias suffix: <c>&lt;family&gt;_spatial</c> = family + Warp_/Bias_ round-B parameters.</summary>
         public const string SpatialSuffix = "_spatial";
@@ -144,7 +147,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
             => XCrossParams.DescribeParameters()
                 .Where(i => i.Name != nameof(XCrossParams.SeparatorWallMm))
                 .Select(i => i.Name == nameof(XCrossParams.StrandOffsetYMm)
-                    ? new TwoFluidParameterSpec(i.Name, 0.0, 0.0, MaxStrandOffsetYMm, i.Description + " (V3: ≤ 3 mm, > 4 mm floats plates)")
+                    ? new TwoFluidParameterSpec(i.Name, 0.0, 0.0, MaxStrandOffsetYMm, i.Description + " (V3: fixed 0 — > 0 floats plate edges; hull relief gives the intertwined look)")
                     : new TwoFluidParameterSpec(i.Name, DefaultOf(i.Name, i.Default), i.Min, i.Max, i.Description + $" [{i.Unit}]"))
                 .ToArray();
 

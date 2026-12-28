@@ -149,13 +149,17 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
         /// SDF-sum estimate <c>min(hot + cold)</c>, a lower bound of the EDT wall), lamella-free joint rings, print overhang /
         /// floating starts of part B (incl. hull), warm condensate pockets, envelope fit, solid fraction, overlap volume.
         /// </summary>
-        public static XCrossFastGateReport EvaluateFastGates(XCrossParams p, ITwoFluidField coreField, IHullStyle? hull, float voxelMm = 2.0f)
+        /// <param name="shellOnlyPrintability">Coarse optimisation mode: overhang / floating starts are evaluated on the smooth
+        /// lamella-free <see cref="XCrossAssemblySdfs.PartB_OuterShell"/> only (no voxel confetti of 1.2 mm lamellae at
+        /// 1.5 mm voxels); the exact 0.5 mm gate (false) checks the full core incl. lamellae.</param>
+        public static XCrossFastGateReport EvaluateFastGates(XCrossParams p, ITwoFluidField coreField, IHullStyle? hull, float voxelMm = 2.0f, bool shellOnlyPrintability = false)
         {
             ArgumentNullException.ThrowIfNull(coreField);
             p = (p ?? XCrossParams.Default).Clamped();
             float vox = Math.Clamp(voxelMm, 0.4f, 5f);
             XCrossAssemblySdfs asm = XCrossAssemblyBuilder.Build(p, coreField, hull);
             XCrossManifoldField f = asm.Field;
+            Func<Vector3, float> printSdf = shellOnlyPrintability ? asm.PartB_OuterShell : asm.PartB_Core;
             float hc = p.HalfCoreMm;
             EnvelopeCheckResult env = XCrossDucts.CheckEnvelope(p);
             float xb = p.FlangeHalfXMm + 2f, yb = 0.5f * MathF.Max(env.PartB.Y, env.FlangeDepthMm) + 2f;
@@ -178,7 +182,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
                         XCrossSample s = f.EvaluateAll(q);
                         hot[id] = s.Hot; cold[id] = s.Cold;
                         zone[id] = (byte)((s.HotDuct < 0f ? 1 : 0) | (s.ColdDuct < 0f ? 2 : 0));
-                        solid[id] = asm.PartB_Core(q) < 0f; // no artificial dilation
+                        solid[id] = printSdf(q) < 0f; // no artificial dilation
                         if (zone[id] == 3 && XCrossDucts.KeelSdf(p, q) < 0f) zone[id] = 7; // keel-displaced overlap
                     }
             });
@@ -206,7 +210,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
 
             (int ringsTop, bool lamTop) = JointRings(f, p, +hc);
             (int ringsBot, bool lamBot) = JointRings(f, p, -hc);
-            (int floating, float overFrac, float overMax, int overVox) = Printability(asm.PartB_Core, solid, nx, ny, nz, o, vox, out List<Vector4> ovs, out float surfAng);
+            (int floating, float overFrac, float overMax, int overVox) = Printability(printSdf, solid, nx, ny, nz, o, vox, out List<Vector4> ovs, out float surfAng);
             float pocket = WarmPockets(hot, nx, ny, nz, vox);
 
             return new XCrossFastGateReport
@@ -299,11 +303,15 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
 
         /// <summary>
         /// Part-B printability (upright, +z), solid = SDF &lt; 0 (no dilation): floating starts = in-layer solid components
-        /// (8-connected) without any solid in the 3 × 3 neighbourhood of the layer below; overhang = solid voxels with air
-        /// directly below and none of the 4 axis neighbours below solid (isotropic 50° rule, diagonals do not carry) whose SDF
-        /// normal is more than 50° from vertical, ignoring bridges ≤ 6 mm (SDF air span along x or y). Also returns the real
-        /// max surface angle of all downward faces (3×3×3 median, robust against 1–2 voxel edge spikes).
+        /// (8-connected) without any solid in the 3 × 3 neighbourhood of the layer below (plus sub-voxel FineSupported);
+        /// overhang = isotropic 50° rule on the exact SDF normal (0.15 mm): solid voxels with air directly below, not carried
+        /// by an axis neighbour below, −n.z &gt; sin 50°, not a bridge ≤ 6 mm, and part of a connected cluster of ≥
+        /// <see cref="MinOverhangCluster"/> such voxels. Also returns the real max surface angle of all downward faces
+        /// (3×3×3 median, robust against 1–2 voxel edge spikes).
         /// </summary>
+        /// <summary>Minimum connected overhang cluster size [voxels] (smaller = edge / corner artefact).</summary>
+        public const int MinOverhangCluster = 4;
+
         private static (int Floating, float Fraction, float MaxDeg, int Count) Printability(Func<Vector3, float> sdf, bool[] solid, int nx, int ny, int nz, Vector3 o, float vox,
             out List<Vector4> overhangSamples, out float surfaceAngle)
         {
@@ -356,13 +364,14 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
                 }
             }
 
-            float tanLimit = 50f;
-            int down = 0, over = 0;
+            float tanLimit = XCrossFastGateReport.MaxOverhangGateDeg;
+            int down = 0;
             float maxDeg = 0f;
+            var cand = new bool[solid.Length]; // > 50° candidates before the cluster filter
             object gate = new();
             Parallel.For(1, nz, k =>
             {
-                int lDown = 0, lOver = 0; float lMax = 0f;
+                int lDown = 0; float lMax = 0f;
                 for (int j = 0; j < ny; j++)
                     for (int i = 0; i < nx; i++)
                     {
@@ -379,12 +388,12 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
                             return 1e3f;
                         }
                         if (Gap(1, 0) + Gap(-1, 0) <= 6f || Gap(0, 1) + Gap(0, -1) <= 6f) continue; // bridge ≤ 6 mm
-                        // isotropic support: only the 4 axis neighbours below count (shift ≤ 1·vox per layer ≤ tan 50°·vox);
-                        // diagonals (√2·vox ≙ 54.7°) do NOT carry
-                        bool carried = (i + 1 < nx && solid[bl + 1]) || (i > 0 && solid[bl - 1])
-                            || (j + 1 < ny && solid[bl + nx]) || (j > 0 && solid[bl - nx]);
+                        // the voxel grid only proposes candidates; the decision is the isotropic surface angle of the exact
+                        // SDF normal n = ∇d/|∇d| (0.15 mm central differences): overhang from vertical = asin(−n.z), i.e.
+                        // vertical wall n.z = 0 → 0°, ceiling n.z = −1 → 90°, > 50° ⇔ −n.z > sin 50° = 0.766. A 45° face in
+                        // any azimuth (also diagonal, e.g. TPMS / chevron) is therefore never an overhang.
                         Vector3 q = o + new Vector3(i * vox, j * vox, k * vox);
-                        float e = 0.5f * vox;
+                        const float e = 0.15f;
                         var g = new Vector3(sdf(q + new Vector3(e, 0, 0)) - sdf(q - new Vector3(e, 0, 0)),
                             sdf(q + new Vector3(0, e, 0)) - sdf(q - new Vector3(0, e, 0)),
                             sdf(q + new Vector3(0, 0, e)) - sdf(q - new Vector3(0, 0, e)));
@@ -395,16 +404,52 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
                         lDown++;
                         float deg = MathF.Asin(MathF.Min(1f, -nzv)) * 180f / MathF.PI;
                         degs[id] = deg;
-                        if (carried) continue;
-                        lMax = MathF.Max(lMax, deg);
-                        if (deg > tanLimit)
-                        {
-                            lOver++;
-                            lock (gate) { if (samples.Count < 4000) samples.Add(new Vector4(q, deg)); }
-                        }
+                        if (deg <= tanLimit) { lMax = MathF.Max(lMax, deg); continue; }
+                        // an axis neighbour below (staircase shift ≤ 1 vox per layer ≙ ≤ 45°) proves the face is carried
+                        // geometrically → a > 50° normal there is SDF-gradient noise at an edge, not an overhang
+                        bool carried = (i + 1 < nx && solid[bl + 1]) || (i > 0 && solid[bl - 1])
+                            || (j + 1 < ny && solid[bl + nx]) || (j > 0 && solid[bl - nx]);
+                        if (!carried) cand[id] = true;
                     }
-                lock (gate) { down += lDown; over += lOver; maxDeg = MathF.Max(maxDeg, lMax); }
+                lock (gate) { down += lDown; maxDeg = MathF.Max(maxDeg, lMax); }
             });
+
+            // real overhang = connected (26-neighbourhood) cluster of ≥ MinOverhangCluster candidates; isolated 1–3 voxel
+            // corner / edge artefacts are dropped
+            int over = 0;
+            var visited = new bool[solid.Length];
+            var cl = new List<int>();
+            var st2 = new Stack<int>();
+            for (int id0 = 0; id0 < cand.Length; id0++)
+            {
+                if (!cand[id0] || visited[id0]) continue;
+                cl.Clear();
+                visited[id0] = true; st2.Push(id0);
+                while (st2.Count > 0)
+                {
+                    int id = st2.Pop();
+                    cl.Add(id);
+                    int k = id / layer, r = id % layer, j = r / nx, i = r % nx;
+                    for (int dk = -1; dk <= 1; dk++)
+                        for (int dj = -1; dj <= 1; dj++)
+                            for (int di = -1; di <= 1; di++)
+                            {
+                                int ii = i + di, jj = j + dj, kk = k + dk;
+                                if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+                                int nid = (kk * ny + jj) * nx + ii;
+                                if (!cand[nid] || visited[nid]) continue;
+                                visited[nid] = true; st2.Push(nid);
+                            }
+                }
+                if (cl.Count < MinOverhangCluster) continue;
+                over += cl.Count;
+                foreach (int id in cl)
+                {
+                    maxDeg = MathF.Max(maxDeg, degs[id]);
+                    int k = id / layer, r = id % layer;
+                    if (samples.Count < 4000) samples.Add(new Vector4(o + new Vector3((r % nx) * vox, (r / nx) * vox, k * vox), degs[id]));
+                }
+            }
             samples.Sort((a, b) => a.Z != b.Z ? a.Z.CompareTo(b.Z) : a.X != b.X ? a.X.CompareTo(b.X) : a.Y.CompareTo(b.Y));
             var picked = new List<Vector4>();
             for (int s = 0; s < samples.Count; s += Math.Max(1, samples.Count / 40)) picked.Add(samples[s]);
@@ -562,6 +607,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
         public required Func<Vector3, float> PartA_Head { get; init; }
         public required Func<Vector3, float> PartB_Core { get; init; }
         public required Func<Vector3, float> PartC_Foot { get; init; }
+        /// <summary>Part B without lamellae (duct interiors cleared): smooth outer shell + manifold walls for the coarse gate.</summary>
+        public required Func<Vector3, float> PartB_OuterShell { get; init; }
         /// <summary>A flipped 180° about x: fan face on z = 0, joint flange on top (45° frustum faces down).</summary>
         public required Func<Vector3, float> PartA_Print { get; init; }
         /// <summary>B upright: bottom joint face on z = 0, integral pins on top.</summary>
@@ -614,6 +661,30 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
                 return MathF.Max(MathF.Max(MathF.Max(outer, -keep), -ports), MathF.Max(-s.Hot, -s.Cold));
             }
 
+            // smooth outer shell of part B: same solid, but the duct interiors are fully cleared (no lamellae) — used by the
+            // coarse optimisation gate so 1.2 mm lamellae never fall apart into voxel confetti at 1.5 mm voxels
+            float ShellB(Vector3 q)
+            {
+                XCrossSample s = field.EvaluateAll(q);
+                float tubes = MathF.Min(s.HotTube, s.ColdTube);
+                float func = JointsAndFasteners.FunctionalSolidSdf(p, q, tubes);
+                float outer = func;
+                if (hull != null)
+                {
+                    var ctx = new HullContext(p, s.HotDuct, s.ColdDuct, hotDuct, coldDuct, func);
+                    float h = hull.EvaluateAddedOuterSdf(q, in ctx);
+                    float clip = MathF.Max(MathF.Max(MathF.Abs(q.X) - hullX, MathF.Abs(q.Y) - hullY), MathF.Max(q.Z - hullZTop, hullZBot - q.Z));
+                    outer = MathF.Min(func, MathF.Max(h, clip));
+                }
+                float keep = JointsAndFasteners.KeepOutSubtractionSdf(q, p, tubes);
+                float ports = XCrossDucts.OpenPortsSdf(p, q, tubes);
+                float sh = MathF.Max(MathF.Max(MathF.Max(outer, -keep), -ports), MathF.Max(-s.HotDuct, -s.ColdDuct));
+                // the hot ∩ cold overlap is a self-supporting lamella block in the real part (checked by the exact gate);
+                // here it is a solid proxy, otherwise the duct separator above the overlap would hang in the air
+                float block = MathF.Max(MathF.Max(s.HotDuct, s.ColdDuct), outer);
+                return MathF.Max(MathF.Min(sh, block), MathF.Abs(q.Z) - hc);
+            }
+
             float Full(Vector3 q) => MathF.Min(FullNoPins(q), JointsAndFasteners.PinsSolidSdf(p, q));
             float A(Vector3 q) => MathF.Max(FullNoPins(q), hc - q.Z);
             float B(Vector3 q) => MathF.Min(MathF.Max(FullNoPins(q), MathF.Abs(q.Z) - hc), JointsAndFasteners.PinsSolidSdf(p, q));
@@ -638,6 +709,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.XCross
                 PartA_Head = A,
                 PartB_Core = B,
                 PartC_Foot = C,
+                PartB_OuterShell = ShellB,
                 PartA_Print = q => A(new Vector3(q.X, -q.Y, zTop - q.Z)),
                 PartB_Print = q => B(new Vector3(q.X, q.Y, q.Z - hc)),
                 PartC_Print = q => C(new Vector3(q.X, -q.Y, -hc - q.Z)),

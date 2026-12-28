@@ -1,7 +1,7 @@
 {
-  "Version": 4,
+  "Version": 5,
   "Source": "MacroCalibrator fit on 8 V2 \u002B 11 V3 OpenFOAM CHT slices (\u00D8110 \u00D7 40 mm, K2b \u002B GAMG, 1.2 mm / [1,1] / 600 it), 2026-12-28.",
-  "Notes": "Spearman \u0394p 0.960 / HR 0.833; LOO \u0394p 0.861 / HR 0.653; trust gate (\u2265 0.7) PASSED.",
+  "Notes": "Spearman \u0394p 0.949 / HR 0.800; LOO \u0394p 0.846 / HR 0.651; trust gate (\u2265 0.7) PASSED.",
   "Default": {
     "CK": 2.6,
     "CC": 0.6,
@@ -11,37 +11,37 @@
   },
   "Families": {
     "plates_y": {
-      "CK": 3.4275855173511918,
-      "CC": 0.28711982208576,
-      "CNu": 1.4840277643548359,
+      "CK": 3.3059123347850163,
+      "CC": 0.2596319699343796,
+      "CNu": 1.4307071956053412,
       "AnisotropyPower": 1,
       "DuctLossFactor": 1
     },
     "chevron_lamella": {
-      "CK": 2.8117489125869293,
-      "CC": 1.5,
-      "CNu": 1.4911819894886038,
+      "CK": 3.423673508651285,
+      "CC": 0.8508534845658032,
+      "CNu": 1.5097216131285756,
       "AnisotropyPower": 1,
       "DuctLossFactor": 1
     },
     "macro_tpms_hybrid": {
-      "CK": 9.682643553464867,
-      "CC": 0.2605649746531738,
-      "CNu": 1.4890576115812661,
+      "CK": 9.45949657533025,
+      "CC": 0.2509472151553198,
+      "CNu": 1.4784341986940936,
       "AnisotropyPower": 1,
       "DuctLossFactor": 1
     },
     "hybrid_morph": {
-      "CK": 7.380100530499132,
-      "CC": 0.2617790588708684,
-      "CNu": 1.2917162284623478,
+      "CK": 7.289791786963997,
+      "CC": 0.24672607150040965,
+      "CNu": 1.279579695633198,
       "AnisotropyPower": 1,
       "DuctLossFactor": 1
     },
     "free_lattice": {
-      "CK": 4.292825140094543,
-      "CC": 0.2956625016512997,
-      "CNu": 1.2076871772191906,
+      "CK": 4.3087216088532285,
+      "CC": 0.26562291984537395,
+      "CNu": 1.1988190005163968,
       "AnisotropyPower": 1,
       "DuctLossFactor": 1
     }

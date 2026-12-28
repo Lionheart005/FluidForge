@@ -143,17 +143,35 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
     public static class MacroClosure
     {
         public const float MinAnisotropyFactor = 1e-4f;
+
+        /// <summary>
+        /// Deterministic quasi-random sub-lattice shift of macro cell (i, j, k) in [−0.5, 0.5)³ (R3 Kronecker sequence of
+        /// the plastic number over a hashed cell index → neighbouring cells of an REV box cover the sampling phases evenly).
+        /// </summary>
+        public static Vector3 CellLatticeShift(int i, int j, int k)
+        {
+            const double g = 1.2207440846057596; // plastic number
+            uint h = unchecked((uint)i * 73856093u ^ (uint)j * 19349663u ^ (uint)k * 83492791u) % 1000003u;
+            double a1 = 1.0 / g, a2 = 1.0 / (g * g), a3 = 1.0 / (g * g * g);
+            static float F(double v) => (float)(v - Math.Floor(v)) - 0.5f;
+            return new Vector3(F(0.5 + a1 * h), F(0.5 + a2 * h), F(0.5 + a3 * h));
+        }
         /// <summary>Cap of the hydraulic diameter where a cell has (almost) no walls [m].</summary>
         public const float MaxDhM = 0.25f;
 
         /// <summary>
         /// Samples one macro cell box [min, min + size] with <paramref name="sub"/>³ points (fluids: hot / cold SDF in mm,
         /// &lt; 0 inside). The wall normal is the finite-difference gradient of the hot SDF inside the sub-block.
+        /// <para><paramref name="latticeShift"/> (fractions of the sub-spacing, |·| ≤ 0.5) shifts the whole sub-lattice; a
+        /// per-cell quasi-random shift (<see cref="CellLatticeShift"/>) decorrelates the sampling phase from periodic
+        /// structures whose period is commensurate with the cell (e.g. plates pitch 4.5 mm on 4.5 mm cells: −24 % ε bias in
+        /// every cell, which no REV filter can remove).</para>
         /// </summary>
-        public static ClosureSums SampleCell(Func<Vector3, (float Hot, float Cold)> fluids, Vector3 min, Vector3 size, float wallMm, int sub = 3)
+        public static ClosureSums SampleCell(Func<Vector3, (float Hot, float Cold)> fluids, Vector3 min, Vector3 size, float wallMm, int sub = 3, Vector3 latticeShift = default)
         {
             int n = Math.Max(1, sub), n3 = n * n * n;
             Vector3 s = size / n;
+            min += Vector3.Clamp(latticeShift, new Vector3(-0.5f), new Vector3(0.5f)) * s;
             Span<float> hot = n3 <= 343 ? stackalloc float[n3] : new float[n3];
             Span<float> cold = n3 <= 343 ? stackalloc float[n3] : new float[n3];
             for (int k = 0, id = 0; k < n; k++)

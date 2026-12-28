@@ -235,7 +235,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
             // The exact 0.5 mm isotropic gate (EvaluateExactGates) is mandatory for the Top-K.
             bool exact = gateVoxelMm <= ExactGateVoxelMm + 1e-4f;
             float vox = exact ? ExactGateVoxelMm : MathF.Min(gateVoxelMm, HullOverhangVoxelMm);
-            XCrossFastGateReport g = XCrossManifoldField.EvaluateFastGates(p, core, DefaultHull(), vox);
+            // coarse mode: overhang / floating only on the smooth lamella-free outer shell (no 1.2 mm lamella confetti at
+            // 1.5 mm voxels); the full core incl. lamellae is checked by the exact 0.5 mm Top-K gate
+            XCrossFastGateReport g = XCrossManifoldField.EvaluateFastGates(p, core, DefaultHull(), vox, shellOnlyPrintability: !exact);
             double tGates = sw.Elapsed.TotalSeconds;
             m["GateExact"] = exact ? 1f : 0f;
             m["SampledLeakVoxels"] = g.HotColdLeakVoxels;

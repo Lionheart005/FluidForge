@@ -9,6 +9,8 @@
   // GapMm 2.4..7.5 mm, PitchMm = WallMm + GapMm → no dead clamp plateau; legacy PitchMm input stays supported).
   // free_lattice round A: 6 main modes L00..L05 free, L06..L11 fixed at 0 (Min = Max = 0) so 100 Bayes evaluations converge;
   // round B (free_lattice_spatial, SealNoseV3OptimizerRunner.RunRoundB) frees all 12 modes + Warp_/Bias_ local freedom.
+  // StrandOffsetYMm is pinned to 0 (Min = Max = 0): > 0 floats plate edges; the intertwined look comes purely from the
+  // hull (IntertwinedHullStyle.StrandReliefMm = 6 mm), so no evaluations are burnt in the floating region.
   // rA_select_diverse: DiverseTopK over all families on the Shape_ descriptors (FeasibleOnly=false keeps outsiders reachable).
   "$schema": "../../../schemas/workflow.schema.json",
   "WorkflowName": "SealNoseHeatExchanger_V3_RoundA",
@@ -25,10 +27,10 @@
         "GapMm": { "Min": 2.4, "Max": 7.5 },
         "TiltDeg": { "Min": -15.0, "Max": 15.0 },
         "WallMm": { "Min": 1.2, "Max": 1.6 },
-        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 200.0 },
         "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
         "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
-        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 0.0 }
       },
       "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
       "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
@@ -49,10 +51,10 @@
         "WaveSharpness": { "Min": 0.0, "Max": 1.0 },
         "AltPhaseShift": { "Min": 0.0, "Max": 0.5 },
         "WallMm": { "Min": 1.2, "Max": 1.6 },
-        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 200.0 },
         "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
         "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
-        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 0.0 }
       },
       "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
       "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
@@ -77,10 +79,10 @@
         "OrganicWarpMm": { "Min": 0.0, "Max": 2.5 },
         "TwistDegPerMm": { "Min": -0.45, "Max": 0.45 },
         "WallMm": { "Min": 1.2, "Max": 1.6 },
-        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 200.0 },
         "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
         "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
-        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 0.0 }
       },
       "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
       "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
@@ -99,10 +101,10 @@
         "TransitionWidthMm": { "Min": 10.0, "Max": 35.0 },
         "ScaleFactor": { "Min": 0.75, "Max": 1.6 },
         "WallMm": { "Min": 1.2, "Max": 1.6 },
-        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 200.0 },
         "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
         "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
-        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 0.0 }
       },
       "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
       "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]
@@ -126,10 +128,10 @@
         "CarrierTiltDeg": { "Min": -45.0, "Max": 45.0 },
         "GyroidMix": { "Min": 0.0, "Max": 0.6 },
         "WallMm": { "Min": 1.2, "Max": 1.6 },
-        "CoreHeightMm": { "Min": 150.0, "Max": 190.0 },
+        "CoreHeightMm": { "Min": 150.0, "Max": 200.0 },
         "WaistWidthMm": { "Min": 100.0, "Max": 180.0 },
         "DepthMidMm": { "Min": 120.0, "Max": 180.0 },
-        "StrandOffsetYMm": { "Min": 0.0, "Max": 3.0 }
+        "StrandOffsetYMm": { "Min": 0.0, "Max": 0.0 }
       },
       "SimulationOverrides": { "OptimizationAlgorithm": "Bayes", "MaxIterations": 10, "VariantsPerIteration": 10 },
       "Stages": [ { "Id": "Macro", "Solver": "SealNoseMacro", "MetricPrefix": "" } ]

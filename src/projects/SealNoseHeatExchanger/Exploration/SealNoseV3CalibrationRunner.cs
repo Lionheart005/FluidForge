@@ -295,7 +295,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 System.Threading.Tasks.Parallel.For(0, parts.Length, id =>
                 {
                     int i = id % nxy, j = id / nxy % nxy, k = id / (nxy * nxy);
-                    parts[id] = MacroClosure.SampleCell(Fluids, new Vector3(-half + i * size.X, -half + j * size.Y, -0.5f * SliceLengthMm + k * size.Z), size, wall, 3);
+                    parts[id] = MacroClosure.SampleCell(Fluids, new Vector3(-half + i * size.X, -half + j * size.Y, -0.5f * SliceLengthMm + k * size.Z), size, wall, 3, MacroClosure.CellLatticeShift(i, j, k));
                 });
                 var all = new ClosureSums();
                 foreach (ClosureSums s in parts) all.Add(s);

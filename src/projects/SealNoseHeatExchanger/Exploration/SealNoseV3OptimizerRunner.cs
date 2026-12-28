@@ -200,16 +200,20 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             return list;
         }
 
-        private static ProjectConfig FamilyProject(ProjectConfig basePc, V3FamilySetup setup) => new()
+        private static ProjectConfig FamilyProject(ProjectConfig basePc, V3FamilySetup setup)
         {
-            ProjectName = basePc.ProjectName,
-            BaseParameters = new Dictionary<string, float>(setup.BaseParameters, StringComparer.Ordinal),
-            ParameterBounds = new Dictionary<string, (float Min, float Max)>(setup.Bounds, StringComparer.Ordinal),
-            OptimizationTargets = new Dictionary<string, float>(basePc.OptimizationTargets),
-            DimensionalParameters = new HashSet<string>(basePc.DimensionalParameters),
-            Objectives = basePc.Objectives,
-            Constraints = basePc.Constraints
-        };
+            var activeBounds = setup.Bounds.Where(kv => kv.Value.Max > kv.Value.Min).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+            return new()
+            {
+                ProjectName = basePc.ProjectName,
+                BaseParameters = setup.BaseParameters.Where(kv => activeBounds.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal),
+                ParameterBounds = activeBounds,
+                OptimizationTargets = new Dictionary<string, float>(basePc.OptimizationTargets),
+                DimensionalParameters = new HashSet<string>(basePc.DimensionalParameters),
+                Objectives = basePc.Objectives,
+                Constraints = basePc.Constraints
+            };
+        }
 
         /// <summary>Default evaluator: the real SealNoseMacro stage (fan curve + calibration from the project folder).</summary>
         public static Func<string, IReadOnlyDictionary<string, double>, int, Dictionary<string, float>> MacroEvaluator(string repoRoot, float gateVoxelMm = SealNoseMacroSolver.FastGateVoxelMm)
@@ -301,7 +305,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                             par[kv.Key] = setup.Bounds.TryGetValue(kv.Key, out var bb) ? Math.Clamp(kv.Value, bb.Min, bb.Max) : kv.Value;
                         run.HighNtuAnchors = Math.Max(run.HighNtuAnchors, v - 1);
                     }
-                    SealNoseVariantSpec spec = gen.BuildSpec(iter, v, par);
+                    var parFull = new Dictionary<string, float>(par, StringComparer.Ordinal);
+                    foreach (KeyValuePair<string, (float Min, float Max)> kv in setup.Bounds)
+                        if (kv.Value.Max <= kv.Value.Min) parFull[kv.Key] = kv.Value.Min;
+                    SealNoseVariantSpec spec = gen.BuildSpec(iter, v, parFull);
                     var rec = new ModelRecord { Iteration = iter, Variant = v, StlPath = "" };
                     foreach (KeyValuePair<string, float> kv in par) rec.ActiveParameters[kv.Key] = kv.Value;
 
@@ -483,7 +490,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// </summary>
         public static List<Dictionary<string, float>> HighNtuAnchors(V3FamilySetup setup)
         {
-            (float waist, float depth, float gap, float cell)[] pts = { (195f, 175f, 2.5f, 9.5f), (202.5f, 180f, 2.85f, 10.75f), (210f, 185f, 3.2f, 12.0f) };
+            (float waist, float depth, float gap, float cell)[] pts = { (172f, 160f, 2.4f, 9.5f), (176f, 164f, 2.7f, 10.5f), (180f, 168f, 3.0f, 11.5f) };
             var list = new List<Dictionary<string, float>>();
             foreach (var p in pts)
             {
@@ -493,11 +500,14 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                     if (!setup.BaseParameters.ContainsKey(k) && !setup.Bounds.ContainsKey(k)) return;
                     d[k] = setup.Bounds.TryGetValue(k, out var b) ? Math.Clamp(v, b.Min, b.Max) : v;
                 }
-                Set("CoreHeightMm", 195f); Set("WaistWidthMm", p.waist); Set("DepthMidMm", p.depth); Set("GapMm", p.gap); Set("CellSizeMm", p.cell);
+                Set("CoreHeightMm", 196f); Set("WaistWidthMm", p.waist); Set("DepthMidMm", p.depth); Set("GapMm", p.gap); Set("CellSizeMm", p.cell);
                 if (d.Count > 0) list.Add(d);
             }
             return list;
         }
+
+        /// <summary>Cap of exact 0.5 mm gate checks per backfill call (= per round), so the backfill never hangs silently for hours.</summary>
+        public const int MaxExactGateChecksPerRound = 36;
 
         /// <summary>Result of filling slots with exact-gate-checked candidates.</summary>
         public sealed record ExactGateFill(List<V3EvalRow> Accepted, List<Dictionary<string, object?>> Rejected,
@@ -509,16 +519,25 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// <c>RejectedByExactGate</c>) and replaced by the next unchecked one.
         /// </summary>
         public static ExactGateFill FillWithExactGate(IEnumerable<V3EvalRow> ordered, int slots, Func<V3EvalRow, XCrossFastGateReport> gate,
-            Action<string> log, ISet<string>? alreadyChecked = null, string tag = "v3")
+            Action<string> log, ISet<string>? alreadyChecked = null, string tag = "v3", int maxChecks = MaxExactGateChecksPerRound)
         {
             var acc = new List<V3EvalRow>();
             var rej = new List<Dictionary<string, object?>>();
             var gates = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
             var seen = new HashSet<string>(alreadyChecked ?? new HashSet<string>(), StringComparer.Ordinal);
+            int checks = 0, cap = Math.Max(1, maxChecks);
             foreach (V3EvalRow r in ordered)
             {
                 if (acc.Count >= slots) break;
-                if (!seen.Add(r.Id)) continue;
+                if (seen.Contains(r.Id)) continue;
+                if (checks >= cap)
+                {
+                    log($"[{tag}] exact gate: check cap {cap} reached ({acc.Count}/{slots} accepted) — backfill stopped.");
+                    break;
+                }
+                seen.Add(r.Id);
+                checks++;
+                log(Inv($"[{tag}] [exact {checks}/{cap}] checking {r.Id} ({r.Family}, accepted {acc.Count}/{slots}) …"));
                 var gsw = Stopwatch.StartNew();
                 XCrossFastGateReport? g = null;
                 string? err = null;
@@ -817,8 +836,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             while (outs.Count < o.Outsiders)
             {
                 List<V3EvalRow> cand = PickOutsiders(all, topFill.Accepted.Concat(outs).ToList(), o.Outsiders - outs.Count, checkedIds);
-                if (cand.Count == 0) break;
-                ExactGateFill f = FillWithExactGate(cand, o.Outsiders - outs.Count, gate, log, checkedIds, "v3-A");
+                int budget = MaxExactGateChecksPerRound - gates.Count; // one cap for the whole round (Top-K + outsiders)
+                if (cand.Count == 0 || budget <= 0) break;
+                ExactGateFill f = FillWithExactGate(cand, o.Outsiders - outs.Count, gate, log, checkedIds, "v3-A", budget);
+                if (f.Gates.Count == 0) break;
                 outs.AddRange(f.Accepted);
                 rejected.AddRange(f.Rejected);
                 foreach (var kv in f.Gates) gates[kv.Key] = kv.Value;
@@ -1069,7 +1090,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 plates = (LoadRun(Path.Combine(phase3Dir, $"round_a_{SealNoseV3Families.PlatesY}.json"))?.Rows ?? new List<V3EvalRow>())
                     .Where(r => r.Usable).OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).ToList();
             ExactGateFill p = FillWithExactGate(plates, 1, gate, log, null, "v3-B");
-            ExactGateFill n = FillWithExactGate(ranked.Where(r => r.Family != SealNoseV3Families.PlatesY), 6 - p.Accepted.Count, gate, log, p.Checked, "v3-B");
+            ExactGateFill n = FillWithExactGate(ranked.Where(r => r.Family != SealNoseV3Families.PlatesY), 6 - p.Accepted.Count, gate, log, p.Checked, "v3-B",
+                Math.Max(1, MaxExactGateChecksPerRound - p.Gates.Count));
             foreach (ExactGateFill f in new[] { n, p })
             {
                 rejected.AddRange(f.Rejected);

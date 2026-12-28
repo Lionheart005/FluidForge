@@ -31,6 +31,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
         public int Subdivisions { get; init; } = 3;
         /// <summary>Box-filter radius (cells) of the closure sums (REV averaging).</summary>
         public int ClosureFilterRadius { get; init; } = 1;
+        /// <summary>Per-cell quasi-random sub-lattice shift of the closure sampling (anti-Moiré, see <see cref="MacroClosure.CellLatticeShift"/>).</summary>
+        public bool QuasiRandomSampling { get; init; } = true;
         /// <summary>Factor of the molecular air conduction between neighbouring cells (0 = pure advection).</summary>
         public double AirConductionFactor { get; init; } = 1.0;
         public bool IncludeComparisonPoint { get; init; } = true;
@@ -454,7 +456,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
                         if (MathF.Abs(q.Z) <= hc + r && dH < r && dC < r)
                         {
                             zb |= 4;
-                            sums[id] = MacroClosure.SampleCell(x => field.EvaluateFluids(x), cmin, size, wall, sub);
+                            sums[id] = MacroClosure.SampleCell(x => field.EvaluateFluids(x), cmin, size, wall, sub,
+                                opts.QuasiRandomSampling ? SymmetricShift(i, j, k, nx, ny) : default);
                         }
                         else if ((zb & 3) != 0)
                         {
@@ -514,11 +517,18 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
                     if ((zb & 2) != 0) SetFree(pb.Cold, id, open[id], dl[1, k], kap[1, k], fc);
                     continue;
                 }
+                // Activation and porosity come from the REV-filtered closure c, never from the single macro cell: a lamella
+                // pitch P with 2P ≈ cell size otherwise aliases whole y layers onto a cold (or hot) plate → local ε = 0 →
+                // striped dead layers (Moiré; Runde A: plates_y Gap 3.10 / Wall 1.50 → Ref15 Δp 31 Pa, HR 6.6 %).
+                // Cells whose centre lies in a duct are decided by the channel geometry; cells flagged just outside a duct
+                // (rim of the sampled zone, not periodic) keep the local fallback so thin rim channels stay connected.
                 ClosureCell local = MacroClosure.Finalize(sums[id], wall);
                 ClosureCell c = MacroClosure.Finalize(filt[id], wall);
-                bool aH = local.EpsHot > 0.02f, aC = local.EpsCold > 0.02f;
-                if (aH) SetPorous(pb.Hot, id, c, true, local.EpsHot, dl[0, k], kap[0, k], fc);
-                if (aC) SetPorous(pb.Cold, id, c, false, local.EpsCold, dl[1, k], kap[1, k], fc);
+                bool inH = (zb & 1) != 0, inC = (zb & 2) != 0;
+                bool aH = (inH || local.EpsHot > 0.02f) && c.EpsHot > 0.02f;
+                bool aC = (inC || local.EpsCold > 0.02f) && c.EpsCold > 0.02f;
+                if (aH) SetPorous(pb.Hot, id, c, true, c.EpsHot, dl[0, k], kap[0, k], fc);
+                if (aC) SetPorous(pb.Cold, id, c, false, c.EpsCold, dl[1, k], kap[1, k], fc);
                 if (aH && aC && c.ExchangeAreaPerM > 0f)
                 {
                     double a = c.ExchangeAreaPerM * vol;
@@ -539,6 +549,19 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
                     if (pb.Cold.Active[top]) pb.Cold.Boundary.Add(new MacroBoundaryFace(top, 2, +1, 0.0));
                 }
             return (pb, overlap, area);
+        }
+
+        /// <summary>
+        /// Quasi-random lattice shift that is equivariant under the part's point symmetry (x, y) → (−x, −y): the mirror
+        /// cell gets the same shift with negated x / y, so symmetric ducts keep hot ↔ cold symmetric closures.
+        /// </summary>
+        private static Vector3 SymmetricShift(int i, int j, int k, int nx, int ny)
+        {
+            int mi = nx - 1 - i, mj = ny - 1 - j;
+            bool canonical = i < mi || (i == mi && j <= mj);
+            if (canonical) return MacroClosure.CellLatticeShift(i, j, k);
+            Vector3 s = MacroClosure.CellLatticeShift(mi, mj, k);
+            return new Vector3(-s.X, -s.Y, s.Z);
         }
 
         private static (double K, double C) FreeDuct(double eps, double dLoc, double kappa, FamilyClosureParams fc)
@@ -667,16 +690,38 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
             Parallel.For(0, n, id =>
             {
                 (int i, int j, int k) = grid.Ijk(id);
-                sums[id] = MacroClosure.SampleCell(fluids, grid.CenterMm(i, j, k) - 0.5f * cs, cs, spec.WallMm, Math.Max(1, opts.Subdivisions));
+                sums[id] = MacroClosure.SampleCell(fluids, grid.CenterMm(i, j, k) - 0.5f * cs, cs, spec.WallMm, Math.Max(1, opts.Subdivisions),
+                    opts.QuasiRandomSampling ? MacroClosure.CellLatticeShift(i, j, k) : default);
             });
             var all = new ClosureSums();
             foreach (ClosureSums s in sums) all.Add(s);
             ClosureCell mean = MacroClosure.Finalize(all, spec.WallMm);
+            // non-homogeneous slices: same REV filter as the full part (no per-cell Moiré activation)
+            ClosureSums[]? filt = null;
+            if (!spec.HomogeneousClosure)
+            {
+                int rad = Math.Max(0, opts.ClosureFilterRadius);
+                filt = new ClosureSums[n];
+                Parallel.For(0, n, id =>
+                {
+                    (int i, int j, int k) = grid.Ijk(id);
+                    var acc = new ClosureSums();
+                    for (int dk = -rad; dk <= rad; dk++)
+                        for (int dj = -rad; dj <= rad; dj++)
+                            for (int di = -rad; di <= rad; di++)
+                            {
+                                int ii = i + di, jj = j + dj, kk = k + dk;
+                                if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+                                acc.Add(sums[grid.Id(ii, jj, kk)]);
+                            }
+                    filt[id] = acc;
+                });
+            }
             const double dLoc = 1.0; // no enclosing duct in a periodic slice → free-duct limit inactive
             double vol = grid.CellVolume;
             for (int id = 0; id < n; id++)
             {
-                ClosureCell c = spec.HomogeneousClosure ? mean : MacroClosure.Finalize(sums[id], spec.WallMm);
+                ClosureCell c = filt == null ? mean : MacroClosure.Finalize(filt[id], spec.WallMm);
                 if (c.EpsHot > 1e-4f) SetPorous(pb.Hot, id, c, true, c.EpsHot, dLoc, 0, fc);
                 if (c.EpsCold > 1e-4f) SetPorous(pb.Cold, id, c, false, c.EpsCold, dLoc, 0, fc);
                 if (c.EpsHot > 1e-4f && c.EpsCold > 1e-4f) pb.UA[id] = MacroClosure.OverallU(c, fc) * c.ExchangeAreaPerM * vol;

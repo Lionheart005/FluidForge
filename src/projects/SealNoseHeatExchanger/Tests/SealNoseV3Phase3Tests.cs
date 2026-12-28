@@ -157,7 +157,12 @@ namespace FluidForge.Tests.SealNose
                 foreach (V3EvalRow r in run.Rows)
                     foreach ((string k, (float lo, float hi)) in s.Bounds)
                         Assert.InRange(r.Parameters[k], lo - 1e-4, hi + 1e-4);
-                Assert.True(run.Rows.Select(r => Math.Round(r.Parameters["GapMm"], 4)).Distinct().Count() >= 6);
+                // distinct full parameter vectors (fixed dimensions such as StrandOffsetYMm = 0 excluded by construction;
+                // single columns may repeat because SBX copies parent values per variable with ~50 % probability)
+                string Key(V3EvalRow r) => string.Join("|", s.Bounds.Keys.OrderBy(k => k, StringComparer.Ordinal).Select(k => Math.Round(r.Parameters[k], 4).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                foreach (V3EvalRow r in run.Rows) _out.WriteLine("candidate " + Key(r));
+                Assert.Equal(run.Rows.Count, run.Rows.Select(Key).Distinct().Count());
+                Assert.True(run.Rows.Select(r => Math.Round(r.Parameters["GapMm"], 4)).Distinct().Count() >= 4);
                 Assert.True(File.Exists(Path.Combine(tmp, "pymoo.json")));
             }
             finally
