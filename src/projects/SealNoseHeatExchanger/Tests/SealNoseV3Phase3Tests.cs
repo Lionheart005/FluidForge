@@ -283,6 +283,111 @@ namespace FluidForge.Tests.SealNose
         }
 
         // ------------------------------------------------------------------------------------------------------------- 5
+        // ------------------------------------------------------------------------------------------------------------- round B fixes
+
+        private static V3EvalRow Row(string id, string fam, bool feas, double q, double hr, float fit, Dictionary<string, double>? par = null) => new()
+        {
+            Id = id, Family = fam, Feasible = feas, RecoveredHeatW = q, HeatRecovery = hr, Fitness = fit, PressureDropPa = 10,
+            Parameters = par ?? new Dictionary<string, double>(StringComparer.Ordinal)
+        };
+
+        [Fact]
+        public void RoundBSetup_TightBounds_PrintableAndBalanced()
+        {
+            foreach (V3FamilySetup a in SealNoseV3OptimizerRunner.LoadRoundASetups(RepoRoot()))
+            {
+                V3FamilySetup b = SealNoseV3OptimizerRunner.RoundBSetup(a, new Dictionary<string, double> { ["CrossShapeHotTop"] = 20, ["WaistWidthMm"] = 200, ["DepthMidMm"] = 200 });
+                foreach (string k in new[] { "CrossShapeHotTop", "CrossShapeHotBot", "CrossShapeColdBot", "CrossShapeColdTop" })
+                {
+                    Assert.Equal((-8f, 8f), b.Bounds[k]);
+                    Assert.InRange(b.BaseParameters[k], -8f, 8f);
+                }
+                foreach ((string k, (float lo, float hi)) in b.Bounds)
+                {
+                    if (k.StartsWith("Warp_", StringComparison.Ordinal)) Assert.Equal((0.75f, 1.35f), (lo, hi));
+                    if (k.StartsWith("Bias_", StringComparison.Ordinal)) Assert.Equal((-0.35f, 0.35f), (lo, hi));
+                }
+                Assert.Equal(9, b.Bounds.Keys.Count(k => k.StartsWith("Warp_", StringComparison.Ordinal)));
+                Assert.Equal(24, b.Bounds.Keys.Count(k => k.StartsWith("Bias_", StringComparison.Ordinal)));
+                Assert.True(b.Bounds["WaistWidthMm"].Max <= 180f && b.BaseParameters["WaistWidthMm"] <= 180f);
+                Assert.True(b.Bounds["DepthMidMm"].Max <= 172f && b.BaseParameters["DepthMidMm"] <= 172f);
+                Assert.Equal((0f, 0f), b.Bounds["SymmetricDucts"]);
+            }
+        }
+
+        [Fact]
+        public void RoundBAnchors_CompleteClampedVectors_ForAllActiveKeys()
+        {
+            V3FamilySetup a = SealNoseV3OptimizerRunner.LoadRoundASetups(RepoRoot()).Single(s => s.Family == SealNoseV3Families.HybridMorph);
+            V3FamilySetup b = SealNoseV3OptimizerRunner.RoundBSetup(a, null);
+            var rows = new List<V3EvalRow>();
+            for (int i = 0; i < 9; i++)
+            {
+                var par = a.BaseParameters.ToDictionary(kv => kv.Key, kv => (double)kv.Value, StringComparer.Ordinal);
+                par["ScaleFactor"] = 0.8 + 0.08 * i;
+                par["WaistWidthMm"] = 190;          // outside the round-B cap → clamped
+                par["CrossShapeHotTop"] = -30;      // outside ±8 → clamped
+                rows.Add(Row($"hm_{i}", SealNoseV3Families.HybridMorph, i % 3 != 0, 50 + i, 0.60 - 0.01 * i, i));
+                rows[^1].Parameters = par;
+            }
+            rows.Add(new V3EvalRow { Id = "broken", Family = SealNoseV3Families.HybridMorph, Failed = true, RecoveredHeatW = 99, HeatRecovery = 0.9 });
+            List<Dictionary<string, float>> anchors = SealNoseV3OptimizerRunner.RoundBAnchors(b, rows, 6);
+            Assert.InRange(anchors.Count, 6, 8);
+            var active = b.Bounds.Where(kv => kv.Value.Max > kv.Value.Min).Select(kv => kv.Key).ToList();
+            Assert.Contains(active, k => k.StartsWith("Bias_", StringComparison.Ordinal));
+            Assert.Contains(active, k => k.StartsWith("Warp_", StringComparison.Ordinal));
+            foreach (Dictionary<string, float> d in anchors)
+            {
+                Assert.Equal(active.OrderBy(x => x), d.Keys.OrderBy(x => x));
+                foreach (string k in active) Assert.InRange(d[k], b.Bounds[k].Min, b.Bounds[k].Max);
+            }
+            Assert.All(anchors.Take(6), d => Assert.All(d.Where(kv => kv.Key.StartsWith("Bias_", StringComparison.Ordinal)), kv => Assert.Equal(0f, kv.Value)));
+            Assert.All(anchors.Take(6), d => Assert.Equal(1f, d["Warp_X1"]));
+            Assert.Equal(-8f, anchors[0]["CrossShapeHotTop"]);
+            Assert.Equal(b.Bounds["WaistWidthMm"].Max, anchors[0]["WaistWidthMm"]);
+            Assert.Empty(SealNoseV3OptimizerRunner.RoundBAnchors(b, null));
+        }
+
+        [Fact]
+        public void SelectTop6_FeasibleChampionsBeatInfeasible_AndKeepFamilyDiversity()
+        {
+            string hm = SealNoseV3Families.HybridMorph, tp = SealNoseV3Families.MacroTpmsHybrid, ch = SealNoseV3Families.ChevronLamella, pl = SealNoseV3Families.PlatesY;
+            var all = new List<V3EvalRow>
+            {
+                // infeasible 25 % HR chevrons with the HIGHEST fitness and a perfect (0 saddle voxel) exact gate
+                Row("ch1", ch, false, 70, 0.25, 9f), Row("ch2", ch, false, 69, 0.25, 8.9f), Row("ch3", ch, false, 68, 0.24, 8.8f),
+                Row("hm1", hm, true, 63.9, 0.504, 5f), Row("hm2", hm, true, 60.5, 0.549, 4.9f), Row("hm3", hm, true, 58, 0.52, 4.8f), Row("hm4", hm, true, 57, 0.51, 4.7f),
+                Row("tp1", tp, true, 60.3, 0.511, 4.95f), Row("tp2", tp, true, 50, 0.654, 4.85f), Row("tp3", tp, true, 49, 0.60, 4.6f),
+                Row("pl1", pl, true, 30, 0.50, 2f), Row("pl2", pl, false, 35, 0.40, 1f)
+            };
+            XCrossFastGateReport Gate(V3EvalRow r) => r.Family is "hybrid_morph" or "macro_tpms_hybrid"
+                ? new XCrossFastGateReport { VoxelMm = 0.5f, FitsPrinterEnvelope = true, MeasuredMinWallMm = 1.2f, CoreOverhangVoxels = 300, CoreFloatingStarts = 30, CoreMaxOverhangDeg = 60f }
+                : new XCrossFastGateReport { VoxelMm = 0.5f, FitsPrinterEnvelope = true, MeasuredMinWallMm = 1.6f };
+            var rejected = new List<Dictionary<string, object?>>();
+            var gates = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
+            List<V3EvalRow> top = SealNoseV3OptimizerRunner.SelectTop6WithExactGate(all, Path.GetTempPath(), Gate, _out.WriteLine, rejected, gates);
+            _out.WriteLine(string.Join(", ", top.Select(r => r.Id)));
+
+            Assert.Equal(6, top.Count);
+            Assert.Equal(top.Count, top.Select(r => r.Id).Distinct().Count());
+            Assert.Single(top, r => r.Family == pl);
+            Assert.Equal(2, top.Count(r => r.Family == hm));
+            Assert.Equal(2, top.Count(r => r.Family == tp));
+            Assert.Single(top, r => r.Family == ch);  // one family representative only, AFTER all feasible champions
+            Assert.Contains(top, r => r.Id == "hm1"); // max-Q hybrid champion
+            Assert.Contains(top, r => r.Id == "tp2"); // max-HR TPMS champion
+            Assert.All(top.Where(r => r.Family is "hybrid_morph" or "macro_tpms_hybrid"),
+                r => Assert.False(Convert.ToBoolean(gates[r.Id]["PassesHardGates"]))); // honest: best-effort, not passed
+
+            // finalists: feasible first, ≤ 2 per family, the infeasible chevron never displaces a feasible champion
+            List<V3EvalRow> fin = SealNoseV3OptimizerRunner.PickDiverseFinalists(top.Where(r => r.Family != pl), 3);
+            Assert.Equal(3, fin.Count);
+            Assert.All(fin, r => Assert.True(r.Feasible));
+            Assert.True(fin.GroupBy(r => r.Family).All(g => g.Count() <= 2));
+            Assert.Equal(2, fin.Select(r => r.Family).Distinct().Count());
+            Assert.DoesNotContain(fin, r => r.Family == ch);
+        }
+
         [Fact]
         public void FieldFeedbackO8_AbortsWhenPressureDropRises()
         {

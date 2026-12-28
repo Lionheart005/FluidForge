@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
@@ -65,6 +66,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public int HighNtuAnchors { get; set; }
         /// <summary>Temporary acquisition HR threshold (null = official project.json gate used throughout).</summary>
         public double? SoftHrThresholdUsed { get; set; }
+        /// <summary>SHA-256 prefix of macro_calibration.json used during this run (prevents stale cross-round pooling).</summary>
+        public string? CalibrationFingerprint { get; set; }
         public string UpdatedUtc { get; set; } = "";
 
         /// <summary>Share of usable rows with <c>InFanStallZone == 1</c>.</summary>
@@ -164,6 +167,11 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         // ============================================================================================================= paths
 
         public static string ProjectDir(string repoRoot) => Path.Combine(repoRoot, "src", "projects", SealNoseHeatExchangerProject.ProjectName);
+        public static string CalibrationFingerprint(string repoRoot)
+        {
+            string p = Path.Combine(ProjectDir(repoRoot), "macro_calibration.json");
+            return File.Exists(p) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p)))[..16] : "missing";
+        }
         public static string Phase3Dir(string repoRoot) => Path.Combine(SealNoseCfdRunner.ResultsRoot(repoRoot), "phase3");
         public static string Phase4Dir(string repoRoot) => Path.Combine(SealNoseCfdRunner.ResultsRoot(repoRoot), "phase4");
         public static string OptPyPython => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "miniconda", "envs", "opt-py", "bin", "python");
@@ -262,6 +270,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             {
                 Family = setup.Family, Generator = setup.Generator, RequestedAlgorithm = algorithm, Algorithm = algorithm, Budget = budget,
                 BatchSize = batch, RandomSeed = seed,
+                CalibrationFingerprint = CalibrationFingerprint(Path.GetFullPath(Path.Combine(workDir, "..", "..", "..", ".."))),
                 Bounds = setup.Bounds.ToDictionary(kv => kv.Key, kv => new double[] { kv.Value.Min, kv.Value.Max }, StringComparer.Ordinal),
                 StartParameters = setup.BaseParameters.ToDictionary(kv => kv.Key, kv => (double)kv.Value, StringComparer.Ordinal)
             };
@@ -988,26 +997,205 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             if (bestRoundA != null) foreach (var kv in bestRoundA) if (b.ContainsKey(kv.Key)) b[kv.Key] = (float)kv.Value;
             if (a.Family == SealNoseV3Families.FreeLattice)
                 for (int m = 0; m < SealNoseV3Families.FreeLatticeModes; m++) bounds[$"L{m:00}"] = (-1f, 1f);
+            // physically printable / balanced large form: cap waist and depth (overhang, bed, deflection)
+            void CapMax(string k, float cap)
+            {
+                if (!bounds.TryGetValue(k, out var bb)) return;
+                float hi = Math.Min(bb.Item2, cap), lo = Math.Min(bb.Item1, hi);
+                bounds[k] = (lo, hi);
+                if (b.TryGetValue(k, out float v)) b[k] = Math.Clamp(v, lo, hi);
+            }
+            CapMax(nameof(XCrossParams.WaistWidthMm), RoundBMaxWaistMm);
+            CapMax(nameof(XCrossParams.DepthMidMm), RoundBMaxDepthMm);
             XCrossParams xp = SealNoseV3Families.ExtractXCrossParams(b.ToDictionary(kv => kv.Key, kv => (double)kv.Value));
             foreach (XCrossParamInfo i in XCrossParams.DescribeParameters().Where(i => i.Name.StartsWith("CrossShape", StringComparison.Ordinal)))
             {
-                bounds[i.Name] = ((float)i.Min, (float)i.Max);
-                b[i.Name] = i.Name switch
+                bounds[i.Name] = (-RoundBCrossShapeMm, RoundBCrossShapeMm);
+                float start = i.Name switch
                 {
                     nameof(XCrossParams.CrossShapeColdBot) => xp.EffColdBot, // start continuous with the symmetric ducts
                     nameof(XCrossParams.CrossShapeColdTop) => xp.EffColdTop,
                     nameof(XCrossParams.CrossShapeHotTop) => xp.CrossShapeHotTop,
                     _ => xp.CrossShapeHotBot
                 };
+                b[i.Name] = Math.Clamp(start, -RoundBCrossShapeMm, RoundBCrossShapeMm);
             }
             b[nameof(XCrossParams.SymmetricDucts)] = 0f;
             bounds[nameof(XCrossParams.SymmetricDucts)] = (0f, 0f);
             foreach (TwoFluidParameterSpec s in SealNoseV3Families.DescribeSpatialFreedomParameters())
             {
-                b[s.Name] = (float)s.Default;
-                bounds[s.Name] = ((float)s.Min, (float)s.Max);
+                (float lo, float hi) = s.Name.StartsWith(SealNoseV3Families.WarpPrefix, StringComparison.Ordinal) ? (RoundBWarpMin, RoundBWarpMax)
+                    : s.Name.StartsWith(SealNoseV3Families.BiasPrefix, StringComparison.Ordinal) ? (-RoundBBiasMm, RoundBBiasMm)
+                    : ((float)s.Min, (float)s.Max);
+                b[s.Name] = Math.Clamp((float)s.Default, lo, hi);
+                bounds[s.Name] = (lo, hi);
             }
             return new V3FamilySetup(a.Family, a.Family + SealNoseV3Families.SpatialSuffix, b, bounds);
+        }
+
+        /// <summary>Round-B limits (Phase-4a lesson: ±25 mm CrossShape / ±1.5 mm Bias / 0.5–2.0 Warp gave 0/600 feasible).</summary>
+        public const float RoundBCrossShapeMm = 8f, RoundBMaxWaistMm = 180f, RoundBMaxDepthMm = 172f;
+        public const float RoundBWarpMin = 0.75f, RoundBWarpMax = 1.35f, RoundBBiasMm = 0.35f;
+
+        /// <summary>
+        /// Up to <paramref name="maxAnchors"/> diverse iteration-1 seeds for round B from <paramref name="roundARows"/>: Pareto
+        /// front spread (max Q, max HR, evenly spaced in between), then feasible-first by fitness (dedup by Id), plus up to two
+        /// gentle spatial variants of the top-1 champion. Every seed is a COMPLETE, clamped vector over all active round-B
+        /// keys (Max &gt; Min) so no random Warp_/Bias_/CrossShape value from the optimiser's LHS spoils it.
+        /// </summary>
+        public static List<Dictionary<string, float>> RoundBAnchors(V3FamilySetup roundBSetup, IEnumerable<V3EvalRow>? roundARows, int maxAnchors = 6)
+        {
+            ArgumentNullException.ThrowIfNull(roundBSetup);
+            var list = new List<Dictionary<string, float>>();
+            if (roundARows == null || maxAnchors <= 0) return list;
+            List<V3EvalRow> usable = roundARows.Where(r => r != null && r.Usable).GroupBy(r => r.Id, StringComparer.Ordinal).Select(g => g.First()).ToList();
+            if (usable.Count == 0) return list;
+
+            var picked = new List<V3EvalRow>();
+            void Add(V3EvalRow r) { if (picked.Count < maxAnchors && !picked.Any(x => x.Id == r.Id)) picked.Add(r); }
+            List<V3EvalRow> front = ParetoFront(usable, out _); // sorted by Q desc
+            if (front.Count > 0)
+            {
+                Add(front[0]);                                               // max Q
+                Add(front.OrderByDescending(r => r.HeatRecovery).First());  // max HR
+                int inner = Math.Min(maxAnchors - picked.Count, front.Count - 2);
+                for (int i = 1; i <= inner; i++) Add(front[(int)Math.Round(i * (front.Count - 1) / (double)(inner + 1))]);
+            }
+            foreach (V3EvalRow r in usable.OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness)) Add(r);
+
+            var active = roundBSetup.Bounds.Where(kv => kv.Value.Max > kv.Value.Min).Select(kv => kv.Key).ToList();
+            Dictionary<string, float> Build(V3EvalRow r)
+            {
+                var d = new Dictionary<string, float>(StringComparer.Ordinal);
+                XCrossParams xp = SealNoseV3Families.ExtractXCrossParams(r.Parameters);
+                foreach (string k in active)
+                {
+                    float v = roundBSetup.BaseParameters.TryGetValue(k, out float bv) ? bv
+                        : k.StartsWith(SealNoseV3Families.WarpPrefix, StringComparison.Ordinal) ? 1f : 0f;
+                    if (k.StartsWith(SealNoseV3Families.WarpPrefix, StringComparison.Ordinal)) v = 1f;       // neutral local freedom
+                    else if (k.StartsWith(SealNoseV3Families.BiasPrefix, StringComparison.Ordinal)) v = 0f;
+                    else if (k.StartsWith("CrossShape", StringComparison.Ordinal)) v = 0f;
+                    if (r.Parameters.TryGetValue(k, out double pv) && double.IsFinite(pv)) v = (float)pv;
+                    if (k == nameof(XCrossParams.CrossShapeColdBot) && !r.Parameters.ContainsKey(k)) v = xp.EffColdBot;
+                    if (k == nameof(XCrossParams.CrossShapeColdTop) && !r.Parameters.ContainsKey(k)) v = xp.EffColdTop;
+                    if (k == nameof(XCrossParams.CrossShapeHotTop) && !r.Parameters.ContainsKey(k)) v = xp.CrossShapeHotTop;
+                    if (k == nameof(XCrossParams.CrossShapeHotBot) && !r.Parameters.ContainsKey(k)) v = xp.CrossShapeHotBot;
+                    (float lo, float hi) = roundBSetup.Bounds[k];
+                    d[k] = Math.Clamp(float.IsFinite(v) ? v : lo, lo, hi);
+                }
+                return d;
+            }
+            foreach (V3EvalRow r in picked) list.Add(Build(r));
+
+            if (maxAnchors >= 2)
+            {
+                void AddVariant(params (string K, float V)[] kv)
+                {
+                    var d = new Dictionary<string, float>(list[0], StringComparer.Ordinal);
+                    bool changed = false;
+                    foreach ((string k, float v) in kv)
+                        if (roundBSetup.Bounds.TryGetValue(k, out var bb) && bb.Max > bb.Min)
+                        {
+                            float c = Math.Clamp(v, bb.Min, bb.Max);
+                            if (MathF.Abs(c - d.GetValueOrDefault(k)) > 1e-5f) { d[k] = c; changed = true; }
+                        }
+                    if (changed) list.Add(d);
+                }
+                AddVariant((nameof(XCrossParams.CrossShapeHotTop), 3f), (nameof(XCrossParams.CrossShapeColdBot), -3f));
+                AddVariant(($"{SealNoseV3Families.WarpPrefix}Z0", 0.90f), ($"{SealNoseV3Families.WarpPrefix}Z3", 1.10f));
+            }
+            return list;
+        }
+
+        /// <summary>Usable round-A rows of a family (empty when the file is missing).</summary>
+        private static List<V3EvalRow> RoundARows(string phase3Dir, string fam)
+            => (LoadRun(Path.Combine(phase3Dir, $"round_a_{fam}.json"))?.Rows ?? new List<V3EvalRow>()).Where(r => r.Usable).ToList();
+
+        /// <summary>Loads round-A rows for pooling; if macro_calibration.json changed since round A ran, re-evaluates top candidates under the current calibration.</summary>
+        private static List<V3EvalRow> LoadCalibratedRoundARows(string repoRoot, string phase3Dir, string fam, V3FamilySetup aSetup,
+            Func<string, IReadOnlyDictionary<string, double>, int, Dictionary<string, float>> eval, Action<string> log)
+        {
+            string path = Path.Combine(phase3Dir, $"round_a_{fam}.json");
+            V3OptimizationRun? run = LoadRun(path);
+            if (run == null) return new List<V3EvalRow>();
+            List<V3EvalRow> usable = run.Rows.Where(r => r.Usable).ToList();
+            string calPath = Path.Combine(ProjectDir(repoRoot), "macro_calibration.json");
+            string curFp = CalibrationFingerprint(repoRoot);
+            bool matches = !string.IsNullOrWhiteSpace(run.CalibrationFingerprint)
+                ? string.Equals(run.CalibrationFingerprint, curFp, StringComparison.OrdinalIgnoreCase)
+                : !File.Exists(calPath) || File.GetLastWriteTimeUtc(calPath) <= File.GetLastWriteTimeUtc(path);
+            if (matches) return usable;
+
+            log($"[v3-B] calibration changed since round_a_{fam}.json (stored={run.CalibrationFingerprint ?? "legacy"}, current={curFp}) → re-evaluating top round-A candidates before pooling.");
+            (ProjectConfig pc, SimulationConfig sim) = LoadConfigs(repoRoot);
+            var fit = new SealNoseHeatExchangerFitnessCalculator(FamilyProject(pc, aSetup));
+            var reeval = new List<V3EvalRow>();
+            foreach (V3EvalRow r in DiverseOrder(usable).Take(16))
+            {
+                var copy = new V3EvalRow { Id = r.Id, Family = r.Family, Source = r.Source + "+recalA", Iteration = r.Iteration, Variant = r.Variant, Seed = r.Seed, Parameters = new Dictionary<string, double>(r.Parameters, StringComparer.Ordinal) };
+                try { copy.Metrics = eval(ToSpec(r).Family, r.Parameters, r.Seed); } catch (Exception ex) { copy.Failed = true; copy.Error = ex.Message; }
+                Score(new ModelRecord(), copy, fit, sim);
+                if (copy.Usable) reeval.Add(copy);
+            }
+            return reeval;
+        }
+
+        /// <summary>
+        /// Diversity-aware order of candidates: per family a round-robin of (max Q, max HR, best fitness, then the rest by
+        /// fitness), interleaved across families, so no family floods the head of the list with near-identical points.
+        /// </summary>
+        public static List<V3EvalRow> DiverseOrder(IEnumerable<V3EvalRow> rows)
+        {
+            var queues = rows.GroupBy(r => r.Family, StringComparer.Ordinal).Select(g =>
+            {
+                var l = g.ToList();
+                var q = new List<V3EvalRow>();
+                void Add(V3EvalRow? r) { if (r != null && !q.Contains(r)) q.Add(r); }
+                Add(l.OrderByDescending(r => r.RecoveredHeatW).FirstOrDefault());
+                Add(l.OrderByDescending(r => r.HeatRecovery).FirstOrDefault());
+                foreach (V3EvalRow r in l.OrderByDescending(r => r.Fitness)) Add(r);
+                return q;
+            }).OrderByDescending(q => q.Count > 0 ? q.Max(r => r.Fitness) : float.MinValue).ToList();
+            var res = new List<V3EvalRow>();
+            for (int i = 0; queues.Any(q => i < q.Count); i++)
+                foreach (var q in queues) if (i < q.Count) res.Add(q[i]);
+            return res;
+        }
+
+        /// <summary>
+        /// Up to <paramref name="n"/> finalists: feasible first (an infeasible one never displaces a feasible one), and when
+        /// ≥ 2 families have feasible candidates at most 2 from the same family (top family: max Q + best HR/balanced).
+        /// </summary>
+        public static List<V3EvalRow> PickDiverseFinalists(IEnumerable<V3EvalRow> candidates, int n = 3)
+        {
+            List<V3EvalRow> ranked = candidates.Where(r => r.Usable).GroupBy(r => r.Id, StringComparer.Ordinal).Select(g => g.First())
+                .OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).ToList();
+            List<V3EvalRow> feas = ranked.Where(r => r.Feasible).ToList();
+            bool diverse = feas.Select(r => r.Family).Distinct().Count() >= 2;
+            var fin = new List<V3EvalRow>();
+            var perFam = new Dictionary<string, int>(StringComparer.Ordinal);
+            void Take(V3EvalRow r) { fin.Add(r); perFam[r.Family] = perFam.GetValueOrDefault(r.Family) + 1; }
+            if (diverse)
+            {
+                string topFam = feas[0].Family;
+                Take(feas.Where(r => r.Family == topFam).OrderByDescending(r => r.RecoveredHeatW).First());
+                V3EvalRow? hr = feas.Where(r => r.Family == topFam && !fin.Contains(r)).OrderByDescending(r => r.HeatRecovery).ThenByDescending(r => r.Fitness).FirstOrDefault();
+                V3EvalRow? second = feas.FirstOrDefault(r => r.Family != topFam);
+                if (second != null) Take(second);
+                if (hr != null && fin.Count < n) Take(hr);
+            }
+            foreach (V3EvalRow r in feas)
+            {
+                if (fin.Count >= n) break;
+                if (fin.Contains(r) || (diverse && perFam.GetValueOrDefault(r.Family) >= 2)) continue;
+                Take(r);
+            }
+            foreach (V3EvalRow r in ranked.Where(r => !r.Feasible))
+            {
+                if (fin.Count >= n) break;
+                Take(r);
+            }
+            return fin.OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).Take(n).ToList();
         }
 
         /// <summary>
@@ -1028,22 +1216,32 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             var runs = new Dictionary<string, V3OptimizationRun>(StringComparer.Ordinal);
             var setups = new Dictionary<string, V3FamilySetup>(StringComparer.Ordinal);
 
+            // round-A rows of the round-B families (+ plates_y when present) — seeds and calibration-verified pooled selection
+            var roundA = new List<V3EvalRow>();
+            foreach (string fam in fams.Append(SealNoseV3Families.PlatesY).Distinct())
+                if (aSetups.TryGetValue(fam, out V3FamilySetup? aS))
+                    roundA.AddRange(LoadCalibratedRoundARows(repoRoot, p3, fam, aS, eval, log));
+
             foreach (string fam in fams)
             {
-                V3EvalRow? bestA = BestRow(LoadRun(Path.Combine(p3, $"round_a_{fam}.json"))?.Rows ?? new List<V3EvalRow>());
+                List<V3EvalRow> famA = roundA.Where(r => r.Family == fam).ToList();
+                V3EvalRow? bestA = BestRow(famA);
                 V3FamilySetup s = RoundBSetup(aSetups[fam], bestA?.Parameters);
                 setups[fam] = s;
                 (ProjectConfig pc, SimulationConfig sim) = LoadConfigs(repoRoot);
                 runs[fam] = RunFamilyOptimization(pc, sim, s, "Pymoo", o.EvaluationsPerFamily, o.BatchSize, o.RandomSeed,
                     Path.Combine(outDir, $"round_b_{fam}.json"), Path.Combine(outDir, "work", fam), eval, log,
-                    checkpointEvery: RoundBCheckpointEvery, stopCriterion: rows => ImprovementBelowThreshold(rows), source: "nsga2");
+                    checkpointEvery: RoundBCheckpointEvery, stopCriterion: rows => ImprovementBelowThreshold(rows), source: "nsga2",
+                    iterationOneAnchors: RoundBAnchors(s, famA));
             }
 
             // boundary check (plan §7.6) + controlled expansion
             Dictionary<string, object?> expansion = BoundaryCheckAndExpand(repoRoot, runs, setups, o, eval, outDir, log);
-            List<V3EvalRow> all = runs.Values.SelectMany(r => r.Rows)
+            List<V3EvalRow> roundB = runs.Values.SelectMany(r => r.Rows)
                 .Concat(LoadRunMap(Path.Combine(outDir, "round_b_bound_expansion_runs.json")).Values.SelectMany(r => r.Rows))
                 .Where(r => r.Usable).ToList();
+            // pooled A + B (dedup by Id, round B first = precedence)
+            List<V3EvalRow> all = roundB.Concat(roundA).GroupBy(r => r.Id, StringComparer.Ordinal).Select(g => g.First()).ToList();
 
             // top 6 incl. best plates_y reference
             var rejected = new List<Dictionary<string, object?>>();
@@ -1081,7 +1279,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 ["GeneratedUtc"] = Now(), ["Phase"] = "v3_phase4_round_b", ["Families"] = fams,
                 ["Runs"] = runs.ToDictionary(kv => kv.Key, kv => FamilyStats(kv.Key, kv.Value)),
                 ["StopRule"] = $"≥ {RoundBMinEvaluations} evals and < {RoundBStopRelImprovement:P0} HV/fitness improvement over {RoundBStopWindow}",
-                ["ParetoFront"] = front.Select(Brief).ToList(), ["ParetoFeasibleOnly"] = feasFront,
+                ["ParetoFront"] = front.Select(Brief).ToList(), ["ParetoFeasibleOnly"] = feasFront, ["ParetoPool"] = "round A + round B (+ bound expansion)",
+                ["RoundAHypervolume"] = Hypervolume(roundA), ["RoundBHypervolume"] = Hypervolume(roundB), ["PooledHypervolume"] = Hypervolume(all),
                 ["Convergence"] = runs.ToDictionary(kv => kv.Key, kv => BestSoFar(kv.Value.Rows)),
                 ["BoundExpansion"] = expansion, ["Top6"] = topEntries,
                 ["RejectedByExactGate"] = rejected,
@@ -1108,13 +1307,21 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 plates = (LoadRun(Path.Combine(phase3Dir, $"round_a_{SealNoseV3Families.PlatesY}.json"))?.Rows ?? new List<V3EvalRow>())
                     .Where(r => r.Usable).OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).ToList();
             ExactGateFill p = FillWithExactGate(plates, 1, gate, log, null, "v3-B", maxChecks: 8);
-            ExactGateFill n = FillWithExactGate(ranked.Where(r => r.Family != SealNoseV3Families.PlatesY), 6 - p.Accepted.Count, gate, log, p.Checked, "v3-B",
+            foreach (var kv in p.Gates) gates[kv.Key] = kv.Value;
+            rejected.AddRange(p.Rejected);
+
+            // non-plates: feasible first — an infeasible design is never gate-checked while feasible champions exist
+            List<V3EvalRow> nonPlates = ranked.Where(r => r.Family != SealNoseV3Families.PlatesY).ToList();
+            List<V3EvalRow> feasNonPlates = DiverseOrder(nonPlates.Where(r => r.Feasible));
+            List<V3EvalRow> infeasNonPlates = nonPlates.Where(r => !r.Feasible).ToList();
+            const int nonPlateSlots = 5;
+            if (feasNonPlates.Count > 0)
+                return SelectFeasibleNonPlates(feasNonPlates, nonPlates, plates, p, nonPlateSlots, gate, log, rejected, gates);
+
+            ExactGateFill n = FillWithExactGate(infeasNonPlates, 6 - p.Accepted.Count, gate, log, p.Checked, "v3-B",
                 Math.Max(1, MaxExactGateChecksPerRound - p.Gates.Count));
-            foreach (ExactGateFill f in new[] { n, p })
-            {
-                rejected.AddRange(f.Rejected);
-                foreach (var kv in f.Gates) gates[kv.Key] = kv.Value;
-            }
+            rejected.AddRange(n.Rejected);
+            foreach (var kv in n.Gates) gates[kv.Key] = kv.Value;
             var res = n.Accepted.Concat(p.Accepted).ToList();
             if (res.Count < 6)
             {
@@ -1151,6 +1358,80 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                     res.Add(r); used.Add(r.Id); perFamCount[r.Family] = perFamCount.GetValueOrDefault(r.Family) + 1;
                     log($"[v3-B] exact gate best-effort fallback: {r.Id} ({r.Family}, feas={r.Feasible}, Q={r.RecoveredHeatW:F1}W, HR={r.HeatRecovery:P1}, ExactGatePassed=false, viol={Violations(r.Id)})");
                 }
+            }
+            return res;
+        }
+
+        /// <summary>Leak-free, wall ≥ 1.1 mm, lamella-free joints and bed fit at the checked exact gate (saddle / overhang voxels allowed).</summary>
+        private static bool LeakWallSafe(Dictionary<string, Dictionary<string, object?>> gates, string id) => gates.TryGetValue(id, out var g)
+            && g.TryGetValue("HotColdLeakVoxels", out var lk) && lk != null && Convert.ToInt64(lk) == 0
+            && g.TryGetValue("MeasuredMinWallMm", out var mw) && mw != null && Convert.ToDouble(mw) >= 1.1
+            && g.TryGetValue("JointHasLamellae", out var jl) && jl != null && !Convert.ToBoolean(jl)
+            && g.TryGetValue("FitsPrinterEnvelope", out var env) && env != null && Convert.ToBoolean(env);
+
+        private static long GateViolations(Dictionary<string, Dictionary<string, object?>> gates, string id) => gates.TryGetValue(id, out var g)
+            ? (g.TryGetValue("CoreOverhangVoxels", out var ov) && ov != null ? Convert.ToInt64(ov) : 999999L)
+              + (g.TryGetValue("CoreFloatingStarts", out var fl) && fl != null ? Convert.ToInt64(fl) : 999999L)
+            : 999999L;
+
+        /// <summary>
+        /// Non-plates slots when feasible candidates exist: strict exact gate on the FEASIBLE pool only (diversity-ordered),
+        /// then an honest best-effort backfill from feasible leak/wall/joint/bed-safe checked candidates (≤ 2 per family,
+        /// ≤ 4 slots unless all pool families are represented), then one representative of a still missing family.
+        /// </summary>
+        private static List<V3EvalRow> SelectFeasibleNonPlates(List<V3EvalRow> feas, List<V3EvalRow> nonPlates, List<V3EvalRow> plates, ExactGateFill p, int slots,
+            Func<V3EvalRow, XCrossFastGateReport> gate, Action<string> log, List<Dictionary<string, object?>> rejected, Dictionary<string, Dictionary<string, object?>> gates)
+        {
+            var checkedIds = new HashSet<string>(p.Checked, StringComparer.Ordinal);
+            void Merge(ExactGateFill f) { rejected.AddRange(f.Rejected); foreach (var kv in f.Gates) gates[kv.Key] = kv.Value; checkedIds.UnionWith(f.Checked); }
+            ExactGateFill strict = FillWithExactGate(feas, slots, gate, log, checkedIds, "v3-B", Math.Max(1, Math.Min(24, MaxExactGateChecksPerRound - p.Gates.Count)));
+            Merge(strict);
+            var acc = strict.Accepted.ToList();
+            var poolFams = nonPlates.Select(r => r.Family).Distinct(StringComparer.Ordinal).ToList();
+            int feasFams = feas.Select(r => r.Family).Distinct(StringComparer.Ordinal).Count();
+            int Count(string f) => acc.Count(r => r.Family == f);
+
+            if (acc.Count < slots)
+            {
+                List<V3EvalRow> safe = DiverseOrder(feas.Where(r => !acc.Contains(r) && LeakWallSafe(gates, r.Id))
+                    .OrderBy(r => GateViolations(gates, r.Id)));
+                foreach (V3EvalRow r in safe)
+                {
+                    int limit = poolFams.All(f => Count(f) > 0) ? slots : slots - 1;
+                    if (acc.Count >= Math.Min(slots, limit)) break;
+                    if (feasFams >= 2 && Count(r.Family) >= 2) continue;
+                    acc.Add(r);
+                    log($"[v3-B] exact gate best-effort (feasible): {r.Id} ({r.Family}, Q={r.RecoveredHeatW:F1}W, HR={r.HeatRecovery:P1}, ExactGatePassed=false, viol={GateViolations(gates, r.Id)})");
+                }
+            }
+            if (acc.Count < slots)
+            {
+                string? missing = poolFams.FirstOrDefault(f => Count(f) == 0);
+                if (missing != null)
+                {
+                    List<V3EvalRow> cands = nonPlates.Where(r => r.Family == missing && !checkedIds.Contains(r.Id))
+                        .OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).Take(4).ToList();
+                    ExactGateFill m = FillWithExactGate(cands, 1, gate, log, checkedIds, "v3-B", 4);
+                    Merge(m);
+                    V3EvalRow? rep = m.Accepted.FirstOrDefault()
+                        ?? cands.Concat(nonPlates.Where(r => r.Family == missing)).Where(r => LeakWallSafe(gates, r.Id))
+                            .OrderByDescending(r => r.Feasible).ThenBy(r => GateViolations(gates, r.Id)).ThenByDescending(r => r.Fitness).FirstOrDefault();
+                    if (rep != null)
+                    {
+                        acc.Add(rep);
+                        log($"[v3-B] family representative ({missing}): {rep.Id} (feas={rep.Feasible}, ExactGatePassed={(m.Accepted.Count > 0).ToString().ToLowerInvariant()})");
+                    }
+                }
+            }
+
+            var res = acc.ToList();
+            V3EvalRow? pr = p.Accepted.FirstOrDefault()
+                ?? plates.Where(r => LeakWallSafe(gates, r.Id)).OrderBy(r => GateViolations(gates, r.Id)).ThenByDescending(r => r.Fitness).FirstOrDefault()
+                ?? plates.FirstOrDefault();
+            if (pr != null)
+            {
+                res.Add(pr);
+                if (p.Accepted.Count == 0) log($"[v3-B] exact gate best-effort fallback (plates_y ref): {pr.Id} (ExactGatePassed=false, viol={GateViolations(gates, pr.Id)})");
             }
             return res;
         }
@@ -1211,7 +1492,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 (ProjectConfig pc, SimulationConfig sim) = LoadConfigs(repoRoot);
                 log($"[v3-B] {fam}: bounds expanded → {extraEvals} extra evaluations.");
                 extra[fam] = RunFamilyOptimization(pc, sim, es, "Pymoo", extraEvals, Math.Min(o.BatchSize, extraEvals), o.RandomSeed + 101,
-                    Path.Combine(outDir, $"round_b_bound_expansion_{fam}.json"), Path.Combine(outDir, "work", fam + "_expand"), eval, log, RoundBCheckpointEvery, source: "expand");
+                    Path.Combine(outDir, $"round_b_bound_expansion_{fam}.json"), Path.Combine(outDir, "work", fam + "_expand"), eval, log, RoundBCheckpointEvery, source: "expand",
+                    iterationOneAnchors: RoundBAnchors(es, run.Rows));
                 SaveJson(runsJson, extra);
             }
             report["Hits"] = hits;
@@ -1223,8 +1505,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
 
         private static void WriteFinalists(string outDir, List<V3EvalRow> ranked, string status, Dictionary<string, object?>? o8)
         {
-            V3EvalRow? plates = ranked.FirstOrDefault(r => r.Family == SealNoseV3Families.PlatesY);
-            List<V3EvalRow> fin = ranked.Where(r => r != plates).Take(3).ToList();
+            V3EvalRow? plates = ranked.Where(r => r.Family == SealNoseV3Families.PlatesY).OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).FirstOrDefault();
+            List<V3EvalRow> fin = PickDiverseFinalists(ranked.Where(r => r.Family != SealNoseV3Families.PlatesY), 3);
             SaveJson(Path.Combine(outDir, "finalists.json"), new
             {
                 GeneratedUtc = Now(), Status = status,
@@ -1281,8 +1563,12 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 V3FamilySetup s = RoundBSetup(aSetups[fam], null);
                 if (best != null) foreach (var kv in best.Parameters) if (s.BaseParameters.ContainsKey(kv.Key)) s.BaseParameters[kv.Key] = (float)kv.Value;
                 (ProjectConfig pc, SimulationConfig sim) = LoadConfigs(repoRoot);
+                IEnumerable<V3EvalRow> seedRows = top6.Where(r => r.Family == fam)
+                    .Concat(prev?.Rows ?? new List<V3EvalRow>())
+                    .Concat(RoundARows(Phase3Dir(repoRoot), fam));
                 V3OptimizationRun run = RunFamilyOptimization(pc, sim, s, "Pymoo", per, RoundBCheckpointEvery, 7,
-                    Path.Combine(p4, $"round_b_post_recal_{fam}.json"), Path.Combine(p4, "work", fam + "_post"), eval, log, RoundBCheckpointEvery, source: "postrecal");
+                    Path.Combine(p4, $"round_b_post_recal_{fam}.json"), Path.Combine(p4, "work", fam + "_post"), eval, log, RoundBCheckpointEvery, source: "postrecal",
+                    iterationOneAnchors: RoundBAnchors(s, seedRows));
                 post.AddRange(run.Rows.Where(r => r.Usable));
             }
 
@@ -1300,7 +1586,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             }
             List<V3EvalRow> ranked = rescored.Concat(post).Where(r => r.Usable).OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).ToList();
             V3EvalRow? platesRef = ranked.FirstOrDefault(r => r.Family == SealNoseV3Families.PlatesY) ?? rescored.FirstOrDefault(r => r.Family == SealNoseV3Families.PlatesY);
-            List<V3EvalRow> finalists = ranked.Where(r => r.Family != SealNoseV3Families.PlatesY).Take(3).ToList();
+            List<V3EvalRow> finalists = PickDiverseFinalists(ranked.Where(r => r.Family != SealNoseV3Families.PlatesY), 3);
 
             var o8 = new Dictionary<string, object?>();
             string dir = SealNoseMacroSolver_ProjectDir(repoRoot);

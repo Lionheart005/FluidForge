@@ -63,10 +63,25 @@
     - **Top-3 families advancing to Runde B:** `macro_tpms_hybrid`, `hybrid_morph`, `chevron_lamella` (with `plates_y` carried as CFD reference).
   - **Visual Sketch-Check PASSED (Plan §8):** Inspected `y = 0` longitudinal sections, `z = 0` cross-sections, and 3D `intertwined` renders (`hybrid_morph_opt_g09v08`, `macro_tpms_hybrid_opt_g06v10`, `chevron_lamella_opt_g06v05`, `plates_y_opt_g01v03`) — all show clear X-crossing, 4 correct ports, central diamond lamellae, smooth curved ducts, and twin intertwined exterior strands. Key PNGs archived in `src/projects/SealNoseHeatExchanger/logbook/media/v3/`.
   - **Honest printability note (0.5 mm exact gate):** All checked designs pass `0` leaks, `≥ 1.20 mm` wall, open joint rings, and printer bed envelope; `chevron_lamella` has `0` overhang voxels and `3` tiny rim floating voxels, `hybrid_morph` has `30–76` overhang/floating voxels in its inner TPMS core, and `macro_tpms_hybrid` has `~1300` TPMS saddle overhang/floating voxels. Reported honestly in `round_a_selection.json` and carried forward into Runde B & coupon test print instructions.
-- [ ] **Phase 4 (in progress):** Running Phase 4a (`v3_phase4_round_b` — `Pymoo` NSGA-II via `opt-py` with `3×2×4` local `MonotoneAxisWarp` + `LocalBiasField` + bound expansion + Top-6 selection), followed by Phase 4b (`v3_phase4_recal_polish` — Top-6 OpenFOAM slices + recalibration + gentle O8 `FieldFeedback`).
-- [ ] **Phase 5:** Mesh pilot (23 GiB RAM check), 3a core CHT (3 finalists + `plates_y` @ 2 flow rates), 3b full-part CHT (winner).
-- [ ] **Phase 6:** Hi-res export (`render/`, `print/`, `coupons/`), watertightness, STL-measured dimensions, direct STL renders + macros.
-- [ ] **Phase 7:** Docs (`README.md`, `design_summary.md`, `parts_list.md`, `PRINT_AND_ASSEMBLY.md`, `HULL_STYLE.md`), V2 cleanup, full test suite, final push.
+- [x] **Phase 4a (Runde B — `Pymoo 0.6.2` NSGA-II Spatial Freedom + Bound Expansion + Top-6 — DONE & VERIFIED):**
+  - First run exposed unseeded wild bounds (`CrossShape ±25 mm`, `Bias ±1.5 mm`, `Warp 0.5–2.0`) and non-pooled/mixed-feasibility Top-6 selection (`0/600` feasible). Fixed cleanly via Worker `Claude CLI (model=opus, effort=low, session_id=dc977ebf-2e59-4ad8-a20e-e3791ca9c7e4)` + Opus `medium` Delta Review `APPROVE` (`51a7a0a3-4f13-46d1-9b41-5d903edf32ea`) with calibration-fingerprint guard (`93/93` Release tests + CLI `--check VALID`, `0` core edits).
+  - **Clean Phase 4a Results (`1h 57m`, 100 % real `Pymoo 0.6.2` via `opt-py`, `0` fallbacks, `45–50` free parameters):**
+    - **Hypervolume strictly improved over Runde A:** **`40.10` (Runde A) → `40.76` (Runde B) → `40.92` (Pooled)**!
+    - **`macro_tpms_hybrid`:** **`111/200` feasible**, up to **`61.2 W` @ `50.4 %` HR** and **`65.5 %` HR** (`34.5 W`)!
+    - **`hybrid_morph`:** **`77/200` feasible**, up to **`65.1 W` @ `50.2 %` HR** and **`55.2 W` @ `59.8 %` HR** (utilizing real `Warp_Z0 = 0.90` + local `Bias` spatial grading)!
+    - **`chevron_lamella`:** `200` + `100` bound-expansion evals, up to `110.0 W` (`41.1 %` HR, `0` overhang voxels).
+    - **Top-6 exported for Phase 4b OpenFOAM core-sample recalibration (`6/6` `0` leaks, `wall ≥ 1.20 mm`, joint-clean, bed-safe):**
+      1. `hybrid_morph_spatial_nsga2_g08v06` (`hybrid_morph`, feasible, `65.1 W`, `50.2 %` HR, `Δp 20.23 Pa`)
+      2. `macro_tpms_hybrid_spatial_nsga2_g10v04` (`macro_tpms_hybrid`, feasible, `61.2 W`, `50.4 %` HR, `Δp 20.38 Pa`)
+      3. `hybrid_morph_spatial_nsga2_g09v17` (`hybrid_morph`, feasible, `55.2 W`, `59.8 %` HR, `Δp 20.85 Pa`)
+      4. `macro_tpms_hybrid_spatial_nsga2_g07v07` (`macro_tpms_hybrid`, feasible, `34.5 W`, `65.5 %` HR, `wall 1.44 mm`)
+      5. `chevron_lamella_spatial_nsga2_g03v13` (`chevron_lamella`, `107.5 W`, `39.6 %` HR, `ovh = 0`)
+      6. `plates_y_opt_g01v01` (`plates_y` reference, `91.9 W`, `29.6 %` HR, `ovh = 0`)
+    - Archived `pareto_round_b.png` in `src/projects/SealNoseHeatExchanger/logbook/media/v3/`.
+- [ ] **Phase 4b–6 (Autonomous Multi-Day Detached Chain — `run_v3_long_chain.sh`):**
+  - Resumable, lockfile-protected runner (`src/projects/SealNoseHeatExchanger/Exploration/run_v3_long_chain.sh`) covering `v3_phase4_recal_polish` → `v3_phase5_mesh_pilot` → `v3_phase5_cfd_3a` → `v3_phase5_cfd_3b` → `v3_phase6_export`, writing live status to `results/SealNoseHeatExchanger/v3_chain_status.json` and log to `results/SealNoseHeatExchanger/v3_chain.log`.
+  - Complete handover & Phase 7 analysis guide written in `src/projects/SealNoseHeatExchanger/ANALYSIS_HANDOVER_FOR_NEXT_AGENT.md` and `PRINT_AND_ASSEMBLY.md`.
+- [ ] **Phase 7 (Post-Chain Finalization by Next AI Agent):** Inspect final direct STL renders & `winner_summary.json`, finalize `README.md` / `design_summary.md` with real Phase 5/6 numbers, remove legacy V2 files, verify tests + 0 core diff, commit & push.
 
 ## 4. Risks & Watchdog Notes
 - 23 GiB RAM cap for OpenFOAM CHT → mandatory mesh-only pilot before Phase 5 3a/3b.
