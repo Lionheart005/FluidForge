@@ -78,8 +78,11 @@
       5. `chevron_lamella_spatial_nsga2_g03v13` (`chevron_lamella`, `107.5 W`, `39.6 %` HR, `ovh = 0`)
       6. `plates_y_opt_g01v01` (`plates_y` reference, `91.9 W`, `29.6 %` HR, `ovh = 0`)
     - Archived `pareto_round_b.png` in `src/projects/SealNoseHeatExchanger/logbook/media/v3/`.
-- [ ] **Phase 4b–6 (Autonomous Multi-Day Detached Chain — `run_v3_long_chain.sh`):**
-  - Resumable, lockfile-protected runner (`src/projects/SealNoseHeatExchanger/Exploration/run_v3_long_chain.sh`) covering `v3_phase4_recal_polish` → `v3_phase5_mesh_pilot` → `v3_phase5_cfd_3a` → `v3_phase5_cfd_3b` → `v3_phase6_export`, writing live status to `results/SealNoseHeatExchanger/v3_chain_status.json` and log to `results/SealNoseHeatExchanger/v3_chain.log`.
+- [ ] **Phase 4b–6 (RUNNING LIVE — Detached Autonomous Multi-Day Chain):**
+  - Launched detached at `2026-12-28T14:27:43+01:00` via `src/projects/SealNoseHeatExchanger/Exploration/run_v3_long_chain.sh` (**PID `2239325`**), lockfile `/tmp/sealnose_v3_chain.lock`.
+  - **Live Smoke-Verified at `14:32+01:00`:** `"State": "RUNNING"`, `"CurrentStage": "v3_phase4_recal_polish"`, Top-6 slice #1 (`v3_rB_hybrid_morph_spatial_nsga2_g08v06`) exported watertight (`True/True/True`, `111.6 s`) and `snappyHexMesh -overwrite` (`PID 2240465`) running cleanly at `94.4 %` CPU and `6.1 GiB / 23 GiB` RAM (`17 GiB` free).
+  - Stages queued automatically (100 % resumable): `v3_phase4_recal_polish` → `v3_phase5_mesh_pilot` → `v3_phase5_cfd_3a` → `v3_phase5_cfd_3b` → `v3_phase6_export` → auto-sync of `parts_list.md` & plots/renders into `logbook/media/v3/`.
+  - Live monitoring: `cat results/SealNoseHeatExchanger/v3_chain_status.json` & `tail -n 40 results/SealNoseHeatExchanger/v3_chain.log`.
   - Complete handover & Phase 7 analysis guide written in `src/projects/SealNoseHeatExchanger/ANALYSIS_HANDOVER_FOR_NEXT_AGENT.md` and `PRINT_AND_ASSEMBLY.md`.
 - [ ] **Phase 7 (Post-Chain Finalization by Next AI Agent):** Inspect final direct STL renders & `winner_summary.json`, finalize `README.md` / `design_summary.md` with real Phase 5/6 numbers, remove legacy V2 files, verify tests + 0 core diff, commit & push.
 
