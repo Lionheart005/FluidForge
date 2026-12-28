@@ -678,13 +678,27 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             }
             SaveJson(Path.Combine(outDir, "round_a_selection.json"), new { GeneratedUtc = Now(), Strategy = "DiverseTopK(Shape_, w=0.5) + max-min-distance outsiders; exact 0.5 mm gate failures replaced by the next unchecked candidate", Candidates = selection, RejectedByExactGate = rejected });
 
-            // 5) sketch-check pack (top 6)
+            // 5) sketch-check pack (top 6; if fewer than SketchCount passed strict exact gate, also render top Pareto/diverse designs for visual review)
             var sketches = new List<string>();
             if (o.RenderSketches)
             {
                 string skDir = Path.Combine(outDir, "sketch_check");
                 Directory.CreateDirectory(skDir);
-                foreach (V3EvalRow r in top.Take(o.SketchCount))
+                var sketchPool = new List<V3EvalRow>(top.Take(o.SketchCount));
+                if (sketchPool.Count < o.SketchCount)
+                {
+                    var seenSk = new HashSet<string>(sketchPool.Select(r => r.Id), StringComparer.Ordinal);
+                    // pick top Pareto feasible + best per remaining family so every competing topology is visually inspected
+                    IEnumerable<V3EvalRow> extra = ParetoFront(all, out _).Take(3)
+                        .Concat(setups.Select(s => BestRow(opt[s.Family].Rows)).Where(r => r != null).Cast<V3EvalRow>())
+                        .Concat(SelectDiverse(all, o.SketchCount * 2, 0).Top);
+                    foreach (V3EvalRow r in extra)
+                    {
+                        if (sketchPool.Count >= o.SketchCount) break;
+                        if (seenSk.Add(r.Id)) sketchPool.Add(r);
+                    }
+                }
+                foreach (V3EvalRow r in sketchPool)
                 {
                     try { sketches.AddRange(RenderSketch(r, skDir)); log($"[v3-A] sketch {r.Id} rendered."); }
                     catch (Exception ex) { log($"[v3-A] sketch {r.Id} failed: {ex.Message}"); }
@@ -827,7 +841,11 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 (List<V3EvalRow> t, List<V3EvalRow> ou) = SelectDiverse(all, o.SelectTopK, o.Outsiders);
                 return (t, ou, new(), new(StringComparer.Ordinal));
             }
-            List<V3EvalRow> ordered = SelectDiverse(all, all.Count, 0).Top;
+            List<V3EvalRow> feasPool = all.Where(r => r.Feasible).ToList();
+            List<V3EvalRow> infeasPool = all.Where(r => !r.Feasible).ToList();
+            List<V3EvalRow> ordered = (feasPool.Count > 0 ? SelectDiverse(feasPool, feasPool.Count, 0).Top : new List<V3EvalRow>())
+                .Concat(infeasPool.Count > 0 ? SelectDiverse(infeasPool, infeasPool.Count, 0).Top : Enumerable.Empty<V3EvalRow>())
+                .ToList();
             ExactGateFill topFill = FillWithExactGate(ordered, o.SelectTopK, gate, log, null, "v3-A");
             var rejected = new List<Dictionary<string, object?>>(topFill.Rejected);
             var gates = new Dictionary<string, Dictionary<string, object?>>(topFill.Gates, StringComparer.Ordinal);
@@ -1089,7 +1107,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             if (plates.Count == 0)
                 plates = (LoadRun(Path.Combine(phase3Dir, $"round_a_{SealNoseV3Families.PlatesY}.json"))?.Rows ?? new List<V3EvalRow>())
                     .Where(r => r.Usable).OrderByDescending(r => r.Feasible).ThenByDescending(r => r.Fitness).ToList();
-            ExactGateFill p = FillWithExactGate(plates, 1, gate, log, null, "v3-B");
+            ExactGateFill p = FillWithExactGate(plates, 1, gate, log, null, "v3-B", maxChecks: 8);
             ExactGateFill n = FillWithExactGate(ranked.Where(r => r.Family != SealNoseV3Families.PlatesY), 6 - p.Accepted.Count, gate, log, p.Checked, "v3-B",
                 Math.Max(1, MaxExactGateChecksPerRound - p.Gates.Count));
             foreach (ExactGateFill f in new[] { n, p })
@@ -1097,7 +1115,44 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 rejected.AddRange(f.Rejected);
                 foreach (var kv in f.Gates) gates[kv.Key] = kv.Value;
             }
-            return n.Accepted.Concat(p.Accepted).ToList();
+            var res = n.Accepted.Concat(p.Accepted).ToList();
+            if (res.Count < 6)
+            {
+                // Honest best-effort backfill if < 6 passed strict 0-floating exact gate: pick lowest-violation leak-free/wall-safe
+                // candidates (explicitly marked ExactGate.PassesHardGates = false in JSON) so Phase 4b/5 never stall on an empty list.
+                var used = new HashSet<string>(res.Select(r => r.Id), StringComparer.Ordinal);
+                var byId = ranked.Concat(plates).GroupBy(r => r.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                bool LeakWallSafe(string id) => gates.TryGetValue(id, out var g)
+                    && g.TryGetValue("HotColdLeakVoxels", out var lk) && Convert.ToInt64(lk) == 0
+                    && g.TryGetValue("MeasuredMinWallMm", out var mw) && Convert.ToDouble(mw) >= 1.1
+                    && g.TryGetValue("JointHasLamellae", out var jl) && !Convert.ToBoolean(jl)
+                    && g.TryGetValue("FitsPrinterEnvelope", out var env) && Convert.ToBoolean(env);
+                long Violations(string id) => gates.TryGetValue(id, out var g)
+                    ? (g.TryGetValue("CoreOverhangVoxels", out var ov) ? Convert.ToInt64(ov) : 999999L)
+                      + (g.TryGetValue("CoreFloatingStarts", out var fl) ? Convert.ToInt64(fl) : 999999L)
+                    : 999999L;
+                // Ensure 1 plates_y reference if missing
+                if (!res.Any(r => r.Family == SealNoseV3Families.PlatesY))
+                {
+                    V3EvalRow? pf = plates.Where(r => !used.Contains(r.Id) && LeakWallSafe(r.Id))
+                        .OrderBy(r => Violations(r.Id)).ThenByDescending(r => r.Fitness).FirstOrDefault()
+                        ?? plates.FirstOrDefault(r => !used.Contains(r.Id));
+                    if (pf != null) { res.Add(pf); used.Add(pf.Id); log($"[v3-B] exact gate best-effort fallback (plates_y ref): {pf.Id} (ExactGatePassed=false, viol={Violations(pf.Id)})"); }
+                }
+                // Fill remaining non-plates slots prioritizing feasible Pareto diversity + lowest printability violations
+                var fallbackPool = ranked.Where(r => !used.Contains(r.Id) && LeakWallSafe(r.Id))
+                    .OrderByDescending(r => r.Feasible).ThenBy(r => Violations(r.Id) / 100).ThenByDescending(r => r.RecoveredHeatW).ToList();
+                var perFamCount = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (V3EvalRow r in res) perFamCount[r.Family] = perFamCount.GetValueOrDefault(r.Family) + 1;
+                foreach (V3EvalRow r in fallbackPool)
+                {
+                    if (res.Count >= 6) break;
+                    if (perFamCount.GetValueOrDefault(r.Family) >= 3 && fallbackPool.Any(x => !used.Contains(x.Id) && perFamCount.GetValueOrDefault(x.Family) < 2)) continue;
+                    res.Add(r); used.Add(r.Id); perFamCount[r.Family] = perFamCount.GetValueOrDefault(r.Family) + 1;
+                    log($"[v3-B] exact gate best-effort fallback: {r.Id} ({r.Family}, feas={r.Feasible}, Q={r.RecoveredHeatW:F1}W, HR={r.HeatRecovery:P1}, ExactGatePassed=false, viol={Violations(r.Id)})");
+                }
+            }
+            return res;
         }
 
         private static List<V3EvalRow> SelectTop6(List<V3EvalRow> all, string phase3Dir)

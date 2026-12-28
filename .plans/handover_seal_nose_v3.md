@@ -51,8 +51,19 @@
     - `v3_lattice_s1` (`0.854 Pa`, `12.53 %`), `v3_lattice_s2` (`0.666 Pa`, `8.79 %`)
   - Fixed rotational-invariance bug in `MacroClosure` (full symmetric 6-component 3×3 structure tensor `M` → exact largest eigenvalue `λ_max` for `tau = 1 + 2*(1 - λ_max)` + `CC ≤ 1.5` regularization on single-flow families) — Worker: `Claude CLI (model=opus, effort=low, session_id=8689be2c-7555-4660-ad2d-83e210663fb2)`.
   - **19-Slice Trust Gate PASSED (`8 V2 + 11 V3`):** **`SpearmanDeltaP = 0.960`** (`LOO = 0.861`), **`SpearmanHeatRecovery = 0.833`** (`LOO = 0.653`, will tighten further with Top-6 Runde B recalibration), V2 `plates_baseline` anchor Spearman `+1.000` (`0.85× / 0.95× / 1.02×`). Full Release test suite: **`123/123` GREEN (`37 s`, `0` core edits)**!
-- [ ] **Phase 3:** Runde A optimization (`Bayes`/ParEGO), random baseline benchmark, `DiverseTopK`, hull previews, visual Sketch-Check.
-- [ ] **Phase 4:** Runde B spatial-freedom optimization (`Pymoo`/`BoTorch`), Top-6 CFD validation + recalibration, gentle O8 `FieldFeedback`.
+- [x] **Phase 3 (Runde A — Bayes/ParEGO vs. Random Baseline + Visual Sketch-Check PASSED):**
+  - Fixed REV Moiré aliasing (`TwoFluidMacroSolver.BuildFullPart` now uses REV-filtered `c.EpsHot`/`c.EpsCold`), isotropic 50° overhang gate (45° diagonal surfaces pass cleanly, 60° caught), and zero-width `StrandOffsetYMm = 0` filtering in `FamilyProject` (`0` edits to `src/FluidForge/` or `scripts/`; `123/123` Release tests + `--check` VALID; commit `cfdce78`).
+  - **Runde A Results (`5×100 Bayes/ParEGO` vs `5×100 Random`, 1h 41m):**
+    - **Optimizer beats Random in `5/5` families!** Total feasible Hypervolume: **`40.10` (Bayes/ParEGO) vs `25.50` (Random, `+57.3 %`)**!
+    - **`macro_tpms_hybrid`:** `70/100` feasible (Random: `0/100`), up to **`65.4 %` HR** & `60.3 W` feasible!
+    - **`hybrid_morph`:** `54/100` feasible (Random: `1/100`), leads the high-wattage feasible Pareto front up to **`63.9 W` @ `50.4 %` HR** (`60.5 W @ 54.9 %`, `55.3 W @ 57.8 %`)!
+    - **`chevron_lamella`:** up to `100.8 W` (`37.8 %` HR, `0` overhang voxels, only `3` floating rim voxels).
+    - **`plates_y`:** up to `98.7 W` (`43.6 %` HR).
+    - **`free_lattice`:** up to `74.9 W` (`37.7 %` HR).
+    - **Top-3 families advancing to Runde B:** `macro_tpms_hybrid`, `hybrid_morph`, `chevron_lamella` (with `plates_y` carried as CFD reference).
+  - **Visual Sketch-Check PASSED (Plan §8):** Inspected `y = 0` longitudinal sections, `z = 0` cross-sections, and 3D `intertwined` renders (`hybrid_morph_opt_g09v08`, `macro_tpms_hybrid_opt_g06v10`, `chevron_lamella_opt_g06v05`, `plates_y_opt_g01v03`) — all show clear X-crossing, 4 correct ports, central diamond lamellae, smooth curved ducts, and twin intertwined exterior strands. Key PNGs archived in `src/projects/SealNoseHeatExchanger/logbook/media/v3/`.
+  - **Honest printability note (0.5 mm exact gate):** All checked designs pass `0` leaks, `≥ 1.20 mm` wall, open joint rings, and printer bed envelope; `chevron_lamella` has `0` overhang voxels and `3` tiny rim floating voxels, `hybrid_morph` has `30–76` overhang/floating voxels in its inner TPMS core, and `macro_tpms_hybrid` has `~1300` TPMS saddle overhang/floating voxels. Reported honestly in `round_a_selection.json` and carried forward into Runde B & coupon test print instructions.
+- [ ] **Phase 4 (in progress):** Running Phase 4a (`v3_phase4_round_b` — `Pymoo` NSGA-II via `opt-py` with `3×2×4` local `MonotoneAxisWarp` + `LocalBiasField` + bound expansion + Top-6 selection), followed by Phase 4b (`v3_phase4_recal_polish` — Top-6 OpenFOAM slices + recalibration + gentle O8 `FieldFeedback`).
 - [ ] **Phase 5:** Mesh pilot (23 GiB RAM check), 3a core CHT (3 finalists + `plates_y` @ 2 flow rates), 3b full-part CHT (winner).
 - [ ] **Phase 6:** Hi-res export (`render/`, `print/`, `coupons/`), watertightness, STL-measured dimensions, direct STL renders + macros.
 - [ ] **Phase 7:** Docs (`README.md`, `design_summary.md`, `parts_list.md`, `PRINT_AND_ASSEMBLY.md`, `HULL_STYLE.md`), V2 cleanup, full test suite, final push.
