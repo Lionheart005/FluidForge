@@ -112,23 +112,24 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
     /// <summary>Accumulated sub-samples of one macro cell (sums; finalised by <see cref="MacroClosure.Finalize"/>).</summary>
     public struct ClosureSums
     {
-        public float N, EpsHot, EpsCold, WetHot, WetCold, Exchange, Mxx, Myy, Mzz, MWeight;
+        public float N, EpsHot, EpsCold, WetHot, WetCold, Exchange, Mxx, Myy, Mzz, Mxy, Mxz, Myz, MWeight;
 
         public void Add(in ClosureSums o)
         {
             N += o.N; EpsHot += o.EpsHot; EpsCold += o.EpsCold; WetHot += o.WetHot; WetCold += o.WetCold; Exchange += o.Exchange;
-            Mxx += o.Mxx; Myy += o.Myy; Mzz += o.Mzz; MWeight += o.MWeight;
+            Mxx += o.Mxx; Myy += o.Myy; Mzz += o.Mzz; Mxy += o.Mxy; Mxz += o.Mxz; Myz += o.Myz; MWeight += o.MWeight;
         }
     }
 
     /// <summary>
     /// Local closure state of one macro cell (SI units): porosities, separator (heat-exchange) area per volume
     /// <c>ExchangeAreaPerM</c> [m²/m³], wetted area densities, hydraulic diameters, wall, the diagonal of the wall-normal
-    /// structure tensor <c>M = ⟨n ⊗ n⟩</c> (trace 1) and the tortuosity proxy <c>τ = 1 + 2·(1 − max M_ii)</c> ∈ [1, 2.33].
+    /// structure tensor <c>M = ⟨n ⊗ n⟩</c> (trace 1), its largest eigenvalue λ_max ∈ [1/3, 1] (rotation invariant) and the
+    /// tortuosity proxy <c>τ = 1 + 2·(1 − λ_max)</c> ∈ [1, 2.33] (= 1 for flat plates at ANY orientation).
     /// </summary>
     public readonly record struct ClosureCell(
         float EpsHot, float EpsCold, float ExchangeAreaPerM, float WetHotPerM, float WetColdPerM,
-        float DhHotM, float DhColdM, float WallM, Vector3 M, float Tortuosity);
+        float DhHotM, float DhColdM, float WallM, Vector3 M, float Tortuosity, float LambdaMax = 1f);
 
     /// <summary>
     /// Macro closure of the porous overlap region from direct local SDF sampling (3×3×3 sub-samples per macro cell):
@@ -208,6 +209,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
                         r.Mxx += wh * nh.X * nh.X + wc * nc.X * nc.X;
                         r.Myy += wh * nh.Y * nh.Y + wc * nc.Y * nc.Y;
                         r.Mzz += wh * nh.Z * nh.Z + wc * nc.Z * nc.Z;
+                        r.Mxy += wh * nh.X * nh.Y + wc * nc.X * nc.Y;
+                        r.Mxz += wh * nh.X * nh.Z + wc * nc.X * nc.Z;
+                        r.Myz += wh * nh.Y * nh.Z + wc * nc.Y * nc.Z;
                         r.MWeight += wh + wc;
                     }
             return r;
@@ -224,11 +228,37 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
             float wh = 1000f * s.WetHot / n, wc = 1000f * s.WetCold / n, ex = 1000f * s.Exchange / n;
             float dh = wh > 1e-3f ? MathF.Min(MaxDhM, 4f * eh / wh) : MaxDhM;
             float dc = wc > 1e-3f ? MathF.Min(MaxDhM, 4f * ec / wc) : MaxDhM;
-            Vector3 m = s.MWeight > 1e-6f ? new Vector3(s.Mxx, s.Myy, s.Mzz) / s.MWeight : new Vector3(1f / 3f);
-            float tr = m.X + m.Y + m.Z;
-            if (tr > 1e-6f) m /= tr;
-            float tau = 1f + 2f * (1f - MathF.Max(m.X, MathF.Max(m.Y, m.Z)));
-            return new ClosureCell(eh, ec, ex, wh, wc, dh, dc, wallMm * 1e-3f, m, Math.Clamp(tau, 1f, 7f / 3f));
+            Vector3 m = new(1f / 3f);
+            float lMax = 1f / 3f;
+            if (s.MWeight > 1e-6f)
+            {
+                double w = s.MWeight, a = s.Mxx / w, b = s.Myy / w, c = s.Mzz / w, d = s.Mxy / w, e = s.Mxz / w, f = s.Myz / w;
+                double tr = a + b + c;
+                if (tr > 1e-9) { a /= tr; b /= tr; c /= tr; d /= tr; e /= tr; f /= tr; }
+                m = new Vector3((float)a, (float)b, (float)c);
+                lMax = (float)LargestEigenvalue(a, b, c, d, e, f);
+            }
+            lMax = Math.Clamp(lMax, 1f / 3f, 1f);
+            float tau = 1f + 2f * (1f - lMax);
+            return new ClosureCell(eh, ec, ex, wh, wc, dh, dc, wallMm * 1e-3f, m, Math.Clamp(tau, 1f, 7f / 3f), lMax);
+        }
+
+        /// <summary>
+        /// Largest eigenvalue of the symmetric 3×3 matrix [[a, d, e], [d, b, f], [e, f, c]] (closed-form trigonometric
+        /// solution, Smith 1961; exact, rotation invariant).
+        /// </summary>
+        public static double LargestEigenvalue(double a, double b, double c, double d, double e, double f)
+        {
+            double p1 = d * d + e * e + f * f;
+            if (p1 < 1e-18) return Math.Max(a, Math.Max(b, c));
+            double q = (a + b + c) / 3.0;
+            double p2 = (a - q) * (a - q) + (b - q) * (b - q) + (c - q) * (c - q) + 2.0 * p1;
+            double p = Math.Sqrt(p2 / 6.0);
+            if (p < 1e-15) return q;
+            double ba = (a - q) / p, bb = (b - q) / p, bc = (c - q) / p, bd = d / p, be = e / p, bf = f / p;
+            double det = ba * (bb * bc - bf * bf) - bd * (bd * bc - bf * be) + be * (bd * bf - bb * be);
+            double r = Math.Clamp(det / 2.0, -1.0, 1.0);
+            return q + 2.0 * p * Math.Cos(Math.Acos(r) / 3.0);
         }
 
         /// <summary>Analytic closure of ideal parallel plates (normal y): wall w, gap g (alternating hot/cold layers).</summary>
@@ -320,6 +350,11 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
             return FamilyMap.TryGetValue(f, out string? m) ? m : f;
         }
 
+        /// <summary>Upper bound of the fitted Forchheimer factor CC.</summary>
+        public const double MaxCC = 1.5;
+        /// <summary>Prior value / weight of CC for families measured at a single flow rate only.</summary>
+        public const double CcPrior = 0.25, CcPriorWeight = 0.5;
+
         public static MacroCalibrationReport Calibrate(IReadOnlyList<CalibrationReference> references, MacroPredictor predictor, MacroCalibration start,
             int maxEvaluationsPerFit = 120, double hrSigma = 0.03, double priorWeight = 0.02)
         {
@@ -334,7 +369,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
                 FamilyClosureParams s0 = start.Get(family);
                 if (pts.Count == 0) return s0;
                 double[] x0 = { Math.Log(s0.CK), Math.Log(s0.CC + 0.05), Math.Log(s0.CNu) };
-                FamilyClosureParams Make(double[] x) => s0 with { CK = Math.Exp(x[0]), CC = Math.Max(0, Math.Exp(x[1]) - 0.05), CNu = Math.Exp(x[2]) };
+                // CC regularisation: with a single flow rate CK and CC are collinear → weak prior towards CC = 0.25 and a hard
+                // cap CC ≤ 1.5; with ≥ 2 distinct mass flows the Forchheimer term is identifiable (cap only).
+                bool singleFlow = pts.Select(p => Math.Round(p.MassFlowKgS, 6)).Distinct().Count() < 2;
+                FamilyClosureParams Make(double[] x) => s0 with { CK = Math.Exp(x[0]), CC = Math.Clamp(Math.Exp(x[1]) - 0.05, 0, MaxCC), CNu = Math.Exp(x[2]) };
                 double Obj(double[] x)
                 {
                     FamilyClosureParams p = Make(x);
@@ -347,6 +385,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger.Macro
                         sum += Sq(Math.Log(dp / r.CfdDeltaPPa)) + Sq((hr - r.CfdHeatRecovery) / hrSigma);
                     }
                     for (int i = 0; i < 3; i++) sum += priorWeight * Sq(x[i] - x0[i]);
+                    if (singleFlow) sum += CcPriorWeight * Sq(x[1] - Math.Log(CcPrior + 0.05));
                     return sum;
                 }
                 return Make(NelderMead(Obj, x0, 0.35, maxEvaluationsPerFit));

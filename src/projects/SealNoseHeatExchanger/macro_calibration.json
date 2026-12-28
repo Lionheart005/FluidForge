@@ -1,23 +1,404 @@
 {
-  "Version": 1,
-  "Source": "Start calibration from the 8 converged V2 40-mm OpenFOAM CHT slices (.old/results/SealNoseHeatExchanger_v2/phase3/slice_cfd_results.json, m = 5.02 g/s, Air_5C).",
-  "Notes": "Start values only. CK: CFD/O6 pressure-drop ratio of the nearest V2 family x 2 (CK = 2 is the exact laminar parallel-plate value); CNu: CFD/O6 heat-recovery ratio. To be re-fitted with MacroCalibrator against the new V3 OpenFOAM slices in Phase 2C (incl. oblique / cross inflow).",
-  "Default": { "CK": 2.6, "CC": 0.6, "CNu": 1.1, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
+  "Version": 4,
+  "Source": "MacroCalibrator fit on 8 V2 \u002B 11 V3 OpenFOAM CHT slices (\u00D8110 \u00D7 40 mm, K2b \u002B GAMG, 1.2 mm / [1,1] / 600 it), 2026-12-28.",
+  "Notes": "Spearman \u0394p 0.960 / HR 0.833; LOO \u0394p 0.861 / HR 0.653; trust gate (\u2265 0.7) PASSED.",
+  "Default": {
+    "CK": 2.6,
+    "CC": 0.6,
+    "CNu": 1.1,
+    "AnisotropyPower": 1,
+    "DuctLossFactor": 1
+  },
   "Families": {
-    "plates_y": { "CK": 2.5, "CC": 0.5, "CNu": 1.0, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
-    "chevron_lamella": { "CK": 2.9, "CC": 0.7, "CNu": 1.15, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
-    "macro_tpms_hybrid": { "CK": 5.4, "CC": 0.8, "CNu": 1.2, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
-    "hybrid_morph": { "CK": 4.2, "CC": 0.8, "CNu": 1.15, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 },
-    "free_lattice": { "CK": 3.0, "CC": 0.7, "CNu": 1.1, "AnisotropyPower": 1.0, "DuctLossFactor": 1.0 }
+    "plates_y": {
+      "CK": 3.4275855173511918,
+      "CC": 0.28711982208576,
+      "CNu": 1.4840277643548359,
+      "AnisotropyPower": 1,
+      "DuctLossFactor": 1
+    },
+    "chevron_lamella": {
+      "CK": 2.8117489125869293,
+      "CC": 1.5,
+      "CNu": 1.4911819894886038,
+      "AnisotropyPower": 1,
+      "DuctLossFactor": 1
+    },
+    "macro_tpms_hybrid": {
+      "CK": 9.682643553464867,
+      "CC": 0.2605649746531738,
+      "CNu": 1.4890576115812661,
+      "AnisotropyPower": 1,
+      "DuctLossFactor": 1
+    },
+    "hybrid_morph": {
+      "CK": 7.380100530499132,
+      "CC": 0.2617790588708684,
+      "CNu": 1.2917162284623478,
+      "AnisotropyPower": 1,
+      "DuctLossFactor": 1
+    },
+    "free_lattice": {
+      "CK": 4.292825140094543,
+      "CC": 0.2956625016512997,
+      "CNu": 1.2076871772191906,
+      "AnisotropyPower": 1,
+      "DuctLossFactor": 1
+    }
   },
   "References": [
-    { "Id": "bio_lamella_ribbon_s025", "Family": "bio_lamella_ribbon", "CfdDeltaPPa": 3.792, "CfdHeatRecovery": 0.3406859, "MassFlowKgS": 0.0050164, "Note": "V2 slice (O6 dp 3.545 Pa, HR 0.281)" },
-    { "Id": "branching_gills_s014", "Family": "branching_gills", "CfdDeltaPPa": 6.734667, "CfdHeatRecovery": 0.30673409, "MassFlowKgS": 0.0050165, "Note": "V2 slice (O6 dp 4.020 Pa, HR 0.218)" },
-    { "Id": "hybrid_morph_s008", "Family": "hybrid_morph", "CfdDeltaPPa": 18.92075, "CfdHeatRecovery": 0.2979637, "MassFlowKgS": 0.0050172, "Note": "V2 slice (O6 dp 4.352 Pa, HR 0.234)" },
-    { "Id": "macro_tpms_hybrid_s011", "Family": "macro_tpms_hybrid", "CfdDeltaPPa": 16.498417, "CfdHeatRecovery": 0.367918, "MassFlowKgS": 0.005017, "Note": "V2 slice (O6 dp 5.154 Pa, HR 0.289)" },
-    { "Id": "macro_tpms_hybrid_s015", "Family": "macro_tpms_hybrid", "CfdDeltaPPa": 7.698, "CfdHeatRecovery": 0.37317482, "MassFlowKgS": 0.0050166, "Note": "V2 slice, V2 winner (O6 dp 3.316 Pa, HR 0.316)" },
-    { "Id": "plates_baseline_s006", "Family": "plates_baseline", "CfdDeltaPPa": 2.693, "CfdHeatRecovery": 0.3014793, "MassFlowKgS": 0.0050164, "Note": "V2 slice (O6 dp 2.064 Pa, HR 0.298)" },
-    { "Id": "plates_baseline_s012", "Family": "plates_baseline", "CfdDeltaPPa": 2.031, "CfdHeatRecovery": 0.2809463, "MassFlowKgS": 0.0050163, "Note": "V2 slice (O6 dp 1.710 Pa, HR 0.287)" },
-    { "Id": "plates_baseline_s021", "Family": "plates_baseline", "CfdDeltaPPa": 1.774, "CfdHeatRecovery": 0.26129553, "MassFlowKgS": 0.0050163, "Note": "V2 slice (O6 dp 1.653 Pa, HR 0.275)" }
+    {
+      "Id": "bio_lamella_ribbon_s025",
+      "Family": "bio_lamella_ribbon",
+      "CfdDeltaPPa": 3.792,
+      "CfdHeatRecovery": 0.3406859,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "PitchMm": 3.568418293698759,
+        "WaveAmpMm": 5.337913320962156,
+        "WavePeriodMm": 31.641373001873507,
+        "OrganicNoiseMm": 3.208701766386943,
+        "BreathAmp": 0.11440949760113794,
+        "TwistDegPerMm": -0.4052411825849582,
+        "WallMm": 1.3823007040885926,
+        "Seed": 25,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "branching_gills_s014",
+      "Family": "branching_gills",
+      "CfdDeltaPPa": 6.734667,
+      "CfdHeatRecovery": 0.30673409,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "HubRadiusMm": 6.505258520886354,
+        "N0": 10,
+        "SwayDeg": 17.219324863930666,
+        "RippleAmp": 0.2028438829251819,
+        "TwistDegPerMm": -0.22850657516595926,
+        "WallMm": 1.287255327693381,
+        "Seed": 14,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "hybrid_morph_s008",
+      "Family": "hybrid_morph",
+      "CfdDeltaPPa": 18.92075,
+      "CfdHeatRecovery": 0.2979637,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "MorphMode": 3,
+        "BlendSplit": 0.6059473094018442,
+        "TransitionWidthMm": 18.978965296207065,
+        "ScaleFactor": 0.8635334539308507,
+        "TwistDegPerMm": 0.09825441992273182,
+        "WallMm": 1.1663339149386325,
+        "Seed": 8,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "macro_tpms_hybrid_s011",
+      "Family": "macro_tpms_hybrid",
+      "CfdDeltaPPa": 16.498417,
+      "CfdHeatRecovery": 0.367918,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "KindWeightGyroid": 0.4722561488659155,
+        "KindWeightSchwarzD": 0.7519985170142737,
+        "KindWeightSplitP": 0.22092083214856575,
+        "CellSizeMm": 8.890032332072717,
+        "StretchZ": 2.3713838476296827,
+        "OrganicWarpMm": 0.9035283065567329,
+        "TwistDegPerMm": -0.30209652933206443,
+        "WallMm": 1.1200287600385328,
+        "Seed": 11,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "macro_tpms_hybrid_s015",
+      "Family": "macro_tpms_hybrid",
+      "CfdDeltaPPa": 7.698,
+      "CfdHeatRecovery": 0.37317482,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "KindWeightGyroid": 0.23479183470785503,
+        "KindWeightSchwarzD": 0.9807052727748448,
+        "KindWeightSplitP": 0.13525188273507732,
+        "CellSizeMm": 8.978959117356819,
+        "StretchZ": 3.3747207201770753,
+        "OrganicWarpMm": 0.5332024030144207,
+        "TwistDegPerMm": 0.3394976764169268,
+        "WallMm": 1.1143163634200455,
+        "Seed": 15,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "plates_baseline_s006",
+      "Family": "plates_baseline",
+      "CfdDeltaPPa": 2.693,
+      "CfdHeatRecovery": 0.3014793,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "PitchMm": 3.4310020689962233,
+        "RotationDeg": 126.4040003103676,
+        "WallMm": 1.3444242812502878,
+        "Seed": 6,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "plates_baseline_s012",
+      "Family": "plates_baseline",
+      "CfdDeltaPPa": 2.031,
+      "CfdHeatRecovery": 0.2809463,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "PitchMm": 3.5766662527926854,
+        "RotationDeg": 50.1338625863533,
+        "WallMm": 1.1578474078133572,
+        "Seed": 12,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "plates_baseline_s021",
+      "Family": "plates_baseline",
+      "CfdDeltaPPa": 1.774,
+      "CfdHeatRecovery": 0.26129553,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V2 slice",
+      "Parameters": {
+        "PitchMm": 3.760078058909514,
+        "RotationDeg": 45.16482632387774,
+        "WallMm": 1.1154510503736126,
+        "Seed": 21,
+        "FlowM3h": 15,
+        "IsV2": 1
+      }
+    },
+    {
+      "Id": "v3_plates_y_fine",
+      "Family": "plates_y",
+      "CfdDeltaPPa": 2.0739998817443848,
+      "CfdHeatRecovery": 0.2629188299179077,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: plates_y fine pitch, axial",
+      "Parameters": {
+        "PitchMm": 3.8,
+        "WallMm": 1.2,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_plates_y_coarse",
+      "Family": "plates_y",
+      "CfdDeltaPPa": 0.7900000214576721,
+      "CfdHeatRecovery": 0.13392393290996552,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: plates_y coarse pitch, axial",
+      "Parameters": {
+        "PitchMm": 6.4,
+        "WallMm": 1.2,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_chevron_fine",
+      "Family": "chevron_lamella",
+      "CfdDeltaPPa": 2.256999969482422,
+      "CfdHeatRecovery": 0.25741347670555115,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: chevron fine",
+      "Parameters": {
+        "PitchMm": 4.2,
+        "WaveAmplitudeMm": 1.2,
+        "WaveLengthMm": 20,
+        "WaveAngleDeg": 25,
+        "WallMm": 1.2,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_chevron_coarse",
+      "Family": "chevron_lamella",
+      "CfdDeltaPPa": 1.8511667251586914,
+      "CfdHeatRecovery": 0.1603519320487976,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: chevron coarse",
+      "Parameters": {
+        "PitchMm": 6,
+        "WaveAmplitudeMm": 2.2,
+        "WaveLengthMm": 24,
+        "WaveAngleDeg": 40,
+        "WallMm": 1.25,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_chevron_fine_q25",
+      "Family": "chevron_lamella",
+      "CfdDeltaPPa": 4.4039998054504395,
+      "CfdHeatRecovery": 0.18784233927726746,
+      "MassFlowKgS": 0.00836111111111111,
+      "Note": "V3 slice: second flow rate 25 m\u00B3/h (Forchheimer C)",
+      "Parameters": {
+        "PitchMm": 4.2,
+        "WaveAmplitudeMm": 1.2,
+        "WaveLengthMm": 20,
+        "WaveAngleDeg": 25,
+        "WallMm": 1.2,
+        "Seed": 0,
+        "FlowM3h": 25,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_tpms_large",
+      "Family": "macro_tpms_hybrid",
+      "CfdDeltaPPa": 3.3929998874664307,
+      "CfdHeatRecovery": 0.244879812002182,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: large TPMS cells",
+      "Parameters": {
+        "CellSizeMm": 13.5,
+        "StretchZ": 2.8,
+        "WallMm": 1.25,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_tpms_oblique35",
+      "Family": "macro_tpms_hybrid",
+      "CfdDeltaPPa": 16.9685001373291,
+      "CfdHeatRecovery": 0.2956579327583313,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: 35\u00B0 tilted cells vs. axial flow (direction anisotropy)",
+      "Parameters": {
+        "TiltXZDeg": 35,
+        "CellSizeMm": 11,
+        "StretchZ": 2.6,
+        "WallMm": 1.25,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_hybrid_m0",
+      "Family": "hybrid_morph",
+      "CfdDeltaPPa": 5.614999771118164,
+      "CfdHeatRecovery": 0.2920669913291931,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: morph mode 0",
+      "Parameters": {
+        "MorphMode": 0,
+        "BlendSplit": 0.5,
+        "ScaleFactor": 1,
+        "WallMm": 1.25,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_hybrid_m2",
+      "Family": "hybrid_morph",
+      "CfdDeltaPPa": 4.64900016784668,
+      "CfdHeatRecovery": 0.3226037621498108,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: morph mode 2",
+      "Parameters": {
+        "MorphMode": 2,
+        "BlendSplit": 0.5,
+        "ScaleFactor": 1.15,
+        "WallMm": 1.25,
+        "Seed": 0,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_lattice_s1",
+      "Family": "free_lattice",
+      "CfdDeltaPPa": 0.8539999723434448,
+      "CfdHeatRecovery": 0.1252586394548416,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: free lattice seed 1",
+      "Parameters": {
+        "L00": 0.3779,
+        "L01": -0.1987,
+        "L02": -0.0388,
+        "L03": -0.4816,
+        "L04": -0.168,
+        "L05": 0.2157,
+        "L06": 0.0565,
+        "L07": 0.5062,
+        "L08": 0.5208,
+        "L09": -0.4844,
+        "L10": 0.4145,
+        "L11": -0.3203,
+        "CellScaleMm": 14,
+        "WallMm": 1.25,
+        "Seed": 1,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    },
+    {
+      "Id": "v3_lattice_s2",
+      "Family": "free_lattice",
+      "CfdDeltaPPa": 0.6660000085830688,
+      "CfdHeatRecovery": 0.08788219839334488,
+      "MassFlowKgS": 0.005016666666666667,
+      "Note": "V3 slice: free lattice seed 2",
+      "Parameters": {
+        "L00": -0.5733,
+        "L01": 0.4361,
+        "L02": -0.2586,
+        "L03": -0.5872,
+        "L04": 0.4064,
+        "L05": 0.5332,
+        "L06": 0.0854,
+        "L07": 0.4474,
+        "L08": 0.3448,
+        "L09": 0.1801,
+        "L10": 0.4495,
+        "L11": 0.272,
+        "CellScaleMm": 18,
+        "WallMm": 1.25,
+        "Seed": 2,
+        "FlowM3h": 15,
+        "IsV2": 0
+      }
+    }
   ]
 }
