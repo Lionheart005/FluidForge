@@ -116,6 +116,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public double PeakChildRamGb { get; set; } = double.NaN;
         public double PeakSelfRamGb { get; set; } = double.NaN;
         public bool TimedOut { get; set; }
+        /// <summary>y ≥ 0 half model (ymin = symmetry, half flow; TotalHeatW scaled ×2).</summary>
+        public bool HalfYSymmetry { get; set; }
         public string ResultGrade { get; set; } = ResultGrading.Exploration;
         public string? Error { get; set; }
         public string FinishedUtc { get; set; } = "";
@@ -211,6 +213,24 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         public static readonly TimeSpan MeshPilotWallClock = TimeSpan.FromMinutes(45);
         public static readonly TimeSpan CoreCfdWallClock = TimeSpan.FromHours(4);
         public static readonly TimeSpan FullCfdWallClock = TimeSpan.FromHours(8);
+        public static readonly TimeSpan Stage3aFullWallClock = TimeSpan.FromHours(9);
+        public static readonly TimeSpan Stage3aHalfWallClock = TimeSpan.FromHours(5);
+        public static readonly TimeSpan Stage3bWallClock = TimeSpan.FromHours(10);
+        public const string StageCoreHalfYValidation = "3a_core_halfY_validation";
+
+        /// <summary>True for an RSS (OOM) kill of the sampler ("killed: …"), false for timeouts / solver errors.</summary>
+        public static bool IsOomKill(string? error) => error != null && error.StartsWith("killed:", StringComparison.Ordinal);
+
+        /// <summary>Full-vs-half model validation (reviewer requirement) at the same flow.</summary>
+        public static Dictionary<string, object?> HalfModelValidation(V3CfdPoint full, V3CfdPoint half) => new()
+        {
+            ["CandidateId"] = full.CandidateId, ["FlowM3h"] = full.FlowM3h,
+            ["Full"] = new { full.HeatRecovery, full.PressureDropPa, full.EnergyBalanceErrorPct, full.TotalHeatW, full.Cells },
+            ["Half"] = new { half.HeatRecovery, half.PressureDropPa, half.EnergyBalanceErrorPct, half.TotalHeatW, half.Cells, half.Error },
+            ["HalfValid"] = half.HasCfd,
+            ["DeltaHrPctPts"] = half.HasCfd ? (half.HeatRecovery - full.HeatRecovery) * 100.0 : double.NaN,
+            ["DeltaDpRelPct"] = half.HasCfd && full.PressureDropPa != 0 ? (half.PressureDropPa - full.PressureDropPa) / full.PressureDropPa * 100.0 : double.NaN
+        };
         public const int MaxCellsCore = 12_000_000;
         public const int MaxCellsFull = 15_000_000;
         public const float MinGapCells = 5f;
@@ -384,7 +404,16 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// perpendicular on <c>z = ±(hc + 20)</c>. <see cref="StageFull"/>: A + B + C, ports on <c>z = +ZTop</c> / <c>z = −ZBot</c>.
         /// <see cref="StageHead"/> / <see cref="StageFoot"/>: §6.2 fallback pieces (joint plane ↔ fan / DN100 ports).
         /// </summary>
-        public static (Func<Vector3, float> Hot, Func<Vector3, float> Cold, Vector3 Min, Vector3 Max) StageFluids(XCrossAssemblySdfs a, string stage, float stubMm = CoreStubLengthMm)
+        public static (Func<Vector3, float> Hot, Func<Vector3, float> Cold, Vector3 Min, Vector3 Max) StageFluids(XCrossAssemblySdfs a, string stage, float stubMm = CoreStubLengthMm, bool halfY = false)
+        {
+            var full = StageFluidsFull(a, stage, stubMm);
+            if (!halfY) return full;
+            // y ≥ 0 half model (symmetry plane y = 0 → OpenFOAM patch ymin = symmetry)
+            Func<Vector3, float> h = full.Hot, c = full.Cold;
+            return (q => MathF.Max(h(q), -q.Y), q => MathF.Max(c(q), -q.Y), new Vector3(full.Min.X, 0f, full.Min.Z), full.Max);
+        }
+
+        private static (Func<Vector3, float> Hot, Func<Vector3, float> Cold, Vector3 Min, Vector3 Max) StageFluidsFull(XCrossAssemblySdfs a, string stage, float stubMm)
         {
             XCrossParams p = a.Params;
             float hc = p.HalfCoreMm;
@@ -445,17 +474,18 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// descriptor (incl. a verified PA12 background seed point in mm).
         /// </summary>
         public static Dictionary<string, object?> ExportStageStls(XCrossAssemblySdfs a, string stage, string outDir, float voxelMm = PilotExportVoxelMm,
-            float gapMm = 3.2f, float wallMm = 1.2f)
+            float gapMm = 3.2f, float wallMm = 1.2f, bool halfY = false)
         {
-            (Func<Vector3, float> hot, Func<Vector3, float> cold, Vector3 min, Vector3 max) = StageFluids(a, stage);
+            (Func<Vector3, float> hot, Func<Vector3, float> cold, Vector3 min, Vector3 max) = StageFluids(a, stage, CoreStubLengthMm, halfY);
             Directory.CreateDirectory(outDir);
             HiresExportOptions opt = CfdExportOptions(voxelMm);
             var sw = Stopwatch.StartNew();
             TwoFluidHiresExporter.ExportSdfSlabbed(hot, min, max, Path.Combine(outDir, "hot.stl"), opt);
             TwoFluidHiresExporter.ExportSdfSlabbed(cold, min, max, Path.Combine(outDir, "cold.stl"), opt);
             // the secant projection overshoots kinks (cap rim) by up to ~¼ voxel → snap onto the exact patch planes
-            HiresStlStats sh = ClampStlZ(Path.Combine(outDir, "hot.stl"), min.Z, max.Z);
-            HiresStlStats sc = ClampStlZ(Path.Combine(outDir, "cold.stl"), min.Z, max.Z);
+            (float yLo, float yHi) = halfY ? (0f, max.Y) : (float.MinValue, float.MaxValue);
+            HiresStlStats sh = ClampStl(Path.Combine(outDir, "hot.stl"), min.Z, max.Z, yLo, yHi);
+            HiresStlStats sc = ClampStl(Path.Combine(outDir, "cold.stl"), min.Z, max.Z, yLo, yHi);
             StlWatertightnessReport wh = TwoFluidHiresExporter.CheckBinaryStlWatertightness(sh.Path, bucketCount: 32);
             StlWatertightnessReport wc = TwoFluidHiresExporter.CheckBinaryStlWatertightness(sc.Path, bucketCount: 32);
             float tol = MathF.Max(0.3f, 1.5f * voxelMm);
@@ -471,7 +501,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             {
                 ["Stage"] = stage, ["Exporter"] = "O12_ExportSdfSlabbed", ["VoxelSizeMm"] = voxelMm, ["ExportRuntimeSec"] = sw.Elapsed.TotalSeconds,
                 ["HydraulicDiameterMm"] = 2f * gapMm, ["GapMm"] = gapMm, ["WallMm"] = wallMm,
-                ["ReynoldsReferenceAreaMm2"] = 0.5f * JointChannelAreaMm2(a.Params),
+                ["ReynoldsReferenceAreaMm2"] = (halfY ? 0.25f : 0.5f) * JointChannelAreaMm2(a.Params),
+                ["HalfYSymmetry"] = halfY,
                 ["HotVolumeMm3"] = sh.VolumeMm3, ["ColdVolumeMm3"] = sc.VolumeMm3,
                 ["HotTriangles"] = sh.TriangleCount, ["ColdTriangles"] = sc.TriangleCount,
                 ["HotOpenEdges"] = wh.OpenEdges, ["HotNonManifoldEdges"] = wh.NonManifoldEdges,
@@ -501,7 +532,10 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// Rewrites a binary STL in place with every vertex z clamped to [<paramref name="zMin"/>, <paramref name="zMax"/>]. Pure
         /// per-vertex map → bit-identical shared vertices stay identical (watertightness preserved). Returns fresh stats.
         /// </summary>
-        public static HiresStlStats ClampStlZ(string path, float zMin, float zMax)
+        public static HiresStlStats ClampStlZ(string path, float zMin, float zMax) => ClampStl(path, zMin, zMax, float.MinValue, float.MaxValue);
+
+        /// <summary>Like <see cref="ClampStlZ"/>, additionally clamping y to [<paramref name="yMin"/>, <paramref name="yMax"/>] (half model).</summary>
+        public static HiresStlStats ClampStl(string path, float zMin, float zMax, float yMin, float yMax)
         {
             string tmp = path + ".clamp.tmp";
             ulong n = 0;
@@ -511,7 +545,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             {
                 foreach (StlTriangle t in SealNoseStlRenderer.StreamStl(path))
                 {
-                    Vector3 C(Vector3 v) => new(v.X, v.Y, Math.Clamp(v.Z, zMin, zMax));
+                    Vector3 C(Vector3 v) => new(v.X, Math.Clamp(v.Y, yMin, yMax), Math.Clamp(v.Z, zMin, zMax));
                     var c = new StlTriangle(C(t.A), C(t.B), C(t.C));
                     w.WriteTriangle(c);
                 }
@@ -566,6 +600,66 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 else if (r.IsSolid) r.InsidePoint = new[] { seedMm.X * 1e-3f, seedMm.Y * 1e-3f, seedMm.Z * 1e-3f };
             }
             return o;
+        }
+
+        /// <summary>
+        /// y ≥ 0 half model: turns the <c>ymin</c> patch of every region into a <c>symmetry</c> patch — in
+        /// <c>constant/&lt;region&gt;/polyMesh/boundary</c> (type + inGroups only; nFaces/startFace and every other patch
+        /// untouched) and in every field file of <c>0/&lt;region&gt;/</c> (whole <c>ymin</c> block → <c>type symmetry;</c>).
+        /// Idempotent. Project-local text patch (no FluidForge core change).
+        /// </summary>
+        public static void ApplyYMinSymmetry(string caseDir)
+        {
+            string constant = Path.Combine(caseDir, "constant");
+            if (Directory.Exists(constant))
+                foreach (string region in Directory.GetDirectories(constant))
+                {
+                    string b = Path.Combine(region, "polyMesh", "boundary");
+                    if (!File.Exists(b)) continue;
+                    string txt = File.ReadAllText(b);
+                    string patched = PatchYminBlocks(txt, body =>
+                    {
+                        string s = System.Text.RegularExpressions.Regex.Replace(body, @"(?<![\w])type\s+[^;]*;", "type            symmetry;");
+                        return System.Text.RegularExpressions.Regex.Replace(s, @"(?<![\w])inGroups\s+[^;]*;", "inGroups        1(symmetry);");
+                    });
+                    if (patched != txt) File.WriteAllText(b, patched);
+                }
+            string zero = Path.Combine(caseDir, "0");
+            if (Directory.Exists(zero))
+                foreach (string region in Directory.GetDirectories(zero))
+                    foreach (string f in Directory.GetFiles(region))
+                    {
+                        string txt;
+                        try { txt = File.ReadAllText(f); } catch { continue; }
+                        if (!txt.Contains("ymin", StringComparison.Ordinal)) continue;
+                        string patched = PatchYminBlocks(txt, _ => "\n        type            symmetry;\n    ");
+                        if (patched != txt) File.WriteAllText(f, patched);
+                    }
+        }
+
+        /// <summary>Replaces the body (between the braces) of every <c>ymin { … }</c> block via <paramref name="patch"/>.</summary>
+        private static string PatchYminBlocks(string text, Func<string, string> patch)
+        {
+            var rx = new System.Text.RegularExpressions.Regex(@"(?<![\w.$""])ymin\s*\{");
+            var sb = new System.Text.StringBuilder();
+            int pos = 0;
+            while (true)
+            {
+                System.Text.RegularExpressions.Match m = rx.Match(text, pos);
+                if (!m.Success) break;
+                int open = m.Index + m.Length - 1, depth = 0, close = -1;
+                for (int i = open; i < text.Length; i++)
+                {
+                    if (text[i] == '{') depth++;
+                    else if (text[i] == '}' && --depth == 0) { close = i; break; }
+                }
+                if (close < 0) break;
+                sb.Append(text, pos, open + 1 - pos);
+                sb.Append(patch(text.Substring(open + 1, close - open - 1)));
+                pos = close;
+            }
+            sb.Append(text, pos, text.Length - pos);
+            return sb.ToString();
         }
 
         private static (float DhM, float ARefM2, Vector3 SeedMm) ReadStageDescriptor(string stlDir)
@@ -639,21 +733,22 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
         /// (processor*, time dirs) are deleted after metric extraction.
         /// </summary>
         public static V3CfdPoint RunChtPoint(string repoRoot, string stlDir, string caseDir, V3CfdCandidate c, string stage, string label, float flowM3h, SealNoseCfdSettings s,
-            bool keepLatestTime = true, TimeSpan? maxWallClock = null)
+            bool keepLatestTime = true, TimeSpan? maxWallClock = null, bool halfY = false, string? reuseMeshFromCaseDir = null)
         {
             maxWallClock ??= stage == StageFull ? FullCfdWallClock : CoreCfdWallClock;
             using var sampler = new ProcessTreeRssSampler(HardRamLimitGiB, maxWallClock, EmergencyTotalRamGiB);
             var pt = new V3CfdPoint
             {
                 CandidateId = c.Id, Family = c.Family, IsPlatesReference = c.IsPlatesReference, Stage = stage, Label = label, FlowM3h = flowM3h,
-                BaseCellSizeMm = s.BaseCellSizeMm, Attempts = 1
+                BaseCellSizeMm = s.BaseCellSizeMm, Attempts = 1, HalfYSymmetry = halfY
             };
             var sw = Stopwatch.StartNew();
-            s.VolumeFlowM3S = flowM3h / 3600f;
+            // half model: half of the flow per fluid passes the y ≥ 0 half (Δp, HR, EB are intensive → 1:1)
+            s.VolumeFlowM3S = flowM3h / 3600f * (halfY ? 0.5f : 1f);
             s.CleanupHeavyFiles = true;
             ProcessTreeRssSampler.ReleaseManagedMemory();
             sampler.Start();
-            SealNoseCfdRecord r1 = SolveOnce(repoRoot, stlDir, caseDir, s, reuseMesh: false);
+            SealNoseCfdRecord r1 = SolveOnce(repoRoot, stlDir, caseDir, s, reuseMesh: false, halfY: halfY, reuseMeshFromCaseDir: reuseMeshFromCaseDir);
             SealNoseCfdRecord r = r1;
             string? reason = sampler.TimedOut || sampler.Killed ? null : SealNoseCfdRunner.NeedsRetry(r1, s);
             if (reason != null)
@@ -662,7 +757,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 SealNoseCfdSettings rs = s.ConservativeRetry();
                 rs.VolumeFlowM3S = s.VolumeFlowM3S;
                 ProcessTreeRssSampler.ReleaseManagedMemory();
-                SealNoseCfdRecord r2 = SolveOnce(repoRoot, stlDir, caseDir, rs, reuseMesh: meshOk);
+                SealNoseCfdRecord r2 = SolveOnce(repoRoot, stlDir, caseDir, rs, reuseMesh: meshOk, halfY: halfY);
                 if (meshOk) r2.CellCount = r1.CellCount;
                 pt.Attempts = 2;
                 r = !r2.HasCfd && r1.HasCfd ? r1 : r2;
@@ -680,7 +775,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             pt.PressureDropPa = r.CfdPressureDropPa;
             pt.PressureDropHotPa = r.Metrics.GetValueOrDefault(OpenFoamChtPostProcessor.FluidPressureDropKey("hot"), float.NaN);
             pt.PressureDropColdPa = r.Metrics.GetValueOrDefault(OpenFoamChtPostProcessor.FluidPressureDropKey("cold"), float.NaN);
-            pt.TotalHeatW = r.CfdTotalHeatTransferW;
+            pt.TotalHeatW = halfY ? (float.IsFinite(r.CfdTotalHeatTransferW) ? 2f * r.CfdTotalHeatTransferW : float.NaN) : r.CfdTotalHeatTransferW;
             pt.EnergyBalanceErrorPct = r.CfdEnergyBalanceErrorPct;
             pt.OrphanFaces = r.CfdOrphanInterfaceFaces;
             pt.Cells = r.CellCount;
@@ -691,7 +786,44 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             return pt;
         }
 
-        private static SealNoseCfdRecord SolveOnce(string repoRoot, string stlDir, string caseDir, SealNoseCfdSettings s, bool reuseMesh)
+        /// <summary>True when <paramref name="caseDir"/> holds a split CHT mesh (constant/{hot,cold,solid}/polyMesh/boundary).</summary>
+        public static bool HasReusableMesh(string? caseDir)
+            => caseDir != null && Directory.Exists(caseDir)
+               && new[] { "hot", "cold", "solid" }.All(r => File.Exists(Path.Combine(caseDir, "constant", r, "polyMesh", "boundary")));
+
+        /// <summary>Total cell count of a split CHT mesh from the <c>owner</c> headers (<c>nCells:</c> note), 0 if unknown.</summary>
+        public static int CountMeshCells(string caseDir)
+        {
+            int total = 0;
+            string constant = Path.Combine(caseDir, "constant");
+            if (!Directory.Exists(constant)) return 0;
+            foreach (string region in Directory.GetDirectories(constant))
+            {
+                string owner = Path.Combine(region, "polyMesh", "owner");
+                if (!File.Exists(owner)) continue;
+                try
+                {
+                    using var rd = new StreamReader(owner);
+                    for (int i = 0; i < 30 && rd.ReadLine() is { } line; i++)
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(line, @"nCells:\s*(\d+)");
+                        if (m.Success) { total += int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture); break; }
+                    }
+                }
+                catch { /* header unreadable */ }
+            }
+            return total;
+        }
+
+        private static void CopyDirectory(string src, string dst)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (string f in Directory.GetFiles(src)) File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), overwrite: true);
+            foreach (string d in Directory.GetDirectories(src)) CopyDirectory(d, Path.Combine(dst, Path.GetFileName(d)));
+        }
+
+        private static SealNoseCfdRecord SolveOnce(string repoRoot, string stlDir, string caseDir, SealNoseCfdSettings s, bool reuseMesh,
+            bool halfY = false, string? reuseMeshFromCaseDir = null)
         {
             var rec = new SealNoseCfdRecord { Id = Path.GetFileName(caseDir), BaseCellSizeMm = s.BaseCellSizeMm, SurfaceLevelMax = s.SurfaceLevelMax };
             try
@@ -703,11 +835,31 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 config.MpiCores = Math.Max(1, s.MpiCores);
                 var runner = new OpenFoamProcessRunner();
                 OpenFoamOptions effective;
-                if (reuseMesh)
+                bool fromOther = !reuseMesh && reuseMeshFromCaseDir != null && HasReusableMesh(reuseMeshFromCaseDir)
+                                 && Path.GetFullPath(reuseMeshFromCaseDir) != Path.GetFullPath(caseDir);
+                if (fromOther)
+                {
+                    // mesh reuse from another flow point: copy constant/ + cht_metadata.json, rewrite 0/ + system/ (no snappyHexMesh)
+                    if (Directory.Exists(caseDir)) Directory.Delete(caseDir, true);
+                    Directory.CreateDirectory(caseDir);
+                    CopyDirectory(Path.Combine(reuseMeshFromCaseDir!, "constant"), Path.Combine(caseDir, "constant"));
+                    string meta = Path.Combine(reuseMeshFromCaseDir!, "cht_metadata.json");
+                    if (File.Exists(meta)) File.Copy(meta, Path.Combine(caseDir, "cht_metadata.json"), overwrite: true);
+                    string decomp = Path.Combine(reuseMeshFromCaseDir!, "system", "decomposeParDict");
+                    if (File.Exists(decomp)) { Directory.CreateDirectory(Path.Combine(caseDir, "system")); File.Copy(decomp, Path.Combine(caseDir, "system", "decomposeParDict"), overwrite: true); }
+                    effective = options;
+                    OpenFoamChtCaseWriter.WriteCase(caseDir, effective, maxSolverIterations: Math.Max(1, s.MaxIterations));
+                    if (halfY) ApplyYMinSymmetry(caseDir);
+                    rec.CellCount = CountMeshCells(caseDir);
+                    rec.CfdOrphanInterfaceFaces = 0;
+                    rec.DeviationNote += " | mesh reused from " + Path.GetFileName(reuseMeshFromCaseDir!.TrimEnd(Path.DirectorySeparatorChar));
+                }
+                else if (reuseMesh)
                 {
                     SealNoseCfdRunner.CleanupHeavyFiles(repoRoot, caseDir, keepLatestTime: false);
                     effective = options;
                     OpenFoamChtCaseWriter.WriteCase(caseDir, effective, maxSolverIterations: Math.Max(1, s.MaxIterations));
+                    if (halfY) ApplyYMinSymmetry(caseDir);
                     rec.CfdOrphanInterfaceFaces = 0;
                 }
                 else
@@ -721,6 +873,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                     rec.CellCount = mesh.TotalCells;
                     rec.CfdOrphanInterfaceFaces = mesh.InterfaceAudit?.OrphanFaces ?? -1;
                     if (!mesh.Success) throw new InvalidOperationException($"CHT meshing failed: {mesh.FailureReason}");
+                    if (halfY) ApplyYMinSymmetry(caseDir);
                 }
                 var model = new ModelRecord();
                 new OpenFoamSimpleSolver(effective, runner).Solve(caseDir, model, config, caseDir);
@@ -871,6 +1024,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             List<V3CfdPoint> points = LoadPoints(json);
             string root = Path.Combine(Phase5Dir(repoRoot), "cfd_3a");
 
+            // #1 non-plates finalist: full core (+ half-model validation); other non-plates finalists: y ≥ 0 half model
+            string? primaryId = cands.FirstOrDefault(c => !c.IsPlatesReference)?.Id;
+            Dictionary<string, object?>? halfValidation = null;
             foreach (V3CfdCandidate c in cands)
             {
                 if (!double.IsFinite(c.MacroQM3h))
@@ -879,24 +1035,67 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                     catch (Exception ex) { log($"[v3-p5b] {c.Id}: macro evaluation failed ({ex.Message}) → 15 m³/h centre."); }
                 }
                 (float q1, float q2) = FlowPair(c.MacroQM3h);
-                string stlDir = Path.Combine(root, "stl", c.Id);
+                bool primary = c.Id == primaryId;
+                bool half = !c.IsPlatesReference && !primary;
+                string KeyOf(float q) => new V3CfdPoint { CandidateId = c.Id, Stage = StageCore, FlowM3h = q }.Key;
+                // resume: an existing half-model point or a full-core OOM at q1 of #1 → half model
+                if (points.Any(p => p.CandidateId == c.Id && p.Stage == StageCore && p.HalfYSymmetry)) half = true;
+                if (primary && points.Any(p => p.Key == KeyOf(q1) && !p.HalfYSymmetry && IsOomKill(p.Error))) half = true;
+                string? prevCase = null;
                 foreach ((float q, string label) in new[] { (q1, "low"), (q2, "high") })
                 {
-                    string key = new V3CfdPoint { CandidateId = c.Id, Stage = StageCore, FlowM3h = q }.Key;
-                    if (points.Any(p => p.Key == key && p.HasCfd)) { log($"[v3-p5b] {key}: done, skipped."); continue; }
-                    if (!File.Exists(Path.Combine(stlDir, "descriptor.json")))
+                    string key = KeyOf(q);
+                    string CaseOf(bool h) => Path.Combine(root, "cases", h ? Inv($"{c.Id}_halfY_{q:F2}") : Inv($"{c.Id}_{q:F2}"));
+                    V3CfdPoint? done = points.FirstOrDefault(p => p.Key == key && p.HasCfd);
+                    if (done != null) { prevCase = CaseOf(done.HalfYSymmetry); log($"[v3-p5b] {key}: done, skipped."); continue; }
+                    V3CfdPoint pt = Run3aPoint(c, q, label, half, prevCase);
+                    if (primary && !half && label == "low" && IsOomKill(pt.Error))
                     {
-                        (float gap, float wall) = GapAndWall(c);
-                        ExportStageStls(BuildAssembly(c, hull), StageCore, stlDir, PilotExportVoxelMm, gap, wall);
+                        log(Inv($"[v3-p5b] {c.Id}: full core OOM at {q:F2} m³/h ({pt.Error}) → automatic fallback to the y ≥ 0 half model."));
+                        half = true;
+                        points.RemoveAll(p => p.Key == key);
+                        points.Add(pt);
+                        SavePoints(json, points, cands);
+                        pt = Run3aPoint(c, q, label, true, null);
                     }
-                    log(Inv($"[v3-p5b] {c.Id} core 3a @ {q:F2} m³/h ({label}, Q_pred {c.MacroQM3h:F2}) ..."));
-                    V3CfdPoint pt = RunChtPoint(repoRoot, stlDir, Path.Combine(root, "cases", Inv($"{c.Id}_{q:F2}")), c, StageCore, label, q,
-                        Phase5Settings(pilot.ChosenBaseCellSizeMmCore, false));
                     points.RemoveAll(p => p.Key == key);
                     points.Add(pt);
                     SavePoints(json, points, cands);
-                    log(Inv($"[v3-p5b] {key}: HR {pt.HeatRecovery:F4}, Δp {pt.PressureDropPa:F2} Pa, EB {pt.EnergyBalanceErrorPct:F2} %, orphans {pt.OrphanFaces}, {pt.Cells:N0} cells, {pt.RuntimeSec:F0} s {pt.Error}"));
+                    prevCase = HasReusableMesh(CaseOf(half)) ? CaseOf(half) : null;
+                    log(Inv($"[v3-p5b] {key}{(half ? " (halfY)" : "")}: HR {pt.HeatRecovery:F4}, Δp {pt.PressureDropPa:F2} Pa, EB {pt.EnergyBalanceErrorPct:F2} %, orphans {pt.OrphanFaces}, {pt.Cells:N0} cells, {pt.RuntimeSec:F0} s {pt.Error}"));
                 }
+
+                // reviewer requirement: direct full-vs-half validation on #1 at q1
+                V3CfdPoint? fullLo = points.FirstOrDefault(p => p.Key == KeyOf(q1) && p.HasCfd && !p.HalfYSymmetry);
+                if (primary && fullLo != null)
+                {
+                    string vKey = new V3CfdPoint { CandidateId = c.Id, Stage = StageCoreHalfYValidation, FlowM3h = q1 }.Key;
+                    V3CfdPoint? hv = points.FirstOrDefault(p => p.Key == vKey && p.HasCfd);
+                    if (hv == null)
+                    {
+                        hv = Run3aPoint(c, q1, "halfY_validation", true, null, StageCoreHalfYValidation);
+                        points.RemoveAll(p => p.Key == vKey);
+                        points.Add(hv);
+                        SavePoints(json, points, cands);
+                        log(Inv($"[v3-p5b] {vKey}: HR {hv.HeatRecovery:F4}, Δp {hv.PressureDropPa:F2} Pa, EB {hv.EnergyBalanceErrorPct:F2} % {hv.Error}"));
+                    }
+                    halfValidation = HalfModelValidation(fullLo, hv);
+                }
+            }
+
+            V3CfdPoint Run3aPoint(V3CfdCandidate c, float q, string label, bool halfY, string? reuseFrom, string stage = StageCore)
+            {
+                string stlDir = Path.Combine(root, "stl", halfY ? c.Id + "_halfY" : c.Id);
+                if (!File.Exists(Path.Combine(stlDir, "descriptor.json")))
+                {
+                    (float gap, float wall) = GapAndWall(c);
+                    ExportStageStls(BuildAssembly(c, hull), StageCore, stlDir, PilotExportVoxelMm, gap, wall, halfY);
+                }
+                string caseDir = Path.Combine(root, "cases", halfY ? Inv($"{c.Id}_halfY_{q:F2}") : Inv($"{c.Id}_{q:F2}"));
+                if (reuseFrom != null && Path.GetFullPath(reuseFrom) == Path.GetFullPath(caseDir)) reuseFrom = null;
+                log(Inv($"[v3-p5b] {c.Id} core 3a{(halfY ? " y≥0 half model" : " full")} @ {q:F2} m³/h ({label}, Q_pred {c.MacroQM3h:F2}){(reuseFrom != null ? ", mesh reused" : "")} ..."));
+                return RunChtPoint(repoRoot, stlDir, caseDir, c, stage, label, q, Phase5Settings(pilot.ChosenBaseCellSizeMmCore, false),
+                    maxWallClock: halfY ? Stage3aHalfWallClock : Stage3aFullWallClock, halfY: halfY, reuseMeshFromCaseDir: reuseFrom);
             }
 
             // fits + operating points + winner
@@ -905,7 +1104,8 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             {
                 List<V3CfdPoint> cp = points.Where(p => p.CandidateId == c.Id && p.Stage == StageCore && p.HasCfd).OrderBy(p => p.FlowM3h).ToList();
                 var row = new Dictionary<string, object?> { ["Id"] = c.Id, ["Family"] = c.Family, ["IsPlatesReference"] = c.IsPlatesReference, ["MacroQM3h"] = c.MacroQM3h,
-                    ["MacroRecoveredHeatW"] = c.MacroRecoveredHeatW, ["MacroHeatRecovery"] = c.MacroHeatRecovery, ["Points"] = cp.Count };
+                    ["MacroRecoveredHeatW"] = c.MacroRecoveredHeatW, ["MacroHeatRecovery"] = c.MacroHeatRecovery, ["Points"] = cp.Count,
+                    ["HalfYSymmetry"] = cp.Any(p => p.HalfYSymmetry) };
                 if (cp.Count >= 2)
                 {
                     V3CfdPoint lo = cp.First(), hi = cp.Last();
@@ -922,14 +1122,54 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 rows.Add(row);
             }
             var usable = rows.Where(r => r.ContainsKey("OperatingPoint")).ToList();
-            List<Dictionary<string, object?>> pool = usable.Where(r => (bool)r["PassesGates"]! && !(bool)r["IsPlatesReference"]!).ToList();
+            List<Dictionary<string, object?>> nonPlates = usable.Where(r => !(bool)r["IsPlatesReference"]!).ToList();
+            if (nonPlates.Count == 0)
+            {
+                // no silent plates_y winner fallback
+                SavePoints(json, points, cands, new Dictionary<string, object?>
+                {
+                    ["GeneratedUtc"] = Now(), ["Phase"] = "v3_phase5_cfd_3a", ["Candidates"] = rows, ["WinnerId"] = null,
+                    ["HalfModelValidation"] = halfValidation,
+                    ["Note"] = "no non-plates finalist produced 2 valid CFD points — plates_y reference NOT promoted"
+                });
+                throw new InvalidOperationException("Stage 3a: no non-plates finalist produced 2 valid CFD points — refusing to promote plates_y reference as V3 winner.");
+            }
+            List<Dictionary<string, object?>> pool = nonPlates.Where(r => (bool)r["PassesGates"]!).ToList();
             bool gatesMet = pool.Count > 0;
-            if (!gatesMet) pool = usable.Where(r => !(bool)r["IsPlatesReference"]!).ToList();
-            if (pool.Count == 0) pool = usable;
+            if (!gatesMet) pool = nonPlates;
             V3CfdOperatingPoint Op(Dictionary<string, object?> r) => (V3CfdOperatingPoint)r["OperatingPoint"]!;
             var front = pool.Where(x => !pool.Any(y => !ReferenceEquals(x, y) && Op(y).RecoveredHeatW >= Op(x).RecoveredHeatW && Op(y).HeatRecovery >= Op(x).HeatRecovery
                                                      && (Op(y).RecoveredHeatW > Op(x).RecoveredHeatW || Op(y).HeatRecovery > Op(x).HeatRecovery))).ToList();
             Dictionary<string, object?>? win = front.OrderByDescending(r => Op(r).RecoveredHeatW).FirstOrDefault();
+            bool winIsHalf = win != null && (bool)(win["HalfYSymmetry"] ?? false);
+            bool rankingUncertain = false;
+            string halfErrorNote = halfValidation == null
+                ? "Half-model validation unavailable (error unknown — full-core #1 did not complete validation pair)."
+                : "Half-model error measured on hybrid_morph #1 (lower bound for chiral TPMS families).";
+            if (winIsHalf)
+            {
+                if (halfValidation == null || !(bool)(halfValidation["HalfValid"] ?? false))
+                {
+                    rankingUncertain = true;
+                    halfErrorNote = "RankingUncertain: half-model winner selected without valid full-vs-half validation (error unknown); cross-check Stage 3b full-core against full-core #1.";
+                }
+                else
+                {
+                    double errHrPts = Math.Abs(Convert.ToDouble(halfValidation["DeltaHrPctPts"], CultureInfo.InvariantCulture));
+                    double errDpPct = Math.Abs(Convert.ToDouble(halfValidation["DeltaDpRelPct"], CultureInfo.InvariantCulture));
+                    Dictionary<string, object?>? bestFull = nonPlates.Where(r => !(bool)(r["HalfYSymmetry"] ?? false)).OrderByDescending(r => Op(r).RecoveredHeatW).FirstOrDefault();
+                    if (bestFull != null)
+                    {
+                        double marginHrPts = Math.Abs(Op(win!).HeatRecovery - Op(bestFull).HeatRecovery) * 100.0;
+                        double marginQRelPct = Math.Abs(Op(win!).RecoveredHeatW - Op(bestFull).RecoveredHeatW) / Math.Max(1e-6, Op(bestFull).RecoveredHeatW) * 100.0;
+                        if (marginHrPts <= errHrPts || marginQRelPct <= errDpPct)
+                        {
+                            rankingUncertain = true;
+                            halfErrorNote = Inv($"RankingUncertain: half-model winner margin (ΔHR {marginHrPts:F2} pp, ΔQ {marginQRelPct:F1} %) is within measured half-vs-full error band (|ΔHR| {errHrPts:F2} pp, |ΔΔp| {errDpPct:F1} %, lower bound for chiral TPMS); cross-check Stage 3b full-core against full-core #1.");
+                        }
+                    }
+                }
+            }
             var summary = new Dictionary<string, object?>
             {
                 ["GeneratedUtc"] = Now(), ["Phase"] = "v3_phase5_cfd_3a", ["BaseCellSizeMm"] = pilot.ChosenBaseCellSizeMmCore,
@@ -937,6 +1177,9 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 ["Gates"] = new { MinHeatRecovery = MinHeatRecoveryGate, MaxEnergyBalancePct, Orphans = 0, Met = gatesMet },
                 ["Candidates"] = rows, ["ParetoFront"] = front.Select(r => r["Id"]).ToList(),
                 ["WinnerId"] = win?["Id"],
+                ["HalfModelValidation"] = halfValidation,
+                ["RankingUncertain"] = rankingUncertain,
+                ["HalfModelErrorNote"] = halfErrorNote,
                 ["Note"] = gatesMet ? "winner = max CFD recovered heat on the CFD Pareto front (RecoveredHeatW_op, HR_op) of the gated finalists"
                                     : "NO finalist met all gates (HR ≥ 0.50, |EB| ≤ 2 %, 0 orphans) — best usable finalist chosen and flagged"
             };
@@ -980,22 +1223,62 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
             string[] stages = split ? new[] { StageCore, StageHead, StageFoot } : new[] { StageFull };
             var flows = new[] { ((float)Math.Round(qOp, 2), "fan_operating_point"), (V2ComparisonFlowM3h, "v2_comparison_15m3h") };
 
+            bool coreHalfFallback = false;
+            string cases3a = Path.Combine(Phase5Dir(repoRoot), "cfd_3a", "cases");
             foreach (string stage in stages)
             {
-                string stlDir = Path.Combine(root, "stl", w.Id, stage);
+                bool half = false;
+                if (stage == StageCore)
+                {
+                    // resume: an existing half-model core point or a full-core OOM → half model
+                    half = points.Any(p => p.CandidateId == w.Id && p.Stage == StageCore && (p.HalfYSymmetry || IsOomKill(p.Error)));
+                    coreHalfFallback = half;
+                }
+                string? prevCase = null;
+                if (stage == StageCore && !half && Directory.Exists(cases3a))
+                    // the 3a winner's full-core mesh (same core STL export) can be reused directly
+                    prevCase = Directory.GetDirectories(cases3a, w.Id + "_*")
+                        .Where(d => !Path.GetFileName(d).StartsWith(w.Id + "_halfY_", StringComparison.Ordinal) && HasReusableMesh(d))
+                        .OrderBy(d => d, StringComparer.Ordinal).FirstOrDefault();
                 foreach ((float q, string label) in flows)
                 {
                     string key = new V3CfdPoint { CandidateId = w.Id, Stage = stage, FlowM3h = q }.Key;
-                    if (points.Any(p => p.Key == key && p.HasCfd)) { log($"[v3-p5c] {key}: done, skipped."); continue; }
-                    if (!File.Exists(Path.Combine(stlDir, "descriptor.json"))) ExportStageStls(a, stage, stlDir, PilotExportVoxelMm, gap, wall);
-                    float baseMm = stage == StageFull ? pilot.ChosenBaseCellSizeMmFull : pilot.ChosenBaseCellSizeMmCore;
-                    log(Inv($"[v3-p5c] {w.Id} {stage} @ {q:F2} m³/h ({label}), base {baseMm:F1} mm ..."));
-                    V3CfdPoint pt = RunChtPoint(repoRoot, stlDir, Path.Combine(root, "cases", Inv($"{w.Id}_{stage}_{q:F2}")), w, stage, label, q, Phase5Settings(baseMm, stage == StageFull));
+                    string CaseOf(bool h) => Path.Combine(root, "cases", Inv($"{w.Id}_{stage}{(h ? "_halfY" : "")}_{q:F2}"));
+                    V3CfdPoint? done = points.FirstOrDefault(p => p.Key == key && p.HasCfd);
+                    if (done != null)
+                    {
+                        if (HasReusableMesh(CaseOf(done.HalfYSymmetry))) prevCase = CaseOf(done.HalfYSymmetry);
+                        log($"[v3-p5c] {key}: done, skipped.");
+                        continue;
+                    }
+                    V3CfdPoint pt = Run3bPoint(stage, q, label, half, prevCase);
+                    if (stage == StageCore && !half && IsOomKill(pt.Error))
+                    {
+                        log(Inv($"[v3-p5c] {w.Id} core: full core OOM ({pt.Error}) → automatic fallback to the y ≥ 0 half model (CoreHalfYSymmetryFallback)."));
+                        half = coreHalfFallback = true;
+                        points.RemoveAll(p => p.Key == key);
+                        points.Add(pt);
+                        SavePoints(json, points, null);
+                        pt = Run3bPoint(stage, q, label, true, null);
+                    }
                     points.RemoveAll(p => p.Key == key);
                     points.Add(pt);
                     SavePoints(json, points, null);
-                    log(Inv($"[v3-p5c] {key}: HR {pt.HeatRecovery:F4}, Δp {pt.PressureDropPa:F2} Pa, EB {pt.EnergyBalanceErrorPct:F2} %, orphans {pt.OrphanFaces} {pt.Error}"));
+                    prevCase = HasReusableMesh(CaseOf(half)) ? CaseOf(half) : null;
+                    log(Inv($"[v3-p5c] {key}{(half ? " (halfY)" : "")}: HR {pt.HeatRecovery:F4}, Δp {pt.PressureDropPa:F2} Pa, EB {pt.EnergyBalanceErrorPct:F2} %, orphans {pt.OrphanFaces} {pt.Error}"));
                 }
+            }
+
+            V3CfdPoint Run3bPoint(string stage, float q, string label, bool halfY, string? reuseFrom)
+            {
+                string stlDir = Path.Combine(root, "stl", w.Id, halfY ? stage + "_halfY" : stage);
+                if (!File.Exists(Path.Combine(stlDir, "descriptor.json"))) ExportStageStls(a, stage, stlDir, PilotExportVoxelMm, gap, wall, halfY);
+                string caseDir = Path.Combine(root, "cases", Inv($"{w.Id}_{stage}{(halfY ? "_halfY" : "")}_{q:F2}"));
+                if (reuseFrom != null && Path.GetFullPath(reuseFrom) == Path.GetFullPath(caseDir)) reuseFrom = null;
+                float baseMm = stage == StageFull ? pilot.ChosenBaseCellSizeMmFull : pilot.ChosenBaseCellSizeMmCore;
+                log(Inv($"[v3-p5c] {w.Id} {stage}{(halfY ? " y≥0 half model" : "")} @ {q:F2} m³/h ({label}), base {baseMm:F1} mm{(reuseFrom != null ? ", mesh reused from " + Path.GetFileName(reuseFrom) : "")} ..."));
+                return RunChtPoint(repoRoot, stlDir, caseDir, w, stage, label, q, Phase5Settings(baseMm, stage == StageFull),
+                    maxWallClock: Stage3bWallClock, halfY: halfY, reuseMeshFromCaseDir: reuseFrom);
             }
 
             // combine + V2 / plates_y comparison
@@ -1028,6 +1311,7 @@ namespace FluidForge.Projects.SealNoseHeatExchanger
                 ["At15M3h"] = Combined(V2ComparisonFlowM3h),
                 ["V2Reference"] = new { FlowM3h = V2ComparisonFlowM3h, HeatRecovery = V2HeatRecovery, PressureDropPa = V2PressureDropPa, Source = "V2 Phase 3.4 full-part CHT winner" },
                 ["PlatesYReference"] = platesRef,
+                ["CoreHalfYSymmetryFallback"] = coreHalfFallback,
                 ["Deviation"] = split ? string.Join(" ", pilot.Notes) : ""
             };
             SavePoints(json, points, null, summary);

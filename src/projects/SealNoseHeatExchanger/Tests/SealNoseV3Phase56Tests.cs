@@ -50,6 +50,162 @@ namespace FluidForge.Tests.SealNose
             Assert.True(sampler.PeakSelfGiB > 0);
         }
 
+        // ------------------------------------------------------------------------------------------------------------- 0b
+        [Fact]
+        public void ApplyYMinSymmetry_PatchesBoundaryAndAllZeroFields_Idempotently()
+        {
+            string tmp = TempDir("ysym");
+            try
+            {
+                string[] regions = { "hot", "cold", "solid" };
+                string[] fields = { "U", "T", "p_rgh", "alphat", "nut", "k", "omega" };
+                foreach (string r in regions)
+                {
+                    string pm = Path.Combine(tmp, "constant", r, "polyMesh");
+                    Directory.CreateDirectory(pm);
+                    File.WriteAllText(Path.Combine(pm, "boundary"), $$"""
+                        FoamFile { version 2.0; format ascii; class polyBoundaryMesh; location "constant/{{r}}/polyMesh"; object boundary; }
+                        4
+                        (
+                            zmin
+                            {
+                                type            patch;
+                                nFaces          120;
+                                startFace       9000;
+                            }
+                            zmax
+                            {
+                                type            patch;
+                                nFaces          121;
+                                startFace       9120;
+                            }
+                            ymin
+                            {
+                                type            wall;
+                                inGroups        List<word> 1(wall);
+                                nFaces          77;
+                                startFace       9241;
+                            }
+                            {{r}}_to_solid
+                            {
+                                type            mappedWall;
+                                inGroups        List<word> 1(wall);
+                                nFaces          500;
+                                startFace       9318;
+                                sampleMode      nearestPatchFace;
+                                sampleRegion    solid;
+                            }
+                        )
+                        """);
+                    string z = Path.Combine(tmp, "0", r);
+                    Directory.CreateDirectory(z);
+                    foreach (string f in fields)
+                        File.WriteAllText(Path.Combine(z, f), $$"""
+                            FoamFile { version 2.0; format ascii; class volScalarField; object {{f}}; }
+                            dimensions [0 0 0 0 0 0 0];
+                            internalField uniform 0;
+                            boundaryField
+                            {
+                                zmin { type fixedValue; value uniform 1; }
+                                zmax { type inletOutlet; inletValue uniform 0; value uniform 0; }
+                                ymin
+                                {
+                                    type            compressible::alphatWallFunction;
+                                    Prt             0.85;
+                                    value           uniform 0;
+                                }
+                                hot_to_solid { type compressible::turbulentTemperatureCoupledBaffleMixed; Tnbr T; kappaMethod fluidThermo; value uniform 300; }
+                            }
+                            """);
+                }
+
+                SealNoseV3CfdAndExportRunner.ApplyYMinSymmetry(tmp);
+                var once = Directory.GetFiles(tmp, "*", SearchOption.AllDirectories).OrderBy(f => f).ToDictionary(f => f, File.ReadAllText);
+                SealNoseV3CfdAndExportRunner.ApplyYMinSymmetry(tmp);
+                foreach ((string f, string txt) in once) Assert.Equal(txt, File.ReadAllText(f)); // idempotent
+
+                foreach (string r in regions)
+                {
+                    string b = File.ReadAllText(Path.Combine(tmp, "constant", r, "polyMesh", "boundary"));
+                    string ymin = Block(b, "ymin");
+                    Assert.Contains("type            symmetry;", ymin);
+                    Assert.Contains("inGroups        1(symmetry);", ymin);
+                    Assert.Contains("nFaces          77;", ymin);
+                    Assert.Contains("startFace       9241;", ymin);
+                    Assert.DoesNotContain("symmetryPlane", b);
+                    Assert.Contains("type            patch;", Block(b, "zmin"));
+                    Assert.Contains("startFace       9120;", Block(b, "zmax"));
+                    string mapped = Block(b, r + "_to_solid");
+                    Assert.Contains("type            mappedWall;", mapped);
+                    Assert.Contains("inGroups        List<word> 1(wall);", mapped);
+                    foreach (string f in fields)
+                    {
+                        string t = File.ReadAllText(Path.Combine(tmp, "0", r, f));
+                        string y = Block(t, "ymin");
+                        Assert.Equal("type symmetry;", System.Text.RegularExpressions.Regex.Replace(y.Trim(), @"\s+", " "));
+                        Assert.Contains("zmin { type fixedValue; value uniform 1; }", t);
+                        Assert.Contains("zmax { type inletOutlet; inletValue uniform 0; value uniform 0; }", t);
+                        Assert.Contains("hot_to_solid { type compressible::turbulentTemperatureCoupledBaffleMixed; Tnbr T; kappaMethod fluidThermo; value uniform 300; }", t);
+                    }
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch { /* best effort */ }
+            }
+
+            static string Block(string text, string name)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(text, @"(?<![\w])" + System.Text.RegularExpressions.Regex.Escape(name) + @"\s*\{");
+                Assert.True(m.Success, name);
+                int open = m.Index + m.Length - 1, depth = 0;
+                for (int i = open; i < text.Length; i++)
+                {
+                    if (text[i] == '{') depth++;
+                    else if (text[i] == '}' && --depth == 0) return text.Substring(open + 1, i - open - 1);
+                }
+                throw new Xunit.Sdk.XunitException("unbalanced " + name);
+            }
+        }
+
+        // ------------------------------------------------------------------------------------------------------------- 0c
+        [Fact]
+        public void ExportStageStls_HalfY_WatertightFlatYZeroAndHalfArea()
+        {
+            XCrossAssemblySdfs a = DefaultAssembly();
+            string tmp = TempDir("halfY");
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                Dictionary<string, object?> d = SealNoseV3CfdAndExportRunner.ExportStageStls(a, SealNoseV3CfdAndExportRunner.StageCore, tmp, 1.5f, halfY: true);
+                _out.WriteLine($"half core export {sw.Elapsed.TotalSeconds:F1} s");
+                Assert.True((bool)d["Watertight"]!);
+                Assert.True((bool)d["HalfYSymmetry"]!);
+                Assert.True((bool)d["HotReachesZminZmax"]! && (bool)d["ColdReachesZminZmax"]!);
+                float[] bmin = (float[])d["BoxMinMm"]!;
+                Assert.True(bmin[1] >= -1e-4f, $"BoxMin.Y = {bmin[1]}");
+                foreach (string f in new[] { "hot.stl", "cold.stl" })
+                {
+                    var w = TwoFluidHiresExporter.CheckBinaryStlWatertightness(Path.Combine(tmp, f), bucketCount: 32);
+                    Assert.True(w.IsWatertight, f);
+                }
+                float fullAref = 0.5f * SealNoseV3CfdAndExportRunner.JointChannelAreaMm2(a.Params);
+                Assert.Equal(0.5 * fullAref, (float)d["ReynoldsReferenceAreaMm2"]!, 3);
+                float[] seed = (float[])d["BackgroundSeedMm"]!;
+                Assert.True(seed[1] > 0f, $"seed y = {seed[1]}");
+                (Func<Vector3, float> hot, Func<Vector3, float> cold, Vector3 min, _) = SealNoseV3CfdAndExportRunner.StageFluids(a, SealNoseV3CfdAndExportRunner.StageCore, halfY: true);
+                Assert.Equal(0f, min.Y);
+                var s = new Vector3(seed[0], seed[1], seed[2]);
+                Assert.True(hot(s) > 1f && cold(s) > 1f);
+                // default stays the full model
+                Assert.True(SealNoseV3CfdAndExportRunner.StageFluids(a, SealNoseV3CfdAndExportRunner.StageCore).Min.Y < 0f);
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch { /* best effort */ }
+            }
+        }
+
         // ------------------------------------------------------------------------------------------------------------- 1
         [Fact]
         public void MeasureStlFeatures_FanPatternAndDn100_ExactWithin01Mm()

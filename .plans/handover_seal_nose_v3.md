@@ -78,10 +78,26 @@
       5. `chevron_lamella_spatial_nsga2_g03v13` (`chevron_lamella`, `107.5 W`, `39.6 %` HR, `ovh = 0`)
       6. `plates_y_opt_g01v01` (`plates_y` reference, `91.9 W`, `29.6 %` HR, `ovh = 0`)
     - Archived `pareto_round_b.png` in `src/projects/SealNoseHeatExchanger/logbook/media/v3/`.
-- [ ] **Phase 4b–6 (RUNNING LIVE — Detached Autonomous Multi-Day Chain):**
-  - Launched detached at `2026-12-28T14:27:43+01:00` via `src/projects/SealNoseHeatExchanger/Exploration/run_v3_long_chain.sh` (**PID `2239325`**), lockfile `/tmp/sealnose_v3_chain.lock`.
-  - **Live Smoke-Verified at `14:32+01:00`:** `"State": "RUNNING"`, `"CurrentStage": "v3_phase4_recal_polish"`, Top-6 slice #1 (`v3_rB_hybrid_morph_spatial_nsga2_g08v06`) exported watertight (`True/True/True`, `111.6 s`) and `snappyHexMesh -overwrite` (`PID 2240465`) running cleanly at `94.4 %` CPU and `6.1 GiB / 23 GiB` RAM (`17 GiB` free).
-  - Stages queued automatically (100 % resumable): `v3_phase4_recal_polish` → `v3_phase5_mesh_pilot` → `v3_phase5_cfd_3a` → `v3_phase5_cfd_3b` → `v3_phase6_export` → auto-sync of `parts_list.md` & plots/renders into `logbook/media/v3/`.
+- [x] **Phase 4b (Top-6 OpenFOAM Core-Sample Recalibration + Post-Recal + O8 — DONE & VERIFIED):**
+  - All **6/6** Top-6 40 mm OpenFOAM slices converged (`err = None`, `30–37 min` for TPMS/hybrid, `0 %` trapped for chevron/plates).
+  - **25-Slice Trust Gate IMPROVED:** `Spearman Δp = 0.951` (`LOO = 0.875`), **`Spearman HR = 0.878`** (`LOO = 0.764`, up from `0.653`!). Updated `macro_calibration.json` committed.
+  - **Recalibrated Finalists (all `feasible = True`):**
+    1. `hybrid_morph_spatial_nsga2_g08v06`: **`58.9 W` / `55.7 %` HR / `20.65 Pa`** (`O8`: `59.22 → 59.25 W`, `aborted=False`)
+    2. `macro_tpms_hybrid_spatial_postrecal_g01v02`: **`56.9 W` / `53.6 %` HR / `20.65 Pa`**
+    3. `hybrid_morph_spatial_postrecal_g02v01`: **`48.1 W` / `62.4 %` HR / `21.05 Pa`**
+    4. Ref `plates_y_opt_g01v01`: `90.5 W` / `28.8 %` HR / `11.28 Pa`
+- [x] **Phase 5a (Mesh Pilot) & Phase 5b Upgrade (Option 2a — Full `1.4 mm / 0.70 mm` Resolution + Validated `y >= 0` Half-Model + Mesh-Reuse):**
+  - Mesh Pilot verified `1.4 mm` (`0.70 mm` surface cell) as coarsest physically admissible cell size (`1.6 mm` < `5 gap / 1 wall` cells), activating `UseSplitHeadFootFallback = True` (`§6.2`).
+  - `plates_y_opt_g01v01` completed **2/2** full-core Stage-3a runs cleanly (`29.07 m³/h`: `6.33 Pa`, `27.01 %` HR, `EB 0.135 %`; `39.34 m³/h`: `9.76 Pa`, `22.94 %` HR, `EB 0.194 %`).
+  - First full-core Stage-3a pass showed `hybrid_morph_g08v06` meshed cleanly (`10.10M` cells, `< 18 GiB`) but hit the 4 h solver watchdog, while `macro_tpms_hybrid_g01v02` & `hybrid_morph_g02v01` hit the `22 GiB` OOM limit during `snappyHexMesh`.
+  - **User-approved Option 2a + Peer-Reviewer safeguards implemented** — Worker: `Claude CLI (model=opus, effort=low, session_id=2273d93a-c5fa-44f4-9cbe-634f0cfae7e6)` + Opus `medium` Pre-Decision (`RECONSIDER`) & Post-Implementation (`APPROVE`) (`51a7a0a3-4f13-46d1-9b41-5d903edf32ea`):
+    - `#1` finalist (`hybrid_morph_g08v06`): **FULL core** (`1.4 mm / 0.70 mm`, `9 h` timeout + **Mesh-Reuse** Flow 1 → Flow 2) **plus** direct **`3a_core_halfY_validation`** point at `q1` measuring exact `DeltaHrPctPts` & `DeltaDpRelPct`!
+    - `#2`/`#3` finalists (`macro_tpms_hybrid_g01v02`, `hybrid_morph_g02v01`): **`y >= 0` half-model** (`ApplyYMinSymmetry` patching `ymin` to `type symmetry;` across `constant/*/polyMesh/boundary` and ALL `0/<region>/*` fields, `Q/2`, `TotalHeatW × 2`, `5 h` timeout + **Mesh-Reuse**) at **full `1.4 mm / 0.70 mm` resolution**!
+    - Silent `plates_y` winner promotion blocked (`InvalidOperationException` if no non-plates finalist has 2 valid points); `RankingUncertain` error-band flag added to `winner_3a.json`.
+    - Stage 3b: `10 h` timeout + Mesh-Reuse (directly reuses 3a full-core winner mesh when available) + automatic `CoreHalfYSymmetryFallback` only on OOM + separate Head A / Foot C (`§6.2`).
+    - Verified: `90/90` Release tests + `--check VALID`, `0` edits outside `src/projects/SealNoseHeatExchanger/`.
+- [ ] **Phase 5b–6 (RUNNING LIVE — Upgraded Detached Autonomous Multi-Day Chain):**
+  - Relaunched detached on `2026-12-29` via `run_v3_long_chain.sh` (skipping completed Phases 4a/4b/5a & completed `plates_y` 3a points; running `v3_phase5_cfd_3a` → `v3_phase5_cfd_3b` → `v3_phase6_export`).
   - Live monitoring: `cat results/SealNoseHeatExchanger/v3_chain_status.json` & `tail -n 40 results/SealNoseHeatExchanger/v3_chain.log`.
   - Complete handover & Phase 7 analysis guide written in `src/projects/SealNoseHeatExchanger/ANALYSIS_HANDOVER_FOR_NEXT_AGENT.md` and `PRINT_AND_ASSEMBLY.md`.
 - [ ] **Phase 7 (Post-Chain Finalization by Next AI Agent):** Inspect final direct STL renders & `winner_summary.json`, finalize `README.md` / `design_summary.md` with real Phase 5/6 numbers, remove legacy V2 files, verify tests + 0 core diff, commit & push.
