@@ -265,6 +265,12 @@ Contributions, bug reports, critique, and ideas are warmly welcome — not only 
 
 - **Phase 7 — Heat exchangers and thermal CFD:** an organic and technical fin / lamella geometry kernel and OpenFOAM
   thermal simulation up to conjugate heat transfer.
+- **Phase 7.5 — Consolidation, agent guardrails, resource boundaries, Control Room UX & FEM improvements:** consolidate
+  Phase 7 and `SealNoseHeatExchanger` onto `main`, add root `AGENTS.md` + `DesignFreedom` (1–5) anti-self-design
+  guardrails, user-defined total time / RAM / disk budgets with hard stop guards, individual zoomable inspection sheets,
+  Brief `i` info popovers, `_TemplateFem`, collapsible/resizable Studio panels, optional Docker/DevContainer setup, and
+  the FEM track (compressed binary VTU/cleanup, native C# AM topology grower replacing the Python worker, decoupled
+  local-sizing presets, and standalone FEM-AMR).
 - **Extended FEM example:** a second public example focused on structural FEM workflows.
 - **Phase 8 — Modern-solver Core foundations & cost-aware multi-fidelity:** cost-aware `BoTorch` multi-fidelity
   orchestration (`WallTimeSeconds`), first-class PicoGK voxel/SDF and VTU field artifacts, verified `StandardFine`

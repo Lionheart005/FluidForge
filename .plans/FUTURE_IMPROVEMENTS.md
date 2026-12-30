@@ -3,7 +3,7 @@
 This document indexes FluidForge's **open and upcoming work packages** (Small Improvements + Phases 7–10).
 
 > **Completed & Retired Work:** All completed plans (Phases 1–6, Wave 1, SI-1..SI-9) and retired concepts (`phase5_llm_code_evolution.md`, standalone `phase5_docker_container.md`) are archived in [`.oldOrNotPursued/`](.oldOrNotPursued/).  
-> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)), followed by **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
+> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)), followed by **Phase 7.5 — Consolidation, Agent Guardrails, Control Room UX & FEM Improvements** ([`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) + [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)) and **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
 > **Binding Rule:** Real optimizations run at **`StandardFine`** (`ResultGrade: Final`); lower-fidelity and screening tiers are for exploration only.
 
 ---
@@ -31,6 +31,19 @@ This document indexes FluidForge's **open and upcoming work packages** (Small Im
   1. **Stage 7b (1-Region Convective Heat Transfer):** `simpleFoam`+`T` / `buoyantSimpleFoam`, energy-balance error gate (`<= 2%`), $Nu$/$R_{\text{th}}$/$\dot{Q}$/PEC metrics, analytical laminar/Gnielinski benchmarks, and tested `Thermal:Convection:*` presets.
   2. **Stage 7c (Multi-Region Conjugate Heat Transfer):** `chtMultiRegionSimpleFoam` with coupled solid-fin conduction, analytical fin-efficiency benchmark (`< 5%`), and `Thermal:CHT:*` presets.
 - **Detailed Plan:** [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)
+
+---
+
+## 2.5 Consolidation, Agent Guardrails, Resource Boundaries & Control Room UX (Phase 7.5 — Next after Phase 7)
+
+- **Detailed Plan:** [`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md)
+- **Dedicated FEM & Topology Plan:** [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md) *(binary VTU & cleanup, native C# AM grower retiring the Python worker, preset & local-sizing overhaul, and standalone FEM-AMR)*
+- **Key Deliverables:**
+  1. **Branch Consolidation & Showcases:** Reconcile Phase 7 and `SealNoseHeatExchanger` core fixes cleanly onto `main` with `TwoTierRing` and `SealNoseHeatExchanger` as curated public examples; clean obsolete `.plans/` files.
+  2. **Agent Guardrails & Design Freedom (`1–5`):** Root `AGENTS.md` / `CLAUDE.md`, anti-self-design & anti-shadow-solver rules, `DesignFreedom` (`1–5`, default `5`) in Brief & handover prompts, `--preflight` compliance check, and Pre-Flight geometric variation metrics.
+  3. **User-Defined Time, RAM & Disk Boundaries:** Brief controls for total optimization time (`MaxWallTimeHours` — agent allocates stage/solver budgets within it), `MaxRamGb`, and `MaxDiskUsageGb`; consistent per-solver timeouts and hard stop guards on RAM/disk/time breaches (without forcing an automatic janitor policy).
+  4. **Control Room UX & Onboarding:** Individual high-resolution inspection views with zoom/pan lightbox, clearer Brief terminology with clickable `i` info popovers on every setting and preset, `_TemplateFem` project scaffolding template, consistent drag-resizing, collapsible `Panel`s, and guided workflow navigation.
+  5. **README Repositioning & Optional Docker/DevContainer:** Present FluidForge cleanly as a 100% deterministic engine operated via the Control Room + external agent, document PicoGK viewer windows and dated model recommendations, and add an optional Docker/DevContainer setup.
 
 ---
 

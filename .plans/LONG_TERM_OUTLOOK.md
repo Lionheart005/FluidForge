@@ -2,7 +2,7 @@
 
 > **Date:** 2026-12-19 (baseline: `main` @ `5c428f1`, Phases 1–6 complete & merged)  
 > **Source Analysis Evaluated:** [`fluidforge_modern_cfd_fem_solver_strategy.md`](fluidforge_modern_cfd_fem_solver_strategy.md)  
-> **Status:** Active long-term architectural & roadmap direction (Phases 8–10, following [Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD](plan_heat_exchanger_fin_kernel.md)).
+> **Status:** Active long-term architectural & roadmap direction (Phases 8–10, following [Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD](plan_heat_exchanger_fin_kernel.md) and [Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries & Control Room UX](plan_phase7_5_consolidation_and_ux.md)).
 
 ---
 
@@ -101,6 +101,17 @@ The source strategy document was drafted against an earlier commit (`b3925d8`, p
          - 7a: Kernels/PicoGk/HeatExchanger (technical + organic/growing fins & TPMS)
          - 7b: 1-Region OpenFOAM convective thermal CFD + Nu benchmarks + Thermal presets
          - 7c: Multi-region CHT (chtMultiRegionSimpleFoam) + fin-efficiency benchmark
+                                         |
+                                         v
+  [Planned] Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries, Control Room UX & FEM
+         -> plan_phase7_5_consolidation_and_ux.md + plan_phase7_5_fem_improvements.md
+         - Main branch consolidation (Phase 7 + SealNose core fixes, TwoTierRing & SealNose showcases)
+         - Root AGENTS.md/CLAUDE.md, anti-self-design/shadow-solver guardrails & DesignFreedom (1–5)
+         - User-defined total time, RAM & disk limits with hard stop guards + consistent solver timeouts
+         - Control Room UX (individual zoomable inspection views, Brief i popovers, _TemplateFem,
+           drag-resize, collapsible panels, guided workflow), README repositioning & Docker/DevContainer
+         - FEM track: binary VTU/cleanup, native C# AM grower (replacing Python worker), local-sizing presets,
+           and independent standalone FEM-AMR work step
                                          |
                                          v
   [Short-to-Medium Term] Phase 8 — Modern-Solver Core Foundations & Cost-Aware Multi-Fidelity

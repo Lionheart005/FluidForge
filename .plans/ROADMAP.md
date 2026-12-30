@@ -1,7 +1,7 @@
 # FluidForge Roadmap
 
 > **Status:** Phases 1–6 (Core CFD, Vascular v5, Modular Workflow Pipeline, Structural FEM `CalculiX` + AM Topology Optimization + Multiphysics, and the Engineering Control Room & Agent Harness) are **complete and merged on `main`** (`5c428f1`; detailed historical plans are archived in [`.oldOrNotPursued/`](.oldOrNotPursued/)).  
-> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)), followed by **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
+> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)), followed by **Phase 7.5 — Consolidation, Agent Guardrails, Control Room UX & FEM Improvements** ([`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) + [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)) and **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
 > **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine. External workspace agents already drive iterative design/topology refinement natively via the Control Room harness. Real optimizations run at **`StandardFine`**; `FastAndDirty`/`Medium`/LBM/surrogate tiers are for exploration and screening only (`ResultGrade: Exploration`).
 
 ---
@@ -55,6 +55,17 @@
          - Stage 7c: Multi-Region Conjugate Heat Transfer (chtMultiRegionSimpleFoam) + Fin Benchmark
                                         |
                                         v
+  [Planned] Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries, Control Room UX & FEM
+         -> plan_phase7_5_consolidation_and_ux.md  +  plan_phase7_5_fem_improvements.md
+         - Reconcile Phase 7 & SealNose core fixes onto main; TwoTierRing + SealNose showcases; clean .plans/
+         - Root AGENTS.md/CLAUDE.md, anti-self-design & anti-shadow-solver rules, DesignFreedom (1-5)
+         - User-defined total time, RAM & disk budgets with hard stop guards + consistent solver timeouts
+         - Individual zoomable inspection sheets, Brief i info popovers, _TemplateFem, resizable/collapsible UI
+         - Deterministic-first README repositioning, PicoGK window note, optional Docker/DevContainer setup
+         - FEM track: binary VTU/cleanup, native C# AM grower (retiring Python worker), local-sizing presets,
+           and independent standalone FEM-AMR work step
+                                        |
+                                        v
   [Short-to-Medium Term] Phase 8 — Modern-Solver Core Foundations & Cost-Aware Multi-Fidelity
          -> LONG_TERM_OUTLOOK.md (§4, Phase 8)
          - Cost-aware BoTorch Multi-Fidelity (WallTimeSeconds, candidate fidelity routing, MO-MF)
@@ -87,7 +98,9 @@
 | **Backlog Index** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md) | Active | Curated overview of open work packages (SI-10/11 & Phases 7–10) |
 | **Long-Term Direction (Phases 8–10)** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Active | Strategy evaluation of modern CFD/FEM solvers, core contracts & long-term milestones |
 | **Open Small Improvements** | [`plan_small_improvements.md`](plan_small_improvements.md) | **2 open items** | SI-10 (private project repository), SI-11 (Gmsh curvature in threshold mode) |
-| **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | **Next — Detailed Plan Ready** | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
+| **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | **In Progress / Branch** | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
+| **Phase 7.5 — Consolidation, Guardrails, Budgets & UX** | [`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) | **Planned (Next after Phase 7)** | `AGENTS.md`, `studio/`, `Core/`, `README.md`, `_TemplateFem`, Docker/DevContainer |
+| **Phase 7.5 — FEM & Topology Improvements** | [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md) | **Planned (Ready)** | `Solvers/Fem/` (binary VTU/cleanup, native C# grower, local-sizing presets, standalone FEM-AMR) |
 | **Phase 8 — Modern-Solver Core Foundations & Multi-Fidelity** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Strategic Plan | `Core/Optimization/`, `Core/Models/`, `scripts/optimizers/botorch_worker.py`, `Kernels/PicoGk/` |
 | **Phase 9 — GPU-LBM Screening & Structural Multiphysics** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Strategic Plan | Optional `XLB` worker, `Solvers/Fem/` (`S6`/`S8R` + thermal stress), optional `preCICE` 2-way FSI |
 | **Phase 10 — Adjoints, Active-Learning Surrogates & GPU TopoOpt** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Long-Term Perspective | `SU2_CFD_AD`, verified-dataset surrogates, optional `JAX-FEM`/`FEniCSx` |
