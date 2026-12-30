@@ -32,7 +32,7 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
                     │
                     ▼
   Step 3: Solid Reconstruction (PicoGkSimpReconstruct)
-             Builds the solid directly from the density field and fuses NonDesign interfaces
+             Builds the solid directly from the density field (no smoothing) and fuses NonDesign interfaces
                     │
                     ▼
   Step 4: Independent Structural Verification (Gmsh + CalculiX C3D10)  [WP 7.5-FEM.1, .3, .4]
@@ -123,7 +123,7 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
   - `FilterRadiusMm`, `VoxelSizeMm`, layer stiffness, convergence and iteration caps are **derived automatically** (section E); explicit values stay possible as expert overrides.
   - Keep a clear, transparent thin-wall resolution check (warn or fail cleanly when `VoxelSizeMm` cannot resolve critical `NonDesign` walls — never silently drop thin walls).
 - **Outputs & Metrics Contract:**
-  - **Primary result: the density field.** `PicoGkSimpReconstruct` builds the solid directly from the interpolated field at ξ = 0.5, so no separate isosurface extraction has to be written. `geometry.topopt` and `geometry.solid` stay available as watertight STLs, produced by the PicoGK reconstruction step; adapt `ProducedArtifacts` and `WorkflowValidator` accordingly.
+  - **Primary result: the density field.** `PicoGkSimpReconstruct` builds the solid directly from the interpolated field (C.11), so no separate isosurface extraction has to be written. `geometry.topopt` and `geometry.solid` stay available as watertight STLs, produced by the PicoGK reconstruction step; adapt `ProducedArtifacts` and `WorkflowValidator` accordingly.
   - Export zlib-compressed binary VTK `ImageData` `.vti` (`field.topopt.density`) + compact compressed density archive (`field.topopt.field` / binary grid metadata),
   - Publish full `TopoOpt_*` metrics (`TopoOpt_Iterations`, `TopoOpt_ComplianceNmm`, `TopoOpt_StrainEnergyJ`, `TopoOpt_VolumeFraction`, `TopoOpt_GraynessPercent`, `TopoOpt_OverhangViolationPercent`, `TopoOpt_FilterRadiusMm`, `TopoOpt_Converged`, `TopoOpt_ActiveVoxels`, `TopoOpt_FreeDesignVoxels`, `TopoOpt_EquilibriumError`, `TopoOpt_WallTimeSeconds`, `TopoOpt_MaterialVolumeMm3`, `TopoOpt_Utilization_<Requirement>`, `TopoOpt_ConnectedComponents`, and per-load-case applied/reaction force bookkeeping).
 - **Performance, Parallelism & Safety Boundaries:**
@@ -151,12 +151,16 @@ $$\min_{x}\; M(x) = \sum_e v_e\,\xi_e(x)\,(1 + \mu\,\xi_e^{\text{prev}}) \quad \
 **C.2 From design variable to printable density** ($x \rightarrow \tilde\rho \rightarrow \bar\rho \rightarrow \xi$)
 
 1. **Minimum thickness (filter, radius $R$ in mm):** $\tilde\rho_e = \sum_i w_{ei} x_i / \sum_i w_{ei}$ with $w_{ei} = \max(0, R - \lVert x_e - x_i \rVert)$.
-2. **Crisp edges (projection, $\eta = 0.5$):** $\bar\rho = \dfrac{\tanh(\beta\eta) + \tanh(\beta(\tilde\rho - \eta))}{\tanh(\beta\eta) + \tanh(\beta(1-\eta))}$, with $\beta$ = off → 2 → 4 → 8 at the end of the run.
+2. **Crisp edges (projection, $\eta = 0.5$):** $\bar\rho = \dfrac{\tanh(\beta\eta) + \tanh(\beta(\tilde\rho - \eta))}{\tanh(\beta\eta) + \tanh(\beta(1-\eta))}$, with $\beta$ = off → 2 → 4 → 8 at the end of the run. **Mandatory:** without this step thin struts stay half-dense, and the cut at 0.5 removes their middle and leaves spikes at both ends.
 3. **Printability (Langelaar 45° filter, layer by layer from the bed up):** $\xi_i = \operatorname{smin}(\bar\rho_i, \Xi_i)$ with
    $\Xi_i = \big(\sum_{k \in S_i} \xi_k^P\big)^{1/Q}$ over the 5 supporting voxels $S_i$ below, $P = 40$, $Q = P + \ln 5 / \ln 0.5$, and
    $\operatorname{smin}(a,b) = \tfrac12\big(a + b - \sqrt{(a-b)^2 + \varepsilon} + \sqrt\varepsilon\big)$, $\varepsilon = 10^{-4}$.
    Clamp $\xi_k \ge 10^{-5}$ before raising to $P$; a floor of $10^{-9}$ underflowed and produced NaN in the prototype.
 4. **Short bridges [not prototyped]:** FDM can span short horizontal gaps when both ends rest on supported material. Replace $\Xi_i$ by $\max(\Xi_i, B_i)$, where $B_i$ is the best horizontal line through voxel $i$ of length $\le L_{br}$: $B_i = \max_{\text{lines}} \min(\Xi_{\text{start}}, \Xi_{\text{end}}, \bar\rho \text{ along the line})$, using the same smooth min/max. It only reads $\Xi$ from the layer below, so the layer-by-layer evaluation stays explicit. Starting values: $L_{br} = 5$ mm for FDM, $0$ for metal LPBF and when no printing process is given. Stays off until its own gradient and printability tests pass.
+
+5. **Enforced minimum thickness (robust formulation, Wang, Lazarov & Sigmund 2011):** as soon as $\beta$ is on, run the chain twice from the same $\tilde\rho$: the **nominal** design $\xi$ with $\eta = 0.5$ (material, export) and a **thinner** design $\xi^E$ with $\eta_E = 0.75$ (mechanics). Requirements are evaluated on the thinner design: a strut that is too thin vanishes there, contributes nothing, and is therefore either thickened or dropped by the optimizer.
+   - So that the limits still refer to the real part, use $g_j = \dfrac{r_j(\xi^E)}{\kappa_j\,\bar r_j} - 1$ with $\kappa_j = r_j(\xi^E)/r_j(\xi)$, updated every 4 iterations and before acceptance.
+   - With $\eta_E = 0.75$ the guaranteed thickness is about the filter radius, therefore $R = d_{\min}$ (**not** $d_{\min}/2$) and $h \le d_{\min}/3$.
 
 `NonDesign` voxels are fixed to 1; `FluidVoid` and `KeepOut` are excluded from the grid. Densities between 0 and 1 exist only during the search, because without them there is no usable gradient. The exported part is strictly 0/1 (cut at $\xi = 0.5$).
 
@@ -198,7 +202,7 @@ $$\tilde g_j(x) = c_j + \sum_e \Big[\frac{p_{je}}{U_e - x_e} + \frac{q_{je}}{x_e
 
 **One iteration:** `x → printed density ξ (C.2) → solve all load cases (C.4) → values and gradients (C.5) → MMA step (C.6)`. Start from uniform $x = 0.5$. About 50–70 iterations in total: raise $p$, let the shape settle, then raise $\beta$.
 
-**Stop and accept:** the largest change and the constraint errors are below tolerance and the final $p$ and $\beta$ are reached. Then cut at 0.5, **solve the 0/1 design again**, and accept it only if every requirement still holds and all solid voxels are connected. Hitting the iteration cap is reported as "not converged".
+**Stop and accept:** the largest change and the constraint errors are below tolerance and the final $p$ and $\beta$ are reached. Then cut at 0.5, **solve the 0/1 design again**, and accept it only if every requirement still holds, all solid voxels are connected, and the spike check passes: no free tips and at most 5 % of the solid voxels in features only one voxel thick (starting value). If the spike check fails, continue iterating at the final $\beta$; if it still fails at the cap, report it. Never hide it by smoothing. Hitting the iteration cap is reported as "not converged".
 
 **C.7 Self-weight and connectivity**
 
@@ -241,6 +245,40 @@ For scale: the Python grower is documented at 17 min for 45 iterations (about 22
 | Load at mid height | **32.5** | 37.0 |
 | Load between two walls | **38.4** | 39.6 |
 
+**Minimum thickness and spikes** (36 × 18 × 12 voxels, thin struts provoked on purpose, one run each):
+
+| Variant | Features only 1 voxel thick | Free tips | Material | Limits before the cut |
+|---|---|---|---|---|
+| Legacy logic: fixed volume, no projection, $R$ = 2 voxels | 47.5 % | 6 | 25 % (prescribed) | not applicable |
+| $R$ = 1.5 voxels (earlier version of this plan) | 64 % | 8 | 22.7 % | missed by up to 29 % |
+| $R$ = 3 voxels | 23.4 % | 0 | 29.5 % | met |
+| **$R$ = 3 voxels + enforced minimum thickness** | **3.8 %** | **0** | 33.6 % | met |
+
+Enforcing the thickness cost about 10 % more run time and 14 % more material than the larger radius alone. All other tests in C.10 ran without it, so their material values are optimistic. The remaining 3.8 % were not investigated.
+
+**C.11 Hand-over: from grower voxels to the printed STL and to CalculiX**
+
+```text
+Grower grid (coarse, e.g. 0.7 mm)  →  density field file  →  PicoGK (fine voxels, e.g. 0.2 mm)  →  STL  →  Gmsh  →  CalculiX
+```
+
+1. The grower writes one density per voxel plus origin, voxel size and build rotation (`field.topopt.field`). No STL is involved at this point.
+2. `PicoGkSimpReconstruct` wraps the field in a small C# class implementing PicoGK's `IImplicit`: for any point it returns a signed distance-like value. PicoGK evaluates it on its own, finer voxel grid through `Voxels(IImplicit, BBox3)`. The generated shape is therefore data-driven; no code geometry has to be written for it.
+3. The value comes from trilinear interpolation of the **mapped-back density** $\varphi = \text{projection}^{-1}(\xi)$, i.e. the crisping step of C.2 is inverted. The surface $\varphi = 0.5$ is the same as $\xi = 0.5$, but it passes smoothly between voxel centres instead of along voxel edges. Convert to a distance with $d = (0.5 - \varphi)/\lVert\nabla\varphi\rVert$ (negative inside), limited near vanishing gradients.
+4. PicoGK then adds the **exact** `NonDesign` geometry and subtracts the exact `FluidVoid` and `KeepOut`. Mounts, holes and channels never come from grower voxels.
+5. PicoGK exports the STL. Material volume, mass, print sheet and the CalculiX check all refer to this STL, not to the grower voxels. The grower's own numbers are predictions; the difference in volume and displacement is reported and corrected by the feedback loop (WP 7.5-FEM.2B).
+6. Loads and supports are defined by zones and applied twice: to the voxel faces in the grower and to the STL surface in CalculiX. Applied totals must agree (existing `CrossSolverLoadConsistencyTests`).
+
+**No smoothing.** Today the shape is smoothed three times: a Gaussian filter in the Python export (σ = 0.4 voxel), `SmoothMm` = 0.4 mm in `PicoGkSimpReconstruct`, and Taubin smoothing in `StlSurfaceRemesher` for the FEM mesh. In the new pipeline the first is not ported, the second defaults to `0` for grower results (also in the TwoTierRing workflow), and the third is replaced in WP 7.5-FEM.3B.
+
+Measured on a slanted round strut (3 voxels radius, $\beta = 8$), surface roughness peak to peak:
+
+| Hand-over | Roughness |
+|---|---|
+| Plain 0/1 voxels | 1.5 voxels |
+| Interpolated density $\xi$ | 0.39 voxels |
+| Interpolated mapped-back density $\varphi$ | **0.28 voxels** (about 0.2 mm at 0.7 mm voxels) |
+
 #### D. Print Assumptions & Print Sheet
 
 The result is only valid for the part that was calculated. FluidForge does not control the slicer, but it states its assumptions with every structural result as `print_sheet.json` plus a short readable version in the Control Room:
@@ -272,7 +310,7 @@ Everything else is derived, logged and shown on the print sheet. Expert override
 |---|---|
 | Minimum member size $d_{\min}$, printer given | FDM: 5 line widths (0.42 mm → about 2 mm); metal LPBF: 1 mm |
 | Minimum member size $d_{\min}$, printer-independent | 1 % of the largest design-space dimension (200 mm part → 2 mm); an explicit user value always wins |
-| Filter radius $R$ | $d_{\min}/2$ |
+| Filter radius $R$ | $d_{\min}$ (together with the enforced minimum thickness in C.2, step 5) |
 | Voxel size $h$ | $\min(d_{\min}/3,\; t_{\min,\text{NonDesign}}/2)$; if the predicted memory exceeds `MaxRamGb`: with a printer or user value, stop and state the memory needed; printer-independent, increase $d_{\min}$ to what fits and report it |
 | Bridge length $L_{br}$ | from the printing process (C.2); 0 if none is given |
 | $p$, $\beta$, $\mu$, tolerances, iteration cap | internal constants |
@@ -289,6 +327,8 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 - [ ] **Least Material:** every requirement is met within 0.5 % before the 0/1 cut and still holds after it; a stricter limit never yields less material.
 - [ ] **Connectivity:** an unloaded `NonDesign` island ends up attached; a design with loose parts is rejected.
 - [ ] **AM Printability & Watertightness:** `TopoOpt_OverhangViolationPercent` near 0% under both `[0,0,1]` and rotated `BuildDirection` (separate test for bridges); the reconstructed STL is strictly watertight and non-inverted.
+- [ ] **Spike Test:** a load case that provokes struts below the resolution limit (large allowed displacement) ends without free tips and with at most 5 % of the solid voxels in one-voxel-thin features, at two voxel sizes and without any smoothing. The legacy Python grower runs on the same case for comparison until it is removed.
+- [ ] **Smooth Hand-over:** a slanted round strut reconstructed by PicoGK deviates by at most 0.4 grower voxels peak to peak without smoothing; volume and displacement of the STL agree with the grower prediction within 5 %.
 - [ ] **Print Sheet:** every structural result carries its print assumptions, and FDM materials use the layer model by default.
 - [ ] **Thin-Frame Stress Benchmark:** Thin-frame test cases at `1.5 mm` and `0.6 mm` converge cleanly without stalls or silent slow fallbacks, including bars that do not line up with the coarse grid, demonstrating clear multi-core scaling and low memory usage.
 - [ ] **Determinism & Cleanup:** Repeated runs with identical inputs produce identical metrics; zero legacy Python grower files or references remain.
@@ -356,9 +396,11 @@ Each package is implemented, verified and merged on its own. In all three, the 1
 - Upgrade `WallThicknessEstimator.cs` from returning only one global scalar $t_{\min}$ to producing a **per-vertex / local surface thickness field** $t(\mathbf{x})$ (clamped cleanly against slivers/noise).
 - Combine local thickness sizing $h_{\text{thick}}(\mathbf{x}) = t(\mathbf{x}) / n_t$ with `CurvatureSizeField` $h_{\text{curv}}(\mathbf{x})$ into a single smooth, graded Gmsh `.pos` background size field $h(\mathbf{x}) = \min(h_{\text{global}}, h_{\text{thick}}(\mathbf{x}), h_{\text{curv}}(\mathbf{x}))$ (with controlled spatial gradation so thin ribs/walls get locally resolved while massive bulk blocks stay coarse!).
 - Align `StlSurfaceRemesher.cs` with this local sizing field (adaptive target edge length per region instead of one uniform global `0.8 * h`) so fine PicoGK STLs can be decimated cleanly **without** losing thin features or forcing `skipCurvatureField` / `CurvatureThrottle` workarounds.
+- **No shape-changing smoothing in the FEM mesh:** `StlSurfaceRemesher` currently applies Taubin smoothing to the calculation copy of the surface. Replace it by moving vertices only along the surface and projecting them back onto the original STL. The simplification itself stays necessary (1.88 M → 60 k facets for TwoTierRing), but its largest deviation from the original STL is reported and limited relative to the local wall thickness. The manufacturing STL is never changed.
 
 **Acceptance Criteria:**
 - [ ] New **multi-thickness ribbed PicoGK part benchmark** demonstrates drastic element reduction compared to uniform global $t_{\min}/3$ sizing while preserving peak stress accuracy within tolerance and avoiding `skipCurvatureField` divergence.
+- [ ] The calculation surface contains no smoothing step, and its largest deviation from the manufacturing STL is reported and within the limit.
 - [ ] The FEM.4 entry measurement (see there) is recorded on three real parts.
 
 #### WP 7.5-FEM.3C — Preset Names, Grower Presets & Documentation
