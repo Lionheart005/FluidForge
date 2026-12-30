@@ -4,8 +4,8 @@
 > **Parent Milestone:** [Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries & Control Room UX](plan_phase7_5_consolidation_and_ux.md)  
 > **Key Decisions Locked In:**
 > 1. **Retire the Python topology optimizer completely:** Remove `scripts/topology/voxel_simp_langelaar.py` (and its Python/PyAMG/SuperLU subprocess bridge) and build a **new native C# (.NET 9) AM topology optimizer ("Grower")** inside `src/FluidForge/Solvers/Fem/`.
-> 2. **Grower math intentionally open at plan time:** This plan locks in the C# grower's **workflow role, functional requirements, architecture boundaries, inputs/outputs, performance targets, and verification gates** — while leaving the **exact internal mathematical/algorithmic formulation** (multigrid/preconditioner design, smoother, OC vs. MMA update, exact filter/precision details) open for a focused math-design step before implementation.
-> 3. **Solve all structural FEM bottlenecks systematically:** Binary/compressed outputs & cleanup (`WP 7.5-FEM.1`), native C# grower (`WP 7.5-FEM.2`), preset redesign + optimization/verification decoupling + local thickness-aware sizing (`WP 7.5-FEM.3`), and an **independent standalone FEM-AMR work step** (`WP 7.5-FEM.4`, FEM-only; CFD-AMR explicitly out of scope).
+> 2. **Grower math decided (2026-12-30):** The grower finds the **least material that meets the requirements**; the user no longer guesses a volume fraction. Formulation: MMA, matrix-free multigrid, 45° printability filter with short bridges (`WP 7.5-FEM.2`, sections C–E). CalculiX results are fed back to the grower (`WP 7.5-FEM.2B`).
+> 3. **Solve all structural FEM bottlenecks systematically:** Binary/compressed outputs & cleanup (`WP 7.5-FEM.1`), native C# grower (`WP 7.5-FEM.2`) with CalculiX feedback (`WP 7.5-FEM.2B`), preset redesign + optimization/verification decoupling + local thickness-aware sizing (`WP 7.5-FEM.3`), and an **independent standalone FEM-AMR work step** (`WP 7.5-FEM.4`, FEM-only; CFD-AMR explicitly out of scope).
 
 ---
 
@@ -26,13 +26,13 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
   Step 2: Native C# (.NET 9) AM Topology Optimizer ("Grower")  [WP 7.5-FEM.2]
              Self-contained fast internal voxel-mechanics loop (does NOT call CalculiX upfront):
              • Starts from material distribution inside DesignEnvelope \ (FluidVoid ∪ KeepOut)
-             • Solves internal voxel elasticity across load cases, redistributes material,
-               and enforces 45° self-supporting AM printability along BuildDirection
-             • Exports watertight raw topology STL + compressed binary density field
+             • Minimizes material while meeting all requirements in every load case
+             • Enforces 45° self-supporting AM printability (plus short bridges) along BuildDirection
+             • Exports the compressed binary density field as its primary result
                     │
                     ▼
   Step 3: Solid Reconstruction (PicoGkSimpReconstruct)
-             Smoothly reconstructs and fuses topology with NonDesign interfaces
+             Builds the solid directly from the density field and fuses NonDesign interfaces
                     │
                     ▼
   Step 4: Independent Structural Verification (Gmsh + CalculiX C3D10)  [WP 7.5-FEM.1, .3, .4]
@@ -41,6 +41,8 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
                displacements, optional buckling (*BUCKLE) and modal (*FREQUENCY)
              • Enforces hard physics gates (equilibrium, Clapeyron energy, Jacobian validity,
                mesh convergence & singularity detection)
+             • Feeds its findings back to Step 2 (max. 3 corrections)         [WP 7.5-FEM.2B]
+             • Accepted design is delivered with STL + print sheet
 ```
 
 ---
@@ -94,6 +96,8 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
 **Hard Decision:** **Completely retire and remove the Python Langelaar grower** and replace it with a **native, multi-core C# (.NET 9) AM topology optimizer** directly inside `src/FluidForge/Solvers/Fem/Topology/`.
 
 #### A. Removal / Cleanup Scope
+> **Order:** keep the Python worker as a comparison reference until the C# grower passes section F, then delete it as the last step of this work package. Python itself stays required for the BoTorch/pymoo optimizers.
+
 - Delete `scripts/topology/voxel_simp_langelaar.py` and `scripts/topology/test_voxel_simp.py`.
 - Remove the subprocess Python transport (`ProcessTopologyOptimizerTransport` / `ITopologyOptimizerTransport`) from `VoxelSimpTopologyOptimizer.cs` (or replace cleanly with the native C# engine behind `ITopologyOptimizer`).
 - Update `scripts/optimizers/environment_opt.yml`, `src/FluidForge/setup_server.sh`, `scripts/sim-runner.sh`, and `scripts/sim.ps1`: remove `pyamg` (used exclusively by the retired Python grower), and check `GmshFemMesher.cs`'s voxel-resample fallback before removing `trimesh` or `scikit-image`.
@@ -113,33 +117,209 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
   - Preserve `RejectUnsupportedLoads`: explicitly reject `Moment`, `RemoteForce`, and `Centrifugal` with actionable replacement instructions rather than silently dropping loads.
 - **AM Manufacturability & Design Controls:**
   - Support arbitrary `BuildDirection` (rotated cleanly into local build frame and rotated back on STL export).
-  - Enforce **self-supporting AM overhang-free growth** (45° printability along `BuildDirection`, `EnableOverhangFilter`, `SupportNonDesignOverhangs` with island-bypass protection for `NonDesign` features over `FluidVoid`/`KeepOut`).
-  - Physical `FilterRadiusMm` (voxel-size-independent minimum feature size), `TargetVolumeFraction`, `VoxelSizeMm`, `FdmZStiffnessRatio` (transversely isotropic Z stiffness), and configurable convergence / iteration caps.
+  - `BuildDirection` is set by the user; the grower does not search over orientations.
+  - Enforce **self-supporting AM overhang-free growth** (45° printability plus short bridges, see C.2 and C.9, `EnableOverhangFilter`, `SupportNonDesignOverhangs` with island-bypass protection for `NonDesign` features over `FluidVoid`/`KeepOut`).
+  - **Default objective: least material** under the given requirements (C.1). `TargetVolumeFraction` remains only as an explicit legacy mode.
+  - `FilterRadiusMm`, `VoxelSizeMm`, layer stiffness, convergence and iteration caps are **derived automatically** (section E); explicit values stay possible as expert overrides.
   - Keep a clear, transparent thin-wall resolution check (warn or fail cleanly when `VoxelSizeMm` cannot resolve critical `NonDesign` walls — never silently drop thin walls).
 - **Outputs & Metrics Contract:**
-  - Export guaranteed-watertight world-coordinate binary STL (`geometry.topopt` and `geometry.solid`),
+  - **Primary result: the density field.** `PicoGkSimpReconstruct` builds the solid directly from the interpolated field at ξ = 0.5, so no separate isosurface extraction has to be written. `geometry.topopt` and `geometry.solid` stay available as watertight STLs, produced by the PicoGK reconstruction step; adapt `ProducedArtifacts` and `WorkflowValidator` accordingly.
   - Export zlib-compressed binary VTK `ImageData` `.vti` (`field.topopt.density`) + compact compressed density archive (`field.topopt.field` / binary grid metadata),
-  - Publish full `TopoOpt_*` metrics (`TopoOpt_Iterations`, `TopoOpt_ComplianceNmm`, `TopoOpt_StrainEnergyJ`, `TopoOpt_VolumeFraction`, `TopoOpt_GraynessPercent`, `TopoOpt_OverhangViolationPercent`, `TopoOpt_FilterRadiusMm`, `TopoOpt_Converged`, `TopoOpt_ActiveVoxels`, `TopoOpt_FreeDesignVoxels`, `TopoOpt_EquilibriumError`, `TopoOpt_WallTimeSeconds`, and per-load-case applied/reaction force bookkeeping).
+  - Publish full `TopoOpt_*` metrics (`TopoOpt_Iterations`, `TopoOpt_ComplianceNmm`, `TopoOpt_StrainEnergyJ`, `TopoOpt_VolumeFraction`, `TopoOpt_GraynessPercent`, `TopoOpt_OverhangViolationPercent`, `TopoOpt_FilterRadiusMm`, `TopoOpt_Converged`, `TopoOpt_ActiveVoxels`, `TopoOpt_FreeDesignVoxels`, `TopoOpt_EquilibriumError`, `TopoOpt_WallTimeSeconds`, `TopoOpt_MaterialVolumeMm3`, `TopoOpt_Utilization_<Requirement>`, `TopoOpt_ConnectedComponents`, and per-load-case applied/reaction force bookkeeping).
 - **Performance, Parallelism & Safety Boundaries:**
   - **Multi-core native CPU execution** (`Parallel.For` / SIMD vectorization, respecting configured thread count and deterministic reduction order where required).
   - **Low memory footprint:** avoid assembling massive global sparse matrices where feasible; respect FluidForge's `MaxRamGb` and `TimeoutSeconds` boundaries cleanly.
   - **No silent degradation:** never fall back silently to a slow serial solver; log solver iterations, residual norms, wall time, and convergence status transparently, and fail fast if equilibrium or convergence gates fail.
-  - **Target runtime:** realistic thin-frame / bracket cases at `1.5 mm` voxel pitch complete in **seconds** on multi-core CPU, and fine thin-wall grids down to **`~0.6 mm`** remain practically solvable within workstation/server RAM budgets.
+  - **Target runtime (4-core laptop, from the prototype in C.10):** one thin-frame solve at `1.5 mm` in a few seconds; a complete run with ~180 k voxels and 2 load cases in ≤ 3 minutes and < 1 GB. Thin frames at `0.6 mm` take tens of seconds per cold solve, so a complete run takes considerably longer. TwoTierRing at the required `0.9 mm` (~2 M voxels) extrapolates linearly to roughly 20 minutes and 5 GB; this is an estimate, not a measurement.
 
-#### C. Exact Mathematical & Algorithmic Formulation — **Intentionally Left Open (Pre-Coding Design Step)**
-> **Instruction to implementing agent:** Before writing the solver implementation for WP 7.5-FEM.2, present a short, crisp mathematical & algorithmic design proposal (and get user sign-off) specifying:
-> 1. **Elasticity linear solver & preconditioner:** e.g., matrix-free Geometric Multigrid (GMG) preconditioned CG vs. semi-coarsened GMG vs. alternative coarse-grid / deflated preconditioners, smoother choice, coarse-grid solver, and floating-point precision strategy (`float32`/`float64` mixed vs. pure `float64`).
-> 2. **Optimization & continuation method:** e.g., Optimality Criteria (OC) vs. Method of Moving Asymptotes (MMA), penalty continuation schedule, projection / crisp-boundary strategy, and handling of design-dependent self-weight sensitivities.
-> 3. **Overhang filter & sensitivity propagation:** exact AM overhang operator & adjoint derivation (e.g., Langelaar 2016 `Cross5`/`Moore9` or an improved smooth variant) and how inner volume-bisection overhead is kept fast.
-> 4. **C# voxelization & watertight isosurface extraction:** exact closed-mesh inside test (parity/winding without external libraries) and watertight Marching Cubes / Dual Contouring STL export.
+#### C. Mathematical & Algorithmic Formulation (Decided 2026-12-30)
 
-#### D. Mandatory Quantitative Verification Suite (C# xUnit)
+> Agreed with the project owner. It replaces the former "intentionally left open" design step. Items marked **[not prototyped]** need their own proof before they become default. Measured evidence is in C.10.
+
+**C.1 Design question: least material that meets the requirements**
+
+The legacy grower answered "what is the stiffest shape with 35 % material?", and the 35 % was a guess. The new grower answers "what is the least material that holds?":
+
+$$\min_{x}\; M(x) = \sum_e v_e\,\xi_e(x)\,(1 + \mu\,\xi_e^{\text{prev}}) \quad \text{s.t.} \quad g_j = \frac{r_j(\xi)}{\bar r_j} - 1 \le 0 \;\; (j = 1 \dots m), \qquad K(\xi)\,u_l = f_l(\xi), \qquad 0 \le x_e \le 1$$
+
+- $x$: design variable per free voxel; $\xi$: printed density after C.2; $l$: load case; $\mu = 0$ except when an alternative form is requested (C.8).
+- Every requirement $r_j$ is a *response* that supplies a value and its derivative $\partial r_j/\partial \xi$. The optimizer knows nothing else about it, which keeps the grower open to new problems. Define a small internal interface (e.g. `ITopologyResponse`).
+- **First release:** material volume, displacement at a load zone, compliance per load case. **Later, without optimizer changes:** eigenfrequency, displacement at any zone, thermal compliance.
+- **Only a safety factor is given (no displacement limit):** the compliance limit of each load case is the internal set screw, starting at $\bar c_l = 2.5\,c_l(\text{solid design space})$. WP 7.5-FEM.2B then corrects it from the CalculiX result. The grower itself never claims a stress result: voxel staircases produce false stress peaks.
+- **Legacy mode:** an explicitly set `TargetVolumeFraction` still selects "minimum compliance at fixed volume". It is no longer the default.
+
+**C.2 From design variable to printable density** ($x \rightarrow \tilde\rho \rightarrow \bar\rho \rightarrow \xi$)
+
+1. **Minimum thickness (filter, radius $R$ in mm):** $\tilde\rho_e = \sum_i w_{ei} x_i / \sum_i w_{ei}$ with $w_{ei} = \max(0, R - \lVert x_e - x_i \rVert)$.
+2. **Crisp edges (projection, $\eta = 0.5$):** $\bar\rho = \dfrac{\tanh(\beta\eta) + \tanh(\beta(\tilde\rho - \eta))}{\tanh(\beta\eta) + \tanh(\beta(1-\eta))}$, with $\beta$ = off → 2 → 4 → 8 at the end of the run.
+3. **Printability (Langelaar 45° filter, layer by layer from the bed up):** $\xi_i = \operatorname{smin}(\bar\rho_i, \Xi_i)$ with
+   $\Xi_i = \big(\sum_{k \in S_i} \xi_k^P\big)^{1/Q}$ over the 5 supporting voxels $S_i$ below, $P = 40$, $Q = P + \ln 5 / \ln 0.5$, and
+   $\operatorname{smin}(a,b) = \tfrac12\big(a + b - \sqrt{(a-b)^2 + \varepsilon} + \sqrt\varepsilon\big)$, $\varepsilon = 10^{-4}$.
+   Clamp $\xi_k \ge 10^{-5}$ before raising to $P$; a floor of $10^{-9}$ underflowed and produced NaN in the prototype.
+4. **Short bridges [not prototyped]:** FDM can span short horizontal gaps when both ends rest on supported material. Replace $\Xi_i$ by $\max(\Xi_i, B_i)$, where $B_i$ is the best horizontal line through voxel $i$ of length $\le L_{br}$: $B_i = \max_{\text{lines}} \min(\Xi_{\text{start}}, \Xi_{\text{end}}, \bar\rho \text{ along the line})$, using the same smooth min/max. It only reads $\Xi$ from the layer below, so the layer-by-layer evaluation stays explicit. Starting values: $L_{br} = 5$ mm for FDM, $0$ for metal LPBF. Stays off until its own gradient and printability tests pass.
+
+`NonDesign` voxels are fixed to 1; `FluidVoid` and `KeepOut` are excluded from the grid. Densities between 0 and 1 exist only during the search, because without them there is no usable gradient. The exported part is strictly 0/1 (cut at $\xi = 0.5$).
+
+**C.3 Material law and voxel element**
+
+- **SIMP:** $E(\xi) = E_{\min} + \xi^p (E_0 - E_{\min})$, $E_{\min} = 10^{-6} E_0$, $p = 1 \rightarrow 3$ in steps of 0.5. With self-weight, keep the existing law that is linear below $\xi = 0.1$ (Bruyneel & Duysinx).
+- **Element:** 8-node voxel with 9 incompatible bending modes, statically condensed: $K_e = K_{uu} - K_{u\alpha} K_{\alpha\alpha}^{-1} K_{\alpha u}$. All voxels are identical cubes, so this is one precomputed 24 × 24 matrix and costs nothing at run time. The plain voxel element used today is 13 % too stiff for a wall of 2 voxels (C.10).
+- **Print layers:** the elasticity matrix uses $E_z$, $G_{xz}$, $\nu_{xz}$ of the material library in the build frame. The user no longer sets `FdmZStiffnessRatio` by hand.
+
+**C.4 Linear solver: matrix-free multigrid**
+
+- Outer loop: preconditioned conjugate gradients in `float64`. Preconditioner: one geometric multigrid V-cycle in `float32`.
+- The fine level is matrix-free (one element matrix times $E_e$). Coarse levels use exact Galerkin element matrices $K_c = \sum_{i=1}^{8} P_i^T K_i P_i$; on the first coarse level this reduces to $\sum_i E_i M_i$ with 8 precomputed matrices $M_i$. Mask supported DOFs in the fine element matrices before coarsening.
+- Smoother: 4th-kind Chebyshev, degree 3, with 3 × 3 block Jacobi; $\lambda_{\max}$ from a few power iterations times 1.15.
+- Coarsest level (≤ 500 nodes, always at least 2 levels): dense Cholesky after diagonal scaling. Drop near-zero pivots ($< 10^{-5}$); without this the prototype returned NaN on some grids.
+- Tolerance $10^{-4}$ in the loop with warm start, $10^{-6}$ for the final evaluation. If a solve does not converge, stop with a clear error. No silent fallback.
+- Determinism: two-colour z-slab assembly and fixed-block reductions, so the summation order does not depend on the thread count.
+- **Known weakness:** on thin frames the iteration count varies (34–128). The likely cause is bars that do not line up with the coarse cells; this is not yet investigated.
+
+**C.5 Sensitivities (adjoint)**
+
+- General response: solve $K\lambda = -\partial r/\partial u$, then $\dfrac{dr}{d\xi_e} = \dfrac{\partial r}{\partial \xi_e} + \lambda^T\Big(\dfrac{\partial K}{\partial \xi_e} u - \dfrac{\partial f}{\partial \xi_e}\Big)$.
+- Compliance and displacement at the loaded zone in load direction need **no** extra solve: $\dfrac{dc}{d\xi_e} = -E'(\xi_e)\,u_e^T K_0 u_e + 2\,u_e^T \dfrac{\partial f_e}{\partial \xi_e}$. The second term is self-weight.
+- Chain back to $x$ in reverse order: printability filter from the top layer down, projection derivative, transposed filter.
+
+**C.6 Update: Method of Moving Asymptotes (MMA, Svanberg 1987)**
+
+Each iteration replaces the objective and every requirement by a convex separable approximation:
+
+$$\tilde g_j(x) = c_j + \sum_e \Big[\frac{p_{je}}{U_e - x_e} + \frac{q_{je}}{x_e - L_e}\Big], \qquad x_e(\lambda) = \operatorname{clip}\Big(\frac{\sqrt{p_e}\,L_e + \sqrt{q_e}\,U_e}{\sqrt{p_e} + \sqrt{q_e}},\; \alpha_e,\; \beta_e\Big), \qquad p_e = p_{0e} + \sum_j \lambda_j p_{je}$$
+
+($q_e$ analogous.) $\lambda_j \ge 0$ is the "price" of requirement $j$. A violated requirement becomes more expensive and pulls material towards the voxels that help it most.
+
+- $p_{je} = (U_e - x_e)^2 (1.001\,g^+ + 0.001\,g^- + 10^{-5}/n)$, $q_{je} = (x_e - L_e)^2 (0.001\,g^+ + 1.001\,g^- + 10^{-5}/n)$, where $g^\pm$ are the positive and negative parts of the gradient.
+- Asymptotes start at $x \pm 0.5$, then widen by 1.2 (steady) or shrink by 0.7 (oscillating). Move limit 0.2.
+- If $r_j/\bar r_j > 2$, use $\ln(r_j/\bar r_j) \le 0$ instead; this keeps the first steps stable.
+- The dual problem has only $m$ unknowns and is solved by cyclic bisection in $\lambda_j$.
+- **Why not Optimality Criteria (OC):** OC suits one volume constraint. MMA handles several requirements with gradients of either sign, and it applies the printability filter once per iteration instead of up to 30 times in the OC volume bisection.
+
+**One iteration:** `x → printed density ξ (C.2) → solve all load cases (C.4) → values and gradients (C.5) → MMA step (C.6)`. Start from uniform $x = 0.5$. About 50–70 iterations in total: raise $p$, let the shape settle, then raise $\beta$.
+
+**Stop and accept:** the largest change and the constraint errors are below tolerance and the final $p$ and $\beta$ are reached. Then cut at 0.5, **solve the 0/1 design again**, and accept it only if every requirement still holds and all solid voxels are connected. Hitting the iteration cap is reported as "not converged".
+
+**C.7 Self-weight and connectivity**
+
+- Self-weight is always on. It is usually small (TwoTierRing: about 17 N next to 300 N installation load and 16 bar pressure), but without it an unloaded region has no mechanical reason to be attached.
+- Hard check without parameters: flood fill over the solid voxels. Disconnected parts reject the design (`TopoOpt_ConnectedComponents` must be 1).
+
+**C.8 Really different forms (Design Freedom 5)**
+
+Different starting patterns gave nearly the same shape (79–93 % overlap). A distinct form needs repulsion: $\mu > 0$ in C.1 makes material more expensive wherever an earlier solution already has it. $\mu = 3$ gave a feasible, clearly different shape (10 % overlap) that needed 44 % instead of 31 % material. $\mu = 1$ had not met the limits after 48 iterations. Start with $\mu = 3$ and always compare alternatives by their real material use, without the repulsion term. Growing many variants coarsely and refining only the best is a later option **[not prototyped]**.
+
+**C.9 Print supports: decision**
+
+- **One run with the 45° rule plus short bridges.** No second "free growth + added supports" run, no support switch, no search over build directions; the user sets the build direction, because large parts often fit the printer only one way.
+- Reason: free growth plus supports needed more total material in all three test cases (C.10). Supports that stay on the part are simply material, and the 45° grower already places them so that they can also carry load.
+- Supports may stay on the part. They are then part of the STL and of the CalculiX check. Only `FluidVoid` and `KeepOut` must stay free, which reconstruction already guarantees.
+- Not covered by the tests: very long, slender horizontal members. Revisit this decision only if a real part shows a clear disadvantage.
+
+**C.10 Evidence from the throwaway prototype (2026-12-30)**
+
+C# / .NET 10 on a 4-core laptop (i7-1185G7, 16 GB). Simple clamped blocks and one frame, not real parts. Not part of the repository.
+
+| Test | Result |
+|---|---|
+| Gradients vs. finite differences (filter + projection + 45° filter) | relative error ≤ 3·10⁻⁶ |
+| Thin frame (240 × 160 × 160 mm, 6 mm bars), one cold solve to 10⁻⁵ | 1.5 mm: 23 k voxels, 2.4 s · 1.0 mm: 77 k, 3.6 s · 0.6 mm: 358 k, 35 s, 0.8 GB |
+| 184 k voxels, 2 load cases, full iteration | 1.8 s per iteration, 0.45 GB peak |
+| Least material, displacement limit 2.5 × solid block | 29.6 % material found, both limits met within 0.4 %, no unsupported voxels |
+| Same design after the 0/1 cut | about 5 % stiffer than required |
+
+For scale: the Python grower is documented at 17 min for 45 iterations (about 22 s each) and 11.2 GB for 186 k voxels on TwoTierRing. That is a different geometry and possibly a different machine, so it is not a like-for-like comparison.
+
+| Wall thickness in voxels | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| Deflection / beam theory, element used today | 0.645 | 0.873 | 0.935 | 0.959 |
+| Deflection / beam theory, incompatible modes | 0.991 | 0.991 | 0.991 | 0.992 |
+
+| Total material in % of the block (supports at 20 % density) | Strict 45° | Free growth + supports |
+|---|---|---|
+| Load at the bottom | **31.0** | 35.8 |
+| Load at mid height | **32.5** | 37.0 |
+| Load between two walls | **38.4** | 39.6 |
+
+#### D. Print Assumptions & Print Sheet
+
+The result is only valid for the part that was calculated. FluidForge does not control the slicer, but it states its assumptions with every structural result as `print_sheet.json` plus a short readable version in the Control Room:
+
+> Calculated for: PLA, 100 % infill, build direction Z, thinnest member 2 mm. With other print settings the strength verification no longer applies.
+
+| Topic | How FluidForge handles it |
+|---|---|
+| Solid material, build direction, layer strength, 45° rule, minimum thickness | included in the calculation |
+| Infill, wall lines, material, orientation in the slicer | stated as assumptions on the print sheet |
+| Line paths, warping, temperature, print defects | not modelled; covered by the safety factor and a test print |
+
+- **100 % infill is the calculation basis.** The PLA and CPE library values were measured on specimens with 100 % infill. Rough estimate for a 10 mm bar with 2 wall lines and 20 % infill: about 45 % of the tensile and 60 % of the bending stiffness remain.
+- **No infill mode for now.** Every pattern and printer would need its own measured values.
+- **Layer model on by default for FDM materials:** `PLA_FDM_*` and `CPE_FDM_*` select `OrthotropicFdm` unless the user chooses otherwise, and `Fem_MinInterlayerSafetyFactor` counts towards the required safety factor. For PLA, stiffness across layers is only about 6 % lower, but strength is 37 % lower.
+
+#### E. What the User Sets
+
+1. Design space and keep-out zones
+2. Loads and supports
+3. Material and printing process
+4. Safety factor and allowed displacement
+5. Build direction
+
+Everything else is derived, logged and shown on the print sheet. Expert overrides stay possible in `workflow.json` but do not appear in the Brief.
+
+| Derived value | Rule (starting values, confirm during implementation) |
+|---|---|
+| Minimum member size $d_{\min}$ | from the printing process; 2 mm for FDM with a 0.4 mm nozzle |
+| Filter radius $R$ | $d_{\min}/2$ |
+| Voxel size $h$ | $\min(d_{\min}/3,\; t_{\min,\text{NonDesign}}/2)$; if the predicted memory exceeds `MaxRamGb`, stop and state the memory needed |
+| Bridge length $L_{br}$ | from the printing process (C.2) |
+| $p$, $\beta$, $\mu$, tolerances, iteration cap | internal constants |
+
+If loads are small, $d_{\min}$ decides the shape instead of the limits. Report this as "minimum thickness governs" rather than as a failure.
+
+#### F. Mandatory Quantitative Verification Suite (C# xUnit)
 - [ ] **Sensitivity / Adjoint Verification:** Finite-difference gradient check against analytical sensitivities (including density filter, overhang filter, projection, and self-weight) to `< 1e-4` relative error.
 - [ ] **Equilibrium Gate:** $\|\Sigma F + \Sigma R\| / \text{scale} \le 10^{-3}$ verified across single-load and multi-load cases.
 - [ ] **Physics Agreement vs. CalculiX:** Cantilever & MBB beam compliance/deflection validated against `CalculiX C3D10` reference values.
-- [ ] **AM Printability & Watertightness:** `TopoOpt_OverhangViolationPercent` near 0% under both `[0,0,1]` and rotated `BuildDirection`; exported binary STL is strictly watertight and non-inverted.
-- [ ] **Thin-Frame Stress Benchmark:** Thin-frame test cases at `1.5 mm` and `0.6 mm` converge cleanly without stalls or silent slow fallbacks, demonstrating clear multi-core scaling and low memory usage.
+- [ ] **Voxel Bending Accuracy:** walls of 1–4 voxels deflect within 2 % of beam theory.
+- [ ] **Least Material:** every requirement is met within 0.5 % before the 0/1 cut and still holds after it; a stricter limit never yields less material.
+- [ ] **Connectivity:** an unloaded `NonDesign` island ends up attached; a design with loose parts is rejected.
+- [ ] **AM Printability & Watertightness:** `TopoOpt_OverhangViolationPercent` near 0% under both `[0,0,1]` and rotated `BuildDirection` (separate test for bridges); the reconstructed STL is strictly watertight and non-inverted.
+- [ ] **Print Sheet:** every structural result carries its print assumptions, and FDM materials use the layer model by default.
+- [ ] **Thin-Frame Stress Benchmark:** Thin-frame test cases at `1.5 mm` and `0.6 mm` converge cleanly without stalls or silent slow fallbacks, including bars that do not line up with the coarse grid, demonstrating clear multi-core scaling and low memory usage.
 - [ ] **Determinism & Cleanup:** Repeated runs with identical inputs produce identical metrics; zero legacy Python grower files or references remain.
+
+---
+
+### WP 7.5-FEM.2B — CalculiX → Grower Feedback Loop (Directly After FEM.2)
+
+**Problem Solved:** Today the topology step runs once per candidate and the CalculiX result never reaches the grower. A design that fails is simply a failed design, and an oversized one stays oversized: TwoTierRing, grown with the guessed 35 % material, reached a safety factor of 23.5 and 0.0018 mm displacement with 2 mm allowed.
+
+**Status: concept agreed, not prototyped.** The local reinforcement is the least certain part, because more stiffness does not relieve every notch.
+
+**Loop:** `grow → reconstruct → CalculiX → diagnose → adjust → continue growing from the last x`
+
+| CalculiX finding | Grower reaction |
+|---|---|
+| Too weak overall | Tighten the internal limits and continue from the last shape |
+| One local hot spot | Reinforce there: fix the voxels within $d_{\min}$ of the hot spot to solid (inside the design space), then continue |
+| Much too strong | Relax the limits and save material; stop when $d_{\min}$ governs |
+| Numerical peak at a sharp corner (`FemSingularityDetector`) | Do not chase it, only report it |
+
+- **Limit update:** $\bar c_l \leftarrow \bar c_l \cdot \operatorname{clamp}(S_{\text{measured}}/S_{\text{required}},\, 0.5,\, 1.5)$, where $S$ is the lower of the von Mises and interlayer safety factors. Displacement limits are calibrated the same way with the ratio of grower to CalculiX displacement, so the grower learns its own model error.
+- **Singularity detection needs two meshes** (`h` and `h/1.5`). Loop runs use the single production mesh from FEM.3; run the full check when a local hot spot would trigger reinforcement, and always for the accepted design.
+- **Restart:** warm start from the last design variable $x$, keep $p = 3$, set $\beta$ back to 2.
+- **Budget:** at most 3 corrections. If the design still fails, discard the form, grow one clearly different form with repulsion (C.8), and allow it 3 corrections as well. If that fails too, return "not feasible in this design space" together with the requirement that blocks it. Always keep the best verified design.
+- **Architecture:** Core orchestrates the loop through interfaces only. Extend `TopologyOptimizationRequest` with optional feedback data (limit scales, reinforcement regions, warm-start artifact). `Core/` must not reference `Solvers/Fem/`.
+- **Traceability:** journal every cycle with its diagnosis, adjusted limits, material and safety factor (`TopoOpt_FeedbackCycles`). Respect `TimeoutSeconds` and `MaxWallTimeHours`.
+
+**Acceptance Criteria:**
+- [ ] A deliberately under-designed bracket reaches the required safety factor within 3 corrections.
+- [ ] A deliberately oversized bracket loses material and still passes CalculiX.
+- [ ] A sharp-corner case does not trigger endless reinforcement.
+- [ ] An impossible case ends with a clear "not feasible" message that names the blocking requirement.
+- [ ] TwoTierRing uses less material than the 35 % design and still passes all CalculiX gates.
+- [ ] Repeated runs give identical cycles and results.
 
 ---
 
@@ -165,7 +345,7 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
   - Align `StlSurfaceRemesher.cs` with this local sizing field (adaptive target edge length per region instead of one uniform global `0.8 * h`) so fine PicoGK STLs can be decimated cleanly **without** losing thin features or forcing `skipCurvatureField` / `CurvatureThrottle` workarounds.
 - **Clean Preset Naming & Topology Optimizer Presets:**
   - Generalize structural FEM preset names across `StaticLinear`, `Buckling`, and `Frequency` (e.g., `Fem:Structural:FastAndDirty|Medium|StandardFine` or per-analysis aliases while preserving `Fem:StaticLinear:*` as backward-compatible aliases).
-  - Add curated presets for the new native C# topology optimizer (`TopoOpt:FastAndDirty`, `TopoOpt:Medium`, `TopoOpt:StandardFine` — defining voxel resolution guidance, filter ratio, overhang policy, and convergence tolerances).
+  - Add curated presets for the new native C# topology optimizer (`TopoOpt:FastAndDirty`, `TopoOpt:Medium`, `TopoOpt:StandardFine` — defining only accuracy: voxels per minimum member, solver tolerance and iteration cap; all other values are derived per WP 7.5-FEM.2 section E).
 - **Schema & Documentation Sync:** Update `SimulationPresets.cs`, `schemas/fem.schema.json`, `docs/fem-guide.md`, `docs/physics-presets.md`, `docs/config-reference.md`, and Control Room preset catalog (`studio/shared/presets.ts`, `briefHelp.ts`).
 
 **Acceptance Criteria:**
@@ -218,9 +398,10 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
 ## 4. Recommended Implementation Order
 
 1. **WP 7.5-FEM.1** *(Quick Win, Low Risk)* — Compressed binary `.vtu` + intermediate cleanup → immediate 80–95% disk relief across all FEM runs.
-2. **WP 7.5-FEM.2** *(Core Upgrade — after brief math-design sign-off)* — Remove Python grower, ship native multi-core C# (.NET 9) AM topology optimizer with full verification suite.
-3. **WP 7.5-FEM.3** *(Preset & Sizing Overhaul)* — Decouple optimization vs. champion convergence, decouple `MaxElements` from physics presets, implement local thickness-aware sizing & consistent PicoGK STL remeshing.
-4. **WP 7.5-FEM.4** *(Independent Standalone Step)* — Add error-driven FEM-AMR (`GmshPos` first, optional `Mmg3d` second).
+2. **WP 7.5-FEM.2** *(Core Upgrade)* — Ship the native multi-core C# (.NET 9) grower with its full verification suite, print sheet and layer model default, then remove the Python grower. Short bridges follow as the last sub-step.
+3. **WP 7.5-FEM.2B** *(Directly After the Grower)* — CalculiX → grower feedback loop.
+4. **WP 7.5-FEM.3** *(Preset & Sizing Overhaul)* — Decouple optimization vs. champion convergence, decouple `MaxElements` from physics presets, implement local thickness-aware sizing & consistent PicoGK STL remeshing.
+5. **WP 7.5-FEM.4** *(Independent Standalone Step)* — Add error-driven FEM-AMR (`GmshPos` first, optional `Mmg3d` second).
 
 ---
 
@@ -229,5 +410,6 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
 - [ ] `dotnet build FluidForge.sln` and `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"` pass with zero regressions.
 - [ ] `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` pass.
 - [ ] `scripts/topology/voxel_simp_langelaar.py` and legacy Python topology transport are completely removed.
-- [ ] Native C# grower passes all 6 verification test categories (adjoint/FD, equilibrium, CalculiX agreement, overhang/watertightness, 1.5 mm & 0.6 mm thin-frame benchmark, determinism).
+- [ ] Native C# grower passes the complete verification suite in WP 7.5-FEM.2 section F.
+- [ ] CalculiX feedback loop passes all WP 7.5-FEM.2B acceptance criteria.
 - [ ] `--verify-fem` suite passes all presets and verifies both local thickness-aware sizing and standalone FEM-AMR accuracy/element savings.
