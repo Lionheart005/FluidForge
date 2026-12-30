@@ -5,7 +5,7 @@
 > **Key Decisions Locked In:**
 > 1. **Retire the Python topology optimizer completely:** Remove `scripts/topology/voxel_simp_langelaar.py` (and its Python/PyAMG/SuperLU subprocess bridge) and build a **new native C# (.NET 9) AM topology optimizer ("Grower")** inside `src/FluidForge/Solvers/Fem/`.
 > 2. **Grower math decided (2026-12-30):** The grower finds the **least material that meets the requirements**; the user no longer guesses a volume fraction. Formulation: MMA, matrix-free multigrid, 45° printability filter with short bridges (`WP 7.5-FEM.2`, sections C–E). CalculiX results are fed back to the grower (`WP 7.5-FEM.2B`).
-> 3. **Solve all structural FEM bottlenecks systematically:** Binary/compressed outputs & cleanup (`WP 7.5-FEM.1`), native C# grower (`WP 7.5-FEM.2`) with CalculiX feedback (`WP 7.5-FEM.2B`), preset redesign + optimization/verification decoupling + local thickness-aware sizing (`WP 7.5-FEM.3`), and an **independent standalone FEM-AMR work step** (`WP 7.5-FEM.4`, FEM-only; CFD-AMR explicitly out of scope).
+> 3. **Solve all structural FEM bottlenecks systematically:** Binary/compressed outputs & cleanup (`WP 7.5-FEM.1`), native C# grower (`WP 7.5-FEM.2`) with CalculiX feedback (`WP 7.5-FEM.2B`), verification strategy, local thickness-aware sizing and preset redesign as three separate packages (`WP 7.5-FEM.3A–C`), and an **independent standalone FEM-AMR work step** (`WP 7.5-FEM.4`, started only if measurements after 3B show the need; FEM-only; CFD-AMR explicitly out of scope).
 
 ---
 
@@ -156,7 +156,7 @@ $$\min_{x}\; M(x) = \sum_e v_e\,\xi_e(x)\,(1 + \mu\,\xi_e^{\text{prev}}) \quad \
    $\Xi_i = \big(\sum_{k \in S_i} \xi_k^P\big)^{1/Q}$ over the 5 supporting voxels $S_i$ below, $P = 40$, $Q = P + \ln 5 / \ln 0.5$, and
    $\operatorname{smin}(a,b) = \tfrac12\big(a + b - \sqrt{(a-b)^2 + \varepsilon} + \sqrt\varepsilon\big)$, $\varepsilon = 10^{-4}$.
    Clamp $\xi_k \ge 10^{-5}$ before raising to $P$; a floor of $10^{-9}$ underflowed and produced NaN in the prototype.
-4. **Short bridges [not prototyped]:** FDM can span short horizontal gaps when both ends rest on supported material. Replace $\Xi_i$ by $\max(\Xi_i, B_i)$, where $B_i$ is the best horizontal line through voxel $i$ of length $\le L_{br}$: $B_i = \max_{\text{lines}} \min(\Xi_{\text{start}}, \Xi_{\text{end}}, \bar\rho \text{ along the line})$, using the same smooth min/max. It only reads $\Xi$ from the layer below, so the layer-by-layer evaluation stays explicit. Starting values: $L_{br} = 5$ mm for FDM, $0$ for metal LPBF. Stays off until its own gradient and printability tests pass.
+4. **Short bridges [not prototyped]:** FDM can span short horizontal gaps when both ends rest on supported material. Replace $\Xi_i$ by $\max(\Xi_i, B_i)$, where $B_i$ is the best horizontal line through voxel $i$ of length $\le L_{br}$: $B_i = \max_{\text{lines}} \min(\Xi_{\text{start}}, \Xi_{\text{end}}, \bar\rho \text{ along the line})$, using the same smooth min/max. It only reads $\Xi$ from the layer below, so the layer-by-layer evaluation stays explicit. Starting values: $L_{br} = 5$ mm for FDM, $0$ for metal LPBF and when no printing process is given. Stays off until its own gradient and printability tests pass.
 
 `NonDesign` voxels are fixed to 1; `FluidVoid` and `KeepOut` are excluded from the grid. Densities between 0 and 1 exist only during the search, because without them there is no usable gradient. The exported part is strictly 0/1 (cut at $\xi = 0.5$).
 
@@ -254,6 +254,7 @@ The result is only valid for the part that was calculated. FluidForge does not c
 | Line paths, warping, temperature, print defects | not modelled; covered by the safety factor and a test print |
 
 - **100 % infill is the calculation basis.** The PLA and CPE library values were measured on specimens with 100 % infill. Rough estimate for a 10 mm bar with 2 wall lines and 20 % infill: about 45 % of the tensile and 60 % of the bending stiffness remain.
+- **Split parts:** each piece is verified on its own with the joint forces as loads. The joint itself (glue, screws, plug connections) is not verified, and the print sheet says so.
 - **No infill mode for now.** Every pattern and printer would need its own measured values.
 - **Layer model on by default for FDM materials:** `PLA_FDM_*` and `CPE_FDM_*` select `OrthotropicFdm` unless the user chooses otherwise, and `Fem_MinInterlayerSafetyFactor` counts towards the required safety factor. For PLA, stiffness across layers is only about 6 % lower, but strength is 37 % lower.
 
@@ -261,7 +262,7 @@ The result is only valid for the part that was calculated. FluidForge does not c
 
 1. Design space and keep-out zones
 2. Loads and supports
-3. Material and printing process
+3. Material and, optionally, printer data (process, line width, minimum thickness; Brief section "Printer" in [`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md), WP 7.5.4)
 4. Safety factor and allowed displacement
 5. Build direction
 
@@ -269,11 +270,14 @@ Everything else is derived, logged and shown on the print sheet. Expert override
 
 | Derived value | Rule (starting values, confirm during implementation) |
 |---|---|
-| Minimum member size $d_{\min}$ | from the printing process; 2 mm for FDM with a 0.4 mm nozzle |
+| Minimum member size $d_{\min}$, printer given | FDM: 5 line widths (0.42 mm → about 2 mm); metal LPBF: 1 mm |
+| Minimum member size $d_{\min}$, printer-independent | 1 % of the largest design-space dimension (200 mm part → 2 mm); an explicit user value always wins |
 | Filter radius $R$ | $d_{\min}/2$ |
-| Voxel size $h$ | $\min(d_{\min}/3,\; t_{\min,\text{NonDesign}}/2)$; if the predicted memory exceeds `MaxRamGb`, stop and state the memory needed |
-| Bridge length $L_{br}$ | from the printing process (C.2) |
+| Voxel size $h$ | $\min(d_{\min}/3,\; t_{\min,\text{NonDesign}}/2)$; if the predicted memory exceeds `MaxRamGb`: with a printer or user value, stop and state the memory needed; printer-independent, increase $d_{\min}$ to what fits and report it |
+| Bridge length $L_{br}$ | from the printing process (C.2); 0 if none is given |
 | $p$, $\beta$, $\mu$, tolerances, iteration cap | internal constants |
+
+**Printer-independent does not mean "no minimum thickness".** Without a minimum the calculation has no unique answer: the finer the voxels, the more and thinner the struts. The value then scales with the part instead of a printer. The 45° rule stays on, and the layer model follows the chosen material. The print sheet marks the minimum thickness as a calculation value that has to be checked against the actual printer.
 
 If loads are small, $d_{\min}$ decides the shape instead of the limits. Report this as "minimum thickness governs" rather than as a failure.
 
@@ -291,7 +295,7 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 
 ---
 
-### WP 7.5-FEM.2B — CalculiX → Grower Feedback Loop (Directly After FEM.2)
+### WP 7.5-FEM.2B — CalculiX → Grower Feedback Loop (After FEM.2 and FEM.3A)
 
 **Problem Solved:** Today the topology step runs once per candidate and the CalculiX result never reaches the grower. A design that fails is simply a failed design, and an oversized one stays oversized: TwoTierRing, grown with the guessed 35 % material, reached a safety factor of 23.5 and 0.0018 mm displacement with 2 mm allowed.
 
@@ -307,7 +311,7 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 | Numerical peak at a sharp corner (`FemSingularityDetector`) | Do not chase it, only report it |
 
 - **Limit update:** $\bar c_l \leftarrow \bar c_l \cdot \operatorname{clamp}(S_{\text{measured}}/S_{\text{required}},\, 0.5,\, 1.5)$, where $S$ is the lower of the von Mises and interlayer safety factors. Displacement limits are calibrated the same way with the ratio of grower to CalculiX displacement, so the grower learns its own model error.
-- **Singularity detection needs two meshes** (`h` and `h/1.5`). Loop runs use the single production mesh from FEM.3; run the full check when a local hot spot would trigger reinforcement, and always for the accepted design.
+- **Singularity detection needs two meshes** (`h` and `h/1.5`). Loop runs use the single production mesh from FEM.3A, which is therefore a prerequisite; run the full check when a local hot spot would trigger reinforcement, and always for the accepted design.
 - **Restart:** warm start from the last design variable $x$, keep $p = 3$, set $\beta$ back to 2.
 - **Budget:** at most 3 corrections. If the design still fails, discard the form, grow one clearly different form with repulsion (C.8), and allow it 3 corrections as well. If that fails too, return "not feasible in this design space" together with the requirement that blocks it. Always keep the best verified design.
 - **Architecture:** Core orchestrates the loop through interfaces only. Extend `TopologyOptimizationRequest` with optional feedback data (limit scales, reinforcement regions, warm-start artifact). `Core/` must not reference `Solvers/Fem/`.
@@ -323,44 +327,61 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 
 ---
 
-### WP 7.5-FEM.3 — FEM Preset Redesign, Optimization-vs-Verification Decoupling & Local Geometry-Aware Sizing
+### WP 7.5-FEM.3 — FEM Verification Strategy, Local Sizing & Presets (Three Separate Work Packages)
 
 **Problem Solved:** Current FEM presets (`Fem:StaticLinear:*` in `SimulationPresets.cs`) are calibrated on textbook solids:
-1. A single global scalar $t_{\min}$ (`WallThicknessEstimator`) forces `ElementsThroughThickness = 3` globally across the whole part, triggering `MaxElements` collisions and `Exploration` downgrades on thin-walled/ribbed parts.
-2. `StandardFine` runs **two full solves (`h` and `h/1.5`, ~4.4× total work)** on **every single variant** in an optimization loop (unlike CFD's calibrate-once + verify Top-K Champions workflow).
-3. Complex PicoGK STLs accumulated ad-hoc exceptions (`ResolveCurvatureElementsPerCircle` throttling 48 → 12; `skipCurvatureField` disabling curvature refinement completely on pre-remeshed STLs > 5,000 facets), making real organic parts behave differently from the 13 analytical benchmarks.
-4. Hardware limits (`MaxElements`) are hardcoded inside physics accuracy presets, and preset names are restricted to `Fem:StaticLinear:*` despite `Buckling`/`Frequency` support and the new C# grower.
+1. `StandardFine` runs **two full solves (`h` and `h/1.5`, ~4.4× total work)** on **every single variant** in an optimization loop (unlike CFD's calibrate-once + verify Top-K Champions workflow). → **3A**
+2. Hardware limits (`MaxElements`) are hardcoded inside physics accuracy presets. → **3A**
+3. A single global scalar $t_{\min}$ (`WallThicknessEstimator`) forces `ElementsThroughThickness = 3` globally across the whole part, triggering `MaxElements` collisions and `Exploration` downgrades on thin-walled/ribbed parts. → **3B**
+4. Complex PicoGK STLs accumulated ad-hoc exceptions (`ResolveCurvatureElementsPerCircle` throttling 48 → 12; `skipCurvatureField` disabling curvature refinement completely on pre-remeshed STLs > 5,000 facets), making real organic parts behave differently from the 13 analytical benchmarks. → **3B**
+5. Preset names are restricted to `Fem:StaticLinear:*` despite `Buckling`/`Frequency` support and the new C# grower. → **3C**
 
-**Concrete Solution:**
-- **Decouple Optimization-Loop Runs from Double-Mesh Convergence Verification:**
-  - Mirror FluidForge's CFD architecture:
-    - **Optimization loop evaluations** run a **single calibrated production mesh** per variant (avoiding 3.4× `h/1.5` solves on every dominated candidate).
-    - **Reference / Calibration & Top-K Champions (`ChampionVerification`)** run the full `h` vs. `h/1.5` convergence + stress-singularity check; champions passing it receive `ResultGrade: Final`.
-    - Standalone single-part `StandardFine` checks keep the full `h` vs. `h/1.5` check enabled by default.
+Each package is implemented, verified and merged on its own. In all three, the 13 analytical cases in `--verify-fem` must keep passing within the documented tolerances (`<= 2%` `StandardFine`, `<= 5%` `Medium`, `<= 15%` `FastAndDirty`), and every changed setting updates its schema and handbook entry in the same package.
+
+#### WP 7.5-FEM.3A — Verification Strategy & Hardware Limits *(Small, Before FEM.2B)*
+
+- **Decouple Optimization-Loop Runs from Double-Mesh Convergence Verification** (mirrors FluidForge's CFD architecture):
+  - **Optimization loop evaluations** run a **single calibrated production mesh** per variant (avoiding 3.4× `h/1.5` solves on every dominated candidate).
+  - **Reference / Calibration & Top-K Champions (`ChampionVerification`)** run the full `h` vs. `h/1.5` convergence + stress-singularity check; champions passing it receive `ResultGrade: Final`.
+  - Standalone single-part `StandardFine` checks keep the full `h` vs. `h/1.5` check enabled by default.
 - **Decouple Hardware Limits (`MaxElements`) from Physics Accuracy Presets:**
   - Move `MaxElements` out of physics-preset overrides and derive/bound it from the user's hardware/RAM budget (`MaxRamGb` from `plan_phase7_5_consolidation_and_ux.md` WP 7.5.5) or machine config, keeping physics presets focused purely on discretization accuracy.
-- **Local Thickness-Aware Sizing & Consistent PicoGK STL Pipeline:**
-  - Upgrade `WallThicknessEstimator.cs` from returning only one global scalar $t_{\min}$ to producing a **per-vertex / local surface thickness field** $t(\mathbf{x})$ (clamped cleanly against slivers/noise).
-  - Combine local thickness sizing $h_{\text{thick}}(\mathbf{x}) = t(\mathbf{x}) / n_t$ with `CurvatureSizeField` $h_{\text{curv}}(\mathbf{x})$ into a single smooth, graded Gmsh `.pos` background size field $h(\mathbf{x}) = \min(h_{\text{global}}, h_{\text{thick}}(\mathbf{x}), h_{\text{curv}}(\mathbf{x}))$ (with controlled spatial gradation so thin ribs/walls get locally resolved while massive bulk blocks stay coarse!).
-  - Align `StlSurfaceRemesher.cs` with this local sizing field (adaptive target edge length per region instead of one uniform global `0.8 * h`) so fine PicoGK STLs can be decimated cleanly **without** losing thin features or forcing `skipCurvatureField` / `CurvatureThrottle` workarounds.
-- **Clean Preset Naming & Topology Optimizer Presets:**
-  - Generalize structural FEM preset names across `StaticLinear`, `Buckling`, and `Frequency` (e.g., `Fem:Structural:FastAndDirty|Medium|StandardFine` or per-analysis aliases while preserving `Fem:StaticLinear:*` as backward-compatible aliases).
-  - Add curated presets for the new native C# topology optimizer (`TopoOpt:FastAndDirty`, `TopoOpt:Medium`, `TopoOpt:StandardFine` — defining only accuracy: voxels per minimum member, solver tolerance and iteration cap; all other values are derived per WP 7.5-FEM.2 section E).
+
+**Acceptance Criteria:**
+- [ ] Optimization loops run ~3–4× faster by verifying `h` vs. `h/1.5` only on reference & Top-K Champions while preserving `ResultGrade: Final` integrity.
+- [ ] No physics preset contains a hardware limit any more.
+
+#### WP 7.5-FEM.3B — Local Thickness-Aware Sizing & Consistent PicoGK STL Pipeline *(Main Effort)*
+
+- Upgrade `WallThicknessEstimator.cs` from returning only one global scalar $t_{\min}$ to producing a **per-vertex / local surface thickness field** $t(\mathbf{x})$ (clamped cleanly against slivers/noise).
+- Combine local thickness sizing $h_{\text{thick}}(\mathbf{x}) = t(\mathbf{x}) / n_t$ with `CurvatureSizeField` $h_{\text{curv}}(\mathbf{x})$ into a single smooth, graded Gmsh `.pos` background size field $h(\mathbf{x}) = \min(h_{\text{global}}, h_{\text{thick}}(\mathbf{x}), h_{\text{curv}}(\mathbf{x}))$ (with controlled spatial gradation so thin ribs/walls get locally resolved while massive bulk blocks stay coarse!).
+- Align `StlSurfaceRemesher.cs` with this local sizing field (adaptive target edge length per region instead of one uniform global `0.8 * h`) so fine PicoGK STLs can be decimated cleanly **without** losing thin features or forcing `skipCurvatureField` / `CurvatureThrottle` workarounds.
+
+**Acceptance Criteria:**
+- [ ] New **multi-thickness ribbed PicoGK part benchmark** demonstrates drastic element reduction compared to uniform global $t_{\min}/3$ sizing while preserving peak stress accuracy within tolerance and avoiding `skipCurvatureField` divergence.
+- [ ] The FEM.4 entry measurement (see there) is recorded on three real parts.
+
+#### WP 7.5-FEM.3C — Preset Names, Grower Presets & Documentation
+
+- Generalize structural FEM preset names across `StaticLinear`, `Buckling`, and `Frequency` (e.g., `Fem:Structural:FastAndDirty|Medium|StandardFine` or per-analysis aliases while preserving `Fem:StaticLinear:*` as backward-compatible aliases).
+- Add curated presets for the new native C# topology optimizer (`TopoOpt:FastAndDirty`, `TopoOpt:Medium`, `TopoOpt:StandardFine` — defining only accuracy: voxels per minimum member, solver tolerance and iteration cap; all other values are derived per WP 7.5-FEM.2 section E).
 - **Schema & Documentation Sync:** Update `SimulationPresets.cs`, `schemas/fem.schema.json`, `docs/fem-guide.md`, `docs/physics-presets.md`, `docs/config-reference.md`, and Control Room preset catalog (`studio/shared/presets.ts`, `briefHelp.ts`).
 
 **Acceptance Criteria:**
-- [ ] All 13 analytical cases in `--verify-fem` pass within documented accuracy tolerances (`<= 2%` `StandardFine`, `<= 5%` `Medium`, `<= 15%` `FastAndDirty`).
-- [ ] New **multi-thickness ribbed PicoGK part benchmark** demonstrates drastic element reduction compared to uniform global $t_{\min}/3$ sizing while preserving peak stress accuracy within tolerance and avoiding `skipCurvatureField` divergence.
-- [ ] Optimization loops run ~3–4× faster by verifying `h` vs. `h/1.5` only on reference & Top-K Champions while preserving `ResultGrade: Final` integrity.
+- [ ] Existing projects with `Fem:StaticLinear:*` run unchanged.
 - [ ] `PresetAndSchemaTests` and `HandbookCoverageTests` pass cleanly.
 
 ---
 
 ### WP 7.5-FEM.4 *(Independent Standalone Work Step)* — Error-Driven FEM Adaptive Mesh Refinement (FEM-AMR)
 
-> **Independence & Scope:** This work package is strictly **independent and modular** — it can be implemented and validated on its own **after** WP 7.5-FEM.1–3 are merged. Scope is strictly **FEM-only** (CFD-AMR is intentionally excluded due to turbulent boundary-layer prism constraints and low ROI on internal/CHT flows).
+> **Independence & Scope:** This work package is strictly **independent and modular** — it can be implemented and validated on its own **after** WP 7.5-FEM.1–3 are merged. It is useful with or without the grower: 3B refines where a part is thin or curved, AMR refines where the stress is actually high. Scope is strictly **FEM-only** (CFD-AMR is intentionally excluded due to turbulent boundary-layer prism constraints and low ROI on internal/CHT flows).
 
-**Problem Solved:** Even with local geometry-aware sizing (WP 7.5-FEM.3), the mesher does not know *a priori* where the highest stress gradients and load paths occur under a given load case. Solution-driven AMR concentrates elements strictly where the discretization error is high, reducing element counts by **50–80%** (and correspondingly RAM, runtime, and disk space) at the same stress accuracy — 100% deterministically, with zero ML training and zero GPU requirement.
+**Entry Condition (measure first):** After 3B, run the full `h` vs. `h/1.5` check on three real parts, including one large part with few critical spots and one grower part. Implement FEM.4 if at least one of them misses mesh convergence, exceeds `MaxRamGb`, or takes unacceptably long. Otherwise move FEM.4 to the backlog. The 50–80 % savings below are an expectation, not a measurement; local sizing from 3B will already realize part of them.
+
+**Scope of the first version:** Stage A (`GmshPos`) only. Stage B (`Mmg3d`) stays out until Stage A proves insufficient. Also evaluate whether the adapted mesh can replace the uniform `h/1.5` mesh in the final convergence check, because that second solve is the most expensive part.
+
+**Problem Solved:** Even with local geometry-aware sizing (WP 7.5-FEM.3B), the mesher does not know *a priori* where the highest stress gradients and load paths occur under a given load case. Solution-driven AMR concentrates elements strictly where the discretization error is high, reducing element counts by **50–80%** (and correspondingly RAM, runtime, and disk space) at the same stress accuracy — 100% deterministically, with zero ML training and zero GPU requirement.
 
 **Concrete Solution (Deterministic 2-Pass Static/Iterative AMR):**
 - **Configuration (`FemAdaptationOptions` on `FemOptions`):**
@@ -399,9 +420,11 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 
 1. **WP 7.5-FEM.1** *(Quick Win, Low Risk)* — Compressed binary `.vtu` + intermediate cleanup → immediate 80–95% disk relief across all FEM runs.
 2. **WP 7.5-FEM.2** *(Core Upgrade)* — Ship the native multi-core C# (.NET 9) grower with its full verification suite, print sheet and layer model default, then remove the Python grower. Short bridges follow as the last sub-step.
-3. **WP 7.5-FEM.2B** *(Directly After the Grower)* — CalculiX → grower feedback loop.
-4. **WP 7.5-FEM.3** *(Preset & Sizing Overhaul)* — Decouple optimization vs. champion convergence, decouple `MaxElements` from physics presets, implement local thickness-aware sizing & consistent PicoGK STL remeshing.
-5. **WP 7.5-FEM.4** *(Independent Standalone Step)* — Add error-driven FEM-AMR (`GmshPos` first, optional `Mmg3d` second).
+3. **WP 7.5-FEM.3A** *(Small, High Value)* — Single mesh in the loop, double-mesh check only for reference and champions, `MaxElements` out of the physics presets.
+4. **WP 7.5-FEM.2B** *(Needs 2 and 3A)* — CalculiX → grower feedback loop.
+5. **WP 7.5-FEM.3B** *(Main Meshing Effort)* — Local thickness-aware sizing & consistent PicoGK STL remeshing, followed by the FEM.4 entry measurement on three real parts.
+6. **WP 7.5-FEM.3C** — Preset names, grower presets, documentation and Control Room catalog.
+7. **WP 7.5-FEM.4** *(Independent, Only If the Measurement Shows the Need)* — Error-driven FEM-AMR, first with `GmshPos` only.
 
 ---
 
@@ -412,4 +435,4 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 - [ ] `scripts/topology/voxel_simp_langelaar.py` and legacy Python topology transport are completely removed.
 - [ ] Native C# grower passes the complete verification suite in WP 7.5-FEM.2 section F.
 - [ ] CalculiX feedback loop passes all WP 7.5-FEM.2B acceptance criteria.
-- [ ] `--verify-fem` suite passes all presets and verifies both local thickness-aware sizing and standalone FEM-AMR accuracy/element savings.
+- [ ] `--verify-fem` suite passes all presets and verifies local thickness-aware sizing, plus FEM-AMR accuracy/element savings if FEM.4 is implemented.

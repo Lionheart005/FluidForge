@@ -75,9 +75,9 @@ Real-world project testing (including starting new projects with external AI cod
 
 ---
 
-### WP 7.5.4 — Brief Terminology Clarity, Inline `i` Info Popovers & FEM Project Template (`_TemplateFem`)
+### WP 7.5.4 — Brief Terminology Clarity, Inline `i` Info Popovers, Optional Printer Section & FEM Project Template (`_TemplateFem`)
 
-**Goal:** Remove code jargon from the Brief form, explain every knob and preset directly where the user needs it, and give structural projects a clean starting template.
+**Goal:** Remove code jargon from the Brief form, explain every knob and preset directly where the user needs it, let users pick printer settings when they want to print a concrete part, and give structural projects a clean starting template.
 
 - **Clear Engineering Labels in `BriefView.tsx`:**
   - Replace raw enum/internal identifiers in the UI with clear, plain-language engineering labels (e.g. human-readable `Workflow intent` labels instead of `InternalCfd` / `CfdSolidSimpFem`, `Upper limit (≤)` / `Lower limit (≥)` instead of `AtMost` / `AtLeast`, clear descriptions for `Specification change policy`, guided `Target machine` selector for `local` vs. configured SSH alias).
@@ -86,6 +86,25 @@ Real-world project testing (including starting new projects with external AI cod
   - Implement a lightweight reusable `<InfoTip>` component (`studio/src/ui.tsx`): a subtle clickable `i` icon placed directly next to **every setting, input group, and preset selector/option** in `BriefView.tsx` (and `NewProjectPanel.tsx`).
   - Clicking `i` opens a compact anchored popover box with a **short, plain-language explanation** (2–4 concise sentences: what it controls, practical effect/trade-off, and how FluidForge or the agent uses it). Supports click-outside and `Escape` dismissal, keyboard focus, and zero clutter when closed.
   - Maintain all popover texts centrally in a typed dictionary (e.g. `studio/shared/briefHelp.ts`) covering every field and every curated Simulation / FEM / Material / Optimizer preset.
+- **Optional "Printer" Section (default: printer-independent):**
+  - Add a collapsible, optional section to `BriefView.tsx` so that users who want to print a concrete part can pick their printer settings instead of describing them in the problem statement. Parts can still be designed without any printer; then the section stays closed.
+
+    | Field | Effect |
+    |---|---|
+    | Printing process (FDM, metal LPBF) | Sets bridge length and minimum-thickness rule of the grower |
+    | Nozzle diameter and line width | Determines the minimum member size |
+    | Minimum thickness *(optional)* | Overrides the derived value, also without a printer |
+    | Print bed / build volume X × Y × Z | Information for the agent plus a notice in Pre-Flight, never a limit |
+    | Build direction | Passed on to grower and FEM; default Z |
+    | Material | The existing `Presets.Material` field; not duplicated, only checked for a plausible process |
+
+  - **Presets:** a small typed catalog of common printers plus "Own printer", which the user can save locally and reuse. Selecting a preset **copies the values into the brief**, so later preset changes never alter an existing project. Do not commit personal printer entries to the repository.
+  - **Data model:** optional `Printer` object in `ProjectBrief` (`studio/shared/types.ts`), `schemas/project-brief.schema.json`, `renderAgentBrief()` and `docs/templates/AGENT_BRIEF.template.md`. Briefs without it stay valid. `ManufacturingMethod` remains as free text for everything else.
+  - **How values reach FluidForge:** the agent writes process, line width, minimum thickness and build direction into the topology step of `workflow.json`. Pre-Flight shows a notice if they differ from the brief. The rules derived from them are defined in [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md), WP 7.5-FEM.2 section E.
+  - **Build volume is never a hard limit in FluidForge.** If the bounding box (`BoundingBoxMm` in `inspection-summary.json`) exceeds it, `PreFlightView.tsx` shows a yellow notice and nothing else.
+  - **Parts larger than the printer:** splitting is a design decision of the user and the agent. FluidForge handles every piece as an independent part with its own run. Add two rules to `AGENT_BRIEF.md` and `AGENTS.md`:
+    - Decide early whether and where to split, and treat the joint faces as fixed interfaces of each piece.
+    - Apply the forces acting at the joint as loads to **each** piece. Otherwise every piece passes on its own while the assembly fails. FluidForge does not verify the joint itself (glue, screws, plug connections); the print sheet states this.
 - **Structural FEM Project Template (`_TemplateFem`):**
   - Add `src/projects/_TemplateFem/` as a clean, minimal project scaffolding template using existing FluidForge structural configuration (simple parametric PicoGK solid part with named support/load `BoundaryZoneSpec`s, `project.json`, `simulation.json`, `solvers/fem.json` targeting `Fem:StaticLinear:StandardFine`, and `workflow.json` — zero CFD boilerplate).
   - Register `"Fem"` in `NewProjectCommand.cs`, `scripts/new-project.ps1`, and `studio/shared/templates.ts`, and map `PhysicsIntent: "StructuralFem"` to `"Fem"` (leaving the CFD simulation preset empty by default and pre-selecting `Fem:StaticLinear:StandardFine`). *(Pure project scaffolding; no FEM solver changes.)*
@@ -150,7 +169,7 @@ Real-world project testing (including starting new projects with external AI cod
 1. **WP 7.5.1** — Core branch consolidation (`phase7` + `seal-nose` core fixes).
 2. **WP 7.5.2** — Root `AGENTS.md` / `CLAUDE.md`, anti-self-design & anti-shadow-solver rules, `DesignFreedom` (`1–5`), `--preflight` command & variation check.
 3. **WP 7.5.5** — Total time budget (`MaxWallTimeHours`), solver timeouts, RAM & disk limits (`MaxRamGb`, `MaxDiskUsageGb`) with hard stop guards.
-4. **WP 7.5.3 + WP 7.5.4 + WP 7.5.6** — Control Room UX overhaul (individual zoomable inspection sheets, Brief terminology + `i` popovers, `_TemplateFem`, drag-resize, collapsible panels, guided workflow).
+4. **WP 7.5.3 + WP 7.5.4 + WP 7.5.6** — Control Room UX overhaul (individual zoomable inspection sheets, Brief terminology + `i` popovers, optional printer section, `_TemplateFem`, drag-resize, collapsible panels, guided workflow).
 5. **WP 7.5.7** — Execute FEM & topology optimization plan ([`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md): binary outputs/cleanup, native C# grower, preset/local-sizing overhaul, and independent FEM-AMR).
 6. **Then proceed to Phase 7.6** (FEM/Grower showcase project) and **Phase 7.7** (clean `main` release, README repositioning & `.plans/` cleanup).
 
@@ -162,6 +181,7 @@ Real-world project testing (including starting new projects with external AI cod
 - [ ] `AGENTS.md` and `CLAUDE.md` exist in the repository root; `AGENT_BRIEF.md` and handover prompts reflect `DesignFreedom` (`1–5`), anti-self-design/anti-shadow-solver rules, and user-defined time/RAM/disk budgets.
 - [ ] `--preflight` / `--smoke-test --render` exports individual high-res views and variation metrics; `PreFlightView` renders crisp HTML metadata + zoom/pan lightbox.
 - [ ] Every Brief setting and preset in `BriefView` has a working, accessible clickable `i` info popover; `_TemplateFem` creates and passes `--check` cleanly.
+- [ ] The optional Brief printer section works with presets and saved own printers; briefs without it stay valid and printer-independent; a part larger than the build volume only triggers a Pre-Flight notice.
 - [ ] OpenFOAM, SU2, and CFD-Gmsh process runners obey configured `TimeoutSeconds`; `MaxWallTimeHours`, `MaxDiskUsageGb`, and `MaxRamGb` trigger clean hard stops when breached without forcing a hardcoded janitor mode.
 - [ ] All Studio split views support drag-resizing and collapsible `Panel`s; navigation reflects clear workflow status and defaults new projects to `Brief`.
 - [ ] All schemas + `docs/config-reference.md` pass `HandbookCoverageTests` and `PresetAndSchemaTests`.
