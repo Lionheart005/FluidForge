@@ -3,7 +3,7 @@
 This document indexes FluidForge's **open and upcoming work packages** (Small Improvements + Phases 7–10).
 
 > **Completed & Retired Work:** All completed plans (Phases 1–6, Wave 1, SI-1..SI-9) and retired concepts (`phase5_llm_code_evolution.md`, standalone `phase5_docker_container.md`) are archived in [`.oldOrNotPursued/`](.oldOrNotPursued/).  
-> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)), followed by **Phase 7.5 — Consolidation, Agent Guardrails, Control Room UX & FEM Improvements** ([`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) + [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)) and **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
+> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md), incl. `SealNoseHeatExchanger`), followed by **Phase 7.5** ([`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) + [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)), **Phase 7.6** (FEM & C# Grower showcase), **Phase 7.7** (clean `main` release with 3 showcases, READMEs & `.plans/` cleanup), and **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
 > **Binding Rule:** Real optimizations run at **`StandardFine`** (`ResultGrade: Final`); lower-fidelity and screening tiers are for exploration only.
 
 ---
@@ -34,16 +34,35 @@ This document indexes FluidForge's **open and upcoming work packages** (Small Im
 
 ---
 
-## 2.5 Consolidation, Agent Guardrails, Resource Boundaries & Control Room UX (Phase 7.5 — Next after Phase 7)
+## 2.5 Core Consolidation, Agent Guardrails, Resource Boundaries, Control Room UX & FEM (Phase 7.5 — Next after Phase 7)
 
-- **Detailed Plan:** [`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md)
-- **Dedicated FEM & Topology Plan:** [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md) *(binary VTU & cleanup, native C# AM grower retiring the Python worker, preset & local-sizing overhaul, and standalone FEM-AMR)*
+- **Detailed Plans:** [`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) & [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)
 - **Key Deliverables:**
-  1. **Branch Consolidation & Showcases:** Reconcile Phase 7 and `SealNoseHeatExchanger` core fixes cleanly onto `main` with `TwoTierRing` and `SealNoseHeatExchanger` as curated public examples; clean obsolete `.plans/` files.
+  1. **Core Branch Integration:** Reconcile Phase 7 and `SealNoseHeatExchanger` core/kernel/export/workflow fixes into a unified verified base.
   2. **Agent Guardrails & Design Freedom (`1–5`):** Root `AGENTS.md` / `CLAUDE.md`, anti-self-design & anti-shadow-solver rules, `DesignFreedom` (`1–5`, default `5`) in Brief & handover prompts, `--preflight` compliance check, and Pre-Flight geometric variation metrics.
   3. **User-Defined Time, RAM & Disk Boundaries:** Brief controls for total optimization time (`MaxWallTimeHours` — agent allocates stage/solver budgets within it), `MaxRamGb`, and `MaxDiskUsageGb`; consistent per-solver timeouts and hard stop guards on RAM/disk/time breaches (without forcing an automatic janitor policy).
   4. **Control Room UX & Onboarding:** Individual high-resolution inspection views with zoom/pan lightbox, clearer Brief terminology with clickable `i` info popovers on every setting and preset, `_TemplateFem` project scaffolding template, consistent drag-resizing, collapsible `Panel`s, and guided workflow navigation.
-  5. **README Repositioning & Optional Docker/DevContainer:** Present FluidForge cleanly as a 100% deterministic engine operated via the Control Room + external agent, document PicoGK viewer windows and dated model recommendations, and add an optional Docker/DevContainer setup.
+  5. **FEM & Topology Optimization Track:** Compressed binary VTU & intermediate artifact cleanup, native multi-core C# (.NET 9) AM topology grower replacing `voxel_simp_langelaar.py`, decoupled optimization-vs-verification & local thickness-aware FEM presets, and an independent standalone FEM-AMR work step.
+
+---
+
+## 2.6 Structural FEM & C# Topology-Optimizer Showcase (Phase 7.6 — After Phase 7.5)
+
+- **Goal:** Build and compute a dedicated **structural FEM + native C# AM topology-optimizer ("Grower") example project** exercising the Phase 7.5 native grower, compressed binary outputs, local-sizing FEM presets, and CalculiX `C3D10` verification end-to-end.
+- **Role & Documentation Scope:** Together with `TwoTierRing` (internal fluidics/vascular) and `SealNoseHeatExchanger` (thermal/CHT heat exchanger), this completes the three-domain showcase covering everything FluidForge can do and aims to enable. Like `SealNoseHeatExchanger`, it stays **compact and inspirational** (not as exhaustively written up as `TwoTierRing`), designed to spark user creativity and show what is possible.
+
+---
+
+## 2.7 Clean `main` Release, Three Showcases, READMEs & `.plans/` Cleanup (Phase 7.7 — Final Consolidation Before Phase 8)
+
+- **Goal:** Combine all completed Phase 7, 7.5, and 7.6 work cleanly onto `main` as a polished, externally usable release before Phase 8 begins.
+- **Key Deliverables:**
+  1. **Three Curated Public Showcases on `main`** (whitelisted cleanly in `.gitignore`; temporary Phase 7 test showcases retired):
+     - **`TwoTierRing`** — deeply documented flagship showcase explaining FluidForge's philosophy, vision, architecture, and workflow.
+     - **`SealNoseHeatExchanger`** — compact thermal/CHT heat-exchanger example to illustrate breadth and inspire users.
+     - **FEM / C# Topology-Optimizer Showcase (from Phase 7.6)** — compact structural/AM topology growth example to illustrate structural capabilities and inspire users.
+  2. **README Repositioning & Documentation Polish:** Update root `README.md` (and project/docs READMEs) to clearly present FluidForge as a **100% deterministic, zero-LLM engineering engine** optimally operated via the Control Room + external AI coding agent (never "AI slop"), add the PicoGK viewer-window note and dated model capability recommendation (*Artificial Analysis Intelligence Index ≥ 50, late 2026*), and showcase all three projects cleanly.
+  3. **`.plans/` & Repository Cleanup:** Remove obsolete/historical plan files and loose scratch notes from Git tracking in `.plans/` and verify the full build, unit tests, schema/handbook checks, and Studio tests pass cleanly on `main`.
 
 ---
 
@@ -54,7 +73,7 @@ This document indexes FluidForge's **open and upcoming work packages** (Small Im
   1. **Cost-Aware `BoTorch` Multi-Fidelity Hardening:** Add `WallTimeSeconds` (and optional `ComputeProfile`) to `ModelRecord` & `ExternalObservation`; wire `ExternalCandidate.Fidelity` back into `ExternalProcessOptimizer` / `WorkflowController`; extend `SingleTaskMultiFidelityGP` to cost-weighted acquisition & multi-objective MF-BO (final champions remain `StandardFine` / `Final`).
   2. **First-Class Voxel/SDF & Field Artifact Contracts:** Standardize `geometry.sdf` / `geometry.voxels` (`.npz`/`.vdb`) and `field.volume.vtu` keys and add direct PicoGK voxel export (eliminating lossy `Voxel → STL → Re-voxelize` roundtrips).
   3. **"ML-Ready by Default" Verified Dataset Manifest:** Opt-in `dataset_manifest.jsonl` indexing gate-passed `StandardFine` (+ Bouncer-verified) runs with geometry/SDF, `effective-config.json`, BCs, metrics, `MetricUncertainty`, and fields — protected by `ArtifactJanitor`.
-  4. **Unified Worker Manifest & Optional Container Isolation:** Minimal `worker.manifest.json` across process/container workers (Docker / Apptainer strictly optional; native rootless `setup_server.sh` remains first-class).
+  4. **Unified Worker Manifest & Optional Docker / DevContainer Setup:** Minimal `worker.manifest.json` across process/container workers plus an optional reproducible Docker / DevContainer setup (including optional read-only core/`results/` agent mount and Apptainer compatibility; native rootless `setup_server.sh` remains first-class).
 
 ---
 

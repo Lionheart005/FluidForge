@@ -1,7 +1,7 @@
 # Phase 7.5 Implementation Plan: Consolidation, Agent Guardrails, Resource Boundaries & Control Room UX
 
-> **Scope:** Post-Phase-7 stabilization and usability milestone preparing `main` as a clean, reliable, externally usable release — consolidating Phase 7 and `SealNoseHeatExchanger` core fixes onto `main`, fixing agent anti-patterns (pseudo-pipelines & shadow solvers), adding user-defined time/RAM/disk boundaries with hard guards, overhauling the Control Room UX (individual zoomable inspection sheets, Brief `i` info popovers, collapsible/resizable workspace, guided workflow, FEM project template), repositioning `README.md`, and adding an optional Docker/DevContainer setup.  
-> **Milestone Position:** **Phase 7.5** — executed right after Phase 7 (`feat/phase7-heat-exchanger` + `feat/seal-nose-heat-exchanger` completion) and before Phase 8 ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
+> **Scope:** Post-Phase-7 core consolidation, agent guardrails, resource boundaries, and Control Room UX milestone — integrating Phase 7 and `SealNoseHeatExchanger` core fixes, fixing agent anti-patterns (pseudo-pipelines & shadow solvers), adding user-defined time/RAM/disk boundaries with hard guards, and overhauling the Control Room UX (individual zoomable inspection sheets, Brief `i` info popovers, collapsible/resizable workspace, guided workflow, `_TemplateFem`).  
+> **Milestone Position:** **Phase 7.5** — executed right after Phase 7 (`feat/phase7-heat-exchanger` + `feat/seal-nose-heat-exchanger` completion), followed by **Phase 7.6** (building & running the FEM / C# topology-optimizer showcase project), **Phase 7.7** (clean `main` release combining all three showcases, README/docs repositioning & `.plans/` cleanup), and **Phase 8** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md), which also absorbs the optional Docker/DevContainer setup).  
 > **FEM Improvements (Separate Document):** Detailed FEM & topology optimization work packages (binary outputs/cleanup, native C# AM grower replacing the Python worker, preset/local-sizing overhaul, and standalone FEM-AMR) are tracked in [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md).
 
 ---
@@ -10,30 +10,27 @@
 
 Real-world project testing (including starting new projects with external AI coding agents through the Control Room) revealed high-leverage gaps that must be closed before moving on to Phase 8:
 
-1. **Branch & Showcase Consolidation:** Phase 7 (`feat/phase7-heat-exchanger`) and `feat/seal-nose-heat-exchanger` (which also carries core OpenFOAM/CHT, kernel, export, and workflow fixes) must be cleanly reconciled onto `main`, leaving `TwoTierRing` and `SealNoseHeatExchanger` as the two curated public showcase projects and cleaning up obsolete `.plans/` clutter.
+1. **Core Branch Integration:** Phase 7 (`feat/phase7-heat-exchanger`) and `feat/seal-nose-heat-exchanger` (which also carries core OpenFOAM/CHT, kernel, export, and workflow fixes) must be cleanly reconciled into a single verified core codebase so Phase 7.5 and Phase 7.6 build on one unified foundation (final 3-showcase assembly on `main`, README repositioning, and `.plans/` cleanup follow in **Phase 7.7**).
 2. **Preventing Agent "Pseudo-Pipelines":** Without explicit design-freedom rules and an anti-shadow-solver ban in a root-level `AGENTS.md`, strong coding agents tend to design a single favored shape themselves and write ad-hoc Python mini-solvers to test it, reducing FluidForge to a rubber-stamp loop with almost zero geometric variation.
 3. **Hard User-Controlled Resource Boundaries (Time, RAM, Disk):** Users need simple top-level controls in the Brief for total optimization time, available RAM, and maximum disk space — letting the agent allocate stage/solver budgets within those limits while the deterministic core enforces hard stops on capacity breaches.
 4. **Control Room Clarity & Onboarding:** Inspection sheets must be individually viewable and zoomable (readable text), every Brief setting/preset needs an inline `i` info popover, structural users need a clean `_TemplateFem` project template, and the Studio layout needs consistent drag-resizing, collapsible panels, and clearer step-by-step workflow guidance.
-5. **Clear External Positioning & Frictionless Setup:** `README.md` must establish FluidForge unambiguously as a **100% deterministic, zero-LLM engineering engine** optimally operated via the Control Room and an external coding agent (never "AI slop"), paired with an optional Docker/DevContainer setup.
+5. **Follow-On Milestones (7.6, 7.7 & 8):** Immediately after Phase 7.5 (including the new native C# grower), **Phase 7.6** builds and computes a structural FEM + topology-optimizer showcase project, **Phase 7.7** cleanly merges all three showcases (`TwoTierRing` flagship + `SealNoseHeatExchanger` + FEM Grower) onto `main` with repositioned READMEs and cleaned `.plans/`, and **Phase 8** delivers optional Docker/DevContainer setup alongside modern-solver Core foundations.
 
 ---
 
 ## 2. Work Packages & Detailed Specifications
 
-### WP 7.5.1 — Branch Consolidation, Showcases & `.plans/` Cleanup
+### WP 7.5.1 — Core Branch Consolidation (`phase7` + `seal-nose` Core Fixes)
 
-**Goal:** Produce a clean, green `main` branch containing all validated Phase 7 and `SealNoseHeatExchanger` core improvements plus the two public showcase projects.
+**Goal:** Produce a clean, unified core codebase containing all validated Phase 7 and `SealNoseHeatExchanger` core improvements before implementing Phase 7.5 features and the Phase 7.6 FEM/grower showcase.
 
 - **Core Integration:**
   - Merge `origin/feat/phase7-heat-exchanger` into an integration branch off `main`.
   - Audit and cherry-pick/merge the general core, kernel, exporter, and workflow commits currently living on `origin/feat/seal-nose-heat-exchanger` (e.g., OpenFOAM/CHT micro-pocket pruning & numerics fixes, hi-res slabbed STL exporter & pinch-edge clamping, streaming watertightness check, O1–O12 open two-fluid field kernel & workflow enhancements), strictly separating problem-independent core code from project-specific code.
-- **Public Showcases (`src/projects/`):**
-  - Keep `TwoTierRing` and `SealNoseHeatExchanger` as the two public example projects on `main` (explicitly whitelisted in `.gitignore`; remove superseded temporary Phase 7 test showcases once `SealNoseHeatExchanger` covers the heat-exchanger domain).
   - Keep all `_Template*` folders clean, minimal, and read-only.
-- **Repository Hygiene (`.plans/`):**
-  - After `main` is green and consolidated, remove obsolete/historical plan files and loose scratch notes from Git tracking in `.plans/` so the public repository retains only active roadmaps and current plans.
 - **Verification:**
-  - `dotnet build FluidForge.sln` and full non-integration test suite (`ArchitectureBoundaryTests`, `PresetAndSchemaTests`, `HandbookCoverageTests`, `studio` Vitest + Playwright e2e) pass cleanly on `main`.
+  - `dotnet build FluidForge.sln` and full non-integration test suite (`ArchitectureBoundaryTests`, `PresetAndSchemaTests`, `HandbookCoverageTests`, `studio` Vitest + Playwright e2e) pass cleanly.
+- *(Note: Final public assembly of all three showcase projects — `TwoTierRing`, `SealNoseHeatExchanger`, and the Phase 7.6 FEM/Grower showcase — plus README polish and `.plans/` cleanup happen in **Phase 7.7**.)*
 
 ---
 
@@ -134,58 +131,37 @@ Real-world project testing (including starting new projects with external AI cod
 
 ---
 
-### WP 7.5.7 — README Repositioning, Documentation Polish & PicoGK Window Note
-
-**Goal:** Present FluidForge accurately to external engineers and contributors: strictly deterministic physics core, cleanly driven via the Control Room + external AI coding agent — never looking like "AI slop".
-
-- **Reposition Root `README.md`:**
-  - State clearly up front that FluidForge is a **100% deterministic, zero-LLM computational engineering engine** (deterministic geometry, meshing, CFD/FEM, optimization, and literature-verified gates), designed to be operated cleanly via the **Engineering Control Room (`studio/`) and an external AI coding agent** (1-click system prompt handover + independent verification).
-  - Reorder **Usage** so the **Control Room + External Agent** workflow is presented first as the primary workflow (matching how FluidForge is actually used today), with **Manual CLI Usage** immediately following as the expert/CI path.
-  - Update the Showcase section to present both **`TwoTierRing`** and **`SealNoseHeatExchanger`** once WP 7.5.1 lands.
-- **PicoGK Viewer Window Note:**
-  - Document clearly in `README.md`, `docs/creating-a-project.md`, and the Control Room run-launch hint that **PicoGK briefly opening and closing a 3D viewer window during geometry generation is normal desktop behavior** (`PicoGkKernel` invokes `Library.Go(..., bEndAppWithTask: true)`; headless Linux servers use `xvfb-run`).
-- **Dated AI Model Capability Recommendation:**
-  - Document recommended external agent capabilities in `README.md` and `docs/control-room.md`: explain the required profile (frontier coding model with strong 3D/mathematical reasoning and strict tool/instruction discipline) and include a clearly dated benchmark orientation (e.g., *Artificial Analysis Intelligence Index ≥ 50, as of late 2026*).
-
----
-
-### WP 7.5.8 — Optional Docker / DevContainer Setup
-
-**Goal:** Provide a one-command reproducible local/workstation setup without compromising FluidForge's native rootless server deployment.
-
-- **Reproducible Container Setup (`docker/` + `.devcontainer/`):**
-  - Add a modular `Dockerfile` + `docker-compose.yml` + `.devcontainer/devcontainer.json` packaging the deterministic toolchain (.NET 9 SDK, PicoGK native runtime + Mesa/Xvfb, OpenFOAM, Gmsh, CalculiX, `opt-py` Python environment; optional SU2 build profile) and an optional `studio` service.
-  - Keep container entrypoints non-root and **Apptainer/Singularity-compatible** for university HPC clusters.
-  - Preserve native `src/FluidForge/setup_server.sh` permanently as a first-class option (Docker remains strictly optional).
-- **Hardened Agent Trust Boundary (Optional Mode):**
-  - Document a compose/container profile that mounts `src/FluidForge/`, `schemas/`, `scripts/`, `studio/`, and `results/` **read-only** inside the agent workspace container, turning the Control Room's tamper-evident checks into a hard filesystem boundary when desired.
-
----
-
-### WP 7.5.9 — FEM Improvements (Tracked Separately)
+### WP 7.5.7 — FEM & Topology Optimization Track (Tracked Separately)
 
 - FEM & topology optimization improvements are specified in **[`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)** (compressed binary outputs & cleanup, native C# AM grower replacing the Python worker, preset & local-sizing overhaul, and standalone FEM-AMR).
 
 ---
 
+### Deferred / Follow-On Milestones (Out of Phase 7.5 Scope)
+
+- **Phase 7.6 — Structural FEM & C# Topology-Optimizer Showcase Project:** Build and compute a third public example demonstrating FluidForge's structural FEM and native C# AM grower capabilities (lean, inspirational showcase alongside `SealNoseHeatExchanger`; see [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md#26-structural-fem--c-topology-optimizer-showcase-phase-76)).
+- **Phase 7.7 — Clean `main` Release, Three Showcases, README Repositioning & `.plans/` Cleanup:** Combine all three showcases (`TwoTierRing` flagship + `SealNoseHeatExchanger` + FEM Grower) cleanly on `main`, reposition `README.md` (100% deterministic zero-LLM engine, Control Room + agent primary workflow, PicoGK viewer-window note, dated model capability recommendation ≥ 50 Artificial Analysis Intelligence Index as of late 2026), polish all project/docs READMEs, and clean obsolete plans out of `.plans/` (see [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md#27-clean-main-release-three-showcases-readmes--plans-cleanup-phase-77)).
+- **Phase 8 — Optional Docker / DevContainer Setup:** Deferred from Phase 7.5 back to **Phase 8 (`WP 8.4`)** in [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) alongside worker-specific Docker/Apptainer container isolation.
+
+---
+
 ## 3. Recommended Execution Order
 
-1. **WP 7.5.1** — Branch consolidation (`phase7` + `seal-nose` core fixes → `main`), showcase cleanup (`TwoTierRing`, `SealNoseHeatExchanger`).
+1. **WP 7.5.1** — Core branch consolidation (`phase7` + `seal-nose` core fixes).
 2. **WP 7.5.2** — Root `AGENTS.md` / `CLAUDE.md`, anti-self-design & anti-shadow-solver rules, `DesignFreedom` (`1–5`), `--preflight` command & variation check.
 3. **WP 7.5.5** — Total time budget (`MaxWallTimeHours`), solver timeouts, RAM & disk limits (`MaxRamGb`, `MaxDiskUsageGb`) with hard stop guards.
 4. **WP 7.5.3 + WP 7.5.4 + WP 7.5.6** — Control Room UX overhaul (individual zoomable inspection sheets, Brief terminology + `i` popovers, `_TemplateFem`, drag-resize, collapsible panels, guided workflow).
-5. **WP 7.5.7 + WP 7.5.8** — `README.md` repositioning, PicoGK note, dated model recommendation, `.plans/` cleanup, optional Docker/DevContainer setup.
-6. **WP 7.5.9** — Execute FEM & topology optimization plan ([`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md): binary outputs/cleanup, native C# grower, preset/local-sizing overhaul, and independent FEM-AMR).
+5. **WP 7.5.7** — Execute FEM & topology optimization plan ([`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md): binary outputs/cleanup, native C# grower, preset/local-sizing overhaul, and independent FEM-AMR).
+6. **Then proceed to Phase 7.6** (FEM/Grower showcase project) and **Phase 7.7** (clean `main` release, README repositioning & `.plans/` cleanup).
 
 ---
 
 ## 4. Verification Checklist
 
-- [ ] `main` builds cleanly and passes all unit, architecture, schema, handbook, and Studio (Vitest + Playwright) tests with `TwoTierRing` and `SealNoseHeatExchanger` present as public showcases.
+- [ ] Unified core (`phase7` + `seal-nose` core fixes) builds cleanly and passes all unit, architecture, schema, handbook, and Studio (Vitest + Playwright) tests.
 - [ ] `AGENTS.md` and `CLAUDE.md` exist in the repository root; `AGENT_BRIEF.md` and handover prompts reflect `DesignFreedom` (`1–5`), anti-self-design/anti-shadow-solver rules, and user-defined time/RAM/disk budgets.
 - [ ] `--preflight` / `--smoke-test --render` exports individual high-res views and variation metrics; `PreFlightView` renders crisp HTML metadata + zoom/pan lightbox.
 - [ ] Every Brief setting and preset in `BriefView` has a working, accessible clickable `i` info popover; `_TemplateFem` creates and passes `--check` cleanly.
 - [ ] OpenFOAM, SU2, and CFD-Gmsh process runners obey configured `TimeoutSeconds`; `MaxWallTimeHours`, `MaxDiskUsageGb`, and `MaxRamGb` trigger clean hard stops when breached without forcing a hardcoded janitor mode.
 - [ ] All Studio split views support drag-resizing and collapsible `Panel`s; navigation reflects clear workflow status and defaults new projects to `Brief`.
-- [ ] `README.md` presents FluidForge as a strictly deterministic engine with Control Room + external agent as the primary workflow, documents the PicoGK window behavior and dated model recommendation, and includes Docker/DevContainer quickstart instructions.
-- [ ] Obsolete plans are cleaned out of `.plans/` in Git, and all schemas + `docs/config-reference.md` pass `HandbookCoverageTests` and `PresetAndSchemaTests`.
+- [ ] All schemas + `docs/config-reference.md` pass `HandbookCoverageTests` and `PresetAndSchemaTests`.

@@ -1,7 +1,7 @@
 # FluidForge Roadmap
 
 > **Status:** Phases 1–6 (Core CFD, Vascular v5, Modular Workflow Pipeline, Structural FEM `CalculiX` + AM Topology Optimization + Multiphysics, and the Engineering Control Room & Agent Harness) are **complete and merged on `main`** (`5c428f1`; detailed historical plans are archived in [`.oldOrNotPursued/`](.oldOrNotPursued/)).  
-> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md)), followed by **Phase 7.5 — Consolidation, Agent Guardrails, Control Room UX & FEM Improvements** ([`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) + [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)) and **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
+> **Next Step:** **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** ([`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md), incl. `SealNoseHeatExchanger`), followed by **Phase 7.5** ([`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) + [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md)), **Phase 7.6** (FEM & C# Topology-Optimizer showcase project), **Phase 7.7** (clean `main` release with all three showcases, READMEs & `.plans/` cleanup), and **Phases 8–10** ([`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md)).  
 > **Strategic Direction:** FluidForge stays **100% LLM-free and strictly deterministic** inside its physics, meshing, optimization, and verification engine. External workspace agents already drive iterative design/topology refinement natively via the Control Room harness. Real optimizations run at **`StandardFine`**; `FastAndDirty`/`Medium`/LBM/surrogate tiers are for exploration and screening only (`ResultGrade: Exploration`).
 
 ---
@@ -55,15 +55,30 @@
          - Stage 7c: Multi-Region Conjugate Heat Transfer (chtMultiRegionSimpleFoam) + Fin Benchmark
                                         |
                                         v
-  [Planned] Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries, Control Room UX & FEM
+  [Planned] Phase 7.5 — Core Consolidation, Agent Guardrails, Resource Boundaries, Control Room UX & FEM
          -> plan_phase7_5_consolidation_and_ux.md  +  plan_phase7_5_fem_improvements.md
-         - Reconcile Phase 7 & SealNose core fixes onto main; TwoTierRing + SealNose showcases; clean .plans/
+         - Reconcile Phase 7 & SealNose core fixes into a unified verified base
          - Root AGENTS.md/CLAUDE.md, anti-self-design & anti-shadow-solver rules, DesignFreedom (1-5)
          - User-defined total time, RAM & disk budgets with hard stop guards + consistent solver timeouts
          - Individual zoomable inspection sheets, Brief i info popovers, _TemplateFem, resizable/collapsible UI
-         - Deterministic-first README repositioning, PicoGK window note, optional Docker/DevContainer setup
          - FEM track: binary VTU/cleanup, native C# AM grower (retiring Python worker), local-sizing presets,
            and independent standalone FEM-AMR work step
+                                        |
+                                        v
+  [Planned] Phase 7.6 — Structural FEM & C# Topology-Optimizer Showcase Project
+         -> FUTURE_IMPROVEMENTS.md (§2.6)
+         - Build & run a dedicated FEM + native C# AM Grower example project demonstrating structural
+           optimization end-to-end (lean inspiration showcase alongside SealNoseHeatExchanger)
+                                        |
+                                        v
+  [Planned] Phase 7.7 — Clean main Release, Three Showcases, READMEs & .plans/ Cleanup
+         -> FUTURE_IMPROVEMENTS.md (§2.7)
+         - Cleanly combine Phase 7, 7.5 & 7.6 on main with all three public showcases:
+           (1) TwoTierRing — deeply documented flagship explaining philosophy, architecture & workflow
+           (2) SealNoseHeatExchanger — compact thermal/CHT showcase for breadth & inspiration
+           (3) FEM / C# Grower Showcase — compact structural/AM topology showcase for breadth & inspiration
+         - Reposition README.md (deterministic zero-LLM engine, Control Room + agent workflow, PicoGK note,
+           dated model recommendation), polish project/docs READMEs, and clean obsolete files out of .plans/
                                         |
                                         v
   [Short-to-Medium Term] Phase 8 — Modern-Solver Core Foundations & Cost-Aware Multi-Fidelity
@@ -71,7 +86,7 @@
          - Cost-aware BoTorch Multi-Fidelity (WallTimeSeconds, candidate fidelity routing, MO-MF)
          - First-class PicoGK Voxel/SDF & VTU field artifact contracts (skipping lossy STL roundtrips)
          - Opt-in "ML-Ready by Default" verified dataset manifest (StandardFine/Bouncer runs only)
-         - Unified worker.manifest.json contract + optional Docker/Apptainer worker isolation
+         - Unified worker.manifest.json + optional Docker/DevContainer setup & Apptainer worker isolation
                                         |
                                         v
   [Medium Term] Phase 9 — Voxel-Native GPU Screening & Extended Structural Multiphysics
@@ -99,9 +114,11 @@
 | **Long-Term Direction (Phases 8–10)** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Active | Strategy evaluation of modern CFD/FEM solvers, core contracts & long-term milestones |
 | **Open Small Improvements** | [`plan_small_improvements.md`](plan_small_improvements.md) | **2 open items** | SI-10 (private project repository), SI-11 (Gmsh curvature in threshold mode) |
 | **Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD** | [`plan_heat_exchanger_fin_kernel.md`](plan_heat_exchanger_fin_kernel.md) | **In Progress / Branch** | `Kernels/PicoGk/HeatExchanger/`, `Solvers/OpenFoam/Thermal/` |
-| **Phase 7.5 — Consolidation, Guardrails, Budgets & UX** | [`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) | **Planned (Next after Phase 7)** | `AGENTS.md`, `studio/`, `Core/`, `README.md`, `_TemplateFem`, Docker/DevContainer |
+| **Phase 7.5 — Consolidation, Guardrails, Budgets & UX** | [`plan_phase7_5_consolidation_and_ux.md`](plan_phase7_5_consolidation_and_ux.md) | **Planned (Next after Phase 7)** | `AGENTS.md`, `studio/`, `Core/`, `_TemplateFem` |
 | **Phase 7.5 — FEM & Topology Improvements** | [`plan_phase7_5_fem_improvements.md`](plan_phase7_5_fem_improvements.md) | **Planned (Ready)** | `Solvers/Fem/` (binary VTU/cleanup, native C# grower, local-sizing presets, standalone FEM-AMR) |
-| **Phase 8 — Modern-Solver Core Foundations & Multi-Fidelity** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Strategic Plan | `Core/Optimization/`, `Core/Models/`, `scripts/optimizers/botorch_worker.py`, `Kernels/PicoGk/` |
+| **Phase 7.6 — FEM / C# Grower Showcase Project** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md#26-structural-fem--c-topology-optimizer-showcase-phase-76) | **Planned (After 7.5)** | `src/projects/` — build & run structural FEM + C# AM grower inspiration showcase |
+| **Phase 7.7 — Clean `main` Release & 3 Showcases** | [`FUTURE_IMPROVEMENTS.md`](FUTURE_IMPROVEMENTS.md#27-clean-main-release-three-showcases-readmes--plans-cleanup-phase-77) | **Planned (Before Phase 8)** | `main` integration (`TwoTierRing` + `SealNose` + FEM Grower), `README.md` polish & `.plans/` cleanup |
+| **Phase 8 — Modern-Solver Core Foundations & Multi-Fidelity** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Strategic Plan | `Core/Optimization/`, `Core/Models/`, `scripts/optimizers/botorch_worker.py`, `Kernels/PicoGk/`, optional Docker/DevContainer |
 | **Phase 9 — GPU-LBM Screening & Structural Multiphysics** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Strategic Plan | Optional `XLB` worker, `Solvers/Fem/` (`S6`/`S8R` + thermal stress), optional `preCICE` 2-way FSI |
 | **Phase 10 — Adjoints, Active-Learning Surrogates & GPU TopoOpt** | [`LONG_TERM_OUTLOOK.md`](LONG_TERM_OUTLOOK.md) | Long-Term Perspective | `SU2_CFD_AD`, verified-dataset surrogates, optional `JAX-FEM`/`FEniCSx` |
 | **Completed & Retired Plans (Phases 1–6)** | [`.oldOrNotPursued/`](.oldOrNotPursued/) | Archived | All completed plans (Wave 1, Phases 4.7–6, SI-1..SI-9) & retired concepts (`phase5_llm_code_evolution.md`, `phase5_docker_container.md`) |

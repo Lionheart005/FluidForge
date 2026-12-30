@@ -263,18 +263,23 @@ Contributions, bug reports, critique, and ideas are warmly welcome — not only 
 
 **Roadmap**
 
-- **Phase 7 — Heat exchangers and thermal CFD:** an organic and technical fin / lamella geometry kernel and OpenFOAM
-  thermal simulation up to conjugate heat transfer.
-- **Phase 7.5 — Consolidation, agent guardrails, resource boundaries, Control Room UX & FEM improvements:** consolidate
-  Phase 7 and `SealNoseHeatExchanger` onto `main`, add root `AGENTS.md` + `DesignFreedom` (1–5) anti-self-design
+- **Phase 7 — Heat exchangers and thermal CFD:** an organic and technical fin / lamella geometry kernel, OpenFOAM
+  thermal simulation up to conjugate heat transfer, and the `SealNoseHeatExchanger` showcase.
+- **Phase 7.5 — Core consolidation, agent guardrails, resource boundaries, Control Room UX & FEM improvements:** reconcile
+  Phase 7 and `SealNoseHeatExchanger` core fixes, add root `AGENTS.md` + `DesignFreedom` (1–5) anti-self-design
   guardrails, user-defined total time / RAM / disk budgets with hard stop guards, individual zoomable inspection sheets,
-  Brief `i` info popovers, `_TemplateFem`, collapsible/resizable Studio panels, optional Docker/DevContainer setup, and
-  the FEM track (compressed binary VTU/cleanup, native C# AM topology grower replacing the Python worker, decoupled
-  local-sizing presets, and standalone FEM-AMR).
-- **Extended FEM example:** a second public example focused on structural FEM workflows.
-- **Phase 8 — Modern-solver Core foundations & cost-aware multi-fidelity:** cost-aware `BoTorch` multi-fidelity
-  orchestration (`WallTimeSeconds`), first-class PicoGK voxel/SDF and VTU field artifacts, verified `StandardFine`
-  dataset manifests, and a unified process/container worker manifest.
+  Brief `i` info popovers, `_TemplateFem`, collapsible/resizable Studio panels, and the FEM track (compressed binary
+  VTU/cleanup, native C# AM topology grower replacing the Python worker, decoupled local-sizing presets, and standalone
+  FEM-AMR).
+- **Phase 7.6 — Structural FEM & C# topology-optimizer showcase:** build and compute a structural FEM + native C# AM
+  grower example project, completing the three-domain showcase triad alongside `TwoTierRing` and `SealNoseHeatExchanger`.
+- **Phase 7.7 — Clean `main` release, three showcases, READMEs & `.plans/` cleanup:** cleanly combine Phases 7–7.6 on
+  `main` featuring `TwoTierRing` (deeply documented flagship) alongside `SealNoseHeatExchanger` and the FEM/grower
+  showcase (compact inspiration examples), polish READMEs/docs, and clean up obsolete plans before Phase 8.
+- **Phase 8 — Modern-solver Core foundations, cost-aware multi-fidelity & optional Docker/DevContainer:** cost-aware
+  `BoTorch` multi-fidelity orchestration (`WallTimeSeconds`), first-class PicoGK voxel/SDF and VTU field artifacts,
+  verified `StandardFine` dataset manifests, a unified process/container worker manifest, and optional Docker /
+  DevContainer / Apptainer setup.
 - **Phase 9 — Voxel-native GPU screening & extended structural multiphysics:** optional GPU-LBM screening
   (`Autodesk XLB`) directly on PicoGK voxels feeding into `StandardFine` verification, `CalculiX` shell elements
   (`S6`/`S8R`) + 1-way thermal-to-structural coupling, and optional `preCICE` 2-way FSI.

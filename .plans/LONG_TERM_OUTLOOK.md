@@ -2,7 +2,7 @@
 
 > **Date:** 2026-12-19 (baseline: `main` @ `5c428f1`, Phases 1–6 complete & merged)  
 > **Source Analysis Evaluated:** [`fluidforge_modern_cfd_fem_solver_strategy.md`](fluidforge_modern_cfd_fem_solver_strategy.md)  
-> **Status:** Active long-term architectural & roadmap direction (Phases 8–10, following [Phase 7 — Heat-Exchanger Fin Kernel & Thermal CFD](plan_heat_exchanger_fin_kernel.md) and [Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries & Control Room UX](plan_phase7_5_consolidation_and_ux.md)).
+> **Status:** Active long-term architectural & roadmap direction (Phases 8–10, following [Phase 7](plan_heat_exchanger_fin_kernel.md), [Phase 7.5](plan_phase7_5_consolidation_and_ux.md) / [FEM Track](plan_phase7_5_fem_improvements.md), Phase 7.6 FEM/Grower showcase, and Phase 7.7 clean `main` release).
 
 ---
 
@@ -103,22 +103,33 @@ The source strategy document was drafted against an earlier commit (`b3925d8`, p
          - 7c: Multi-region CHT (chtMultiRegionSimpleFoam) + fin-efficiency benchmark
                                          |
                                          v
-  [Planned] Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries, Control Room UX & FEM
+  [Planned] Phase 7.5 — Core Consolidation, Agent Guardrails, Resource Boundaries, Control Room UX & FEM
          -> plan_phase7_5_consolidation_and_ux.md + plan_phase7_5_fem_improvements.md
-         - Main branch consolidation (Phase 7 + SealNose core fixes, TwoTierRing & SealNose showcases)
+         - Unified core integration (Phase 7 + SealNose core fixes)
          - Root AGENTS.md/CLAUDE.md, anti-self-design/shadow-solver guardrails & DesignFreedom (1–5)
          - User-defined total time, RAM & disk limits with hard stop guards + consistent solver timeouts
          - Control Room UX (individual zoomable inspection views, Brief i popovers, _TemplateFem,
-           drag-resize, collapsible panels, guided workflow), README repositioning & Docker/DevContainer
+           drag-resize, collapsible panels, guided workflow)
          - FEM track: binary VTU/cleanup, native C# AM grower (replacing Python worker), local-sizing presets,
            and independent standalone FEM-AMR work step
+                                         |
+                                         v
+  [Planned] Phase 7.6 — Structural FEM & C# Topology-Optimizer Showcase Project
+         -> FUTURE_IMPROVEMENTS.md (§2.6)
+         - Build & run a compact structural FEM + native C# AM grower example project (inspiration showcase)
+                                         |
+                                         v
+  [Planned] Phase 7.7 — Clean main Release, Three Showcases, READMEs & .plans/ Cleanup
+         -> FUTURE_IMPROVEMENTS.md (§2.7)
+         - Cleanly combine all three public showcases on main: TwoTierRing (flagship) + SealNoseHeatExchanger
+           + FEM/Grower showcase; reposition README.md, polish docs & clean obsolete .plans/
                                          |
                                          v
   [Short-to-Medium Term] Phase 8 — Modern-Solver Core Foundations & Cost-Aware Multi-Fidelity
          - 8.1: Cost-aware BoTorch Multi-Fidelity (WallTimeSeconds, candidate fidelity routing, MO-MF)
          - 8.2: First-class Voxel/SDF & VTU field artifact contracts (direct PicoGK voxel export)
          - 8.3: "ML-Ready by Default" verified dataset manifest (StandardFine/Bouncer only) + ArtifactJanitor policy
-         - 8.4: Unified worker.manifest.json contract & optional Docker/Apptainer worker isolation
+         - 8.4: Unified worker.manifest.json, optional Docker/DevContainer setup & Apptainer worker isolation
                                          |
                                          v
   [Medium Term] Phase 9 — Voxel-Native GPU Screening & Extended Structural Multiphysics
@@ -154,9 +165,10 @@ The source strategy document was drafted against an earlier commit (`b3925d8`, p
 - **WP 8.3 — "ML-Ready by Default" Verified Dataset Manifest (`Core/Logging/` + `ArtifactJanitor`):**
   - Opt-in `dataset_manifest.jsonl` per run (enabled via config) recording only **gate-passed `StandardFine` (and Bouncer-verified)** variants: parameter vector, geometry/SDF artifact paths, `effective-config.json` hash, boundary conditions, physical metrics, `MetricUncertainty`, `WallTimeSeconds`, and field artifact paths.
   - Teach `ArtifactJanitor` to respect dataset-pinned lightweight artifacts (SDF/contour/surface fields) while still pruning heavy OpenFOAM `processor*` directories.
-- **WP 8.4 — Unified Worker Manifest & Optional Container Isolation:**
-  - Define a minimal `worker.manifest.json` schema (`name`, `kind`, `protocolVersion`, `capabilities`, `inputs`, `outputs`, `hardware`, `license`, `execution`: `native` | `docker` | `apptainer`) covering existing Python workers (`BoTorch`, `pymoo`, `VoxelSimpLangelaar`) and future solver workers.
-  - Build on the archived container blueprint ([`.oldOrNotPursued/phase5_docker_container.md`](.oldOrNotPursued/phase5_docker_container.md)) for optional worker-specific images (especially CUDA/GPU and GPL-isolated solvers), while keeping native `setup_server.sh` permanently supported.
+- **WP 8.4 — Unified Worker Manifest & Optional Docker / DevContainer / Apptainer Setup:**
+  - Define a minimal `worker.manifest.json` schema (`name`, `kind`, `protocolVersion`, `capabilities`, `inputs`, `outputs`, `hardware`, `license`, `execution`: `native` | `docker` | `apptainer`) covering existing Python workers (`BoTorch`, `pymoo`) and future solver workers.
+  - Provide an optional reproducible **Docker / DevContainer workstation setup** (`docker/` + `.devcontainer/devcontainer.json`, deferred from Phase 7.5) packaging the deterministic toolchain (.NET 9, PicoGK + Mesa/Xvfb, OpenFOAM, Gmsh, CalculiX, `opt-py`, optional SU2 profile, optional `studio` service), including an optional hardened profile mounting `src/FluidForge/` and `results/` read-only for agent isolation.
+  - Build on the archived container blueprint ([`.oldOrNotPursued/phase5_docker_container.md`](.oldOrNotPursued/phase5_docker_container.md)) for optional worker-specific Docker / **Apptainer** images (especially CUDA/GPU and GPL-isolated solvers), while keeping native rootless `setup_server.sh` permanently supported.
 
 ### Phase 9 — Voxel-Native GPU Screening & Extended Structural Multiphysics
 
