@@ -96,10 +96,19 @@
     - Silent `plates_y` winner promotion blocked (`InvalidOperationException` if no non-plates finalist has 2 valid points); `RankingUncertain` error-band flag added to `winner_3a.json`.
     - Stage 3b: `10 h` timeout + Mesh-Reuse (directly reuses 3a full-core winner mesh when available) + automatic `CoreHalfYSymmetryFallback` only on OOM + separate Head A / Foot C (`§6.2`).
     - Verified: `90/90` Release tests + `--check VALID`, `0` edits outside `src/projects/SealNoseHeatExchanger/`.
-- [ ] **Phase 5b–6 (RUNNING LIVE — Upgraded Detached Autonomous Multi-Day Chain):**
-  - Relaunched detached on `2026-12-29` via `run_v3_long_chain.sh` (skipping completed Phases 4a/4b/5a & completed `plates_y` 3a points; running `v3_phase5_cfd_3a` → `v3_phase5_cfd_3b` → `v3_phase6_export`).
-  - Live monitoring: `cat results/SealNoseHeatExchanger/v3_chain_status.json` & `tail -n 40 results/SealNoseHeatExchanger/v3_chain.log`.
-  - Complete handover & Phase 7 analysis guide written in `src/projects/SealNoseHeatExchanger/ANALYSIS_HANDOVER_FOR_NEXT_AGENT.md` and `PRINT_AND_ASSEMBLY.md`.
+- [x] **Phase 5b, 5c & 6 — COMPLETED CLEANLY (`2026-12-30T19:03:52+01:00`, `"State": "COMPLETED"`):**
+  - **Stage 3a (`9/9` converged, `0` OOMs, `0` timeouts, `EB = 0.09–1.37 %`):**
+    - **Undisputed Full-Core Winner (`Gates Met = True`, `RankingUncertain = False`):** **`hybrid_morph_spatial_nsga2_g08v06`** (`10.10M` cells, `0.70 mm` surface cell) → Arctic P12 operating point **`Q_op = 10.61 m³/h`**, **`Δp_op = 20.77 Pa`**, **`HR_op = 50.58 %`**, **`49.32 W`**.
+    - **Measured Half-vs-Full Validation (`g08v06` @ `9.58 m³/h`):** Full `51.76 % HR / 17.61 Pa / 45.64 W` vs Half `51.99 % HR / 19.15 Pa / 45.47 W` → **`ΔHR = +0.23 pp`, `ΔΔp = +8.73 %`**.
+    - Runner-ups (`halfY`, `0.70 mm`): `macro_tpms_hybrid_g01v02` (`53.7 / 101.9 Pa`, `58.2 / 53.0 % HR`), `hybrid_morph_g02v01` (`45.6 / 109.2 Pa`, `65.8 / 59.9 % HR`) — choked by 2.5–3.5× higher Δp on Arctic P12; `plates_y_opt_g01v01` (Full Core): `6.33 / 9.76 Pa`, `27.0 / 22.9 % HR`.
+  - **Stage 3b (`6/6` converged, §6.2 split Core + Head A + Foot C, `0` orphans):**
+    - **Fan Operating Point (`10.61 m³/h`):** Core **`HR = 50.32 %`** (`49.06 W`, `EB = 0.71 %`), **`Δp_total = 20.93 Pa`** (`Core 20.79 + Head A 0.044 + Foot C 0.093 Pa`).
+    - **15 m³/h V2 Comparison Point:** **`HR = 45.96 %`** (`63.27 W`, `EB = 0.79 %`), **`Δp_total = 37.39 Pa`** (`Core 37.12 + Head A 0.083 + Foot C 0.180 Pa` — **`33 %` lower Δp than V2's `55.5 Pa`!**).
+  - **Phase 6 Hi-Res STL Export & Audit (`"Passed": true`, `"Violations": []`):**
+    - **16/16 STLs watertight** (`OpenEdges = 0, NonManifoldEdges = 0`), incl. `print/{A_head,B_core,C_foot}.stl`, `render/{full,cut,parts/*,fluid_hot,fluid_cold}.stl`, and 4 test coupons (`coupons/*.stl`).
+    - Direct STL measurements: Fan pattern **`105.0000 × 105.0000 mm`**, DN100 OD **`Ø99.0000 mm`** (max `99.012 mm`), Pin play **`0.3000 mm`**, Core solid fraction Hi-Res vs CFD **`35.872 %` vs `35.884 %` (`0.035 %` dev)**, `PartsFitEnvelope = true`, `AssemblyInterferenceFree = true`.
+    - Synced `parts_list.md` & all 5 direct STL renders to `src/projects/SealNoseHeatExchanger/logbook/media/v3/`.
+- [ ] **Phase 7 (Optional Final Docs & V2 Cleanup):** Ready for final `README.md` / `design_summary.md` polish & legacy V2 file removal per `ANALYSIS_HANDOVER_FOR_NEXT_AGENT.md`.
 - [ ] **Phase 7 (Post-Chain Finalization by Next AI Agent):** Inspect final direct STL renders & `winner_summary.json`, finalize `README.md` / `design_summary.md` with real Phase 5/6 numbers, remove legacy V2 files, verify tests + 0 core diff, commit & push.
 
 ## 4. Risks & Watchdog Notes
