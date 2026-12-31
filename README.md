@@ -91,6 +91,29 @@ Once the best channel geometry is found, PicoGK builds the complete solid part d
 
 ---
 
+## Example: Air-to-Air Heat Exchanger (`SealNoseHeatExchanger`)
+
+An air-to-air heat exchanger designed for ventilation in cold environments, where exhaust air and fresh supply air are conveyed simultaneously in opposite directions so the warm outgoing air preheats the cold incoming air. Its internal lamella structure is generated with FluidForge's heat exchanger kernel (`Kernels.PicoGk.HeatExchanger`) and evaluated with conjugate heat transfer CFD in OpenFOAM. The entire assembly is 3D-printable without internal supports in three modular parts — fan head, lamella core, and pipe-spigot foot — that bolt together with standard fasteners and O-ring seals.
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/images/sealnose_parts.jpg" alt="Three modular 3D-printable parts of the SealNoseHeatExchanger" /><br />
+      <sub>Three modular 3D-printable parts designed to bolt together</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/sealnose_cut.jpg" alt="Cross-section of the SealNoseHeatExchanger showing airflow channels and lamella core" /><br />
+      <sub>Cross-section showing opposing airflow channels and lamella core</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/sealnose_detail.jpg" alt="Close-up detail of the generated lamella structure" /><br />
+      <sub>Close-up detail of the generated lamella core</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Architecture & Software Overview
 
 FluidForge serves primarily as an orchestrator and interface between the individual components, while also shipping with tools of its own. The software is built in a modular and testable way, implemented mainly in C#, and cleanly separates problem definition, geometry generation, numerical evaluation, and optimization strategy.
@@ -104,11 +127,12 @@ Each optimization step passes through a closed loop of parameter proposal, geome
 
 ### Geometry Kernels
 
-Three distinct approaches are available for geometry generation, depending on the problem class:
+Four distinct approaches are available for geometry generation, depending on the problem class:
 
 - **3D Voxel Kernel (`PicoGK`, `LEAP71_ShapeKernel` & `SolidPart`):** For complex three-dimensional bodies, FluidForge builds on the open-source, voxel-based geometry kernel PicoGK by LEAP 71 (paired with `LEAP71_ShapeKernel` for implicit pipes and ducts). The reusable `Kernels.PicoGk.SolidPart` module adds declarative printable housings, self-supporting 45° arches/pillars, plateau-aware floating-start repair, and `TopologyOptPrep` non-design/boundary-zone export (`BoundaryZoneSpec`).
 - **2D Vector Kernel (`Planar2D`):** For planar problems such as airfoil optimizations, a dedicated analytical vector-based 2D kernel built on Clipper2 is integrated.
 - **Vascular Routing Engine (`Kernels.Vascular`):** A custom-developed routing engine that generates branched three-dimensional channel networks between arbitrary inlets and outlets through complex obstacle spaces while respecting geometric constraints for support-free internal 3D printing.
+- **Heat Exchanger & Lamella Kernel (`Kernels.PicoGk.HeatExchanger`):** An implicit signed-distance kernel built on PicoGK for technical fins, growing and spatially graded lamellae, TPMS structures, and general two-fluid separator fields (`ITwoFluidField` with composable blend, warp, and bias operators, port separation, printability checks, fast screening, and high-resolution multi-region export for conjugate heat transfer).
 
 ### Solvers & Meshing
 
