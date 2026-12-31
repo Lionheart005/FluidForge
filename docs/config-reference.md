@@ -123,6 +123,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `KeepAllStls` | `bool` | `true` | Never deletes `.stl` geometry files during pruning when `true`. |
 | `JanitorSchedule` | `string` | `"Off"` | Automatic lifecycle janitor trigger: `"Off"`, `"EachIteration"`, or `"PostWorkflow"`. Standalone CLI: `--compact [dir] [--dry-run]`, `--prune [dir] [--dry-run]`. |
 | `VerifyArchiveBeforeDelete` | `bool` | `true` | Verifies `.archive.zip` readability and non-empty entry count before deleting raw solver data. |
+| `ExportDatasetManifest` | `bool` | `false` | Opt-in: writes a verified ML-ready `dataset_manifest.jsonl` in the run root indexing only gate-passed `StandardFine` (`ResultGrade == Final`) variants with lightweight `geometry.*`, `field.*`, and `zones.*` artifacts. |
 | `CoarseMaxIterations` | `int` | `0` | Maximum solver iterations for Stage 1 coarse evaluations (`0` = uncapped). |
 | `PromoteTopK` | `int` | `2` | Minimum number of top coarse candidates promoted to full fidelity per iteration. |
 | `PromoteTopFraction` | `float` | `0.25` | Fraction of eligible coarse candidates promoted per iteration (combined via `max` with `PromoteTopK`). |
@@ -473,6 +474,59 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `CustomTemplateDirectory` | `string` | `""` | Optional directory of custom OpenFOAM template files overriding generated dictionaries. |
 | `CustomDictionaryOverrides` | `Dictionary<string, Dictionary<string, string>>` | `{}` | Per-dictionary key overrides (e.g. `{"system/fvSolution": {"nNonOrthogonalCorrectors": "2"}}`). |
 | `ResultMetrics` | `Dictionary<string, string>` | `{"PressureDrop": "PressureDrop"}` | Maps output metric names in `PassiveParameters` to post-processed keys (e.g. `PressureDrop` or `Drag`/`Lift`). A layer that sets it **replaces** the default entirely (no merge). In `External3D`, `PressureDrop` never takes part in convergence/drift checks. |
+| `Thermal` | `OpenFoamThermalOptions?` | `null` | Optional single-region convective heat transfer (`buoyantSimpleFoam`, Phase 7B). `null` or `Enabled = false` leaves the isothermal `simpleFoam` setup unchanged. See section 6.1. |
+| `Cht` | `OpenFoamChtOptions?` | `null` | Optional multi-region conjugate heat transfer (`chtMultiRegionSimpleFoam`, Phase 7C). `null` or `Enabled = false` leaves single-region cases unchanged. See section 6.2. |
+
+### 6.1 `Thermal` (`OpenFoamThermalOptions`)
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Enabled` | `bool` | `false` | Switches the case to `buoyantSimpleFoam` with an energy equation, `thermophysicalProperties`, `g`, `T`, `p_rgh`, `alphat`, and thermal function objects (`p` becomes static pressure in Pa). |
+| `FluidPreset` | `string` | `"Water_20C"` | Fluid preset from `ThermalMaterials` (`"Water_20C"`, `"Air_20C"`, `"WaterGlycol_50_50"`, `"Oil_ISO32"`, or `"Custom"`). Named presets also set density and viscosity for meshing and `Re`. |
+| `EquationOfState` | `string` | `"Auto"` | `"Auto"` (`Boussinesq` for liquids with buoyancy, else preset default: `rhoConst` for liquids / `perfectGas` for gases), `"rhoConst"`, `"Boussinesq"`, or `"perfectGas"`. |
+| `EnableBuoyancy` | `bool` | `false` | `false` writes `g = (0 0 0)` (pure forced convection); `true` writes `Gravity`. |
+| `Gravity` | `float[]` | `[0, 0, -9.81]` | Gravity vector in m/s² used when `EnableBuoyancy` is `true`. |
+| `ReferencePressurePa` | `float` | `101325` | Absolute reference/outlet pressure in Pa (`p_rgh` and `p` are in Pa, not `p/rho`). |
+| `InletTemperatureK` | `float` | `293.15` | Inlet, initial, outlet backflow, and Boussinesq `T0` temperature in K. |
+| `WallThermalMode` | `string` | `"Isothermal"` | `"Isothermal"` (`fixedValue` `WallTemperatureK`) or `"ConstantHeatFlux"` (`externalWallHeatFluxTemperature`, mode `flux`, `WallHeatFluxWm2`). |
+| `WallTemperatureK` | `float` | `353.15` | Heated-wall temperature in K for `"Isothermal"`. |
+| `WallHeatFluxWm2` | `float` | `10000` | Heat flux into the fluid in W/m² for `"ConstantHeatFlux"`. |
+| `HeatedWallPatches` | `string[]` | `["heated_walls"]` | Heated wall patch names; if none exist in the mesh, every wall not listed in `AdiabaticWallPatches` is heated. |
+| `AdiabaticWallPatches` | `string[]` | `["adiabatic_walls"]` | Adiabatic wall patch names (`zeroGradient` temperature). |
+| `TurbulentPrandtl` | `float` | `0.85` | Turbulent Prandtl number `Prt` written to `turbulenceProperties` and `0/alphat`. |
+| `CharacteristicLengthMm` | `float` | `0` | Characteristic length in mm for `Nu` and `Re` (`0` = `HydraulicDiameter`, else smallest port equivalent diameter). |
+| `MaxEnergyBalanceErrorPercent` | `float` | `2.0` | Maximum allowed energy balance error `|Q_wall - Q_fluid| / max(|Q_wall|, |Q_fluid|) * 100` in %. |
+| `EnergyBalanceGate` | `string` | `"Fail"` | Energy balance gate switch: `"Fail"` (hard gate in `Medium`/`StandardFine`), `"Warn"` (log only, used in `FastAndDirty`), or `"Off"`. |
+| `ReferenceNusselt` | `float` | `0` | Baseline Nusselt number `Nu0` for `PEC = (Nu/Nu0) / (f/f0)^(1/3)` (`0` = omit `PEC`). |
+| `ReferenceFrictionFactor` | `float` | `0` | Baseline Darcy friction factor `f0` for `PEC` (`0` = omit `PEC`). |
+| `CustomThermalConductivityWmK` | `float` | `0.598` | Thermal conductivity in W/(m·K) for `FluidPreset = "Custom"`. |
+| `CustomSpecificHeatJkgK` | `float` | `4182` | Specific heat capacity in J/(kg·K) for `FluidPreset = "Custom"`. |
+| `CustomMolarMassKgKmol` | `float` | `18.015` | Molar mass in kg/kmol for `FluidPreset = "Custom"`. |
+| `CustomThermalExpansion1PerK` | `float` | `2.07e-4` | Thermal expansion coefficient `beta` in 1/K for `FluidPreset = "Custom"` with `Boussinesq`. |
+
+### 6.2 `Cht` (`OpenFoamChtOptions`)
+
+Multi-region conjugate heat transfer with OpenFOAM v2506 `chtMultiRegionSimpleFoam`. Uses a single conformal domain split with `splitMeshRegions -cellZonesOnly -overwrite` (or `-cellZones` when `SplitCellZonesOnly = false`) and `compressible::turbulentTemperatureCoupledBaffleMixed` interfaces. `Cht.Enabled` and `Thermal.Enabled` are mutually exclusive (case generation, case writing and solving throw `InvalidOperationException` when both are `true`).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Enabled` | `bool` | `false` | Enables `chtMultiRegionSimpleFoam` multi-region CHT case generation and solving. |
+| `MeshingMode` | `string` | `"SnappyHexMesh"` | Conformal meshing workflow: `"SnappyHexMesh"` (`cellZoneInside inside`) or `"BlockMeshTopoSet"`. |
+| `SplitCellZonesOnly` | `bool` | `true` | `true`: after `snappyHexMesh`, `topoSet -dict system/topoSetDict.background` gives the background region (the region without `SurfaceFile`, else the first solid) an explicit `cellZone` (all cells minus the other region `cellZone`s), and `splitMeshRegions -cellZonesOnly -overwrite` splits strictly by `cellZone`. `false`: `splitMeshRegions -cellZones -overwrite` (no background `topoSet`). |
+| `Regions` | `ChtRegionSpec[]` | `[]` | Fluid and solid regions (`Name`, `Kind`, `MaterialPreset` from `ThermalMaterials`, `SurfaceFile`, `InsidePoint`, `RefinementLevelMin`, `RefinementLevelMax`, `CustomThermalConductivityWmK`, `CustomSpecificHeatJkgK`, `CustomDensityKgM3`, `CustomDynamicViscosityPaS`, `CustomMolarMassKgKmol`, `InletPatches`, `OutletPatches`, `InletTemperatureK`, `InletVelocityMs`, `VolumetricFlowRate`, `InletDirection`, `TurbulenceModel`, `EquationOfState`, `BasePatches`, `AdiabaticPatches`, `BaseHeatFluxWm2`, `BaseTemperatureK`, `VolumetricHeatSourceWm3`, `HydraulicDiameterM`). `HydraulicDiameterM` (m, default `0`) sets the inlet turbulence mixing length `lMix = 0.07 * D_h` of a fluid region; `0` falls back to `HydraulicDiameter`, else `0.02 m`. `MaterialPreset = "Custom"` requires positive, finite `CustomDensityKgM3`, `CustomThermalConductivityWmK`, `CustomSpecificHeatJkgK` (fluids also `CustomDynamicViscosityPaS` and `CustomMolarMassKgKmol`), otherwise an `InvalidOperationException` is thrown. Region STLs are looked up in the `geometry.*` artifacts and the geometry directory and copied (scaled to meters) to `constant/triSurface/<SurfaceFile>`; an empty `InsidePoint` is filled from `<stem>.seed.json` next to the source STL. |
+| `ReferencePressurePa` | `float` | `101325` | Absolute reference/outlet pressure in Pa. |
+| `InitialTemperatureK` | `float` | `293.15` | Global initial uniform temperature in K. |
+| `EnableBuoyancy` | `bool` | `false` | Enables gravity across fluid regions (`false` writes `g = (0 0 0)`). |
+| `Gravity` | `float[]` | `[0, 0, -9.81]` | Gravity vector in m/s² when `EnableBuoyancy` is `true`. |
+| `TurbulentPrandtl` | `float` | `0.85` | Turbulent Prandtl number `Prt` for turbulent fluid regions. |
+| `MaxInterfaceOrphanFaces` | `int` | `0` | Hard gate: maximum allowed unmatched/orphan coupled interface faces (`0` = strictly conformal). |
+| `MaxCoupledEnergyBalanceErrorPercent` | `float` | `2.0` | Maximum allowed coupled solid-fluid energy balance error in %. |
+| `CoupledEnergyBalanceGate` | `string` | `"Fail"` | Coupled energy balance gate switch: `"Fail"`, `"Warn"`, or `"Off"`. |
+| `OuterIterations` | `int` | `1500` | Outer SIMPLE iterations (`system/controlDict endTime`); a stage/run `MaxSolverIterations` > 0 overrides it. |
+| `WriteInterval` | `int` | `100` | Output write interval (`system/controlDict writeInterval`). |
+| `ResidualTarget` | `float` | `1e-5` | Per-region `SIMPLE.residualControl` target. After the run the last initial residual of every region/field is compared with it: above target only warns (`OpenFoam_Converged = 0`); above `1000 x ResidualTarget` **and** above `0.1` fails the run with `FailureReason = "Unconverged"` when `TreatUnconvergedAsFailed` is `true`. Converged cases stop early via `residualControl` and are unaffected. |
+
+> **CHT metrics:** function objects sample every `max(1, min(10, endTime / 20))` iterations and the post-processor averages the last 20 % of the samples (trailing window). Per fluid region: `Cht_<region>_PressureDrop` (`|p_rgh_in - p_rgh_out|`, area means, Pa), `Cht_<region>_MassBalanceError` (`|m_in + m_out| / max(|m_in|, |m_out|) * 100`, %), `Cht_<region>_YPlus_Mean` / `Cht_<region>_YPlus_P95`. Primary metrics: `PressureDrop = max(Δp_region)` (bottleneck, never the sum), `MassBalanceError = max(...)`, `YPlus_P95 = max(...)`. Solid net balance includes `Q_vol = VolumetricHeatSourceWm3 * V_solid` (volume from `cht_metadata.json`); the two-fluid hot-vs-cold cross-check runs only when every solid is adiabatic to the outside (no base flux, no volumetric source). `FOAM FATAL ERROR`, floating point exceptions or `nan`/`inf` values in the solver log fail the run with `FailureReason = "Diverged"`. Presets: `Thermal:CHT:FastAndDirty`, `Thermal:CHT:Medium`, `Thermal:CHT:StandardFine` (all `AddLayers = false`; see [Physics Presets](physics-presets.md)).
 
 > **OpenFOAM `PressureDrop` (Internal3D):** the metric is the **mass-flux weighted total pressure drop** `p0_in - sum(w_i * p0_out_i) / sum(w_i)` with `p0 = rho * (p + |U|^2 / 2)`, where `p` and `|U|^2` are `weightedAverage` (weight `phi`) patch averages written by the generated `totalPressure_<patch>` function objects (outlets weighted by their mean flux). It therefore does not depend on the velocity profile. The former area-mean definition (kinetic term from `|<U>|^2`) is still reported as `PressureDropAreaMean`; if the mass-flux data are missing (older cases), `PressureDrop` falls back to it with a warning. `ReynoldsNumber` uses `HydraulicDiameter` if set, otherwise the hydraulic diameter the auto-mesher derived from the inlet (`HydraulicDiameterM`), otherwise `ReferenceLength`.
 

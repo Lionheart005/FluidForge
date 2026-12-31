@@ -1,0 +1,12 @@
+{
+  // OrganicHeatSink -- Framework Settings. Preset: Thermal:Convection:Medium (buoyantSimpleFoam, <= 2% energy balance gate).
+  "$schema": "../../../schemas/simulation.schema.json",
+  "Preset": "Thermal:Convection:Medium",
+  "UseRubberBandScaler": false,
+  "UseStlSmoothing": false,
+  "BaseVoxelResolution": 0.4,
+  "AutoVoxelResolution": false,
+  "MaxIterations": 2,
+  "VariantsPerIteration": 3,
+  "MpiCores": 4
+}

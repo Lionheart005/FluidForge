@@ -140,6 +140,7 @@ namespace FluidForge.Core
                     if (deviation <= allowed)
                     {
                         SimulationLog.Detail("[OK] Stable. Champion confirmed.");
+                        candidate.BouncerVerified = true;
                         return candidate;
                     }
 
@@ -227,6 +228,7 @@ namespace FluidForge.Core
                 if (maxDeviation <= allowed)
                 {
                     SimulationLog.Detail("[OK] Stable. Champion confirmed.");
+                    candidate.BouncerVerified = true;
                     return true;
                 }
 

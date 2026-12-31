@@ -28,6 +28,18 @@ namespace FluidForge.Core
         }
 
         /// <summary>
+        /// Converts a normalized numeric fidelity in <c>(0, 1]</c> back to a canonical fidelity label.
+        /// Values &lt; 0.999 map to <see cref="Coarse"/>; otherwise (including non-finite values) <see cref="High"/>.
+        /// </summary>
+        public static string FromNumeric(double fidelity, float coarseMeshFactor = 2.0f)
+        {
+            if (!double.IsFinite(fidelity) || fidelity >= 0.999)
+                return High;
+
+            return Coarse;
+        }
+
+        /// <summary>
         /// Returns <c>true</c> for coarse/low-fidelity labels (<c>Coarse</c>, <c>FastAndDirty</c>, its former name
         /// <c>FastConcept</c> as found in older results, <c>Low</c>).
         /// </summary>
@@ -106,6 +118,13 @@ namespace FluidForge.Core
         public bool Disqualified { get; set; }
 
         /// <summary>
+        /// True only when <see cref="ChampionValidator"/> actively executed a Bouncer re-simulation
+        /// and confirmed this variant as stable (never set when validation is skipped or on fallback).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool BouncerVerified { get; set; }
+
+        /// <summary>
         /// True when all evaluated pre-solve and post-solve constraints are satisfied.
         /// </summary>
         public bool Feasible { get; set; } = true;
@@ -126,6 +145,11 @@ namespace FluidForge.Core
         /// Fidelity level at which this variant was evaluated (<c>Coarse</c>, <c>High</c>, or <c>Verification</c>).
         /// </summary>
         public string FidelityLevel { get; set; } = FidelityLevels.High;
+
+        /// <summary>
+        /// Measured wall-clock evaluation duration in seconds, or <c>null</c> when unavailable.
+        /// </summary>
+        public double? WallTimeSeconds { get; set; }
 
         /// <summary>
         /// Raw physical objectives produced by an <see cref="IObjectiveEvaluator"/>.

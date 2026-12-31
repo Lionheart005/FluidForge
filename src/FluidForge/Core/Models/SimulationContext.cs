@@ -50,6 +50,12 @@ namespace FluidForge.Core
             new(ResultGrading.Exploration, new[] { "configuration grade not evaluated" });
 
         /// <summary>
+        /// Combined SHA-256 fingerprint of the effective configuration (from <see cref="ConfigFingerprint"/>),
+        /// used for dataset manifest provenance.
+        /// </summary>
+        public string? EffectiveConfigHash { get; set; }
+
+        /// <summary>
         /// Origin of the effective mesh refinement factor.
         /// Default: <see cref="OutputConventions.ManualMeshSource"/>, or calibrated in auto mode.
         /// </summary>
@@ -205,7 +211,7 @@ namespace FluidForge.Core
                     line += ";" + string.Join(";", conVals);
                 }
 
-                line += ";" + ResultGrading.ForResult(ConfigResultGrade, record.PassiveParameters, !record.SimulationFailed, record.Feasible).Grade;
+                line += ";" + ResultGrading.ForResult(ConfigResultGrade, record.PassiveParameters, !record.SimulationFailed, record.Feasible, record.FidelityLevel).Grade;
                 if (withSpecVersion) line += ";" + (record.SpecVersion ?? "");
                 csvBuilder.AppendLine(line);
             }

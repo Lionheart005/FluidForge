@@ -381,5 +381,64 @@ namespace FluidForge.Tests
             Assert.True(report.BytesFreed > 0);
             Assert.True(Directory.Exists(Path.Combine(caseDir, "processor0")));
         }
+
+        [Fact]
+        public void Prune_Protects_DatasetManifest_And_LightweightDatasetArtifacts_While_Pruning_HeavyCases()
+        {
+            string workDir = Sub("janitor_dataset_protect");
+            string manifestPath = Path.Combine(workDir, OutputConventions.DatasetManifestFileName);
+            File.WriteAllText(manifestPath, "{\"schemaVersion\":\"1.0\"}\n");
+
+            string heavyCaseDom = Path.Combine(workDir, "OpenFoamCase_Gen1_Var2");
+            Directory.CreateDirectory(heavyCaseDom);
+            File.WriteAllText(Path.Combine(heavyCaseDom, "mesh.dat"), new string('H', 4096));
+
+            string sdfVdb = Path.Combine(workDir, "Model_Gen1_Var2.vdb");
+            string sdfNpz = Path.Combine(workDir, "Model_Gen1_Var2_sdf.npz");
+            string surfaceVtp = Path.Combine(workDir, "Model_Gen1_Var2.vtp");
+            string volumeVtu = Path.Combine(workDir, "Model_Gen1_Var2.vtu");
+            string wallPressureCsv = Path.Combine(workDir, "Model_Gen1_Var2_wall_pressure.csv");
+            string stlPath = Path.Combine(workDir, "Model_Gen1_Var2.stl");
+            string zonesJson = Path.Combine(workDir, "Model_Gen1_Var2_zones.json");
+
+            File.WriteAllText(sdfVdb, "vdb");
+            File.WriteAllText(sdfNpz, "npz");
+            File.WriteAllText(surfaceVtp, "vtp");
+            File.WriteAllText(volumeVtu, "vtu");
+            File.WriteAllText(wallPressureCsv, "x,y,z,p");
+            File.WriteAllText(stlPath, "solid s\nendsolid s\n");
+            File.WriteAllText(zonesJson, "{}");
+
+            var champ = new ModelRecord { Iteration = 1, Variant = 1, Fitness = 100f, Feasible = true };
+            var dominated = new ModelRecord { Iteration = 1, Variant = 2, Fitness = 1f, Feasible = true };
+            dominated.Artifacts["OpenFoamCase"] = heavyCaseDom;
+            dominated.Artifacts[OutputConventions.GeometrySdfArtifactKey] = sdfVdb;
+            dominated.Artifacts[OutputConventions.GeometryVoxelsArtifactKey] = sdfNpz;
+            dominated.Artifacts[OutputConventions.SurfaceFieldVtpArtifactKey] = surfaceVtp;
+            dominated.Artifacts[OutputConventions.VolumeFieldVtuArtifactKey] = volumeVtu;
+            dominated.Artifacts[ModelRecord.CfdWallPressureField] = wallPressureCsv;
+            dominated.Artifacts[OutputConventions.PrimaryGeometryArtifactKey] = stlPath;
+            dominated.Artifacts[OutputConventions.ZonesManifestArtifactKey] = zonesJson;
+
+            var storage = new StorageConfig
+            {
+                KeepHeavyArtifacts = "ChampionOnly",
+                KeepAllStls = false,
+                ExportDatasetManifest = true
+            };
+
+            JanitorReport report = ArtifactJanitor.Prune(workDir, new[] { champ, dominated }, storage, dryRun: false);
+
+            Assert.Equal(1, report.VariantsPruned);
+            Assert.False(Directory.Exists(heavyCaseDom));
+            Assert.True(File.Exists(manifestPath));
+            Assert.True(File.Exists(sdfVdb));
+            Assert.True(File.Exists(sdfNpz));
+            Assert.True(File.Exists(surfaceVtp));
+            Assert.True(File.Exists(volumeVtu));
+            Assert.True(File.Exists(wallPressureCsv));
+            Assert.True(File.Exists(stlPath));
+            Assert.True(File.Exists(zonesJson));
+        }
     }
 }

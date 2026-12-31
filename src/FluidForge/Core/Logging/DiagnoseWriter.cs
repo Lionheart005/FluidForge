@@ -72,7 +72,7 @@ namespace FluidForge.Core
                     Records = context.History,
                     ParameterBounds = context.Project.ParameterBounds,
                     ResultGrades = context.History.Select(r =>
-                        (string?)ResultGrading.ForResult(context.ConfigResultGrade, r.PassiveParameters, !r.SimulationFailed, r.Feasible).Grade).ToList(),
+                        (string?)ResultGrading.ForResult(context.ConfigResultGrade, r.PassiveParameters, !r.SimulationFailed, r.Feasible, r.FidelityLevel).Grade).ToList(),
                     SpecVersions = context.History.Select(r => r.SpecVersion).ToList(),
                     CurrentSpecVersion = currentSpecVersion,
                     Outcome = outcome

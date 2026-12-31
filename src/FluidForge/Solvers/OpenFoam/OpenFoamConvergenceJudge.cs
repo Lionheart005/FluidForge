@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using FluidForge.Core;
+using FluidForge.Solvers.OpenFoam.Thermal;
 
 namespace FluidForge.Solvers.OpenFoam
 {
@@ -24,7 +25,10 @@ namespace FluidForge.Solvers.OpenFoam
         bool SolverStoppedEarly = false,
         IReadOnlyDictionary<string, float>? MetricUncertainties = null,
         IReadOnlyList<string>? DriftingMetrics = null,
-        IReadOnlyDictionary<string, float>? PeriodAlignedMetrics = null);
+        IReadOnlyDictionary<string, float>? PeriodAlignedMetrics = null,
+        bool EnergyBalanceOk = true,
+        bool EnergyBalanceWithinLimit = true,
+        float? EnergyBalanceErrorPercent = null);
 
     /// <summary>
     /// Evaluates solver convergence from OpenFOAM solver logs and <see cref="OpenFoamPostProcessResult"/>
@@ -134,6 +138,15 @@ namespace FluidForge.Solvers.OpenFoam
                         continue;
                     metricsToJudge.Add((key, key));
                 }
+            }
+
+            // Phase 7B: the transported heat must be stationary as well (drift of Q_fluid = m*cp*(T_out - T_in)).
+            bool thermal = OpenFoamThermalCaseWriter.IsEnabled(options);
+            if (thermal &&
+                TryGetSeries(postResult.MonitoredSeries, OpenFoamThermalPostProcessor.HeatTransferKey, out _) &&
+                !metricsToJudge.Any(m => string.Equals(m.SourceKey, OpenFoamThermalPostProcessor.HeatTransferKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                metricsToJudge.Add((OpenFoamThermalPostProcessor.HeatTransferKey, OpenFoamThermalPostProcessor.HeatTransferKey));
             }
 
             // Trailing-window drift check across monitored series (MetricTolerance + BatchStatistics)
@@ -330,7 +343,37 @@ namespace FluidForge.Solvers.OpenFoam
                     residualsOk = false;
             }
 
-            bool converged = !divergedOrNaN && massBalanceOk && driftOk && residualsOk && !unsteadyGuardBlocked;
+            // Phase 7B energy balance gate: hard (Fail) in Medium/StandardFine, warning only (Warn) in FastAndDirty.
+            bool energyBalanceOk = true;
+            bool energyBalanceWithinLimit = true;
+            float? energyBalanceErr = null;
+            string energyGate = "Off";
+            if (thermal)
+            {
+                energyGate = OpenFoamThermalPostProcessor.ResolveEnergyBalanceGate(options.Thermal!);
+                float maxErr = options.Thermal!.MaxEnergyBalanceErrorPercent > 0f ? options.Thermal.MaxEnergyBalanceErrorPercent : 2.0f;
+                if (postResult.Metrics.TryGetValue(OpenFoamThermalPostProcessor.EnergyBalanceErrorKey, out float eb))
+                {
+                    energyBalanceErr = eb;
+                    if (!float.IsFinite(eb))
+                    {
+                        divergedOrNaN = true;
+                        energyBalanceWithinLimit = false;
+                    }
+                    else
+                    {
+                        energyBalanceWithinLimit = eb <= maxErr;
+                    }
+                }
+                else
+                {
+                    // No thermal post-processing output: the balance cannot be verified.
+                    energyBalanceWithinLimit = false;
+                }
+                energyBalanceOk = energyGate != "Fail" || energyBalanceWithinLimit;
+            }
+
+            bool converged = !divergedOrNaN && massBalanceOk && energyBalanceOk && driftOk && residualsOk && !unsteadyGuardBlocked;
 
             // Integer-period-aligned mean to eliminate phase-truncation bias when UnsteadyStationary is accepted
             Dictionary<string, float>? periodAlignedMetrics = null;
@@ -365,6 +408,10 @@ namespace FluidForge.Solvers.OpenFoam
                 ? "Solver diverged or produced non-finite values."
                 : !massBalanceOk
                     ? $"Mass balance error {mbErr.ToString("0.00", CultureInfo.InvariantCulture)}% exceeds limit {options.MaxMassBalanceErrorPercent.ToString("0.00", CultureInfo.InvariantCulture)}%."
+                    : !energyBalanceOk
+                        ? (energyBalanceErr.HasValue
+                            ? $"Energy balance error {energyBalanceErr.Value.ToString("0.00", CultureInfo.InvariantCulture)}% exceeds limit {options.Thermal!.MaxEnergyBalanceErrorPercent.ToString("0.00", CultureInfo.InvariantCulture)}% (h/T, p_rgh)."
+                            : "Energy balance unavailable (no wallHeatFlux / bulk temperature output in postProcessing).")
                     : missingConfiguredSeries
                         ? "None of the configured ResultMetrics series were found in postProcessing output."
                         : unsteadyGuardBlocked && unsteadyGuardSummary != null
@@ -393,7 +440,10 @@ namespace FluidForge.Solvers.OpenFoam
                 SolverStoppedEarly: solverConvergedEarly,
                 MetricUncertainties: metricUncertainties,
                 DriftingMetrics: driftingMetrics,
-                PeriodAlignedMetrics: periodAlignedMetrics);
+                PeriodAlignedMetrics: periodAlignedMetrics,
+                EnergyBalanceOk: energyBalanceOk,
+                EnergyBalanceWithinLimit: energyBalanceWithinLimit,
+                EnergyBalanceErrorPercent: energyBalanceErr);
         }
 
         private static bool IsPressureDrop(string key)

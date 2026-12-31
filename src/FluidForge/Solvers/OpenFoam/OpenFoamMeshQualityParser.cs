@@ -35,6 +35,12 @@ namespace FluidForge.Solvers.OpenFoam
 
         /// <summary>First log line that reports the cell cap, or null.</summary>
         public string? CellBudgetCapDetail { get; init; }
+
+        /// <summary>
+        /// True when the <c>snappyHexMesh</c> log contains a layer summary table (snappy ran with <c>addLayers</c>), even if
+        /// no wall patch row could be matched (<see cref="LayerCoveragePercent"/> then stays NaN).
+        /// </summary>
+        public bool LayerCoverageTableFound { get; init; }
     }
 
     /// <summary>
@@ -99,6 +105,11 @@ namespace FluidForge.Solvers.OpenFoam
             @"^\s*(?<patch>[A-Za-z0-9_.\-]+)\s+(?<faces>\d+)\s+(?:(?<target>[0-9eE+\-.]+)\s+)?(?<layers>[0-9eE+\-.]+)\s+(?<thick>[0-9eE+\-.]+)\s+(?<pct>[0-9eE+\-.]+)\s*%?\s*$",
             RegexOptions.Multiline | RegexOptions.Compiled);
 
+        // Header of the snappyHexMesh layer summary table ("patch  faces  layers  overall thickness").
+        private static readonly Regex LayerTableHeaderRegex = new(
+            @"^\s*patch\s+faces\s+layers\b",
+            RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         // Messages of snappyHexMesh when refinement stops at maxGlobalCells / maxLocalCells. A plain mention of the keyword
         // (dictionary echo) and the normal "Stopping refining since too few cells selected" must not match.
         private static readonly Regex CellBudgetCapRegex = new(
@@ -116,6 +127,16 @@ namespace FluidForge.Solvers.OpenFoam
             string? checkMeshLog,
             string? snappyLog = null,
             string wallPatchName = "wall")
+            => Parse(checkMeshLog, snappyLog, new[] { string.IsNullOrWhiteSpace(wallPatchName) ? "wall" : wallPatchName });
+
+        /// <summary>
+        /// Parses combined <c>checkMesh</c> and optional <c>snappyHexMesh</c> logs; the layer coverage is the face-weighted
+        /// mean over all <paramref name="wallPatchNames"/> found in the snappy layer table.
+        /// </summary>
+        public static OpenFoamMeshQualityReport Parse(
+            string? checkMeshLog,
+            string? snappyLog,
+            IReadOnlyCollection<string> wallPatchNames)
         {
             string cm = checkMeshLog ?? string.Empty;
             string sn = snappyLog ?? string.Empty;
@@ -178,7 +199,8 @@ namespace FluidForge.Solvers.OpenFoam
                     failureReasons.Add("checkMesh did not report 'Mesh OK.'.");
             }
 
-            (float coveragePct, float avgThickness) = ParseLayerCoverage(sn, wallPatchName);
+            (float coveragePct, float avgThickness) = ParseLayerCoverage(sn, wallPatchNames);
+            bool layerTableFound = HasLayerSummaryTable(sn);
 
             Match capMatch = CellBudgetCapRegex.Match(sn);
             string? capDetail = capMatch.Success ? capMatch.Value.Trim() : null;
@@ -206,7 +228,8 @@ namespace FluidForge.Solvers.OpenFoam
             {
                 Warnings = meshWarnings,
                 HitCellBudgetCap = capDetail != null,
-                CellBudgetCapDetail = capDetail
+                CellBudgetCapDetail = capDetail,
+                LayerCoverageTableFound = layerTableFound
             };
         }
 
@@ -276,18 +299,56 @@ namespace FluidForge.Solvers.OpenFoam
                         + $"{LayerCoverageWarnBelowPercent.ToString("0", CultureInfo.InvariantCulture)}%; y+ will deviate from TargetYPlus where layers are missing.");
                 }
             }
+            else if (options.AddLayers && report.LayerCoverageTableFound && float.IsNaN(report.LayerCoveragePercent))
+            {
+                // snappyHexMesh ran with addLayers and printed its layer table, but no wall patch (and no 'overall' row)
+                // could be read: the coverage is unknown, which must not silently pass the gate.
+                string mode = (options.LayerCoverageGate ?? "Fail").Trim();
+                if (!mode.Equals("Off", StringComparison.OrdinalIgnoreCase))
+                {
+                    string message =
+                        $"[{LayerCoverageReasonCode}] Boundary layer coverage could not be determined: the snappyHexMesh layer table "
+                        + "lists none of the wall patches (no wall patch received layers).";
+                    if (mode.Equals("Warn", StringComparison.OrdinalIgnoreCase))
+                    {
+                        warnings.Add(message);
+                    }
+                    else
+                    {
+                        violations.Add(message);
+                        reasonCodes.Add(LayerCoverageReasonCode);
+                    }
+                }
+            }
 
             return new OpenFoamMeshGateResult(violations.Count == 0, violations, warnings, reasonCodes);
         }
 
-        private static (float CoveragePercent, float AvgThicknessM) ParseLayerCoverage(string snappyLog, string wallPatchName)
+        /// <summary>
+        /// Wall layer coverage (percent of faces) and mean layer thickness of <paramref name="wallPatchName"/> from the
+        /// <c>snappyHexMesh</c> layer summary table (fallback: the <c>overall</c> row; NaN when neither is present).
+        /// </summary>
+        public static (float CoveragePercent, float AvgThicknessM) ParseLayerCoverage(string snappyLog, string wallPatchName)
+            => ParseLayerCoverage(snappyLog, new[] { string.IsNullOrWhiteSpace(wallPatchName) ? "wall" : wallPatchName.Trim() });
+
+        /// <summary>
+        /// Face-weighted wall layer coverage <c>sum(faces_i * coverage_i) / sum(faces_i)</c> (and face-weighted mean thickness)
+        /// over every patch of <paramref name="wallPatchNames"/> found in the <c>snappyHexMesh</c> layer summary table.
+        /// Falls back to the <c>overall</c> row when no wall patch matches; NaN when neither is present.
+        /// </summary>
+        public static (float CoveragePercent, float AvgThicknessM) ParseLayerCoverage(string snappyLog, IReadOnlyCollection<string> wallPatchNames)
         {
             if (string.IsNullOrWhiteSpace(snappyLog))
                 return (float.NaN, float.NaN);
 
-            string targetWall = string.IsNullOrWhiteSpace(wallPatchName) ? "wall" : wallPatchName.Trim();
-            float? wallPct = null;
-            float? wallThick = null;
+            var targets = new HashSet<string>(
+                (wallPatchNames ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            if (targets.Count == 0)
+                targets.Add("wall");
+
+            // Last row per wall patch wins (snappy may print the table more than once).
+            var wallRows = new Dictionary<string, (int Faces, float Pct, float Thick)>(StringComparer.OrdinalIgnoreCase);
             float? overallPct = null;
             float? overallThick = null;
             bool sawSixColumnRow = false;
@@ -300,8 +361,7 @@ namespace FluidForge.Solvers.OpenFoam
                 if (isSixCol && !sawSixColumnRow)
                 {
                     sawSixColumnRow = true;
-                    wallPct = null;
-                    wallThick = null;
+                    wallRows.Clear();
                     overallPct = null;
                     overallThick = null;
                 }
@@ -310,11 +370,11 @@ namespace FluidForge.Solvers.OpenFoam
                 float thick = ParseFloat(m.Groups["thick"].Value);
                 float pct = ParseFloat(m.Groups["pct"].Value);
                 if (!float.IsFinite(pct)) continue;
+                int faces = int.TryParse(m.Groups["faces"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int f) ? f : 0;
 
-                if (patch.Equals(targetWall, StringComparison.OrdinalIgnoreCase))
+                if (targets.Contains(patch))
                 {
-                    wallPct = pct;
-                    wallThick = thick;
+                    wallRows[patch] = (faces, pct, thick);
                 }
                 else if (patch.Equals("overall", StringComparison.OrdinalIgnoreCase))
                 {
@@ -323,13 +383,42 @@ namespace FluidForge.Solvers.OpenFoam
                 }
             }
 
-            if (wallPct.HasValue)
-                return (wallPct.Value, wallThick ?? float.NaN);
+            if (wallRows.Count > 0)
+            {
+                long faceSum = wallRows.Values.Sum(r => (long)Math.Max(0, r.Faces));
+                if (faceSum <= 0)
+                {
+                    // No face counts: plain mean (a single matched patch returns its own values).
+                    float meanPct = wallRows.Values.Average(r => r.Pct);
+                    var finiteThick = wallRows.Values.Where(r => float.IsFinite(r.Thick)).ToList();
+                    return (meanPct, finiteThick.Count > 0 ? finiteThick.Average(r => r.Thick) : float.NaN);
+                }
+
+                double pctSum = 0.0;
+                double thickSum = 0.0;
+                long thickFaces = 0;
+                foreach (var row in wallRows.Values)
+                {
+                    int w = Math.Max(0, row.Faces);
+                    pctSum += (double)w * row.Pct;
+                    if (float.IsFinite(row.Thick))
+                    {
+                        thickSum += (double)w * row.Thick;
+                        thickFaces += w;
+                    }
+                }
+                return ((float)(pctSum / faceSum), thickFaces > 0 ? (float)(thickSum / thickFaces) : float.NaN);
+            }
+
             if (overallPct.HasValue)
                 return (overallPct.Value, overallThick ?? float.NaN);
 
             return (float.NaN, float.NaN);
         }
+
+        /// <summary>True when <paramref name="snappyLog"/> contains the layer summary table header (<c>patch faces layers ...</c>).</summary>
+        internal static bool HasLayerSummaryTable(string? snappyLog)
+            => !string.IsNullOrWhiteSpace(snappyLog) && LayerTableHeaderRegex.IsMatch(snappyLog);
 
         private static int ParseInt(Regex regex, string input)
         {

@@ -1,0 +1,78 @@
+{
+  "$schema": "../../schemas/worker-manifest.schema.json",
+  "schemaVersion": "1.0",
+  "name": "botorch_worker",
+  "description": "External Bayesian optimization worker using BoTorch, GPyTorch, and PyTorch (float64) with Sobol cold start, GP surrogates, constraint GPs, optional heteroscedastic failure-aware viability GP, and optional single-objective multi-fidelity GP.",
+  "kind": "optimizer",
+  "protocolVersion": "1.0",
+  "entrypoint": "scripts/optimizers/botorch_worker.py",
+  "cli": {
+    "checkFlag": "--check",
+    "requestFlag": "--request",
+    "responseFlag": "--response",
+    "supportsStdinStdout": true,
+    "checkResponseStyle": "status_ok"
+  },
+  "capabilities": [
+    "sobol_cold_start",
+    "single_objective_bo",
+    "multi_objective_bo",
+    "qlogei",
+    "qlognei",
+    "qlognehvi",
+    "qnehvi_fallback",
+    "constrained_bo",
+    "feasibility_search",
+    "failure_aware_viability_gp",
+    "multi_fidelity_gp",
+    "ard_importances",
+    "pareto_and_hypervolume"
+  ],
+  "inputs": [
+    "parameters",
+    "objectives",
+    "constraints",
+    "history",
+    "batchSize",
+    "seed",
+    "acquisition",
+    "minInitialSamples",
+    "failureAwareSurrogate",
+    "failureNoiseTransient",
+    "multiFidelity",
+    "availableFidelities"
+  ],
+  "outputs": [
+    "protocolVersion",
+    "worker",
+    "backendVersion",
+    "candidates",
+    "ardImportances",
+    "paretoMask",
+    "hypervolume",
+    "diagnostics",
+    "error"
+  ],
+  "hardware": {
+    "requiresGpu": false,
+    "cpuOnly": true,
+    "minRamGb": 2,
+    "notes": "Runs on CPU in torch.float64; no GPU execution path is configured."
+  },
+  "dependencies": {
+    "condaEnv": "scripts/optimizers/environment_opt.yml",
+    "packages": [
+      "numpy>=1.26",
+      "torch>=2.2",
+      "gpytorch>=1.12",
+      "botorch>=0.12"
+    ]
+  },
+  "license": "MIT AND BSD-3-Clause",
+  "execution": {
+    "default": "native",
+    "supported": [
+      "native"
+    ]
+  }
+}

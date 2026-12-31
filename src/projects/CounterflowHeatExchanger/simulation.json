@@ -1,0 +1,12 @@
+{
+  // CounterflowHeatExchanger -- Framework Settings. Preset: Thermal:CHT:Medium (chtMultiRegionSimpleFoam, 0 orphan faces, <= 2% energy balance gate).
+  "$schema": "../../../schemas/simulation.schema.json",
+  "Preset": "Thermal:CHT:Medium",
+  "UseRubberBandScaler": false,
+  "UseStlSmoothing": false,
+  "BaseVoxelResolution": 0.5,
+  "AutoVoxelResolution": false,
+  "MaxIterations": 2,
+  "VariantsPerIteration": 2,
+  "MpiCores": 4
+}

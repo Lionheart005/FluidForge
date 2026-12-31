@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace FluidForge.Core
 {
@@ -295,6 +296,13 @@ namespace FluidForge.Core
 
         /// <summary>If true (default), verifies archive readability and non-empty entry count before deleting raw solver data.</summary>
         public bool VerifyArchiveBeforeDelete { get; set; } = true;
+
+        /// <summary>
+        /// Opt-in: writes a verified ML-ready <c>dataset_manifest.jsonl</c> in the run root
+        /// indexing only gate-passed <c>StandardFine</c> (<c>ResultGrade == Final</c>) variants.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool ExportDatasetManifest { get; set; } = false;
     }
 
     /// <summary>

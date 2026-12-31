@@ -832,5 +832,116 @@ namespace FluidForge.Tests
             Assert.Equal(summary.ParetoCount, exportedStls.Length);
             _output.WriteLine($"plot_pareto.py live OK: Pareto={summary.ParetoCount}, STLs={exportedStls.Length}, stdout={stdout.Trim()}");
         }
+
+        [Fact]
+        public void ExternalProcessOptimizer_Serializes_WallTimeSeconds_And_Sanitizes_Invalid_Values()
+        {
+            ExternalOptimizerRequest? captured = null;
+            var transport = new Mock<IExternalOptimizerTransport>();
+            string details = "ok";
+            transport.Setup(t => t.CheckAvailable(It.IsAny<SimulationContext>(), out details)).Returns(true);
+            transport.Setup(t => t.Ask(It.IsAny<ExternalOptimizerRequest>(), It.IsAny<SimulationContext>(), It.IsAny<string>(), It.IsAny<string>()))
+                .Returns((ExternalOptimizerRequest req, SimulationContext _, string _, string _) =>
+                {
+                    captured = req;
+                    return new ExternalOptimizerResponse
+                    {
+                        Worker = "mock",
+                        Candidates = new List<ExternalCandidate>
+                        {
+                            new() { Parameters = new() { ["X1"] = 0.5, ["X2"] = 0.5 }, Fidelity = 1.0 }
+                        }
+                    };
+                });
+
+            SimulationContext ctx = Create2DContext(Sub("walltime_obs"), variants: 1, fallback: false);
+            ctx.History.Add(new ModelRecord
+            {
+                Iteration = 1, Variant = 1, Fitness = 1f, WallTimeSeconds = 12.34,
+                ActiveParameters = new() { ["X1"] = 0.2f, ["X2"] = 0.3f }
+            });
+            ctx.History.Add(new ModelRecord
+            {
+                Iteration = 1, Variant = 2, Fitness = 2f, WallTimeSeconds = null,
+                ActiveParameters = new() { ["X1"] = 0.4f, ["X2"] = 0.5f }
+            });
+            ctx.History.Add(new ModelRecord
+            {
+                Iteration = 1, Variant = 3, Fitness = 3f, WallTimeSeconds = double.NaN,
+                ActiveParameters = new() { ["X1"] = 0.6f, ["X2"] = 0.7f }
+            });
+            ctx.History.Add(new ModelRecord
+            {
+                Iteration = 1, Variant = 4, Fitness = 4f, WallTimeSeconds = -1.5,
+                ActiveParameters = new() { ["X1"] = 0.8f, ["X2"] = 0.9f }
+            });
+
+            var optimizer = new ExternalProcessOptimizer(new SyntheticTwoObjectiveEvaluator(), "BoTorch", transport.Object, new Random(1));
+            optimizer.GenerateParameters(ctx, 2, 1, 1);
+
+            Assert.NotNull(captured);
+            Assert.Equal(4, captured!.History.Count);
+            Assert.Equal(12.34, captured.History[0].WallTimeSeconds!.Value, 6);
+            Assert.Null(captured.History[1].WallTimeSeconds);
+            Assert.Null(captured.History[2].WallTimeSeconds);
+            Assert.Null(captured.History[3].WallTimeSeconds);
+        }
+
+        [Fact]
+        public void ExternalProcessOptimizer_Exposes_ProposedFidelity_And_Clears_On_Prepare_And_Fallback()
+        {
+            int call = 0;
+            var transport = new Mock<IExternalOptimizerTransport>();
+            string details = "ok";
+            transport.Setup(t => t.CheckAvailable(It.IsAny<SimulationContext>(), out details)).Returns(true);
+            transport.Setup(t => t.Ask(It.IsAny<ExternalOptimizerRequest>(), It.IsAny<SimulationContext>(), It.IsAny<string>(), It.IsAny<string>()))
+                .Returns((ExternalOptimizerRequest req, SimulationContext _, string _, string _) =>
+                {
+                    call++;
+                    if (call == 1)
+                    {
+                        return new ExternalOptimizerResponse
+                        {
+                            Worker = "mock",
+                            Candidates = new List<ExternalCandidate>
+                            {
+                                new() { Parameters = new() { ["X1"] = 0.2, ["X2"] = 0.2 }, Fidelity = 0.01 }, // clamped to 0.05
+                                new() { Parameters = new() { ["X1"] = 0.4, ["X2"] = 0.4 }, Fidelity = 0.5 },
+                                new() { Parameters = new() { ["X1"] = 0.6, ["X2"] = 0.6 }, Fidelity = double.NaN }, // defaults to 1.0
+                                new() { Parameters = new() { ["X1"] = 0.8, ["X2"] = 0.8 }, Fidelity = 2.0 } // clamped to 1.0
+                            }
+                        };
+                    }
+                    throw new InvalidOperationException("simulated crash");
+                });
+
+            SimulationContext ctx = Create2DContext(Sub("fidelity_queue"), variants: 4, fallback: true);
+            var optimizer = new ExternalProcessOptimizer(new SyntheticTwoObjectiveEvaluator(), "BoTorch", transport.Object, new Random(1));
+            Assert.Null(optimizer.LastProposedFidelity);
+
+            optimizer.GenerateParameters(ctx, 1, 1, 4);
+            Assert.Equal(0.05, optimizer.LastProposedFidelity!.Value, 6);
+
+            optimizer.GenerateParameters(ctx, 1, 2, 4);
+            Assert.Equal(0.5, optimizer.LastProposedFidelity!.Value, 6);
+
+            optimizer.GenerateParameters(ctx, 1, 3, 4);
+            Assert.Equal(1.0, optimizer.LastProposedFidelity!.Value, 6);
+
+            optimizer.GenerateParameters(ctx, 1, 4, 4);
+            Assert.Equal(1.0, optimizer.LastProposedFidelity!.Value, 6);
+
+            optimizer.PrepareNextIteration(ctx, new List<ModelRecord>(), new ModelRecord());
+            Assert.Null(optimizer.LastProposedFidelity);
+
+            // Second Ask throws -> fallback activated -> LastProposedFidelity must remain null
+            optimizer.GenerateParameters(ctx, 2, 1, 4);
+            Assert.True(optimizer.IsUsingFallback);
+            Assert.Null(optimizer.LastProposedFidelity);
+
+            // Subsequent calls in fallback also keep LastProposedFidelity == null
+            optimizer.GenerateParameters(ctx, 2, 2, 4);
+            Assert.Null(optimizer.LastProposedFidelity);
+        }
     }
 }

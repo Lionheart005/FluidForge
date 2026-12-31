@@ -222,7 +222,29 @@ namespace FluidForge.Core
                         SimulationLog.PrintGeneLine(activeParams);
 
                         // 2.-6. Core pipeline (scaling -> geometry -> mesh -> solver)
-                        ModelRecord record = RunPipeline(activeParams, iter, var);
+                        double? proposedFidelity = (_optimizer as IFidelityAwareOptimizer)?.LastProposedFidelity;
+                        bool routeCoarse = proposedFidelity.HasValue
+                            && double.IsFinite(proposedFidelity.Value)
+                            && proposedFidelity.Value < 0.999;
+
+                        ModelRecord record;
+                        if (routeCoarse)
+                        {
+                            float coarseFactor = MultiFidelitySelector.ComputeCoarseFactor(_context.EffectiveMeshRefinementFactor, mf);
+                            int? coarseMaxIter = mf.CoarseMaxIterations > 0 ? mf.CoarseMaxIterations : null;
+                            record = RunPipeline(
+                                activeParams,
+                                iter,
+                                var,
+                                customRefinementFactor: coarseFactor,
+                                customTag: "Coarse",
+                                customFidelityLevel: FidelityLevels.Coarse,
+                                customMaxSolverIterations: coarseMaxIter);
+                        }
+                        else
+                        {
+                            record = RunPipeline(activeParams, iter, var);
+                        }
                         bool replayed = LastCallWasReplayed;
 
                         EvaluateAndRecordVariant(record, currentIterationRecords, ref requiredMetricsChecked);
@@ -311,27 +333,42 @@ namespace FluidForge.Core
                 // 1. Algorithm scores the iteration's variants and picks the best
                 _optimizer.EvaluateAndSelectBest(evaluationPool, _context);
 
-                // 2. Apply stability validator (bouncer)
-                ModelRecord trueWinner = _validator.ValidateChampion(
-                    evaluationPool,
-                    _context.Config,
-                    (testParams) => ResimulateForValidation(testParams, iter));
+                // 2. Apply stability validator (bouncer) — never bounce Coarse candidates against High re-simulations
+                List<ModelRecord> nonCoarsePool = evaluationPool
+                    .Where(r => !FidelityLevels.IsCoarse(r.FidelityLevel))
+                    .ToList();
+                ModelRecord trueWinner;
+                if (nonCoarsePool.Count > 0)
+                {
+                    trueWinner = _validator.ValidateChampion(
+                        nonCoarsePool,
+                        _context.Config,
+                        (testParams) => ResimulateForValidation(testParams, iter));
 
-                // 2a. Optional per-iteration fine verification (Mode = "EachIteration", TODO-43)
-                ChampionFineVerifier.VerifyIterationWinner(
-                    trueWinner,
-                    iter,
-                    _context,
-                    (p, f, t) => FineVerification != null
-                        ? FineVerification.Run(p, iter, ValidationVariantNumber, t)
-                        : RunPipeline(p, iter, ValidationVariantNumber, f, t, customFidelityLevel: FidelityLevels.Verification),
-                    r => _optimizer.EvaluateAndSelectBest(new List<ModelRecord> { r }, _context),
-                    _requiredMetrics,
-                    FineVerification);
+                    // 2a. Optional per-iteration fine verification (Mode = "EachIteration", TODO-43)
+                    ChampionFineVerifier.VerifyIterationWinner(
+                        trueWinner,
+                        iter,
+                        _context,
+                        (p, f, t) => FineVerification != null
+                            ? FineVerification.Run(p, iter, ValidationVariantNumber, t)
+                            : RunPipeline(p, iter, ValidationVariantNumber, f, t, customFidelityLevel: FidelityLevels.Verification),
+                        r => _optimizer.EvaluateAndSelectBest(new List<ModelRecord> { r }, _context),
+                        _requiredMetrics,
+                        FineVerification);
+                }
+                else
+                {
+                    trueWinner = SelectBestRecord(evaluationPool) ?? evaluationPool[0];
+                }
 
                 lastIterationWinner = trueWinner;
 
                 _context.ExportToCsv();
+                if (_context.Config.Storage?.ExportDatasetManifest == true)
+                {
+                    DatasetManifestWriter.WriteManifest(_context.WorkingDirectory, _context, _context.History);
+                }
                 DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context), SpecVersion); // Phase 6 (6A.2), SI-6
 
                 RunScheduledJanitor("EachIteration");
@@ -346,7 +383,7 @@ namespace FluidForge.Core
                 // Automatic stop: only between iterations, never mid-generation.
                 if (autoStopEnabled && iter < _context.Config.MaxIterations)
                 {
-                    IReadOnlyList<ModelRecord> autoStopHistory = twoStageEnabled
+                    IReadOnlyList<ModelRecord> autoStopHistory = _context.History.Any(r => !FidelityLevels.IsCoarse(r.FidelityLevel))
                         ? _context.History.Where(r => !FidelityLevels.IsCoarse(r.FidelityLevel)).ToList()
                         : _context.History;
                     int minInit = ResolveDefaultMinInitialValidVariants();
@@ -383,6 +420,11 @@ namespace FluidForge.Core
             // Best record across the ENTIRE run, not just the last iteration's winner:
             // with EA they are usually the same, while with RSM/DoE they often differ.
             FinishOptimization(SelectBestRecord(_context.History), lastIterationWinner);
+
+            if (_context.Config.Storage?.ExportDatasetManifest == true)
+            {
+                DatasetManifestWriter.WriteManifest(_context.WorkingDirectory, _context, _context.History);
+            }
 
             RunScheduledJanitor("PostWorkflow");
 
@@ -610,7 +652,11 @@ namespace FluidForge.Core
                     var directStopwatch = Stopwatch.StartNew();
                     ModelRecord directRecord = RunPipelineCore(parameters, iteration, variant, seedArtifacts, seedMetrics);
                     directStopwatch.Stop();
-                    LastCallDurationSeconds = directStopwatch.Elapsed.TotalSeconds;
+                    double directElapsed = directStopwatch.Elapsed.TotalSeconds;
+                    LastCallDurationSeconds = directElapsed;
+                    directRecord.WallTimeSeconds = double.IsFinite(directElapsed) && directElapsed >= 0.0
+                        ? directElapsed
+                        : null;
                     return directRecord;
                 }
 
@@ -624,6 +670,13 @@ namespace FluidForge.Core
                 {
                     LastCallWasReplayed = true;
                     LastCallDurationSeconds = _journal.LastReplayedDurationSeconds;
+                    if (!replayed.WallTimeSeconds.HasValue
+                        && _journal.LastReplayedDurationSeconds is double replayedSec
+                        && double.IsFinite(replayedSec)
+                        && replayedSec >= 0.0)
+                    {
+                        replayed.WallTimeSeconds = replayedSec;
+                    }
                     return replayed;
                 }
 
@@ -632,6 +685,9 @@ namespace FluidForge.Core
                 sw.Stop();
                 double elapsedSeconds = sw.Elapsed.TotalSeconds;
                 LastCallDurationSeconds = elapsedSeconds;
+                record.WallTimeSeconds = double.IsFinite(elapsedSeconds) && elapsedSeconds >= 0.0
+                    ? elapsedSeconds
+                    : null;
 
                 // Record immediately upon return before callers mutate the record.
                 _journal.Append(iteration, variant, factor, tag, parameters, record, elapsedSeconds, fidelityLevel);

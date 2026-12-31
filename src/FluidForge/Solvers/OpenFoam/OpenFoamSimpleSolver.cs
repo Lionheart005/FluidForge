@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using FluidForge.Core;
+using FluidForge.Solvers.OpenFoam.Thermal;
 
 namespace FluidForge.Solvers.OpenFoam
 {
@@ -24,7 +25,8 @@ namespace FluidForge.Solvers.OpenFoam
         /// <param name="runner">Command runner (injectable for unit tests).</param>
         public OpenFoamSimpleSolver(OpenFoamOptions? options = null, IOpenFoamCommandRunner? runner = null)
         {
-            _options = options ?? new OpenFoamOptions();
+            // Phase 7B: Thermal.Enabled -> buoyantSimpleFoam and the fluid preset's rho/mu (same instance when off).
+            _options = OpenFoamThermalCaseWriter.ResolveEffectiveOptions(options ?? new OpenFoamOptions());
             _runner = runner ?? new OpenFoamProcessRunner();
         }
 
@@ -68,6 +70,7 @@ namespace FluidForge.Solvers.OpenFoam
             ArgumentException.ThrowIfNullOrWhiteSpace(meshPath);
             ArgumentNullException.ThrowIfNull(record);
             ArgumentNullException.ThrowIfNull(config);
+            OpenFoamChtCaseWriter.EnsureThermalAndChtExclusive(_options);
 
             string caseDir = Directory.Exists(meshPath)
                 ? meshPath
@@ -77,6 +80,13 @@ namespace FluidForge.Solvers.OpenFoam
             record.Artifacts["OpenFoamCase"] = caseDir;
             Directory.CreateDirectory(caseDir);
             File.WriteAllText(Path.Combine(caseDir, "case.foam"), string.Empty);
+
+            // Phase 7C: multi-region CHT dispatch (chtMultiRegionSimpleFoam).
+            if (OpenFoamChtCaseWriter.IsEnabled(_options))
+            {
+                SolveCht(caseDir, record, config);
+                return;
+            }
 
             int mpiCores = Math.Max(1, config.MpiCores);
             string solverName = string.IsNullOrWhiteSpace(_options.Application) ? "simpleFoam" : _options.Application.Trim();
@@ -324,14 +334,25 @@ namespace FluidForge.Solvers.OpenFoam
                 }
             }
 
-            // Hard mass-balance gate + divergence/convergence check
-            if (!verdict.MassBalanceOk || verdict.DivergedOrNaN || (_options.TreatUnconvergedAsFailed && !verdict.Converged))
+            if (verdict.EnergyBalanceErrorPercent.HasValue && !verdict.EnergyBalanceWithinLimit)
+            {
+                record.PassiveParameters["Thermal_EnergyBalanceWarning"] = 1f;
+                SimulationLog.Warning(
+                    $"[EnergyBalance] Energy balance error {verdict.EnergyBalanceErrorPercent.Value.ToString("0.00", CultureInfo.InvariantCulture)}% "
+                    + $"exceeds Thermal.MaxEnergyBalanceErrorPercent ({(_options.Thermal?.MaxEnergyBalanceErrorPercent ?? 0f).ToString("0.00", CultureInfo.InvariantCulture)}%)"
+                    + (verdict.EnergyBalanceOk ? " (gate Warn/Off: run not failed)." : "."));
+            }
+
+            // Hard mass-balance gate + divergence/convergence check (+ energy balance gate for Thermal.Enabled)
+            if (!verdict.MassBalanceOk || !verdict.EnergyBalanceOk || verdict.DivergedOrNaN || (_options.TreatUnconvergedAsFailed && !verdict.Converged))
             {
                 string reasonCode = verdict.DivergedOrNaN
                     ? "Diverged"
                     : !verdict.MassBalanceOk
                         ? "MassBalance"
-                        : "Unconverged";
+                        : !verdict.EnergyBalanceOk
+                            ? "EnergyBalance"
+                            : "Unconverged";
                 MarkFailed(record, verdict.Summary, reasonCode);
                 return;
             }
@@ -346,6 +367,12 @@ namespace FluidForge.Solvers.OpenFoam
                     : string.Empty)
                 + (post.MassBalanceErrorPercent.HasValue
                     ? $", MassErr = {post.MassBalanceErrorPercent.Value.ToString("0.000", CultureInfo.InvariantCulture)}%"
+                    : string.Empty)
+                + (post.Metrics.TryGetValue(OpenFoamThermalPostProcessor.HeatTransferKey, out float qW)
+                    ? $", Q = {qW.ToString("G4", CultureInfo.InvariantCulture)} W"
+                      + (verdict.EnergyBalanceErrorPercent.HasValue
+                          ? $", EnergyErr = {verdict.EnergyBalanceErrorPercent.Value.ToString("0.00", CultureInfo.InvariantCulture)}%"
+                          : string.Empty)
                     : string.Empty)
                 + ").");
         }
@@ -483,6 +510,144 @@ namespace FluidForge.Solvers.OpenFoam
                 RegexOptions.CultureInvariant);
 
             File.WriteAllText(fvSolutionPath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+
+        private void SolveCht(string caseDir, ModelRecord record, SimulationConfig config)
+        {
+            // Enforce strict conformal interface integrity before running chtMultiRegionSimpleFoam.
+            ChtInterfaceAudit audit = OpenFoamChtMesher.VerifyInterfaces(caseDir, _options, requireAtLeastOneInterface: true);
+            record.PassiveParameters[OpenFoamChtPostProcessor.OrphanFacesKey] = audit.OrphanFaces;
+            if (!audit.Passed)
+            {
+                string detail = audit.Problems.Count > 0 ? string.Join("; ", audit.Problems) : $"OrphanFaces={audit.OrphanFaces}";
+                MarkFailed(record, $"CHT interface integrity gate failed: {detail}", "ChtInterface");
+                return;
+            }
+
+            int mpiCores = Math.Max(1, config.MpiCores);
+            string solverCmd = mpiCores > 1
+                ? OpenFoamProcessRunner.BuildParallelToolCommand(OpenFoamChtCaseWriter.SolverApplication, null, _options, mpiCores)
+                : OpenFoamChtCaseWriter.SolverApplication;
+
+            if (mpiCores > 1)
+            {
+                // decomposePar -allRegions reads system/<region>/decomposeParDict per region (no fallback to system/);
+                // replicate the case-level dictionary into every region directory.
+                string systemDir = Path.Combine(caseDir, "system");
+                string topDict = Path.Combine(systemDir, "decomposeParDict");
+                if (File.Exists(topDict) && Directory.Exists(systemDir))
+                {
+                    foreach (string regionDir in Directory.GetDirectories(systemDir))
+                    {
+                        if (File.Exists(Path.Combine(regionDir, "fvSolution")))
+                            File.Copy(topDict, Path.Combine(regionDir, "decomposeParDict"), overwrite: true);
+                    }
+                }
+
+                OpenFoamCommandResult decomp = _runner.Run(caseDir, "decomposePar -allRegions -force", _options, mpiCores: 1);
+                if (decomp.ExitCode != 0)
+                {
+                    MarkFailed(record, $"decomposePar -allRegions failed (ExitCode {decomp.ExitCode})");
+                    return;
+                }
+            }
+
+            OpenFoamCommandResult run = _runner.Run(caseDir, solverCmd, _options, mpiCores);
+            string logText = (run.StdOut ?? string.Empty) + "\n" + (run.StdErr ?? string.Empty);
+
+            // Divergence gate: FOAM FATAL ERROR / floating point exception / NaN in the solver log -> hard fail "Diverged".
+            ChtDivergenceCheck divergence = OpenFoamChtPostProcessor.DetectDivergence(logText);
+            if (divergence.DivergedOrNaN)
+            {
+                MarkFailed(record, $"chtMultiRegionSimpleFoam diverged (ExitCode {run.ExitCode}): {divergence.Reason}", "Diverged");
+                return;
+            }
+
+            if (run.ExitCode != 0)
+            {
+                MarkFailed(record, $"chtMultiRegionSimpleFoam failed (ExitCode {run.ExitCode})");
+                return;
+            }
+
+            if (mpiCores > 1)
+            {
+                _runner.Run(caseDir, "reconstructPar -allRegions -latestTime", _options, mpiCores: 1);
+            }
+
+            // Parse per-region residuals from solver output for diagnostics.
+            var perRegionResiduals = OpenFoamChtPostProcessor.ParseMultiRegionResiduals(logText);
+            foreach (var regionEntry in perRegionResiduals)
+            {
+                foreach (var fieldEntry in regionEntry.Value)
+                {
+                    if (fieldEntry.Value.Count > 0 && double.IsFinite(fieldEntry.Value[^1]))
+                        record.PassiveParameters[$"Cht_Res_{regionEntry.Key}_{fieldEntry.Key}"] = (float)fieldEntry.Value[^1];
+                }
+            }
+
+            var metrics = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            bool hasNonFinite = false;
+            OpenFoamChtPostProcessor.Evaluate(caseDir, _options, metrics, ref hasNonFinite);
+            foreach (var kvp in metrics)
+                record.PassiveParameters[kvp.Key] = kvp.Value;
+
+            // Map ResultMetrics (e.g. TotalHeatTransfer -> Cht_TotalFluidQ_W, PressureDrop -> PressureDrop).
+            if (_options.ResultMetrics != null)
+            {
+                foreach (KeyValuePair<string, string> mapping in _options.ResultMetrics)
+                {
+                    string targetKey = (mapping.Key ?? string.Empty).Trim();
+                    string sourceKey = (mapping.Value ?? string.Empty).Trim();
+                    if (targetKey.Length > 0 && sourceKey.Length > 0 &&
+                        metrics.TryGetValue(sourceKey, out float mappedVal) && float.IsFinite(mappedVal))
+                    {
+                        record.PassiveParameters[targetKey] = mappedVal;
+                    }
+                }
+            }
+
+            if (hasNonFinite)
+            {
+                MarkFailed(record, "CHT post-processing encountered non-finite (NaN/Inf) values.", "Diverged");
+                return;
+            }
+
+            // Residual check against Cht.ResidualTarget. chtMultiRegionSimpleFoam stops by itself once every region meets
+            // its residualControl, so converged cases are unaffected. Residuals above the target only warn; a residual that
+            // is still above 1000 x target AND above 0.1 at endTime is clearly unconverged and fails the run
+            // (FailureReason "Unconverged") when TreatUnconvergedAsFailed is set (default).
+            ChtResidualCheck residuals = OpenFoamChtPostProcessor.EvaluateResiduals(
+                perRegionResiduals, _options.Cht?.ResidualTarget ?? 1e-5f);
+            record.PassiveParameters["OpenFoam_Converged"] = residuals.WithinTarget ? 1f : 0f;
+            if (double.IsFinite(residuals.WorstResidual))
+                record.PassiveParameters["Cht_WorstFinalResidual"] = (float)residuals.WorstResidual;
+            if (!residuals.WithinTarget)
+            {
+                string worst = $"{residuals.WorstField} = {residuals.WorstResidual.ToString("G3", CultureInfo.InvariantCulture)}";
+                string target = (_options.Cht?.ResidualTarget ?? 1e-5f).ToString("G3", CultureInfo.InvariantCulture);
+                if (residuals.StronglyExceeded && _options.TreatUnconvergedAsFailed)
+                {
+                    MarkFailed(record, $"CHT residuals strongly exceed Cht.ResidualTarget {target} at endTime (worst {worst}).", "Unconverged");
+                    return;
+                }
+                SimulationLog.Warning($"[CHT Residuals] Final residual {worst} is above Cht.ResidualTarget {target}.");
+            }
+
+            ChtGateVerdict verdict = OpenFoamChtPostProcessor.EvaluateGates(_options, metrics, audit.OrphanFaces);
+            if (!verdict.EnergyBalanceWithinLimit && verdict.EnergyBalanceErrorPercent.HasValue)
+            {
+                SimulationLog.Warning(
+                    $"[CHT EnergyBalance] Error {verdict.EnergyBalanceErrorPercent.Value.ToString("0.00", CultureInfo.InvariantCulture)}% "
+                    + $"exceeds Cht.MaxCoupledEnergyBalanceErrorPercent ({(_options.Cht?.MaxCoupledEnergyBalanceErrorPercent ?? 2.0f).ToString("0.00", CultureInfo.InvariantCulture)}%)"
+                    + (verdict.EnergyBalanceOk ? " (gate Warn/Off)." : "."));
+            }
+
+            if (!verdict.Passed)
+            {
+                string reason = verdict.Problems.Count > 0 ? string.Join("; ", verdict.Problems) : "CHT gate failed.";
+                string code = !verdict.InterfaceOk ? "ChtInterface" : "EnergyBalance";
+                MarkFailed(record, reason, code);
+            }
         }
 
         private static void MarkFailed(ModelRecord record, string reason, string? reasonCode = null)

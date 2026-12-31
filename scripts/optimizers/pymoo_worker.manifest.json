@@ -1,0 +1,65 @@
+{
+  "$schema": "../../schemas/worker-manifest.schema.json",
+  "schemaVersion": "1.0",
+  "name": "pymoo_worker",
+  "description": "External evolutionary multi-objective optimization worker using pymoo (LHS cold start, NSGA-II, and NSGA-III with SBX crossover and polynomial mutation).",
+  "kind": "optimizer",
+  "protocolVersion": "1.0",
+  "entrypoint": "scripts/optimizers/pymoo_worker.py",
+  "cli": {
+    "checkFlag": "--check",
+    "requestFlag": "--request",
+    "responseFlag": "--response",
+    "supportsStdinStdout": true,
+    "checkResponseStyle": "status_ok"
+  },
+  "capabilities": [
+    "lhs_cold_start",
+    "single_objective_ea",
+    "multi_objective_ea",
+    "nsga2",
+    "nsga3",
+    "constrained_ea",
+    "pareto_and_hypervolume"
+  ],
+  "inputs": [
+    "parameters",
+    "objectives",
+    "constraints",
+    "history",
+    "batchSize",
+    "seed",
+    "acquisition"
+  ],
+  "outputs": [
+    "protocolVersion",
+    "worker",
+    "backendVersion",
+    "candidates",
+    "ardImportances",
+    "paretoMask",
+    "hypervolume",
+    "diagnostics",
+    "error"
+  ],
+  "hardware": {
+    "requiresGpu": false,
+    "cpuOnly": true,
+    "minRamGb": 1,
+    "notes": "Runs on CPU with NumPy and pymoo."
+  },
+  "dependencies": {
+    "condaEnv": "scripts/optimizers/environment_opt.yml",
+    "packages": [
+      "numpy>=1.26",
+      "pymoo>=0.6"
+    ]
+  },
+  "license": "Apache-2.0 AND BSD-3-Clause",
+  "execution": {
+    "default": "native",
+    "supported": [
+      "native"
+    ]
+  }
+}
