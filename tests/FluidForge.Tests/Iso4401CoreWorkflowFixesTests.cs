@@ -16,6 +16,7 @@ namespace FluidForge.Tests
     /// #11 silent Completed on aborted Evaluate steps, #12 duplicate baseline run, #13 "(null) -> (null)" spec diff,
     /// #16 ConfigHash vs solvers/*.json, restriction #6 (Calibrate with MeshCalibration.Mode Manual).
     /// </summary>
+    [Collection(ProcessWideStateCollection.Name)]
     public sealed class Iso4401CoreWorkflowFixesTests : IDisposable
     {
         private readonly string _tempRoot;

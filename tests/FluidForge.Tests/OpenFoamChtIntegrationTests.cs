@@ -19,6 +19,9 @@ namespace FluidForge.Tests
     /// Live OpenFOAM v2506 multi-region CHT benchmarks (<c>chtMultiRegionSimpleFoam</c>).
     /// Auto-skips cleanly via <see cref="OpenFoamFactAttribute"/> when OpenFOAM is not installed.
     /// </summary>
+    [Trait("Category", "Integration")]
+    [Trait("Category", "OpenFoam")]
+    [Collection(ProcessWideStateCollection.Name)]
     public sealed class OpenFoamChtIntegrationTests : IDisposable
     {
         private readonly ITestOutputHelper _output;

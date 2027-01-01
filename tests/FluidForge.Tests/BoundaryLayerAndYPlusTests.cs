@@ -13,6 +13,7 @@ namespace FluidForge.Tests
     /// Tests for TODO-40 (structured boundary layer with BoundaryLayerCalculator and GmshCfdMesher)
     /// and TODO-41 (y+ evaluation and check after every CFD run).
     /// </summary>
+    [Collection(ProcessWideStateCollection.Name)]
     public class BoundaryLayerAndYPlusTests : IDisposable
     {
         private readonly string _workingDirectory;

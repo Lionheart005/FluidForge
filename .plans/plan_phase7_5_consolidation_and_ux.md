@@ -178,7 +178,7 @@ Real-world project testing (including starting new projects with external AI cod
 
 ## 4. Verification Checklist
 
-- [ ] Unified core (`phase7` + `seal-nose` core fixes) builds cleanly and passes all unit, architecture, schema, handbook, and Studio (Vitest + Playwright) tests.
+- [x] Unified core (`phase7` + `seal-nose` core fixes) builds cleanly and passes all unit, architecture, schema, handbook, and Studio (Vitest + Playwright) tests. *(Verified on `feat/phase7-5-consolidation`: `dotnet test` 2072/2072 non-integration + PicoGK, `Vitest` 104/104, `Playwright` 27/27.)*
 - [ ] `AGENTS.md` and `CLAUDE.md` exist in the repository root; `AGENT_BRIEF.md` and handover prompts reflect `DesignFreedom` (`1–5`), anti-self-design/anti-shadow-solver rules, and user-defined time/RAM/disk budgets.
 - [ ] `--preflight` / `--smoke-test --render` exports individual high-res views and variation metrics; `PreFlightView` renders crisp HTML metadata + zoom/pan lightbox.
 - [ ] Every Brief setting and preset in `BriefView` has a working, accessible clickable `i` info popover; `_TemplateFem` creates and passes `--check` cleanly.

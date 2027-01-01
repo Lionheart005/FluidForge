@@ -16,6 +16,7 @@ namespace FluidForge.Tests
     /// Tests for AP-2 (ScaleFactor consistency in <see cref="GmshCfdMesher"/>) and
     /// AP-3 (physical wind tunnel decoupled from <c>scaleFactor</c> + minimum clearances &amp; blockage).
     /// </summary>
+    [Collection(ProcessWideStateCollection.Name)]
     public class ScaleFactorAndTunnelGuaranteeTests : IDisposable
     {
         private readonly string _dir;
