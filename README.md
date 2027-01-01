@@ -2,7 +2,7 @@
 
 ## Preface
 
-Inspired by various ideas across the internet and in publications — not least by LEAP 71 and their algorithmically engineered rocket engine — I really wanted to explore what an optimization framework could look like that generates and optimizes complex shapes purely through code. Behind this lies a different approach to engineering design: complex parts are no longer drawn point by point in Computer-Aided Design (CAD), but described algorithmically; their parameters can be varied systematically and optimized automatically against physical simulations such as CFD and FEM.
+Inspired by various ideas across the internet and in publications, not least by LEAP 71 and their algorithmically engineered rocket engine, I really wanted to explore what an optimization framework could look like that generates and optimizes complex shapes purely through code. Behind this lies a different approach to engineering design: complex parts are no longer drawn point by point in Computer-Aided Design (CAD), but described algorithmically; their parameters can be varied systematically and optimized automatically against physical simulations such as CFD and FEM.
 
 For me, a student of biomimetics (the technical abstraction of biological principles), combining organic forms with modern additive manufacturing opens up new possibilities. 3D printing removes many of the geometric restrictions of conventional manufacturing, yet without the right digital tools this design freedom is difficult to use in practice.
 
@@ -14,7 +14,7 @@ FluidForge is an open platform, especially for small teams and researchers, to q
 
 Of course, a lot of this was built with the help of AI — I'm not a software developer by trade, and that's why I'm very open to feedback and constructive criticism.
 
-### How it works
+### The manual workflow
 
 You describe the shape you want to optimize in C# code and define the variables you want the optimizer to tune — for example length and height, or much more complex mathematical functions (in theory, you could just as well optimize a Mandelbrot set, for whatever reason you might want to do that). Next, you define passive parameters that aren't tuned directly but result from the generated shape, such as volume, surface area, or frontal area.
 Then you decide what objective function (`Objectives` / `Fitness`) the algorithm should optimize for — plus optional constraints. Here you really have to think carefully about what you actually want. A classic example would be `Fitness = Volume / Drag` (i.e., maximizing volume while keeping drag as low as possible), or a multi-objective Pareto optimization (e.g., minimizing pressure drop while minimizing outlet flow imbalance via `BoTorch` or `pymoo`) so you can inspect the full trade-off front and pick the best compromise.
@@ -24,11 +24,15 @@ Now you send your component through the optimization loop, and at the end the al
 `--> "Our component works best at 30 cm length and 5 cm height to achieve the optimal ratio of volume to drag."`
 And you immediately get the printable `.stl` model right along with it!
 
-The optimization algorithms and the physics solvers are modular and interchangeable, while the underlying principle stays the same. You can choose between native C# **Bayesian Optimization** (`Bayes`, default) and an **Inverse-Distance-Weighting baseline** (`IdwBaseline`), or hybrid Python optimizers (**`BoTorch`** and **`pymoo`**) for single- and multi-objective Pareto optimization. You can calibrate your complexity level along the classic trade-off: **Speed vs. Accuracy**. Running at lower accuracy saves expensive CFD compute time while still evaluating every candidate with real physics and validating the best results at the end. I try to keep the core framework as problem-independent as possible; it supports 2D and 3D external aerodynamics (`External2D`, `External3D`), 3D internal flow (`Internal3D`), and organic branched-channel **Vascular 3D routing** (showcased by the `TwoTierRing` 1-to-20 distributor ring).
 
-For all the technical details, check out the guides and `.md` files linked below. They cover everything you need to know about configuration and settings. (And hallelujah, there are a lot of them by now — I even lost track myself in a few places, which is why we now have physics presets like `External3D:Turbulent:StandardFine` and `Internal3D:Turbulent:StandardFine` so you can get started with just a handful of settings and only touch the deep knobs when you want to.)
+### The autonomous workflow
 
-For my work so far, I have used **SU2**, **Gmsh**, and **OpenFOAM** (`Internal3D` / Vascular 3D / `TwoTierRing`) for meshing and CFD simulation. The 3D geometry kernel is **PicoGK** (paired with **`LEAP71_ShapeKernel`** for implicit pipes and ducts and `Kernels.Vascular` for organic branched networks), the 2D kernel is **`Planar2D`**, and optimization supports both native C# (`Bayes`, `IdwBaseline`) and hybrid Python backends (**`BoTorch`** / **`pymoo`**)!
+Modern tech and workflows are changing, so I implemented a much easier and faster way of solving problems with FluidForge. What you need here is a capable AI agent. Because FluidForge is also optimized to be steered by an agent, you don't have to write all the long pieces of code and choose all the settings yourself.
+In the Control Room, you can build a brief for your agent with every important description and boundary it needs to know. Then it gets the system prompt and sets up your project. I know that the most important part of this process is to break open the black box of AI work and have intuitive control and understanding of what is happening and what it is doing. The Control Room checks whether the core of FluidForge or the presets have been touched, so that the agent cannot reward-hack a dirty and implausible solution that looks cool. You see every important step in the UI and can interrupt and correct everything.
+After the work is done, you have a part that you can inspect and run your own calculations or validations on. In my experience, this workflow is much more efficient than building the whole project yourself. While you remain responsible for defining and understanding the problem, you work as a supervisor and don't have to rely on the incomplete physics understanding of AI, instead using its strengths in code writing, command execution, and workflow organization.
+
+
+For the solvers so far, I have used **SU2**, **Gmsh**, **OpenFOAM**, and **CalculiX** (`Internal3D` / Vascular 3D / `TwoTierRing`) for meshing, CFD, and FEM simulation. The 3D geometry kernel is **PicoGK** (paired with **`LEAP71_ShapeKernel`** for implicit pipes and ducts and `Kernels.Vascular` for organic branched networks), the 2D kernel is **`Planar2D`**, and optimization supports both native C# (`Bayes`, `IdwBaseline`) and hybrid Python backends (**`BoTorch`** / **`pymoo`**)!
 
 I'm happy about any ideas, feedback, and interest!
 
