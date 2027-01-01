@@ -295,6 +295,62 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void SmoothHandover_SharpCorners_And_SingleVoxel_Features_Export_Watertight_Stl()
+        {
+            // Hard 0/1 field: an L-shaped block with sharp 90° (convex and concave) corners, a 1-voxel-thick web standing on
+            // it and a single-voxel spike/ledge -> PicoGkSimpReconstruct (SmoothMm = 0) must give a strictly watertight STL.
+            const double h = 1.0;
+            const int nx = 14, ny = 12, nz = 12;
+            double[] origin = { 0.0, 0.0, 0.0 };
+            double[] identityRot = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+            var occ = new float[nx * ny * nz];
+            void Set(int i, int j, int k) => occ[i + nx * (j + ny * k)] = 1f;
+
+            for (int k = 2; k < 6; k++)
+            for (int j = 2; j < 10; j++)
+            for (int i = 2; i < 12; i++)
+                if (!(i >= 7 && j >= 6)) Set(i, j, k);          // L-shaped base: concave 90° corner at (7, 6)
+            for (int k = 6; k < 10; k++)
+            for (int i = 2; i < 7; i++)
+                Set(i, 4, k);                                    // 1-voxel-thick web
+            for (int k = 6; k < 10; k++) Set(10, 3, k);          // 1-voxel spike
+            Set(12, 3, 4);                                       // 1-voxel ledge on the side face
+
+            var field = new VoxelDensityField(nx, ny, nz, h, origin, identityRot, occ);
+            string fieldPath = Path.Combine(Sub("corner_field"), VoxelDensityField.DefaultFileName);
+            field.Write(fieldPath);
+
+            var projectContext = new ProjectContext("SharpCorners", null, null, SimulationConfig.CreateDefault(), new ProjectConfig { ProjectName = "SharpCorners" });
+            var step = new WorkflowStepConfig
+            {
+                Id = "reconstruct",
+                Type = WorkflowStepType.Transform,
+                Transformer = SimpReconstructionTransformer.DefaultName,
+                Options = new JsonObject { ["SmoothMm"] = 0.0, ["DetectFloatingStarts"] = false }
+            };
+            var candidate = new CandidateRecord { CandidateId = "SharpCorners", Artifacts = { [VoxelDensityField.ArtifactKey] = fieldPath } };
+
+            CandidateRecord? reconstructed = null;
+            VascularVoxelBuilderTests.RunPicoGk(voxelSizeMm: 0.25f, () =>
+            {
+                reconstructed = new SimpReconstructionTransformer().Transform(
+                    candidate, new TransformContext(projectContext, step, Sub("corner_recon"), step.Options));
+            });
+
+            Assert.NotNull(reconstructed);
+            Assert.Equal(1f, reconstructed!.Metrics["Reconstructed_UsedDensityField"]);
+            IReadOnlyList<StlTriangle> tris = StlWriter.ReadTriangles(reconstructed.Artifacts["geometry.solid"]);
+            (int openEdges, int nonManifoldEdges) = MeshMetrics.CountBoundaryAndNonManifoldEdges(tris);
+            var meas = MeshMetrics.Measure(tris);
+            _output.WriteLine(FormattableString.Invariant($"[SharpCorners] {tris.Count} triangles, openEdges={openEdges}, nonManifold={nonManifoldEdges}, volume={meas.Volume:F2} mm3"));
+
+            Assert.True(tris.Count > 0);
+            Assert.Equal(0, openEdges);
+            Assert.Equal(0, nonManifoldEdges);
+            Assert.True(meas.Volume > 0f, "Reconstructed STL must have positive (non-inverted) volume.");
+        }
+
+        [Fact]
         public void SmoothHandover_GrowerToPicoGk_Watertight_And_VolumeDisplacement_Agree_Within_5Percent()
         {
             // Full pipeline: Native Grower (VoxelSimpTopologyOptimizer) -> field.topopt.field ->

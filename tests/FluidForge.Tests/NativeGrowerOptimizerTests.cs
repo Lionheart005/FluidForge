@@ -128,6 +128,23 @@ namespace FluidForge.Tests
                 "a stricter displacement limit must never yield less material");
         }
 
+        [Fact]
+        public void Requirement_Violated_By_Solid_Design_Space_Fails_Fast_With_Config_Error()
+        {
+            GrowerCase c = Cantilever(12, 6, 6, 1.0);
+            double uSolid = SolidTipDisplacement(c);
+            var cfg = new GrowerConfig { MinMemberSizeMm = 3.0, AllowedDisplacementMm = 0.5 * uSolid, MaxIterations = 500 };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var ex = Assert.Throws<InvalidOperationException>(() => Run(c, cfg));
+            _output.WriteLine(ex.Message);
+            Assert.StartsWith("[CONFIG]", ex.Message);
+            Assert.Contains("not feasible in this design space", ex.Message);
+            Assert.Contains("Displacement_", ex.Message);
+            Assert.Contains("solid design space =", ex.Message);
+            Assert.Contains("limit =", ex.Message);
+            Assert.True(sw.Elapsed.TotalSeconds < 30, "the check must run before the MMA loop, not after MaxIterations");
+        }
+
         // ----------------------------------------------------------------------------------------------------------
         // 3. Connectivity
         // ----------------------------------------------------------------------------------------------------------

@@ -64,7 +64,55 @@ namespace FluidForge.Core
                 result[section.Key] = Hash(values?.ToJsonString() ?? "null");
             }
 
+            AddNativeGrowerSalt(context, result);
             return result;
+        }
+
+        /// <summary>Synthetic section carrying the native grower formulation salt (only when a topology step exists).</summary>
+        public const string NativeGrowerSection = "NativeGrowerFormulationVersion";
+
+        /// <summary>Salt for the least-material native grower (default, no <c>TargetVolumeFraction</c>).</summary>
+        public const string NativeGrowerLeastMaterialSalt = "v2-native-least-material";
+
+        /// <summary>Salt for the native grower in legacy fixed-volume mode (<c>TargetVolumeFraction</c> set).</summary>
+        public const string NativeGrowerFixedVolumeSalt = "v2-native-fixed-volume";
+
+        private static readonly string[] NativeGrowerBackends = { "VoxelSimpLangelaar", "NativeAmGrower" };
+
+        /// <summary>
+        /// Formulation salt of the native C# grower (WP 7.5-FEM.2b/2c) for the project's <c>workflow.json</c>, or
+        /// <c>null</c> without a <c>TopologyOptimize</c> step on a native grower backend. Distinguishes least material from
+        /// fixed volume per step, so <c>--resume</c> never mixes old Python fixed-volume results with native grower results.
+        /// </summary>
+        public static string? NativeGrowerSalt(ProjectContext context)
+        {
+            string? dir = context.ProjectDirectory;
+            if (string.IsNullOrEmpty(dir)) return null;
+            string path = System.IO.Path.Combine(dir, "workflow.json");
+            if (!System.IO.File.Exists(path)) return null;
+
+            JsonNode? root;
+            try { root = JsonNode.Parse(System.IO.File.ReadAllText(path), documentOptions: new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true }); }
+            catch (System.Text.Json.JsonException) { return null; }
+            if (root?["Steps"] is not JsonArray steps) return null;
+
+            var salts = new List<string>();
+            foreach (JsonNode? step in steps)
+            {
+                if (step is not JsonObject s) continue;
+                if (!string.Equals(s["Type"]?.ToString(), "TopologyOptimize", StringComparison.OrdinalIgnoreCase)) continue;
+                string? backend = s["Backend"]?.ToString();
+                if (backend != null && !NativeGrowerBackends.Contains(backend, StringComparer.OrdinalIgnoreCase)) continue;
+                bool fixedVolume = s["TargetVolumeFraction"] is JsonValue || (s["Options"] as JsonObject)?["TargetVolumeFraction"] is JsonValue;
+                salts.Add($"{s["Id"]}={(fixedVolume ? NativeGrowerFixedVolumeSalt : NativeGrowerLeastMaterialSalt)}");
+            }
+            return salts.Count == 0 ? null : string.Join(";", salts);
+        }
+
+        private static void AddNativeGrowerSalt(ProjectContext context, IDictionary<string, string> sections)
+        {
+            string? salt = NativeGrowerSalt(context);
+            if (salt != null) sections[NativeGrowerSection] = Hash(salt);
         }
 
         /// <summary>
@@ -103,6 +151,8 @@ namespace FluidForge.Core
                     simulation.Remove(nameof(SimulationConfig.RandomSeed));
                 result[section.Key] = Hash(values?.ToJsonString() ?? "null");
             }
+            // the salt applies to the legacy fallback too, so an old journal can never match via this path
+            AddNativeGrowerSalt(context, result);
             return result;
         }
 

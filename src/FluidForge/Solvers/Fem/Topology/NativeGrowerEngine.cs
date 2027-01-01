@@ -581,6 +581,8 @@ namespace FluidForge.Solvers.Fem.Topology
             pb.Penalty = stages[0].P;
             pb.Beta = stages[0].Beta;
 
+            RejectInfeasibleUserRequirements();
+
             double[] x = pb.InitialDesign();
             double[] xFree = pb.Free(x);
             int mCount = pb.Requirements.Count + (pb.LegacyMode ? 1 : 0);
@@ -674,6 +676,7 @@ namespace FluidForge.Solvers.Fem.Topology
                     {
                         pb.Beta = Math.Min(32.0, 2.0 * pb.Beta);
                         itFinal = 0;
+                        mma.SoftReset();
                         Log(FormattableString.Invariant($"acceptance failed: {acceptance.Reason} — sharpening projection to beta = {pb.Beta:G3}."));
                     }
                     else
@@ -730,6 +733,32 @@ namespace FluidForge.Solvers.Fem.Topology
             public double[] ValuesAfter = Array.Empty<double>();
             public TopologyMechanics CutMechanics = null!;
             public PrintedDensityField Nominal = null!;
+        }
+
+        /// <summary>
+        /// Fails fast with a <c>[CONFIG]</c> error when a user requirement (displacement / explicit compliance limit) is already
+        /// violated by the 100 % solid design space: no design can then be feasible, and the MMA would only drive λ → ∞ until
+        /// MaxIterations. Internal limits (2.5 × c_solid, non-design support) are feasible by construction and skipped.
+        /// </summary>
+        private void RejectInfeasibleUserRequirements()
+        {
+            GrowerProblem pb = _problem;
+            if (!pb.Requirements.Any(r => !r.IsInternalLimit && r.Kind != null)) return;
+            var ones = new double[pb.Grid.ActiveElementCount];
+            Array.Fill(ones, 1.0);
+            (PrintedDensityField nominal, _) = pb.Fields(ones);
+            (double[] values, _) = pb.EvaluateRequirements(CutField(nominal, ones), null, _config.FinalSolverTolerance);
+            var violations = new List<string>();
+            for (int j = 0; j < values.Length; j++)
+            {
+                GrowerRequirement req = pb.Requirements[j];
+                if (req.IsInternalLimit || req.Kind == null) continue;
+                if (values[j] > req.Limit * (1.0 + 1e-6))
+                    violations.Add(FormattableString.Invariant($"'{req.Name}' (load case '{req.LoadCase}'): solid design space = {values[j]:G6}, limit = {req.Limit:G6}"));
+            }
+            if (violations.Count > 0)
+                throw new InvalidOperationException("[CONFIG] Requirement not feasible in this design space — already violated by the 100 % solid design space: "
+                    + string.Join("; ", violations) + ". Relax the limit or enlarge the design space.");
         }
 
         /// <summary>Cut at ξ = 0.5, re-solve the 0/1 design, check requirements, connectivity and spikes.</summary>
