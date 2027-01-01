@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkLock, emptyBrief, lockHash, readBrief, readLock, renderAgentBrief, signOff, writeBrief } from "../src/brief.js";
+import { checkLock, emptyBrief, lockHash, readBrief, readLock, renderAgentBrief, semanticProblems, signOff, writeBrief } from "../src/brief.js";
 import { SchemaRegistry } from "../src/schemas.js";
 import { loadRunData } from "../src/runs.js";
 import { git, makeTestRepo } from "./helpers.js";
@@ -75,5 +75,43 @@ describe("project brief, AGENT_BRIEF.md and sign-off (6B.2, 6B.1 lock verificati
     fs.mkdirSync(path.join(t.root, "src/projects/Empty"), { recursive: true });
     await expect(signOff(t.cfg, new SchemaRegistry(t.cfg.schemasDir), "Empty", null)).rejects.toThrow("Save the brief");
     expect(renderAgentBrief(t.cfg, emptyBrief("Empty"))).toContain("Not declared in the brief");
+  });
+
+  describe("DesignFreedom (WP 7.5.2)", () => {
+    it("defaults new briefs to 5 and validates whole numbers 1..5", () => {
+      expect(emptyBrief("NewPart").DesignFreedom).toBe(5);
+      const base = { ...emptyBrief("NewPart"), ProblemStatement: "Duct" };
+      for (const ok of [1, 2, 3, 4, 5, null, undefined]) expect(semanticProblems({ ...base, DesignFreedom: ok })).toEqual([]);
+      for (const bad of [0, 6, 2.5, -1]) expect(semanticProblems({ ...base, DesignFreedom: bad })).toEqual([expect.stringMatching(/^DesignFreedom:/)]);
+    });
+
+    it("renders the level into AGENT_BRIEF.md and writes it schema-valid", () => {
+      const t = makeTestRepo(); cleanup = t.cleanup;
+      const schemas = new SchemaRegistry(t.cfg.schemasDir);
+      const res = writeBrief(t.cfg, schemas, "DemoManifold", { ...readBrief(t.cfg, "DemoManifold")!, DesignFreedom: 2 });
+      expect(res.problems).toEqual([]);
+      const md = fs.readFileSync(path.join(t.root, "src/projects/DemoManifold/.control-room/AGENT_BRIEF.md"), "utf8");
+      expect(md).toContain("**Level 2 of 5 — Parametric shaping.**");
+      expect(md).toContain("search-space & physics architect");
+      expect(md).toContain("--preflight");
+      expect(md).not.toMatch(/\{\{/);
+      expect(readBrief(t.cfg, "DemoManifold")!.DesignFreedom).toBe(2);
+    });
+
+    it("treats an old brief without DesignFreedom as 5 in memory and never rewrites it (BriefSha256 stays valid)", async () => {
+      const t = makeTestRepo(); cleanup = t.cleanup;
+      const schemas = new SchemaRegistry(t.cfg.schemasDir);
+      const briefPath = path.join(t.root, "src/projects/DemoManifold/.control-room/project_brief.json");
+      const before = fs.readFileSync(briefPath, "utf8");
+      expect(before).not.toContain("DesignFreedom");
+      expect(schemas.validate("project-brief.schema.json", JSON.parse(before))).toEqual([]);
+      const { lock } = await signOff(t.cfg, schemas, "DemoManifold", "engineer");
+      expect(lock).not.toHaveProperty("DesignFreedom");
+      const old = readBrief(t.cfg, "DemoManifold")!;
+      expect(old.DesignFreedom).toBeUndefined();
+      expect(renderAgentBrief(t.cfg, old)).toContain("**Level 5 of 5 — Maximum exploration.**");
+      expect(fs.readFileSync(briefPath, "utf8")).toBe(before);
+      expect(checkLock(t.cfg, "DemoManifold", null, null).briefChangedSinceSignOff).toBe(false);
+    });
   });
 });

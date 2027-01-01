@@ -8,12 +8,12 @@ export function initialBuildPrompt(project: string): string {
   return [
     `You are working on the FluidForge project "${project}".`,
     "",
-    `1. Read docs/agent-playbook.md and src/projects/${project}/.control-room/AGENT_BRIEF.md completely before editing anything, including every attachment it lists (src/projects/${project}/.control-room/attachments/).`,
-    `2. Work only inside src/projects/${project}/. Never edit src/FluidForge/, schemas/, scripts/, studio/, tools/, tests/ or other projects.`,
-    "3. Use the tested presets named in the brief. Every deviation is shown to the engineer; deviations not listed in the brief are marked as unapproved.",
-    `4. Verify before you hand over: dotnet run --project src/FluidForge -- ${project} --check, --explain-workflow --format json --out results/${project}/workflow-graph.json, and --smoke-test --render (look at results/${project}/inspection/inspection-sheet.png).`,
-    `5. Write src/projects/${project}/design_summary.md (template docs/templates/design_summary.template.md).`,
-    `6. Report in src/projects/${project}/.control-room/logbook/: keep status.md current (max ~150 words, fixed headings) and append entries to entries.jsonl. Every specification change needs a SpecChange entry with the spec version and your reason.`,
+    `1. Read AGENTS.md, docs/agent-playbook.md and src/projects/${project}/.control-room/AGENT_BRIEF.md completely before editing anything, including every attachment it lists (src/projects/${project}/.control-room/attachments/).`,
+    `2. Work only inside src/projects/${project}/. Never edit src/FluidForge/, schemas/, scripts/, studio/, tools/, tests/, templates or other projects.`,
+    "3. You are the search-space & physics architect: build a design space matching the brief's design freedom level for FluidForge to explore; do not pre-design the part. No own CFD/FEM/surrogate solvers or search loops outside FluidForge (small geometry sanity checks and analytical estimates are fine).",
+    "4. Use the tested presets named in the brief. Every deviation is shown to the engineer; deviations not listed in the brief are marked as unapproved.",
+    `5. Verify before you hand over: dotnet run --project src/FluidForge -- ${project} --preflight (resolve every FAIL, explain remaining WARNs).`,
+    `6. Write src/projects/${project}/design_summary.md (template docs/templates/design_summary.template.md) and keep src/projects/${project}/.control-room/logbook/status.md current (max ~150 words, fixed headings); append entries to entries.jsonl. Every specification change needs a SpecChange entry with the spec version and your reason.`,
     "",
     "A well-documented negative result is a valid deliverable. Do not change the goal to manufacture an improvement; ask in a Question entry instead."
   ].join("\n");
@@ -24,7 +24,7 @@ export function refinementPrompt(project: string, run: RunData | null, note: str
   const counts = d.Counts ?? {};
   const dirLabel = run ? (run.dir.id ? `results/${project}/${run.dir.id}` : `results/${project}`) : `results/${project}`;
   const lines = [
-    `Continue the FluidForge project "${project}" (rules: docs/agent-playbook.md, brief: src/projects/${project}/.control-room/AGENT_BRIEF.md).`,
+    `Continue the FluidForge project "${project}" (rules: AGENTS.md and docs/agent-playbook.md, brief: src/projects/${project}/.control-room/AGENT_BRIEF.md).`,
     "",
     `Read ${dirLabel}/diagnose.json first. Current deterministic facts from that file:`
   ];
@@ -43,9 +43,9 @@ export function refinementPrompt(project: string, run: RunData | null, note: str
   if (lines.at(-1)?.startsWith("Read")) lines.push("- (no diagnose.json yet: run the project or `--diagnose` first)");
   lines.push(
     "",
-    "Diagnose the cause before changing anything; prefer geometry/parameter changes over specification changes.",
+    "Diagnose the cause before changing anything; prefer widening the design space (geometry/parameters) over specification changes. No shadow solvers or search loops outside FluidForge.",
     "Log what you test (Experiment) and what you find (Result) in the logbook; any specification change needs a SpecChange entry with your reason.",
-    `Re-run --check and --smoke-test --render after changes.`
+    `Re-run dotnet run --project src/FluidForge -- ${project} --preflight after changes.`
   );
   if (note.trim()) lines.push("", "Engineer's note:", note.trim().slice(0, 2000));
   return lines.join("\n");

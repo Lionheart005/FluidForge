@@ -4,6 +4,8 @@
 
 <3–8 sentences: how the generator builds the part from its parameters; which kernel (PicoGK / ShapeKernel / Planar2D / Vascular) and which construction steps.>
 
+<1–2 sentences: which form freedoms the generator leaves open to FluidForge, and what is deliberately fixed (and why).>
+
 ## Parameters
 
 | Name | Unit | Min | Max | Physical effect |

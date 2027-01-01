@@ -133,6 +133,9 @@
         "additionalProperties": false
       }
     },
+    "DesignFreedom": {
+      "type": "integer"
+    },
     "Interfaces": {
       "type": "string"
     },

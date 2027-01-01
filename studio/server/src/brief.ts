@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AllowedDeviation, ConstraintsLock, LockCheck, PresetDiffEntry, ProjectBrief } from "../../shared/types.js";
 import { templateFor } from "../../shared/templates.js";
+import { designFreedomLevel, DEFAULT_DESIGN_FREEDOM } from "../../shared/designFreedom.js";
 import type { StudioConfig } from "./config.js";
 import { canonicalJson, exists, nowUtc, readJson, readText, sha256Hex, writeJsonAtomic, writeTextAtomic } from "./fsx.js";
 import { headCommit } from "./git.js";
@@ -45,7 +46,8 @@ export function emptyBrief(project: string, intent?: string | null): ProjectBrie
     Budget: { MaxIterations: 10, VariantsPerIteration: 6, ServerTarget: "local" },
     Baseline: { Mode: "Nominal", Parameters: {} },
     SpecChangePolicy: "Autonomous",
-    Attachments: []
+    Attachments: [],
+    DesignFreedom: DEFAULT_DESIGN_FREEDOM
   };
 }
 
@@ -98,7 +100,15 @@ export function semanticProblems(b: ProjectBrief): string[] {
   if (!(b.Budget.MaxIterations >= 1) || !(b.Budget.VariantsPerIteration >= 1)) p.push("Budget: MaxIterations and VariantsPerIteration must be >= 1");
   if (b.Baseline.MinSignificantImprovement != null && !(b.Baseline.MinSignificantImprovement >= 0 && b.Baseline.MinSignificantImprovement < 1))
     p.push("Baseline.MinSignificantImprovement: relative value between 0 and 1 (e.g. 0.03 = 3 %)");
+  if (b.DesignFreedom != null && !(Number.isInteger(b.DesignFreedom) && b.DesignFreedom >= 1 && b.DesignFreedom <= 5))
+    p.push("DesignFreedom: whole number from 1 (sizing only) to 5 (maximum exploration)");
   return p;
+}
+
+/** AGENT_BRIEF.md text of the design freedom level; a brief without the field means 5 (never written back). */
+export function renderDesignFreedom(value: number | null | undefined): string {
+  const l = designFreedomLevel(value);
+  return `**Level ${l.level} of 5 — ${l.title}.** ${l.guidance}`;
 }
 
 const md = (s: string | null | undefined, fallback = "—") => (s && s.trim() ? s.trim() : fallback);
@@ -134,7 +144,8 @@ export function renderAgentBrief(cfg: StudioConfig, b: ProjectBrief): string {
     Budget: `${b.Budget.MaxIterations} iterations × ${b.Budget.VariantsPerIteration} variants, target ${md(b.Budget.ServerTarget, "local")}`,
     SpecChangePolicy: b.SpecChangePolicy,
     Attachments: renderAttachments(b.ProjectName, b.Attachments ?? []),
-    Notes: md(b.Notes, "None.")
+    Notes: md(b.Notes, "None."),
+    DesignFreedom: renderDesignFreedom(b.DesignFreedom)
   };
   return template.replace(/\{\{([A-Za-z.]+)\}\}/g, (m, key: string) => (key in values ? values[key] : m));
 }

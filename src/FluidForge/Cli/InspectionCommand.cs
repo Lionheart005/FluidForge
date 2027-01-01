@@ -40,32 +40,8 @@ namespace FluidForge.Cli
         /// <summary>Smoke test + geometry extremes + render. Returns the process exit code.</summary>
         public static int Run(IProjectDefinition definition, ProjectContext context, bool requireSmokePass)
         {
-            var simContext = new SimulationContext(context.Simulation, context.Project);
-            string smokeDir = Path.Combine(simContext.WorkingDirectory, "smoke-test");
-            string inspectionDir = Path.Combine(simContext.WorkingDirectory, DirectoryName);
-
-            SolverStage[] stages;
-            try { stages = definition.CreateStages(context); }
-            catch { stages = Array.Empty<SolverStage>(); }
-
-            float voxel = VoxelResolutionAdvisor.Resolve(context.Simulation, context.Project, stages);
-            SmokeTestReport? report = null;
-            JsonObject? request = null;
-            definition.CreateKernel().RunHosted(voxel, () =>
-            {
-                report = SmokeTestCommand.Execute(definition, context, smokeDir, Console.Out);
-                request = BuildRequest(definition, context, report, inspectionDir);
-            });
-
-            if (report == null || request == null)
-            {
-                Console.WriteLine($"{OutputConventions.ErrorTag} [RENDER] Smoke test did not produce a geometry to inspect.");
+            if (!Prepare(definition, context, out SmokeTestReport? report, out JsonObject? request, out string inspectionDir, out string requestPath))
                 return 1;
-            }
-
-            Directory.CreateDirectory(inspectionDir);
-            string requestPath = Path.Combine(inspectionDir, RequestFileName);
-            File.WriteAllText(requestPath, request.ToJsonString(JsonOptions));
 
             bool rendered = RunRenderer(context, new[] { "--request", requestPath }, out string log);
             Console.WriteLine(log.TrimEnd());
@@ -76,11 +52,133 @@ namespace FluidForge.Cli
                 return 1;
             }
 
+            EnsureVariation(request!, inspectionDir);
             Console.WriteLine($"[RENDER] Inspection sheet: {JsonConfigLoader.Label(Path.Combine(inspectionDir, SheetFileName))}");
             if (File.Exists(Path.Combine(inspectionDir, StripFileName)))
                 Console.WriteLine($"[RENDER] Parameter strip:  {JsonConfigLoader.Label(Path.Combine(inspectionDir, StripFileName))}");
-            return !requireSmokePass || report.Passed ? 0 : 1;
+            return !requireSmokePass || report!.Passed ? 0 : 1;
         }
+
+        /// <summary>Outcome of the inspection part of <c>--preflight</c>.</summary>
+        internal sealed record PreflightInspection(bool SmokePassed, bool Rendered, string? RenderProblem, string? SummaryPath, DesignVariation? Variation);
+
+        /// <summary>
+        /// WP 7.5.2 (<c>--preflight</c>): smoke test + extremes + variation metrics. Renders the sheet when pyvista is
+        /// available; otherwise writes <c>inspection-summary.json</c> (nominal measurements + <c>Variation</c>) from C#
+        /// and reports the missing renderer as a problem instead of failing.
+        /// </summary>
+        internal static PreflightInspection RunPreflight(IProjectDefinition definition, ProjectContext context)
+        {
+            if (!Prepare(definition, context, out SmokeTestReport? report, out JsonObject? request, out string inspectionDir, out string requestPath))
+                return new PreflightInspection(report?.Passed ?? false, false, "no geometry to inspect", null, null);
+
+            string summaryPath = Path.Combine(inspectionDir, SummaryFileName);
+            bool rendered = RunRenderer(context, new[] { "--request", requestPath }, out string log);
+            Console.WriteLine(log.TrimEnd());
+            DesignVariation? variation;
+            string? problem = null;
+            if (rendered)
+            {
+                variation = EnsureVariation(request!, inspectionDir);
+            }
+            else
+            {
+                problem = log.Contains("pyvista", StringComparison.OrdinalIgnoreCase)
+                    ? "pyvista not installed: inspection sheet not rendered (C# summary written)"
+                    : "inspection sheet could not be rendered (C# summary written)";
+                variation = WriteFallbackSummary(request!, summaryPath);
+            }
+            return new PreflightInspection(report!.Passed, rendered, problem, File.Exists(summaryPath) ? summaryPath : null, variation);
+        }
+
+        /// <summary>Runs the smoke test and the extreme probes inside the kernel host and writes the request.</summary>
+        private static bool Prepare(IProjectDefinition definition, ProjectContext context, out SmokeTestReport? report,
+                                    out JsonObject? request, out string inspectionDir, out string requestPath)
+        {
+            var simContext = new SimulationContext(context.Simulation, context.Project);
+            string smokeDir = Path.Combine(simContext.WorkingDirectory, "smoke-test");
+            inspectionDir = Path.Combine(simContext.WorkingDirectory, DirectoryName);
+            requestPath = Path.Combine(inspectionDir, RequestFileName);
+
+            SolverStage[] stages;
+            try { stages = definition.CreateStages(context); }
+            catch { stages = Array.Empty<SolverStage>(); }
+
+            float voxel = VoxelResolutionAdvisor.Resolve(context.Simulation, context.Project, stages);
+            SmokeTestReport? r = null;
+            JsonObject? q = null;
+            string dir = inspectionDir;
+            definition.CreateKernel().RunHosted(voxel, () =>
+            {
+                r = SmokeTestCommand.Execute(definition, context, smokeDir, Console.Out);
+                q = BuildRequest(definition, context, r, dir);
+            });
+            report = r;
+            request = q;
+
+            if (report == null || request == null)
+            {
+                Console.WriteLine($"{OutputConventions.ErrorTag} [RENDER] Smoke test did not produce a geometry to inspect.");
+                return false;
+            }
+
+            Directory.CreateDirectory(inspectionDir);
+            File.WriteAllText(requestPath, request.ToJsonString(JsonOptions));
+            return true;
+        }
+
+        /// <summary>Adds the C# <c>Variation</c> to a rendered summary that lacks one (keeps the schema uniform).</summary>
+        internal static DesignVariation? EnsureVariation(JsonObject request, string inspectionDir)
+        {
+            string path = Path.Combine(inspectionDir, SummaryFileName);
+            JsonObject? summary = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject : null;
+            if (summary?["Variation"] is JsonObject existing)
+                return existing.Deserialize<DesignVariation>();
+            DesignVariation? variation = DesignVariationAnalyzer.FromRequest(request, out _);
+            if (summary != null && variation != null)
+            {
+                summary["Variation"] = JsonSerializer.SerializeToNode(variation);
+                File.WriteAllText(path, summary.ToJsonString(JsonOptions));
+            }
+            return variation;
+        }
+
+        /// <summary>
+        /// <c>inspection-summary.json</c> without pyvista: nominal measurements (bounding box, watertightness, volume,
+        /// area; no thickness estimate) and the <c>Variation</c> object. Returns the variation (null without geometry).
+        /// </summary>
+        internal static DesignVariation? WriteFallbackSummary(JsonObject request, string summaryPath)
+        {
+            DesignVariation? variation = DesignVariationAnalyzer.FromRequest(request, out StlVariationMeasurement? n);
+            if (n == null) return null;
+            JsonArray bounds = new(R(n.Min.X), R(n.Max.X), R(n.Min.Y), R(n.Max.Y), R(n.Min.Z), R(n.Max.Z));
+            var strip = new JsonArray();
+            foreach (JsonNode? row in request["strip"]?.AsArray() ?? new JsonArray())
+                if (row?["parameter"] is JsonNode name) strip.Add(name.GetValue<string>());
+            var summary = new JsonObject
+            {
+                ["BoundingBoxMm"] = new JsonObject { ["X"] = R(n.Size.X), ["Y"] = R(n.Size.Y), ["Z"] = R(n.Size.Z) },
+                ["BoundsMm"] = bounds,
+                ["Triangles"] = n.Triangles,
+                ["OpenEdges"] = n.OpenEdges,
+                ["Watertight"] = n.Watertight,
+                ["VolumeMm3"] = n.Watertight ? R(n.VolumeMm3) : null,
+                ["SurfaceAreaMm2"] = R(n.SurfaceAreaMm2),
+                ["MinThicknessMm"] = null,
+                ["ThicknessP01Mm"] = null,
+                ["ThicknessOf"] = "not measured (pyvista unavailable)",
+                ["Project"] = request["project"]?.GetValue<string>(),
+                ["Label"] = request["main"]?["label"]?.GetValue<string>(),
+                ["StripParameters"] = strip,
+                ["MeasuredBy"] = "FluidForge C# fallback (no pyvista)",
+                ["Variation"] = variation == null ? null : JsonSerializer.SerializeToNode(variation)
+            };
+            Directory.CreateDirectory(Path.GetDirectoryName(summaryPath)!);
+            File.WriteAllText(summaryPath, summary.ToJsonString(JsonOptions));
+            return variation;
+        }
+
+        private static double R(double v) => Math.Round(v, 3);
 
         /// <summary>
         /// Request for the renderer: Base probe as main geometry and, for the <see cref="StripParameters"/> most

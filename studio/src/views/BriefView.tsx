@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AttachmentChange, BriefAttachment, BriefConstraint, BriefObjective, ConstraintsLock, ProjectBrief } from "../../shared/types";
 import { isProductionPreset } from "../../shared/presets";
+import { DESIGN_FREEDOM_LEVELS, designFreedomLevel } from "../../shared/designFreedom";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
@@ -97,6 +98,13 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
               <select className={field} value={brief.PhysicsIntent} onChange={e => set({ PhysicsIntent: e.target.value })}>
                 {(cat?.physicsIntents ?? [brief.PhysicsIntent]).map(x => <option key={x}>{x}</option>)}
               </select>
+            </label>
+            <label className={`${label} col-span-2`}>Design freedom (1–5)
+              <select className={field} data-testid="design-freedom" value={brief.DesignFreedom ?? designFreedomLevel(null).level}
+                onChange={e => set({ DesignFreedom: Number(e.target.value) })}>
+                {DESIGN_FREEDOM_LEVELS.map(l => <option key={l.level} value={l.level}>{l.level} — {l.title}{l.level === 5 ? " (default)" : ""}</option>)}
+              </select>
+              <span className="text-fg-3">{designFreedomLevel(brief.DesignFreedom).summary}</span>
             </label>
           </div>
         </Panel>

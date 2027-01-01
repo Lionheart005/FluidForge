@@ -3,6 +3,7 @@ import { fileUrl, fmt, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import { IntegrityPanel, LockPanel, PresetTable } from "../components/TrustPanels";
+import { designFreedomLevel } from "../../shared/designFreedom";
 import { KV, Markdown, Marker, Panel } from "../ui";
 
 const SIDE = { min: 320, max: 800 };
@@ -11,7 +12,39 @@ const HANDLE = 5;
 interface PreFlight {
   designSummary: string | null;
   inspection: { sheet: string | null; strip: string | null; summary: Record<string, any> | null; renderedUtc: string | null };
+  designFreedom?: number;
   command: string;
+}
+
+interface Variation {
+  SampleCount: number; VolumeSpreadPct: number; SurfaceAreaSpreadPct: number; BBoxVolumeSpreadPct: number; ShapeDeviationPct: number;
+  EffectiveSpreadPct: number; ExtremeWatertightCount: number; ExtremeTotalCount: number;
+}
+
+/** WP 7.5.2: informative warnings only (never a blocker): small spread for the chosen design freedom, non-watertight extremes. */
+export function variationWarnings(v: Variation | null | undefined, designFreedom: number | null | undefined): string[] {
+  if (!v) return [];
+  const warnings: string[] = [];
+  const level = designFreedomLevel(designFreedom);
+  if (level.minEffectiveSpreadPct != null && v.EffectiveSpreadPct < level.minEffectiveSpreadPct)
+    warnings.push(`Small design-space variation for freedom level ${level.level} (${fmt(v.EffectiveSpreadPct)} % < ${level.minEffectiveSpreadPct} %)`);
+  if (v.ExtremeWatertightCount < v.ExtremeTotalCount)
+    warnings.push(`${v.ExtremeTotalCount - v.ExtremeWatertightCount} of ${v.ExtremeTotalCount} parameter extremes not watertight`);
+  return warnings;
+}
+
+function VariationBlock({ v, designFreedom }: { v: Variation; designFreedom?: number }) {
+  const warnings = variationWarnings(v, designFreedom);
+  return (
+    <div className="mt-2 border-t border-border pt-2" data-testid="variation">
+      <div className="mb-1 text-xs text-fg-2">Design-space variation (Min / Nominal / Max, {v.SampleCount} samples, freedom level {designFreedomLevel(designFreedom).level})</div>
+      <KV k="Effective spread" v={fmt(v.EffectiveSpreadPct)} unit="%" />
+      <KV k="Volume / area / bbox spread" v={`${fmt(v.VolumeSpreadPct)} / ${fmt(v.SurfaceAreaSpreadPct)} / ${fmt(v.BBoxVolumeSpreadPct)}`} unit="%" />
+      <KV k="Shape deviation" v={fmt(v.ShapeDeviationPct)} unit="%" />
+      <KV k="Watertight extremes" v={`${v.ExtremeWatertightCount} / ${v.ExtremeTotalCount}`} />
+      {warnings.map(w => <div key={w} className="mt-1" data-testid="variation-warning"><Marker tone="warn" label={w} title="Informative only; never blocks a run" /></div>)}
+    </div>
+  );
 }
 
 /** 6B.3: Engineering Inspection Sheet, agent design summary and trust checks -- before any server hours are spent. */
@@ -40,7 +73,7 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
             </a>
           ) : (
             <div className="p-4 text-sm text-fg-2">
-              No inspection sheet yet. Render it (geometry kernel only, no solver):
+              No inspection sheet yet. Run the pre-flight check (geometry kernel only, no solver):
               <pre className="mono mt-2 border border-border bg-bg p-2 text-fg">{pf.data?.command}</pre>
             </div>
           )}
@@ -66,6 +99,7 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
               <KV k="Min. thickness (ray estimate)" v={fmt(s.MinThicknessMm, 3)} unit="mm" />
               <KV k="Thickness measured on" v={s.ThicknessOf ?? "—"} mono={false} />
               <KV k="Strip parameters" v={(s.StripParameters ?? []).join(", ") || "—"} />
+              {s.Variation && <VariationBlock v={s.Variation} designFreedom={pf.data?.designFreedom} />}
             </div>
           ) : <div className="text-sm text-fg-2">Not rendered yet.</div>}
         </Panel>

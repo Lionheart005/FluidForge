@@ -6,7 +6,8 @@ Renders, without any window, from a generated geometry:
                             colour-coded boundary zones and an information panel (bounding box in mm,
                             watertightness, volume, surface area, minimum local thickness estimate),
   * parameter-strip.png   - Min / Nominal / Max renders of the most influential design parameters,
-  * inspection-summary.json - the numbers shown on the sheet (machine readable, for the Control Room),
+  * inspection-summary.json - the numbers shown on the sheet plus the design-space ``Variation`` metrics
+                            across the strip (machine readable, for the Control Room),
   * or a single small isometric thumbnail (--thumbnail).
 
 Inputs come either from an inspection request JSON written by `FluidForge <Project> --smoke-test --render`
@@ -66,6 +67,8 @@ ROLE_LABELS = {
 SHEET_SIZE = (1920, 1200)
 THUMB_SIZE = (320, 240)
 THICKNESS_SAMPLES = 600
+SHAPE_SAMPLES = 400      # deterministic triangle-centre samples per mesh (same as DesignVariationAnalyzer.cs)
+SHAPE_TARGETS = 20000    # nearest-point targets per mesh
 
 
 @dataclass
@@ -211,6 +214,95 @@ def measure(pv, mesh) -> dict:
         result["MinThicknessMm"] = round(thickness[0], 3)
         result["ThicknessP01Mm"] = round(thickness[max(0, int(0.01 * len(thickness)) - 1)], 3)
         result["ThicknessSamples"] = len(thickness)
+    return result
+
+
+def _stride(points, limit: int):
+    """Deterministic subsample: every ceil(n / limit)-th point (matches DesignVariationAnalyzer.Stride)."""
+    n = len(points)
+    if n <= limit:
+        return points
+    return points[::(n + limit - 1) // limit]
+
+
+def _raw_measure(pv, geo: Geometry) -> dict:
+    """Volume, area, bounding box, watertightness and sampled triangle centres of one STL (mm)."""
+    import numpy as np
+
+    mesh = load_geometry(pv, geo)[0]
+    b = mesh.bounds
+    size = np.array([b[1] - b[0], b[3] - b[2], b[5] - b[4]], dtype=float)
+    centres = np.asarray(mesh.cell_centers().points, dtype=float)
+    return {
+        "volume": abs(float(mesh.volume)),
+        "area": float(mesh.area),
+        "bbox": float(size[0] * size[1] * size[2]),
+        "diag": float(np.linalg.norm(size)),
+        "watertight": int(mesh.n_open_edges) == 0 and mesh.n_cells > 0,
+        "samples": _stride(centres, SHAPE_SAMPLES),
+        "targets": _stride(centres, SHAPE_TARGETS),
+    }
+
+
+def _mean_nearest(src, dst) -> float:
+    import numpy as np
+
+    if len(src) == 0 or len(dst) == 0:
+        return 0.0
+    total = 0.0
+    for start in range(0, len(src), 50):
+        chunk = src[start:start + 50]
+        d2 = ((chunk[:, None, :] - dst[None, :, :]) ** 2).sum(axis=2)
+        total += float(np.sqrt(d2.min(axis=1)).sum())
+    return total / len(src)
+
+
+def _spread(values, nominal: float) -> float:
+    return (max(values) - min(values)) / max(nominal, 1e-9) * 100.0 if values else 0.0
+
+
+def design_variation(pv, main: Geometry, rows: List[dict]) -> dict:
+    """Design-space variation across the Min / Nominal / Max strip (same schema and formulas as
+    src/FluidForge/Cli/DesignVariationAnalyzer.cs, which writes it when pyvista is unavailable)."""
+    nominal = _raw_measure(pv, main)
+    diag = max(nominal["diag"], 1e-9)
+    every = [nominal]
+    per_parameter = []
+    total = watertight = 0
+    for row in rows:
+        lo = _raw_measure(pv, row["min"]) if row.get("min") else None
+        hi = _raw_measure(pv, row["max"]) if row.get("max") else None
+        present = [m for m in (lo, nominal, hi) if m is not None]
+        for m in (lo, hi):
+            if m is None:
+                continue
+            every.append(m)
+            total += 1
+            watertight += 1 if m["watertight"] else 0
+        shape = 0.0
+        if lo is not None and hi is not None:
+            shape = max(_mean_nearest(lo["samples"], hi["targets"]), _mean_nearest(hi["samples"], lo["targets"])) / diag * 100.0
+        per_parameter.append({
+            "Parameter": row["parameter"],
+            "VolumeSpreadPct": round(_spread([m["volume"] for m in present], nominal["volume"]), 3),
+            "SurfaceAreaSpreadPct": round(_spread([m["area"] for m in present], nominal["area"]), 3),
+            "BBoxVolumeSpreadPct": round(_spread([m["bbox"] for m in present], nominal["bbox"]), 3),
+            "ShapeDeviationPct": round(shape, 3),
+            "MinWatertight": None if lo is None else lo["watertight"],
+            "MaxWatertight": None if hi is None else hi["watertight"],
+        })
+    result = {
+        "SampleCount": len(every),
+        "VolumeSpreadPct": round(_spread([m["volume"] for m in every], nominal["volume"]), 3),
+        "SurfaceAreaSpreadPct": round(_spread([m["area"] for m in every], nominal["area"]), 3),
+        "BBoxVolumeSpreadPct": round(_spread([m["bbox"] for m in every], nominal["bbox"]), 3),
+        "ShapeDeviationPct": max((p["ShapeDeviationPct"] for p in per_parameter), default=0.0),
+    }
+    result["EffectiveSpreadPct"] = max(result["VolumeSpreadPct"], result["SurfaceAreaSpreadPct"],
+                                       result["BBoxVolumeSpreadPct"], result["ShapeDeviationPct"])
+    result["ExtremeWatertightCount"] = watertight
+    result["ExtremeTotalCount"] = total
+    result["PerParameter"] = per_parameter
     return result
 
 
@@ -502,6 +594,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if rows and out.get("strip"):
             render_strip(pv, rows, out["strip"])
             summary["StripParameters"] = [r["parameter"] for r in rows]
+        summary["Variation"] = design_variation(pv, main_geo, rows)
         if out.get("summary"):
             with open(out["summary"], "w", encoding="utf-8") as fh:
                 json.dump(summary, fh, indent=2)

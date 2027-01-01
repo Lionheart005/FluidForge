@@ -125,9 +125,11 @@ export interface ProjectBrief {
   Notes?: string | null;
   UpdatedUtc?: string | null;
   Attachments?: BriefAttachment[];
+  /** WP 7.5.2: design freedom 1..5 (null/absent = 5). Agent guidance only, never part of the lock. */
+  DesignFreedom?: number | null;
 }
 
-export interface ConstraintsLock extends Omit<ProjectBrief, "ProjectName" | "ProblemStatement" | "Interfaces" | "KeepOuts" | "ManufacturingMethod" | "PhysicsIntent" | "Budget" | "Notes" | "UpdatedUtc" | "SchemaVersion"> {
+export interface ConstraintsLock extends Omit<ProjectBrief, "ProjectName" | "ProblemStatement" | "Interfaces" | "KeepOuts" | "ManufacturingMethod" | "PhysicsIntent" | "Budget" | "Notes" | "UpdatedUtc" | "SchemaVersion" | "DesignFreedom"> {
   SchemaVersion: number;
   Project: string;
   SignedOffUtc: string;

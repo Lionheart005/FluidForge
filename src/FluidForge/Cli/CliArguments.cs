@@ -38,6 +38,7 @@ namespace FluidForge.Cli
         public const string ExportHiresFlag = "--export-hires";
         public const string VariantFlag = "--variant";
         public const string VoxelFlag = "--voxel";
+        public const string PreflightFlag = "--preflight";
 
         public bool ListProjects { get; init; }
         public bool PrintConfig { get; init; }
@@ -64,6 +65,7 @@ namespace FluidForge.Cli
         public bool Inspect { get; init; }
         public bool Thumbnails { get; init; }
         public bool ExportHires { get; init; }
+        public bool Preflight { get; init; }
         public string? Variant { get; init; }
         public float VoxelSizeMm { get; init; } = 0.2f;
         public string? StorageTargetDirectory { get; init; }
@@ -269,6 +271,7 @@ namespace FluidForge.Cli
                 Inspect = flags.Contains(InspectFlag),
                 Thumbnails = flags.Contains(ThumbnailsFlag),
                 ExportHires = flags.Contains(ExportHiresFlag),
+                Preflight = flags.Contains(PreflightFlag),
                 Variant = variant,
                 VoxelSizeMm = voxel,
                 StorageTargetDirectory = storageTargetDir,

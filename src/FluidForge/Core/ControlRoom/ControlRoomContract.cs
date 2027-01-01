@@ -195,6 +195,15 @@ namespace FluidForge.Core.ControlRoom
         public string? UpdatedUtc { get; set; }
 
         /// <summary>
+        /// Design freedom level <c>1..5</c> handed to the agent (WP 7.5.2): 1 = sizing only, 2 = parametric shaping,
+        /// 3 = multi-concept parametric, 4 = generative / topology-open, 5 = maximum exploration. <c>null</c> (older
+        /// briefs) means the default <c>5</c>. Guidance for the agent only: deliberately not part of
+        /// <see cref="ConstraintsLock"/>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? DesignFreedom { get; set; }
+
+        /// <summary>
         /// Documents, images and drawings attached to the brief (SI-7). Files live in
         /// <c>.control-room/attachments/</c>, are never committed to git and are not copied to the server.
         /// </summary>

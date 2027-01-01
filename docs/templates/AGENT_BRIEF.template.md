@@ -12,6 +12,12 @@
 - **Manufacturing method:** {{ManufacturingMethod}}
 - **Workflow intent:** {{PhysicsIntent}}
 
+## Design freedom
+
+{{DesignFreedom}}
+
+Your role is the *search-space & physics architect*: build the space FluidForge explores, do not pre-design the part. Small geometry sanity checks and analytical estimates for bounds are fine; no own CFD/FEM/surrogate solvers or search loops outside FluidForge (rules: `AGENTS.md`, `docs/agent-playbook.md`).
+
 ## Attachments (read these before you start)
 
 {{Attachments}}
@@ -54,10 +60,10 @@ Approved deviations from the presets (anything else is shown to the engineer as 
 ## Required verification before hand-over
 
 ```bash
-dotnet run --project src/FluidForge -- {{ProjectName}} --check
-dotnet run --project src/FluidForge -- {{ProjectName}} --explain-workflow --format json --out results/{{ProjectName}}/workflow-graph.json
-dotnet run --project src/FluidForge -- {{ProjectName}} --smoke-test --render
+dotnet run --project src/FluidForge -- {{ProjectName}} --preflight
 ```
+
+It runs `--check`, the workflow graph, the smoke test with inspection sheet and variation metrics, and checks `design_summary.md` and `logbook/status.md`. Resolve every `FAIL`; explain remaining `WARN`s in `status.md`.
 
 ## Deliverables
 

@@ -17,6 +17,14 @@ dotnet run --project src/FluidForge -- --new-project <Name> --template <Internal
 
 It copies `src/projects/_Template<…>/` to `src/projects/<Name>/` and replaces the placeholder name in file names, classes, namespaces and JSON headers. The name must be a C# identifier (letter first, then letters, digits, `_`). It never overwrites a folder. Pick the template from the brief's `PhysicsIntent`: `InternalCfd` → `Internal3D`, `Vascular3D` → `Vascular3D`, `External3D` → `3D`, `Planar2D` → `2D`. There is no FEM-only template: structural and coupled problems start from the template of their geometry or flow part and add FEM stages in `workflow.json` ([Modular Workflows](modular-workflows.md)). **Never edit a `_Template*` folder**: templates are public and read-only. On Windows, `scripts/new-project.ps1 <Name> -Template <Key>` wraps the same command.
 
+**Your role.** You are the *search-space & physics architect*, not the manual part designer: build a generator whose parameters span a broad, physically meaningful design space, set up the physics deterministically, and let FluidForge explore. How open the space must be is set by the brief's **Design freedom** level (1–5, default 5; see `AGENT_BRIEF.md`). The short entry point for every agent is [`AGENTS.md`](../AGENTS.md).
+
+### Anti-self-design and no shadow solvers
+
+- **No pre-designed answer:** never hand-build a single shape and bolt on two or three cosmetic parameters.
+- **Allowed:** small helper scripts for geometry, collision, clearance or wall-thickness sanity checks, and short analytical estimates (Reynolds number, orders of magnitude) to choose parameter bounds.
+- **Forbidden:** programs that do the heavy lifting: own CFD/FEM/surrogate solvers, or optimization/search loops outside FluidForge. They bypass FluidForge's deterministic gates, tested presets and the Control Room record.
+
 ## 1. Workspace Boundaries
 
 | Path | You may | Notes |
@@ -34,16 +42,22 @@ If you believe the core has a genuine, problem-independent bug: stop, describe i
 
 ## 2. Required Verification Commands
 
-Run these from the repository root before you hand over (`<Name>` = your project). All of them are deterministic and fast.
+Run this from the repository root before you hand over (`<Name>` = your project):
+
+```bash
+dotnet run --project src/FluidForge -- <Name> --preflight
+```
+
+`--preflight` runs `--check`, writes `results/<Name>/workflow-graph.json`, runs the smoke test with the **Engineering Inspection Sheet** (`results/<Name>/inspection/inspection-sheet.png`, rendered when pyvista is installed) and the design-space variation metrics (`Variation` in `inspection-summary.json`, always written), and checks that `design_summary.md` and `logbook/status.md` are filled in. It ends with a `PASS / WARN / FAIL` checklist and exits 1 only for a failed check or smoke test. Resolve every `FAIL`; explain remaining `WARN`s in `status.md`. Look at the inspection sheet: boundary zones, wall thickness and parameter extremes must make physical sense before anybody spends server hours. A small variation spread for the chosen design freedom, or non-watertight extremes, is shown as a warning in the Control Room.
+
+The individual commands, for reference:
 
 ```bash
 dotnet run --project src/FluidForge -- <Name> --check                          # config, workflow, presets, schemas
 dotnet run --project src/FluidForge -- <Name> --explain-workflow --format json --out results/<Name>/workflow-graph.json  # pipeline graph
-dotnet run --project src/FluidForge -- <Name> --smoke-test --render            # one nominal geometry + inspection sheet
+dotnet run --project src/FluidForge -- <Name> --smoke-test --render            # one nominal geometry + inspection sheet (needs pyvista)
 dotnet run --project src/FluidForge -- <Name> --diagnose                       # diagnose.json of the latest run (after a run)
 ```
-
-`--smoke-test --render` writes the **Engineering Inspection Sheet** (`results/<Name>/inspection/inspection-sheet.png`): look at it. Boundary zones, wall thickness and parameter extremes must make physical sense before anybody spends server hours.
 
 ## 3. Presets, Overrides and Gates
 
@@ -105,7 +119,7 @@ Every project has `src/projects/<Name>/design_summary.md` (template: [`docs/temp
 ## 7. Hand-over Checklist
 
 - [ ] All edits are inside `src/projects/<Name>/` (project folders are local and gitignored; the Control Room's *Core Integrity* badge checks everything else).
-- [ ] `--check` passes; `--explain-workflow --format json` shows the intended pipeline.
-- [ ] `--smoke-test --render` produces a plausible inspection sheet.
+- [ ] `--preflight` shows no `FAIL`; the workflow graph shows the intended pipeline and the inspection sheet is plausible.
+- [ ] The design space matches the brief's design freedom level; no shadow solver or external search loop was used.
 - [ ] `design_summary.md` is complete.
 - [ ] `logbook/status.md` is current; every specification change has a `SpecChange` entry.

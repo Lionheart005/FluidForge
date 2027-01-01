@@ -449,7 +449,8 @@ export function createApp(cfg: StudioConfig) {
         summary: readJson(path.join(inspection, "inspection-summary.json")),
         renderedUtc: exists(path.join(inspection, "inspection-sheet.png")) ? fs.statSync(path.join(inspection, "inspection-sheet.png")).mtime.toISOString() : null
       },
-      command: `dotnet run --project src/FluidForge -- ${p} --smoke-test --render`
+      designFreedom: readBrief(cfg, p)?.DesignFreedom ?? 5, // read-only: an old brief is never rewritten
+      command: `dotnet run --project src/FluidForge -- ${p} --preflight`
     });
   });
 
