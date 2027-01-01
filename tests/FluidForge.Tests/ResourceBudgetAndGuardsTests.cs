@@ -579,7 +579,8 @@ namespace FluidForge.Tests
                 HostPid = 100,
                 EnumeratePids = () => stat.Keys,
                 ReadStat = pid => stat.TryGetValue(pid, out string? s) ? s : null,
-                ReadStatus = pid => status.TryGetValue(pid, out string? s) ? s : null
+                ReadStatus = pid => status.TryGetValue(pid, out string? s) ? s : null,
+                ReadSmapsRollup = _ => null // no smaps_rollup: VmRSS fallback
             };
 
             Assert.Equal(new[] { 200, 300, 301 }, sampler.GetDescendants(100));
@@ -590,6 +591,43 @@ namespace FluidForge.Tests
             var fallback = new ProcessTreeMemorySampler { IsLinux = () => false, HostPid = 1, WorkingSetOf = pid => pid == 1 ? 1000 : 500 };
             Assert.Equal(1500, fallback.SampleBytes(childPid: 7));
             Assert.Empty(fallback.GetDescendants(1));
+        }
+
+        [Fact]
+        public void Sampler_Prefers_Pss_From_Smaps_Rollup_And_Falls_Back_To_VmRSS_Per_Process()
+        {
+            var stat = new Dictionary<int, string>
+            {
+                [10] = "10 (dotnet) S 1 10 10 0",
+                [20] = "20 (rank0) R 10 20 20 0",
+                [30] = "30 (rank1) R 10 30 30 0"
+            };
+            // Both ranks map the same 4 GB shared segment: VmRSS counts it twice, Pss splits it.
+            var status = new Dictionary<int, string>
+            {
+                [10] = "VmRSS:\t  1000 kB\n",
+                [20] = "VmRSS:\t  4194304 kB\n",
+                [30] = "VmRSS:\t  4194304 kB\n"
+            };
+            var smaps = new Dictionary<int, string>
+            {
+                [20] = "Rss:\t  4194304 kB\nPss:\t  2097152 kB\nShared_Clean:\t 0 kB\n",
+                [30] = "Rss:\t  4194304 kB\nPss:\t  2097152 kB\n"
+                // PID 10: smaps_rollup missing -> VmRSS fallback
+            };
+            var sampler = new ProcessTreeMemorySampler
+            {
+                IsLinux = () => true,
+                HostPid = 10,
+                EnumeratePids = () => stat.Keys,
+                ReadStat = pid => stat.TryGetValue(pid, out string? s) ? s : null,
+                ReadStatus = pid => status.TryGetValue(pid, out string? s) ? s : null,
+                ReadSmapsRollup = pid => smaps.TryGetValue(pid, out string? s) ? s : null
+            };
+
+            Assert.Equal((1000L + 2097152 + 2097152) * 1024, sampler.SampleBytes());          // (a) Pss summed, (b) host via VmRSS
+            smaps[20] = "Rss:\t  4194304 kB\n";                                                // smaps_rollup without Pss:
+            Assert.Equal((1000L + 4194304 + 2097152) * 1024, sampler.SampleBytes());          // -> VmRSS for that PID
         }
 
         // =====================================================================================================

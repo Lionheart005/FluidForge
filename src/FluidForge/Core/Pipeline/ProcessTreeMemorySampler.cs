@@ -55,8 +55,10 @@ namespace FluidForge.Core
                     pids.Add(c);
                     pids.AddRange(GetDescendants(c).Where(p => !pids.Contains(p)));
                 }
+                // Pss (proportional set size) splits shared pages (MPI shared memory, libraries) across processes, so the
+                // tree sum does not double count them; VmRSS is the fallback when smaps_rollup is missing or unreadable.
                 foreach (int pid in pids.Distinct())
-                    total += ParseVmRssBytes(ReadStatus(pid)) ?? 0;
+                    total += ParseKbField(ReadSmapsRollup(pid), "Pss:") ?? ParseVmRssBytes(ReadStatus(pid)) ?? 0;
                 return total;
             }
 
@@ -117,15 +119,21 @@ namespace FluidForge.Core
         }
 
         /// <summary><c>VmRSS:   123456 kB</c> from <c>/proc/&lt;pid&gt;/status</c> in bytes; <c>null</c> when absent (e.g. zombies).</summary>
-        public static long? ParseVmRssBytes(string? status)
+        public static long? ParseVmRssBytes(string? status) => ParseKbField(status, "VmRSS:");
+
+        /// <summary>Content of <c>/proc/&lt;pid&gt;/smaps_rollup</c>, or <c>null</c> when missing / unreadable.</summary>
+        public Func<int, string?> ReadSmapsRollup { get; init; } = pid => TryRead($"/proc/{pid}/smaps_rollup");
+
+        /// <summary>A <c>Key:   123 kB</c> line of a <c>/proc</c> file in bytes; <c>null</c> when the key is absent.</summary>
+        public static long? ParseKbField(string? text, string key)
         {
-            if (string.IsNullOrEmpty(status)) return null;
-            foreach (string raw in status.Split('\n'))
+            if (string.IsNullOrEmpty(text)) return null;
+            foreach (string raw in text.Split('\n'))
             {
                 string line = raw.Trim();
-                if (!line.StartsWith("VmRSS:", StringComparison.Ordinal)) continue;
-                // Real /proc uses "VmRSS:\t  123 kB" (tab + spaces): split on any whitespace.
-                string[] parts = line.Substring("VmRSS:".Length).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (!line.StartsWith(key, StringComparison.Ordinal)) continue;
+                // Real /proc uses "Key:\t  123 kB" (tab + spaces): split on any whitespace.
+                string[] parts = line.Substring(key.Length).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length == 0 || !long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long value))
                     return null;
                 string unit = parts.Length > 1 ? parts[1].ToLowerInvariant() : "kb";

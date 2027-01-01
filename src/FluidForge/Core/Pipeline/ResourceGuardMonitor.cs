@@ -168,15 +168,27 @@ namespace FluidForge.Core
 
             if (Budget.MaxDiskUsageGb is double maxGb)
             {
+                // Throttle state is guarded by _sync; the expensive walk itself runs outside the lock. Claiming the
+                // timestamp before walking lets concurrent callers reuse the cached value instead of walking twice.
                 DateTime now = _clock();
-                bool walk = force || _lastDiskWalk == null || now - _lastDiskWalk.Value >= DiskCheckInterval;
+                bool walk;
+                long cachedBytes;
+                lock (_sync)
+                {
+                    walk = force || _lastDiskWalk == null || now - _lastDiskWalk.Value >= DiskCheckInterval;
+                    if (walk)
+                    {
+                        _lastDiskWalk = now;
+                        DiskWalkCount++;
+                    }
+                    cachedBytes = _lastDiskBytes;
+                }
                 if (walk)
                 {
-                    _lastDiskBytes = _directorySize(RunDirectory);
-                    _lastDiskWalk = now;
-                    DiskWalkCount++;
+                    cachedBytes = _directorySize(RunDirectory);
+                    lock (_sync) _lastDiskBytes = cachedBytes;
                 }
-                double usedGb = _lastDiskBytes / BytesPerGb;
+                double usedGb = cachedBytes / BytesPerGb;
                 if (usedGb > maxGb)
                 {
                     return new ResourceLimitException(
