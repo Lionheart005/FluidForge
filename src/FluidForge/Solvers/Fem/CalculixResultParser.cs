@@ -199,6 +199,31 @@ namespace FluidForge.Solvers.Fem
     /// </summary>
     public static class CalculixResultParser
     {
+        /// <summary>
+        /// WP 7.5-FEM.2B: world position (mm) of the node carrying the peak von Mises stress that enters
+        /// <see cref="FemParseResult.MaxVonMisesMPa"/> (detected singular nodes excluded; explicit exclusions do not apply there
+        /// either). Ties go to the lowest node id, so the result is deterministic. Null without nodal stresses.
+        /// </summary>
+        public static (double X, double Y, double Z)? FindPeakStressLocation(FemParseResult parsed, IReadOnlyDictionary<int, FemNode> nodes)
+        {
+            ArgumentNullException.ThrowIfNull(parsed);
+            ArgumentNullException.ThrowIfNull(nodes);
+            int bestId = -1;
+            double bestValue = double.NegativeInfinity;
+            foreach (KeyValuePair<int, double> kv in parsed.NodalVonMisesMPa)
+            {
+                if (!double.IsFinite(kv.Value) || parsed.SingularExcludedNodes.Contains(kv.Key) || !nodes.ContainsKey(kv.Key)) continue;
+                if (kv.Value > bestValue || (kv.Value == bestValue && kv.Key < bestId))
+                {
+                    bestValue = kv.Value;
+                    bestId = kv.Key;
+                }
+            }
+            if (bestId < 0) return null;
+            FemNode node = nodes[bestId];
+            return (node.X, node.Y, node.Z);
+        }
+
         /// <summary>Parses the result of a single load case.</summary>
         public static FemParseResult Parse(
             string frdPath,

@@ -421,6 +421,25 @@ namespace FluidForge.Solvers.Fem.Topology
             _messages.AddRange(settings.Notes);
             if (config.PreviousPrintedDensity != null && config.PreviousPrintedDensity.Length != grid.ActiveElementCount)
                 throw new InvalidOperationException("[CONFIG] PreviousPrintedDensity must have one value per active voxel of the same grid.");
+            if (config.InitialDesignX != null && config.InitialDesignX.Length != grid.ActiveElementCount)
+                throw new InvalidOperationException("[CONFIG] InitialDesignX (warm start) must have one value per active voxel of the same grid.");
+            if (!(double.IsFinite(config.ComplianceLimitScale) && config.ComplianceLimitScale > 0.0)
+                || !(double.IsFinite(config.DisplacementLimitScale) && config.DisplacementLimitScale > 0.0))
+                throw new InvalidOperationException("[CONFIG] ComplianceLimitScale and DisplacementLimitScale must be finite and > 0.");
+            if (config.InitialDesignX != null && !(double.IsFinite(config.WarmStartBeta) && config.WarmStartBeta > 0.0))
+                throw new InvalidOperationException("[CONFIG] WarmStartBeta must be finite and > 0.");
+
+            // WP 7.5-FEM.2B: local reinforcement — free design voxels within the spheres become NonDesign (solid) for this run.
+            // The active voxel set and the node numbering are unchanged, so load cases built on the original grid stay valid.
+            if (config.ReinforcementRegions is { Count: > 0 } regions)
+            {
+                grid = grid.WithReinforcement(regions, out int reinforced);
+                ReinforcedVoxels = reinforced;
+                _messages.Add(FormattableString.Invariant(
+                    $"Feedback reinforcement: {reinforced} free design voxel(s) within {regions.Count} sphere(s) fixed to solid (NonDesign) for this run."));
+                if (reinforced == 0)
+                    _messages.Add("Feedback reinforcement: no free design voxel lies inside the reinforcement sphere(s) (outside the design space or already NonDesign).");
+            }
 
             // self-weight is always on (default −9810 mm/s² against the build direction)
             var cases = new List<VoxelLoadCase>();
@@ -486,6 +505,15 @@ namespace FluidForge.Solvers.Fem.Topology
 
         public GrowerProblem Problem => _problem;
 
+        /// <summary>
+        /// Smallest internal compliance factor c̄_l / c_l(solid) after feedback tightening: the solid design space is the
+        /// stiffest design, so a tighter internal limit could never be met.
+        /// </summary>
+        public const double MinInternalComplianceFactor = 1.05;
+
+        /// <summary>Number of free design voxels fixed to solid by <see cref="GrowerConfig.ReinforcementRegions"/>.</summary>
+        public int ReinforcedVoxels { get; }
+
         private void Log(string message) => _config.Log?.Invoke("[TOPOPT] " + message);
 
         private void BuildRequirements()
@@ -532,11 +560,11 @@ namespace FluidForge.Solvers.Fem.Topology
                             AddAutoCompliance(k, SolidCompliance()[k]);
                             continue;
                         }
-                        _problem.AddRequirement(resp, GrowerRequirementKind.Displacement, lc.Name, lim);
+                        _problem.AddRequirement(resp, GrowerRequirementKind.Displacement, lc.Name, lim * _config.DisplacementLimitScale);
                     }
                     else
                     {
-                        double lim = spec.Limit ?? _config.ComplianceLimitFactor * SolidCompliance()[k];
+                        double lim = (spec.Limit ?? _config.ComplianceLimitFactor * SolidCompliance()[k]) * _config.ComplianceLimitScale;
                         _problem.AddRequirement(_problem.ComplianceResponses[k], GrowerRequirementKind.Compliance, lc.Name, lim, internalLimit: spec.Limit == null);
                     }
                 }
@@ -548,6 +576,16 @@ namespace FluidForge.Solvers.Fem.Topology
                 double[] cs = SolidCompliance();
                 for (int k = 0; k < cases.Count; k++) AddAutoCompliance(k, cs[k]);
             }
+            else if (!_problem.LegacyMode && _config.ComplianceLimitScale < 1.0)
+            {
+                // WP 7.5-FEM.2B: a CalculiX strength deficit tightens the compliance; load cases limited only by a displacement
+                // requirement get the scaled internal compliance limit so the tightening takes effect
+                double[] cs = SolidCompliance();
+                for (int k = 0; k < cases.Count; k++) AddAutoCompliance(k, cs[k]);
+            }
+            if (_config.ComplianceLimitScale != 1.0 || _config.DisplacementLimitScale != 1.0)
+                _messages.Add(FormattableString.Invariant(
+                    $"Feedback limit scales: compliance x {_config.ComplianceLimitScale:G5}, displacement x {_config.DisplacementLimitScale:G5}."));
 
             var support = new NonDesignSupportResponse(_problem.Chain);
             if (support.Count > 0)
@@ -558,8 +596,15 @@ namespace FluidForge.Solvers.Fem.Topology
             void AddAutoCompliance(int k, double cSolid)
             {
                 if (_problem.Requirements.Any(r => r.Response == _problem.ComplianceResponses[k])) return;
-                _problem.AddRequirement(_problem.ComplianceResponses[k], GrowerRequirementKind.Compliance, cases[k].Name, _config.ComplianceLimitFactor * cSolid, internalLimit: true);
-                _messages.Add(FormattableString.Invariant($"Internal compliance limit of load case '{cases[k].Name}': {_config.ComplianceLimitFactor:G3} x c(solid) = {_config.ComplianceLimitFactor * cSolid:G6} N·mm."));
+                double factor = _config.ComplianceLimitFactor * _config.ComplianceLimitScale;
+                if (factor < MinInternalComplianceFactor)
+                {
+                    _messages.Add(FormattableString.Invariant(
+                        $"Internal compliance factor {factor:G4} of load case '{cases[k].Name}' is below the solid design space; clamped to {MinInternalComplianceFactor:G3}."));
+                    factor = MinInternalComplianceFactor;
+                }
+                _problem.AddRequirement(_problem.ComplianceResponses[k], GrowerRequirementKind.Compliance, cases[k].Name, factor * cSolid, internalLimit: true);
+                _messages.Add(FormattableString.Invariant($"Internal compliance limit of load case '{cases[k].Name}': {factor:G5} x c(solid) = {factor * cSolid:G6} N·mm."));
             }
         }
 
@@ -572,11 +617,8 @@ namespace FluidForge.Solvers.Fem.Topology
             foreach (string msg in _messages) Log(msg);
 
             // continuation stages (p, β)
-            var stages = new List<(double P, double Beta)>();
-            double pFinal = Math.Max(1.0, _config.Penalty);
-            for (double p = Math.Min(1.0, pFinal); p < pFinal - 1e-9; p += 0.5) stages.Add((p, 0.0));
-            stages.Add((pFinal, 0.0));
-            foreach (double b in _config.BetaSchedule) stages.Add((pFinal, b));
+            bool warmStart = _config.InitialDesignX != null;
+            List<(double P, double Beta)> stages = ContinuationStages(_config);
             int stage = 0;
             pb.Penalty = stages[0].P;
             pb.Beta = stages[0].Beta;
@@ -584,9 +626,22 @@ namespace FluidForge.Solvers.Fem.Topology
             RejectInfeasibleUserRequirements();
 
             double[] x = pb.InitialDesign();
+            if (warmStart)
+            {
+                // WP 7.5-FEM.2B warm start: continue from the last design variables x (NonDesign and reinforced voxels = 1)
+                double[] x0 = _config.InitialDesignX!;
+                for (int a = 0; a < x.Length; a++)
+                    if (!grid.ActiveNonDesign[a]) x[a] = double.IsFinite(x0[a]) ? Math.Clamp(x0[a], 0.0, 1.0) : 0.5;
+                Log(FormattableString.Invariant(
+                    $"warm start from the last design x: p = {stages[0].P:G3}, beta = {stages[0].Beta:G3} -> {string.Join(" -> ", stages.Skip(1).Select(s => s.Beta.ToString("G3", CultureInfo.InvariantCulture)))}; fresh MMA optimizer (asymptote history reset)."));
+            }
             double[] xFree = pb.Free(x);
             int mCount = pb.Requirements.Count + (pb.LegacyMode ? 1 : 0);
+            // a new optimizer per run: a warm start never inherits asymptotes / oscillation history of the earlier run
             var mma = new MmaOptimizer(xFree.Length, mCount, maxDegreeOfParallelism: _config.MaxDegreeOfParallelism);
+            InitialPenalty = stages[0].P;
+            InitialBeta = stages[0].Beta;
+            MmaIterationsAtStart = mma.Iteration;
             bool[] bcVoxels = GrowerDesignChecks.BoundaryConditionVoxels(grid, pb.LoadCases);
 
             var history = new List<GrowerIteration>();
@@ -695,6 +750,37 @@ namespace FluidForge.Solvers.Fem.Topology
             return BuildResult(x, acceptance!, converged, iterations, history, stage == stages.Count - 1, sw.Elapsed.TotalSeconds, last);
         }
 
+        /// <summary>Penalty p of the first iteration of the last <see cref="Run"/>.</summary>
+        public double InitialPenalty { get; private set; } = double.NaN;
+
+        /// <summary>Projection β of the first iteration of the last <see cref="Run"/> (0 = off).</summary>
+        public double InitialBeta { get; private set; } = double.NaN;
+
+        /// <summary>MMA iteration counter when the last <see cref="Run"/> started (0 = fresh optimizer, no history).</summary>
+        public int MmaIterationsAtStart { get; private set; } = -1;
+
+        /// <summary>
+        /// Continuation stages (p, β). Cold start: p = 1 → p_final in steps of 0.5 with β off, then the β schedule.
+        /// Warm start (<see cref="GrowerConfig.InitialDesignX"/>): p = p_final at once, β from <see cref="GrowerConfig.WarmStartBeta"/>
+        /// through the remaining (larger) schedule values, e.g. 2 → 4 → 8.
+        /// </summary>
+        internal static List<(double P, double Beta)> ContinuationStages(GrowerConfig config)
+        {
+            var stages = new List<(double P, double Beta)>();
+            double pFinal = Math.Max(1.0, config.Penalty);
+            if (config.InitialDesignX != null)
+            {
+                stages.Add((pFinal, config.WarmStartBeta));
+                foreach (double b in config.BetaSchedule)
+                    if (b > config.WarmStartBeta + 1e-12) stages.Add((pFinal, b));
+                return stages;
+            }
+            for (double p = Math.Min(1.0, pFinal); p < pFinal - 1e-9; p += 0.5) stages.Add((p, 0.0));
+            stages.Add((pFinal, 0.0));
+            foreach (double b in config.BetaSchedule) stages.Add((pFinal, b));
+            return stages;
+        }
+
         /// <summary>κ_j ← (1 − d) κ_j + d · r_j(ξ^E)/r_j(ξ); returns the largest relative change.</summary>
         private double UpdateKappa(double[] x, double damping)
         {
@@ -739,6 +825,12 @@ namespace FluidForge.Solvers.Fem.Topology
         /// Fails fast with a <c>[CONFIG]</c> error when a user requirement (displacement / explicit compliance limit) is already
         /// violated by the 100 % solid design space: no design can then be feasible, and the MMA would only drive λ → ∞ until
         /// MaxIterations. Internal limits (2.5 × c_solid, non-design support) are feasible by construction and skipped.
+        /// <para>
+        /// Self-weight (WP 7.5-FEM.2B carry-over): with gravity on, the 100 % solid design space is not necessarily the stiffest
+        /// design (a lighter part carries less of its own weight). The check then uses the external loads only (gravity
+        /// removed): every design's external-load response is at least that of the solid design space, so a violation there is
+        /// a true infeasibility, while a violation caused by the solid's own weight no longer aborts the run.
+        /// </para>
         /// </summary>
         private void RejectInfeasibleUserRequirements()
         {
@@ -747,7 +839,19 @@ namespace FluidForge.Solvers.Fem.Topology
             var ones = new double[pb.Grid.ActiveElementCount];
             Array.Fill(ones, 1.0);
             (PrintedDensityField nominal, _) = pb.Fields(ones);
-            (double[] values, _) = pb.EvaluateRequirements(CutField(nominal, ones), null, _config.FinalSolverTolerance);
+            PrintedDensityField solidField = CutField(nominal, ones);
+            bool selfWeight = pb.LoadCases.Any(l => l.HasSelfWeight);
+            double[] values;
+            if (!selfWeight)
+            {
+                (values, _) = pb.EvaluateRequirements(solidField, null, _config.FinalSolverTolerance);
+            }
+            else
+            {
+                values = EvaluateRequirementsExternalLoadsOnly(solidField);
+                Log("feasibility pre-check: self-weight is active, so the 100 % solid design space is checked with the external loads only "
+                    + "(a lighter design carries less of its own weight).");
+            }
             var violations = new List<string>();
             for (int j = 0; j < values.Length; j++)
             {
@@ -757,8 +861,36 @@ namespace FluidForge.Solvers.Fem.Topology
                     violations.Add(FormattableString.Invariant($"'{req.Name}' (load case '{req.LoadCase}'): solid design space = {values[j]:G6}, limit = {req.Limit:G6}"));
             }
             if (violations.Count > 0)
-                throw new InvalidOperationException("[CONFIG] Requirement not feasible in this design space — already violated by the 100 % solid design space: "
+                throw new InvalidOperationException("[CONFIG] Requirement not feasible in this design space — already violated by the 100 % solid design space"
+                    + (selfWeight ? " under the external loads alone" : "") + ": "
                     + string.Join("; ", violations) + ". Relax the limit or enlarge the design space.");
+        }
+
+        /// <summary>
+        /// Requirement values of <paramref name="field"/> under the external loads only: the load cases are copied without
+        /// gravity and solved by a separate evaluator (the responses address load cases by index, which is unchanged).
+        /// </summary>
+        private double[] EvaluateRequirementsExternalLoadsOnly(PrintedDensityField field)
+        {
+            GrowerProblem pb = _problem;
+            var external = pb.LoadCases
+                .Select(l => new VoxelLoadCase(l.Name, l.Weight, l.SurfaceLoad, l.FixedDofs, new double[3], l.DensityTonnePerMm3, l.Warnings))
+                .ToList();
+            var evaluator = new TopologyMechanicsEvaluator(pb.Grid, pb.Element, external, new MultigridSolverOptions
+            {
+                MaxDegreeOfParallelism = _config.MaxDegreeOfParallelism,
+                Tolerance = _config.FinalSolverTolerance,
+                CoarsestMaxNodes = GrowerProblem.CoarsestMaxNodes
+            });
+            TopologyMechanics m = evaluator.Evaluate(field.Physical, pb.Law, _config.FinalSolverTolerance, null);
+            var ctx = new TopologyResponseContext(pb.Grid, field, m, pb.Chain);
+            var values = new double[pb.Requirements.Count];
+            for (int j = 0; j < values.Length; j++)
+            {
+                GrowerRequirement req = pb.Requirements[j];
+                values[j] = req.IsInternalLimit || req.Kind == null ? 0.0 : req.Response.Evaluate(ctx, Span<double>.Empty);
+            }
+            return values;
         }
 
         /// <summary>Cut at ξ = 0.5, re-solve the 0/1 design, check requirements, connectivity and spikes.</summary>
@@ -855,12 +987,15 @@ namespace FluidForge.Solvers.Fem.Topology
             foreach (int a in pb.FreeIndex) gray += 4.0 * xi[a] * (1.0 - xi[a]);
             gray = 100.0 * gray / pb.FreeIndex.Length;
 
-            double compliance = 0.0, eqErr = 0.0;
+            double compliance = 0.0, eqErr = 0.0, maxDisp2 = 0.0;
             TopologyMechanics cm = acc.CutMechanics;
             for (int k = 0; k < pb.LoadCases.Count; k++)
             {
                 double c = 0.0;
                 for (int i = 0; i < cm.Force[k].Length; i++) c += cm.Force[k][i] * cm.Results[k].Displacement[i];
+                double[] u = cm.Results[k].Displacement;
+                for (int i = 0; i + 2 < u.Length; i += 3)
+                    maxDisp2 = Math.Max(maxDisp2, u[i] * u[i] + u[i + 1] * u[i + 1] + u[i + 2] * u[i + 2]);
                 compliance += pb.LoadCases[k].Weight * c;
                 eqErr = Math.Max(eqErr, cm.Results[k].EquilibriumError);
                 string prefix = pb.LoadCases.Count > 1 ? "TopoOpt_LC_" + GrowerProblem.SafeName(pb.LoadCases[k].Name) + "_" : "TopoOpt_";
@@ -904,6 +1039,15 @@ namespace FluidForge.Solvers.Fem.Topology
             metrics["TopoOpt_RepulsionMu"] = pb.VolumeResponse.RepulsionMu;
             metrics["TopoOpt_LinearSolves"] = pb.Mechanics.TotalSolves;
             metrics["TopoOpt_SolverIterations"] = pb.Mechanics.TotalIterations;
+            // grower prediction of the 0/1 design (largest nodal displacement magnitude over all load cases, mm): the feedback
+            // loop compares it with CalculiX to learn the grower's model error (WP 7.5-FEM.2B)
+            metrics["TopoOpt_MaxDisplacementMm"] = Math.Sqrt(maxDisp2);
+            metrics["TopoOpt_WarmStart"] = _config.InitialDesignX != null ? 1 : 0;
+            metrics["TopoOpt_InitialPenalty"] = InitialPenalty;
+            metrics["TopoOpt_InitialBeta"] = InitialBeta;
+            metrics["TopoOpt_ReinforcedVoxels"] = ReinforcedVoxels;
+            metrics["TopoOpt_ComplianceLimitScale"] = _config.ComplianceLimitScale;
+            metrics["TopoOpt_DisplacementLimitScale"] = _config.DisplacementLimitScale;
 
             var messages = new List<string>(_messages);
             string status;

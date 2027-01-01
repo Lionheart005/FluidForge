@@ -163,5 +163,13 @@ namespace FluidForge.Core.Workflow
 
         /// <summary>When true, computes Pareto optimality and ranks output candidates after evaluation.</summary>
         public bool ComputeFinalRanking { get; set; } = false;
+
+        /// <summary>
+        /// WP 7.5-FEM.2B: optional CalculiX → grower feedback loop of an <see cref="WorkflowStepType.Evaluate"/> step that
+        /// checks topology-optimized parts. When enabled, the step re-runs the topology and reconstruction steps with adjusted
+        /// limits, local reinforcement and warm starts until CalculiX confirms the requirements (max. 3 corrections per form,
+        /// then one repulsion form). <c>null</c> = single evaluation (default).
+        /// </summary>
+        public TopologyFeedbackConfig? FeedbackLoop { get; set; }
     }
 }

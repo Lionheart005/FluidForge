@@ -396,6 +396,13 @@ namespace FluidForge.Core.Workflow
                 availableArtifactsByStep[stepId] = outgoingArtifacts;
             }
 
+            // WP 7.5-FEM.2B: CalculiX → grower feedback loop (Evaluate steps only, resolvable topology / reconstruction steps).
+            foreach (WorkflowStepConfig step in stepsToInspect)
+            {
+                if (step.FeedbackLoop != null)
+                    ValidateFeedbackLoop(step, stepById, result);
+            }
+
             // Phase 5.1 WP7: every preset-owned override is visible as a warning.
             foreach (PresetOverrideSummary ov in result.PresetOverrides)
             {
@@ -428,6 +435,46 @@ namespace FluidForge.Core.Workflow
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.2B: <see cref="WorkflowStepConfig.FeedbackLoop"/> is only valid on an <c>Evaluate</c> step; when enabled,
+        /// its topology step must be an upstream <c>TopologyOptimize</c> step and its reconstruction step a <c>Transform</c>
+        /// step between the two; every number must lie in its range.
+        /// </summary>
+        private static void ValidateFeedbackLoop(
+            WorkflowStepConfig step, IReadOnlyDictionary<string, WorkflowStepConfig> stepById, WorkflowValidationResult result)
+        {
+            string stepId = step.Id.Trim();
+            TopologyFeedbackConfig fb = step.FeedbackLoop!;
+            void Error(string message) => result.Diagnostics.Add(new WorkflowDiagnostic(
+                WorkflowDiagnosticSeverity.Error, "WF_FEEDBACK_LOOP_INVALID", stepId, $"FeedbackLoop of step '{stepId}': {message}"));
+
+            if (step.Type != WorkflowStepType.Evaluate)
+            {
+                Error($"only an Evaluate step (the structural check) can drive the topology feedback loop, not a {step.Type} step.");
+                return;
+            }
+            if (!(fb.RequiredSafetyFactor > 0.0) || !double.IsFinite(fb.RequiredSafetyFactor))
+                Error("RequiredSafetyFactor must be finite and > 0.");
+            if (fb.AllowedDisplacementMm is double u && !(u > 0.0 && double.IsFinite(u)))
+                Error("AllowedDisplacementMm must be finite and > 0 when set.");
+            if (fb.MaxCorrections < 0 || fb.MaxCorrections > 20)
+                Error("MaxCorrections must lie in [0, 20].");
+            if (fb.MaxRepulsionForms < 0 || fb.MaxRepulsionForms > 5)
+                Error("MaxRepulsionForms must lie in [0, 5].");
+            if (!(fb.OversizedSafetyFactorMultiplier > 1.0) || !double.IsFinite(fb.OversizedSafetyFactorMultiplier))
+                Error("OversizedSafetyFactorMultiplier must be finite and > 1.");
+            if (!(fb.HotSpotConcentrationRatio > 1.0) || !double.IsFinite(fb.HotSpotConcentrationRatio))
+                Error("HotSpotConcentrationRatio must be finite and > 1.");
+            if (fb.ReinforcementRadiusMm is double r && !(r > 0.0 && double.IsFinite(r)))
+                Error("ReinforcementRadiusMm must be finite and > 0 when set.");
+            if (fb.TimeoutSeconds is double t && !(t > 0.0 && double.IsFinite(t)))
+                Error("TimeoutSeconds must be finite and > 0 when set.");
+            if (!fb.Enabled) return;
+
+            if (!TopologyFeedbackOrchestrator.TryResolveSteps(step, stepById, out _, out _, out string? problem))
+                Error(problem ?? "the topology step could not be resolved.");
         }
 
         private static void ValidateStepReference(

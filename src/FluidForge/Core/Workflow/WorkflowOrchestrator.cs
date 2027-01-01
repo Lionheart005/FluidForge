@@ -222,7 +222,10 @@ namespace FluidForge.Core.Workflow
                             break;
 
                         case WorkflowStepType.Evaluate:
-                            output = ExecuteEvaluateStep(step, project, ResolveStepContext(step, baseContext), stepDir, result.StepOutputs, activePins, resume);
+                            output = step.FeedbackLoop?.Enabled == true
+                                ? ExecuteFeedbackEvaluateStep(step, project, baseContext, ResolveStepContext(step, baseContext), stepDir,
+                                    validation.TopologicalOrder, result.StepOutputs, activePins, resume)
+                                : ExecuteEvaluateStep(step, project, ResolveStepContext(step, baseContext), stepDir, result.StepOutputs, activePins, resume);
                             break;
 
                         default:
@@ -696,6 +699,155 @@ namespace FluidForge.Core.Workflow
             };
         }
 
+        /// <summary>
+        /// WP 7.5-FEM.2B: Evaluate step with <see cref="WorkflowStepConfig.FeedbackLoop"/>. Every incoming (grown and
+        /// reconstructed) candidate is checked by CalculiX; <see cref="TopologyFeedbackOrchestrator"/> then re-runs the topology
+        /// and reconstruction steps with the CalculiX feedback until the requirements hold, and the best verified design is
+        /// returned. Loop evaluations use the single production mesh; reinforcement decisions and accepted designs run the
+        /// full h vs. h/1.5 check. Writes <c>topology_feedback_journal.json</c> into the step directory.
+        /// </summary>
+        private CandidateCollection ExecuteFeedbackEvaluateStep(
+            WorkflowStepConfig step,
+            IProjectDefinition project,
+            ProjectContext baseContext,
+            ProjectContext stepContext,
+            string stepDir,
+            IReadOnlyList<WorkflowStepConfig> allSteps,
+            Dictionary<string, CandidateCollection> stepOutputs,
+            IArtifactPinRegistry pinRegistry,
+            bool resume)
+        {
+            string stepId = step.Id.Trim();
+            TopologyFeedbackConfig fb = step.FeedbackLoop!;
+            var stepById = new Dictionary<string, WorkflowStepConfig>(StringComparer.OrdinalIgnoreCase);
+            foreach (WorkflowStepConfig s in allSteps) stepById[s.Id.Trim()] = s;
+            if (!TopologyFeedbackOrchestrator.TryResolveSteps(step, stepById, out WorkflowStepConfig? topoStep, out WorkflowStepConfig? reconStep, out string? problem))
+                throw new InvalidOperationException($"{OutputConventions.ConfigTag} FeedbackLoop of step '{stepId}': {problem}");
+
+            ITopologyOptimizer optimizer = _topologyOptimizerRegistry.Resolve((topoStep!.Backend ?? string.Empty).Trim(), baseContext)
+                ?? throw new InvalidOperationException(
+                    $"{OutputConventions.ErrorTag} FeedbackLoop of step '{stepId}' could not resolve topology backend '{topoStep.Backend}'.");
+            IVariantTransformer? reconstructor = null;
+            if (reconStep != null)
+            {
+                string name = (reconStep.Transformer ?? string.Empty).Trim();
+                reconstructor = _transformerRegistry.Resolve(name, baseContext)
+                    ?? (project as IWorkflowProjectDefinition)?.CreateTransformer(name, baseContext)
+                    ?? throw new InvalidOperationException(
+                        $"{OutputConventions.ErrorTag} FeedbackLoop of step '{stepId}' could not resolve reconstruction transformer '{name}'.");
+            }
+
+            List<CandidateRecord> topologyInputs = GetInputCandidates(topoStep, stepOutputs);
+            List<CandidateRecord> incoming = GetInputCandidates(step, stepOutputs);
+
+            WorkflowControllerSession session = _controllerFactory.CreateForStep(project, stepContext, step, stepDir, pinRegistry, resume);
+            session.Controller.PinRegistry = pinRegistry;
+
+            var outputs = new List<CandidateRecord>(incoming.Count);
+            var journals = new List<TopologyFeedbackResult>(incoming.Count);
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                CandidateRecord designed = incoming[i];
+                CandidateRecord? source = topologyInputs.FirstOrDefault(c => string.Equals(c.CandidateId, designed.CandidateId, StringComparison.Ordinal));
+                if (source == null)
+                    throw new InvalidOperationException(
+                        $"{OutputConventions.ErrorTag} FeedbackLoop of step '{stepId}': candidate '{designed.CandidateId}' has no input in topology step '{topoStep.Id}'.");
+
+                int iter = designed.Iteration > 0 ? designed.Iteration : 1;
+                int varIdx = designed.Variant > 0 ? designed.Variant : i + 1;
+                CandidateRecord Evaluate(CandidateRecord candidate, bool requireFullConvergenceCheck)
+                    => EvaluateFeedbackCandidate(session, stepContext, step, candidate, iter, varIdx, requireFullConvergenceCheck);
+
+                string candidateDir = Path.Combine(stepDir, "feedback", SanitizeSegment(designed.CandidateId));
+                var loop = new TopologyFeedbackOrchestrator(fb, optimizer, topoStep, reconstructor, reconStep, baseContext, Evaluate, candidateDir);
+                TopologyFeedbackResult feedback = loop.Run(source, designed);
+                journals.Add(feedback);
+
+                CandidateRecord best = feedback.BestCandidate ?? designed.Clone();
+                if (feedback.BestCandidate == null)
+                {
+                    best.SimulationFailed = true;
+                    TopologyFeedbackOrchestrator.AnnotateCandidate(best, feedback);
+                }
+                best.SourceStepId = stepId;
+                if (!string.IsNullOrWhiteSpace(designed.CandidateId)) best.CandidateId = designed.CandidateId;
+                best.OriginStepId = designed.OriginStepId;
+                outputs.Add(best);
+            }
+
+            TopologyFeedbackOrchestrator.WriteJournal(Path.Combine(stepDir, TopologyFeedbackOrchestrator.JournalFileName), journals);
+
+            if (outputs.Count > 0 && outputs.All(c => c.SimulationFailed))
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ErrorTag} Evaluate step '{stepId}' failed: no candidate produced an evaluated design in the topology feedback loop. "
+                    + $"See '{JsonConfigLoader.Label(Path.Combine(stepDir, TopologyFeedbackOrchestrator.JournalFileName))}'.");
+
+            session.Journal?.MarkCompleted();
+            session.OnCompleted?.Invoke();
+
+            return new CandidateCollection
+            {
+                StepId = stepId,
+                StepType = WorkflowStepType.Evaluate.ToString(),
+                GeneratedUtc = DateTime.UtcNow,
+                Candidates = outputs
+            };
+        }
+
+        /// <summary>
+        /// Evaluator callback of the feedback loop: one CalculiX evaluation of <paramref name="candidate"/> through the step's
+        /// controller. <paramref name="requireFullConvergenceCheck"/> = false runs the single production mesh (WP 7.5-FEM.3A loop
+        /// mode), true the full h vs. h/1.5 check with singularity detection. Every call gets its own run tag (form, cycle,
+        /// mesh mode), so evaluations never share meshes, case directories or journal entries.
+        /// </summary>
+        private static CandidateRecord EvaluateFeedbackCandidate(
+            WorkflowControllerSession session, ProjectContext stepContext, WorkflowStepConfig step, CandidateRecord candidate,
+            int iteration, int variant, bool requireFullConvergenceCheck)
+        {
+            var parameters = new Dictionary<string, float>(stepContext.Project.BaseParameters, StringComparer.Ordinal);
+            foreach (var kvp in candidate.Parameters) parameters[kvp.Key] = kvp.Value;
+            string form = candidate.Metadata.GetValueOrDefault(TopologyFeedbackOrchestrator.FormMetadataKey) ?? "0";
+            string cycle = candidate.Metadata.GetValueOrDefault(TopologyFeedbackOrchestrator.CycleMetadataKey) ?? "0";
+            string tag = $"FbF{form}C{cycle}{(requireFullConvergenceCheck ? "Full" : "")}";
+
+            SimulationContext sim = session.SimulationContext;
+            bool previous = sim.DeferFemConvergenceToVerification;
+            sim.DeferFemConvergenceToVerification = !requireFullConvergenceCheck;
+            ModelRecord record;
+            try
+            {
+                record = session.Controller.EvaluateVariant(
+                    parameters, iteration, variant, evaluateFitness: true,
+                    seedArtifacts: candidate.Artifacts, seedMetrics: candidate.Metrics, customTag: tag);
+            }
+            finally
+            {
+                sim.DeferFemConvergenceToVerification = previous;
+            }
+
+            CandidateRecord updated = CandidateRecord.FromModelRecord(record, step.Id.Trim());
+            updated.CandidateId = candidate.CandidateId;
+            updated.OriginStepId = candidate.OriginStepId;
+            if (step.PreserveArtifacts)
+                foreach (var kvp in candidate.Artifacts)
+                    updated.Artifacts.TryAdd(kvp.Key, kvp.Value);
+            foreach (var kvp in candidate.Metrics)
+                updated.Metrics.TryAdd(kvp.Key, kvp.Value);
+            foreach (var kvp in candidate.Metadata)
+                updated.Metadata[kvp.Key] = kvp.Value;
+            updated.Metadata["TopologyFeedbackMeshCheck"] = requireFullConvergenceCheck ? "h vs. h/1.5" : "single production mesh";
+            return updated;
+        }
+
+        private static string SanitizeSegment(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "candidate";
+            char[] invalid = Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder(raw.Length);
+            foreach (char c in raw.Trim()) sb.Append(Array.IndexOf(invalid, c) >= 0 || c == '/' || c == '\\' || c == ':' ? '_' : c);
+            return sb.ToString();
+        }
+
         internal static List<CandidateRecord> GetInputCandidates(
             WorkflowStepConfig step,
             Dictionary<string, CandidateCollection> stepOutputs)
@@ -1003,6 +1155,8 @@ namespace FluidForge.Core.Workflow
             if (step.DiversityWeight.Equals(defaults.DiversityWeight)) obj.Remove(nameof(WorkflowStepConfig.DiversityWeight));
             if (string.Equals(step.DiversityFeaturePrefix, defaults.DiversityFeaturePrefix, StringComparison.Ordinal))
                 obj.Remove(nameof(WorkflowStepConfig.DiversityFeaturePrefix));
+            // WP 7.5-FEM.2B: omitted while unset, so hashes in existing workflow-state.json files stay valid
+            if (step.FeedbackLoop == null) obj.Remove(nameof(WorkflowStepConfig.FeedbackLoop));
 
             if (!legacy)
             {

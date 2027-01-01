@@ -38,7 +38,8 @@ namespace FluidForge.Solvers.Fem
 
         private static readonly JsonSerializerOptions SummaryJsonOptions = new()
         {
-            WriteIndented = true
+            WriteIndented = true,
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
         };
 
         private readonly FemOptions? _femOptionsOverride;
@@ -166,8 +167,18 @@ namespace FluidForge.Solvers.Fem
                 ? ThinWallPolicy.Warn
                 : ThinWallPolicy.Error;
 
+            // WP 7.5-FEM.2B: CalculiX feedback (limit scales, reinforcement spheres in world mm, warm start, repulsion)
+            TopologyFeedback? feedback = request.Feedback;
+            IReadOnlyList<(double X, double Y, double Z, double RadiusMm)>? reinforcement = feedback?.ReinforcementRegions is { Count: > 0 } fbRegions
+                ? fbRegions.Select(r => (r.XMm, r.YMm, r.ZMm, r.RadiusMm)).ToList()
+                : null;
+
             var growerConfig = new GrowerConfig
             {
+                ComplianceLimitScale = feedback?.ComplianceLimitScale ?? 1.0,
+                DisplacementLimitScale = feedback?.DisplacementLimitScale ?? 1.0,
+                WarmStartBeta = feedback?.WarmStartBeta ?? GrowerConfig.DefaultWarmStartBeta,
+                ReinforcementRegions = reinforcement,
                 PrinterProcess = process,
                 LineWidthMm = lineWidthMm,
                 MinMemberSizeMm = explicitMinThicknessMm,
@@ -246,7 +257,25 @@ namespace FluidForge.Solvers.Fem
                 foreach (string w in lc.Warnings)
                     SimulationLog.Warning($"[TOPOPT] {w}");
 
+            if (feedback != null)
+            {
+                double[]? warmX = null, previousXi = null;
+                if (!string.IsNullOrWhiteSpace(feedback.WarmStartFieldPath))
+                    warmX = LoadActiveField(feedback.WarmStartFieldPath, grid, designVariables: true);
+                if (!string.IsNullOrWhiteSpace(feedback.RepulsionFieldPath))
+                    previousXi = LoadActiveField(feedback.RepulsionFieldPath, grid, designVariables: false);
+                growerConfig = growerConfig with { InitialDesignX = warmX, PreviousPrintedDensity = previousXi };
+                string start = warmX != null
+                    ? FormattableString.Invariant($"warm start (p = {growerConfig.Penalty:G3}, beta = {feedback.WarmStartBeta:G3})")
+                    : "cold start";
+                string repulsion = previousXi != null ? FormattableString.Invariant($", repulsion mu = {growerConfig.RepulsionMu:G3}") : "";
+                SimulationLog.Detail(FormattableString.Invariant(
+                    $"[TOPOPT] Feedback form {feedback.FormIndex} cycle {feedback.CycleIndex}: compliance x {feedback.ComplianceLimitScale:G5}, displacement x {feedback.DisplacementLimitScale:G5}, {feedback.ReinforcementRegions.Count} reinforcement sphere(s), {start}{repulsion}."));
+            }
+
             var engine = new NativeGrowerEngine(grid, element, loadCases, growerConfig, derived);
+            if (reinforcement != null)
+                SimulationLog.Detail($"[TOPOPT] Feedback reinforcement: {engine.ReinforcedVoxels} design voxel(s) fixed to solid.");
             NativeGrowerResult growerResult = engine.Run();
 
             // 5. Export neutral binary density field (field.topopt.field), ZLib-compressed .vti (field.topopt.density),
@@ -303,6 +332,8 @@ namespace FluidForge.Solvers.Fem
                 ["FilterRadiusMm"] = growerResult.Settings.FilterRadiusMm,
                 ["BridgeLengthMm"] = growerResult.Settings.BridgeLengthMm,
                 ["DroppedPivots"] = growerResult.DroppedPivots,
+                ["Feedback"] = feedback,
+                ["ReinforcedVoxels"] = engine.ReinforcedVoxels,
                 ["Metrics"] = growerResult.Metrics,
                 ["Messages"] = growerResult.Messages
             };
@@ -328,6 +359,42 @@ namespace FluidForge.Solvers.Fem
             output.Metrics["TopoOpt_VoxelSizeGuardViolated"] = voxelGuardViolated ? 1f : 0f;
 
             return output;
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.2B: reads a density field of an earlier run on the same grid and returns its design variables x
+        /// (<paramref name="designVariables"/> = true, warm start) or its printed density ξ (false, repulsion) in active voxel
+        /// order. The grid (dimensions, voxel size, origin, build rotation) must match exactly; otherwise a warm start would
+        /// silently mix two different designs.
+        /// </summary>
+        internal static double[] LoadActiveField(string path, VoxelGrid grid, bool designVariables)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+            ArgumentNullException.ThrowIfNull(grid);
+            string purpose = designVariables ? "warm-start" : "repulsion";
+            if (!File.Exists(path))
+                throw new FileNotFoundException($"{OutputConventions.ErrorTag} Feedback {purpose} density field '{path}' does not exist.", path);
+            VoxelDensityField field = VoxelDensityField.Read(path);
+
+            double h = grid.VoxelSizeMm;
+            bool sameDims = field.Nx == grid.Nx && field.Ny == grid.Ny && field.Nz == grid.Nz;
+            bool sameSize = Math.Abs(field.VoxelSizeMm - h) <= 1e-9 * Math.Max(1.0, h);
+            bool sameOrigin = field.OriginMm.Length == 3 && Enumerable.Range(0, 3).All(d => Math.Abs(field.OriginMm[d] - grid.Origin[d]) <= 1e-6 * Math.Max(1.0, h));
+            double[] rotation = VoxelDensityField.FlattenRotation(grid.BuildRotation);
+            bool sameRotation = field.BuildRotation.Length == rotation.Length
+                && field.BuildRotation.Zip(rotation).All(p => Math.Abs(p.First - p.Second) <= 1e-9);
+            if (!(sameDims && sameSize && sameOrigin && sameRotation))
+                throw new InvalidOperationException(FormattableString.Invariant(
+                    $"[CONFIG] Feedback {purpose} density field '{path}' ({field.Nx} x {field.Ny} x {field.Nz} voxels, h = {field.VoxelSizeMm:G6} mm) does not match the grower grid ")
+                    + FormattableString.Invariant($"({grid.Nx} x {grid.Ny} x {grid.Nz} voxels, h = {h:G6} mm) in dimensions, voxel size, origin or build direction."));
+
+            float[]? source = designVariables ? field.DesignVariableX : field.PrintedDensity;
+            if (source == null)
+                throw new InvalidOperationException($"[CONFIG] Feedback warm-start density field '{path}' carries no design variables x (DesignVariableX).");
+            var values = new double[grid.ActiveElementCount];
+            int[] active = grid.ActiveElements;
+            for (int a = 0; a < active.Length; a++) values[a] = source[active[a]];
+            return values;
         }
 
         /// <summary>

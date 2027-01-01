@@ -649,9 +649,12 @@ namespace FluidForge.Core
             int variant,
             bool evaluateFitness = true,
             IReadOnlyDictionary<string, string>? seedArtifacts = null,
-            IReadOnlyDictionary<string, float>? seedMetrics = null)
+            IReadOnlyDictionary<string, float>? seedMetrics = null,
+            string? customTag = null)
         {
-            ModelRecord record = RunPipeline(parameters, iteration, variant, seedArtifacts: seedArtifacts, seedMetrics: seedMetrics);
+            // customTag (WP 7.5-FEM.2B): repeated evaluations of the same candidate (feedback cycles) get their own run tag,
+            // so meshes, case directories and journal entries of different cycles never collide or replay each other.
+            ModelRecord record = RunPipeline(parameters, iteration, variant, customTag: customTag, seedArtifacts: seedArtifacts, seedMetrics: seedMetrics);
             if (evaluateFitness && !record.SimulationFailed)
             {
                 _optimizer.EvaluateAndSelectBest(new List<ModelRecord> { record }, _context);

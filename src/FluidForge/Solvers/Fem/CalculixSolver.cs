@@ -147,6 +147,14 @@ namespace FluidForge.Solvers.Fem
             };
             if (parsed.MaxVonMisesIpMPa.HasValue)
                 summary["Fem_MaxVonMisesIpMPa"] = parsed.MaxVonMisesIpMPa.Value;
+            // WP 7.5-FEM.2B: world position of the governing peak (singular nodes excluded) for the topology feedback loop
+            (double X, double Y, double Z)? peak = CalculixResultParser.FindPeakStressLocation(parsed, reported.Nodes);
+            if (peak is { } pk)
+            {
+                summary["Fem_PeakStressX"] = pk.X;
+                summary["Fem_PeakStressY"] = pk.Y;
+                summary["Fem_PeakStressZ"] = pk.Z;
+            }
             if (reported.PressureMapForceError.HasValue)
                 summary["Fem_PressureMapForceErr"] = reported.PressureMapForceError.Value;
             if (reported.PressureMapMomentError.HasValue)
@@ -235,6 +243,18 @@ namespace FluidForge.Solvers.Fem
                     record.PassiveParameters[$"Fem_ModeFreqHz_{m + 1}"] = (float)parsed.ModalFrequenciesHz[m];
             }
             record.PassiveParameters["Fem_VonMisesP99MPa"] = (float)parsed.VonMisesP99MPa;
+            if (peak is { } peakMm)
+            {
+                record.PassiveParameters["Fem_PeakStressX"] = (float)peakMm.X;
+                record.PassiveParameters["Fem_PeakStressY"] = (float)peakMm.Y;
+                record.PassiveParameters["Fem_PeakStressZ"] = (float)peakMm.Z;
+            }
+            else
+            {
+                record.PassiveParameters.Remove("Fem_PeakStressX");
+                record.PassiveParameters.Remove("Fem_PeakStressY");
+                record.PassiveParameters.Remove("Fem_PeakStressZ");
+            }
             record.PassiveParameters["Fem_VonMisesPNormMPa"] = (float)parsed.VonMisesPNormMPa;
             record.PassiveParameters["Fem_ComplianceNmm"] = (float)parsed.ComplianceNmm;
             record.PassiveParameters["Fem_StrainEnergyJ"] = (float)parsed.StrainEnergyJ;

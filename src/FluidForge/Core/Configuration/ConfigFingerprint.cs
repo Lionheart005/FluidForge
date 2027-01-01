@@ -51,7 +51,12 @@ namespace FluidForge.Core
         public static readonly IReadOnlyList<string> ExcludedSolverKeys = new[] { "TimeoutSeconds", "KeepMeshIntermediates", "MaxElements" };
 
         /// <summary>One hash per section (<c>simulation.json</c>, <c>project.json</c>, <c>solvers/su2.json</c>, ...).</summary>
-        public static SortedDictionary<string, string> Sections(ProjectContext context)
+        /// <param name="context">Loaded project configuration.</param>
+        /// <param name="workflowFile">
+        /// Optional explicit workflow file (<c>--workflow &lt;path&gt;</c>, absolute or relative to the project directory);
+        /// <c>null</c> = <c>&lt;ProjectDirectory&gt;/workflow.json</c> (same convention as <c>SpecificationFingerprinter</c>).
+        /// </param>
+        public static SortedDictionary<string, string> Sections(ProjectContext context, string? workflowFile = null)
         {
             var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
 
@@ -65,7 +70,7 @@ namespace FluidForge.Core
                 result[section.Key] = Hash(values?.ToJsonString() ?? "null");
             }
 
-            AddNativeGrowerSalt(context, result);
+            AddNativeGrowerSalt(context, result, workflowFile);
             return result;
         }
 
@@ -84,18 +89,34 @@ namespace FluidForge.Core
         /// Formulation salt of the native C# grower (WP 7.5-FEM.2b/2c) for the project's <c>workflow.json</c>, or
         /// <c>null</c> without a <c>TopologyOptimize</c> step on a native grower backend. Distinguishes least material from
         /// fixed volume per step, so <c>--resume</c> never mixes old Python fixed-volume results with native grower results.
+        /// <paramref name="workflowFile"/> is the explicit <c>--workflow</c> path (absolute, or relative to the working
+        /// directory or the project directory); <c>null</c> = <c>&lt;ProjectDirectory&gt;/workflow.json</c>. A workflow file that
+        /// exists but cannot be parsed logs a clear warning (the salt is then omitted) instead of being skipped silently.
         /// </summary>
-        public static string? NativeGrowerSalt(ProjectContext context)
+        public static string? NativeGrowerSalt(ProjectContext context, string? workflowFile = null)
         {
-            string? dir = context.ProjectDirectory;
-            if (string.IsNullOrEmpty(dir)) return null;
-            string path = System.IO.Path.Combine(dir, "workflow.json");
-            if (!System.IO.File.Exists(path)) return null;
+            string? path = ResolveWorkflowPath(context.ProjectDirectory, workflowFile);
+            if (path == null || !System.IO.File.Exists(path)) return null;
 
             JsonNode? root;
-            try { root = JsonNode.Parse(System.IO.File.ReadAllText(path), documentOptions: new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true }); }
-            catch (System.Text.Json.JsonException) { return null; }
-            if (root?["Steps"] is not JsonArray steps) return null;
+            try
+            {
+                root = JsonNode.Parse(System.IO.File.ReadAllText(path), documentOptions: new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or System.IO.IOException or UnauthorizedAccessException)
+            {
+                SimulationLog.Warning(
+                    $"{OutputConventions.ConfigTag} Workflow file '{path}' could not be read for the native grower formulation fingerprint ({ex.Message}); "
+                    + $"the '{NativeGrowerSection}' salt is omitted, so --resume cannot tell native least-material from fixed-volume grower results.");
+                return null;
+            }
+            if (root?["Steps"] is not JsonArray steps)
+            {
+                if (root is not JsonObject)
+                    SimulationLog.Warning(
+                        $"{OutputConventions.ConfigTag} Workflow file '{path}' is not a JSON object; the '{NativeGrowerSection}' fingerprint salt is omitted.");
+                return null;
+            }
 
             var salts = new List<string>();
             foreach (JsonNode? step in steps)
@@ -110,10 +131,27 @@ namespace FluidForge.Core
             return salts.Count == 0 ? null : string.Join(";", salts);
         }
 
-        private static void AddNativeGrowerSalt(ProjectContext context, IDictionary<string, string> sections)
+        private static void AddNativeGrowerSalt(ProjectContext context, IDictionary<string, string> sections, string? workflowFile)
         {
-            string? salt = NativeGrowerSalt(context);
+            string? salt = NativeGrowerSalt(context, workflowFile);
             if (salt != null) sections[NativeGrowerSection] = Hash(salt);
+        }
+
+        /// <summary>
+        /// Workflow file of the fingerprint: an explicit path as given (when it exists) or relative to the project directory;
+        /// otherwise <c>&lt;ProjectDirectory&gt;/workflow.json</c>.
+        /// </summary>
+        internal static string? ResolveWorkflowPath(string? projectDirectory, string? workflowFile)
+        {
+            if (!string.IsNullOrWhiteSpace(workflowFile))
+            {
+                string trimmed = workflowFile.Trim();
+                if (System.IO.File.Exists(trimmed) || System.IO.Path.IsPathRooted(trimmed) || string.IsNullOrEmpty(projectDirectory))
+                    return trimmed;
+                string projectRelative = System.IO.Path.Combine(projectDirectory, trimmed);
+                return System.IO.File.Exists(projectRelative) ? projectRelative : trimmed;
+            }
+            return string.IsNullOrEmpty(projectDirectory) ? null : System.IO.Path.Combine(projectDirectory, "workflow.json");
         }
 
         /// <summary>
@@ -139,7 +177,7 @@ namespace FluidForge.Core
         /// Fingerprint as computed before WP 7.5.5 (only <c>RandomSeed</c> excluded). Used by <see cref="RunResume"/> to keep
         /// journals written by older versions resumable (e.g. FEM sections, whose <c>TimeoutSeconds</c> was always hashed).
         /// </summary>
-        public static SortedDictionary<string, string> LegacySections(ProjectContext context)
+        public static SortedDictionary<string, string> LegacySections(ProjectContext context, string? workflowFile = null)
         {
             var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
             JsonObject built = EffectiveConfigWriter.Build(context);
@@ -153,7 +191,7 @@ namespace FluidForge.Core
                 result[section.Key] = Hash(values?.ToJsonString() ?? "null");
             }
             // the salt applies to the legacy fallback too, so an old journal can never match via this path
-            AddNativeGrowerSalt(context, result);
+            AddNativeGrowerSalt(context, result, workflowFile);
             return result;
         }
 

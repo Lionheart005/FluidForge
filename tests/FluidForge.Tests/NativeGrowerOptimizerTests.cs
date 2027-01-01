@@ -145,6 +145,34 @@ namespace FluidForge.Tests
             Assert.True(sw.Elapsed.TotalSeconds < 30, "the check must run before the MMA loop, not after MaxIterations");
         }
 
+        [Fact]
+        public void Self_Weight_Of_The_Solid_Design_Space_Does_Not_Abort_The_Feasibility_Check()
+        {
+            // WP 7.5-FEM.2B carry-over: heavy self-weight (−10⁸ mm/s²) makes the 100 % solid block sag more than the limit,
+            // although the external tip load alone is well within it. A lighter design carries less of its own weight, so the
+            // pre-check must only use the external loads and let the MMA run.
+            GrowerCase external = Cantilever(12, 6, 6, 1.0);
+            GrowerCase heavy = Cantilever(12, 6, 6, 1.0, gravityMmS2: new[] { 0.0, 0.0, -1e8 });
+            Assert.True(heavy.LoadCases[0].HasSelfWeight);
+            double uExternal = SolidTipDisplacement(external);
+            double uWithWeight = SolidTipDisplacement(heavy);
+            double limit = 1.2 * uExternal;
+            _output.WriteLine(Inv($"solid tip displacement: external {uExternal:G5} mm, with self-weight {uWithWeight:G5} mm, limit {limit:G5} mm"));
+            Assert.True(uWithWeight > limit, "test setup: the solid's own weight must violate the limit");
+
+            var log = new List<string>();
+            var cfg = new GrowerConfig { MinMemberSizeMm = 3.0, AllowedDisplacementMm = limit, MaxIterations = 6, Log = log.Add };
+            NativeGrowerResult r = new NativeGrowerEngine(heavy.Grid, heavy.Element, heavy.LoadCases, cfg).Run(); // must not throw
+            Assert.Equal(6, r.Iterations);
+            Assert.Contains(log, l => l.Contains("external loads only", StringComparison.Ordinal));
+
+            // a limit the external loads alone already break is still rejected up front (with self-weight on)
+            var infeasible = new GrowerConfig { MinMemberSizeMm = 3.0, AllowedDisplacementMm = 0.5 * uExternal, MaxIterations = 6 };
+            var ex = Assert.Throws<InvalidOperationException>(() => new NativeGrowerEngine(heavy.Grid, heavy.Element, heavy.LoadCases, infeasible).Run());
+            Assert.Contains("not feasible in this design space", ex.Message);
+            Assert.Contains("external loads alone", ex.Message);
+        }
+
         // ----------------------------------------------------------------------------------------------------------
         // 3. Connectivity
         // ----------------------------------------------------------------------------------------------------------
@@ -442,7 +470,7 @@ namespace FluidForge.Tests
         private sealed record GrowerCase(VoxelGrid Grid, IncompatibleVoxelElement Element, VoxelLoadCase[] LoadCases);
 
         /// <summary>Clamped wall at x = 0, tip load −Z on a 4 × 4 mm patch at the middle of the x = L face.</summary>
-        private static GrowerCase Cantilever(int nx, int ny, int nz, double h, double[]? buildDirection = null, double forceN = 100.0)
+        private static GrowerCase Cantilever(int nx, int ny, int nz, double h, double[]? buildDirection = null, double forceN = 100.0, double[]? gravityMmS2 = null)
         {
             double L = nx * h, B = ny * h, T = nz * h;
             VoxelGrid grid = buildDirection == null
@@ -459,7 +487,8 @@ namespace FluidForge.Tests
                 {
                     new() { Zone = "wall", Type = FemBoundaryConditionType.Fixed },
                     new() { Zone = "tip", Type = FemBoundaryConditionType.TotalForce, ForceN = new[] { 0.0, 0.0, -forceN } }
-                }
+                },
+                GravityMmS2 = gravityMmS2
             };
             ResolvedFemMaterial mat = Material(Metal);
             VoxelLoadCase load = VoxelBoundaryConditions.BuildLoadCase(grid, lc, zones, mat.DensityTonnePerMm3);

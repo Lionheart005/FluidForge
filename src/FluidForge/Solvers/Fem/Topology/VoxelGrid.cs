@@ -368,6 +368,57 @@ namespace FluidForge.Solvers.Fem.Topology
             BuildFrame.ToWorld(BuildRotation, b[0], b[1], b[2], p);
         }
 
+        /// <summary>World position (mm) of the centre of the active voxel <paramref name="activeIndex"/>.</summary>
+        public void VoxelCenterWorld(int activeIndex, Span<double> p)
+        {
+            int e = ActiveElements[activeIndex];
+            int i = e % Nx, j = e / Nx % Ny, k = e / (Nx * Ny);
+            BuildFrame.ToWorld(BuildRotation,
+                Origin[0] + (i + 0.5) * VoxelSizeMm,
+                Origin[1] + (j + 0.5) * VoxelSizeMm,
+                Origin[2] + (k + 0.5) * VoxelSizeMm, p);
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.2B: the same grid (same active voxels, node numbering and exclusions) with the free design voxels whose
+        /// centre lies inside one of the world spheres <paramref name="regions"/> additionally fixed as NonDesign (solid).
+        /// Only free design voxels are affected: FluidVoid / KeepOut voxels are not active and can never be reinforced.
+        /// Returns this grid unchanged when no voxel is hit.
+        /// </summary>
+        public VoxelGrid WithReinforcement(IReadOnlyList<(double X, double Y, double Z, double RadiusMm)> regions, out int reinforcedVoxels)
+        {
+            ArgumentNullException.ThrowIfNull(regions);
+            reinforcedVoxels = 0;
+            if (regions.Count == 0) return this;
+            foreach (var r in regions)
+                if (!double.IsFinite(r.X) || !double.IsFinite(r.Y) || !double.IsFinite(r.Z) || !double.IsFinite(r.RadiusMm) || r.RadiusMm <= 0.0)
+                    throw new InvalidOperationException("[CONFIG] Reinforcement regions need finite world coordinates and a radius > 0 mm.");
+
+            int n = Nx * Ny * Nz;
+            var nd = new VoxelMask(n);
+            nd.Or(_nonDesign);
+            Span<double> c = stackalloc double[3];
+            for (int a = 0; a < ActiveElements.Length; a++)
+            {
+                if (ActiveNonDesign[a]) continue;
+                VoxelCenterWorld(a, c);
+                foreach (var r in regions)
+                {
+                    double dx = c[0] - r.X, dy = c[1] - r.Y, dz = c[2] - r.Z;
+                    if (dx * dx + dy * dy + dz * dz <= r.RadiusMm * r.RadiusMm)
+                    {
+                        nd[ActiveElements[a]] = true;
+                        reinforcedVoxels++;
+                        break;
+                    }
+                }
+            }
+            if (reinforcedVoxels == 0) return this;
+            var active = new VoxelMask(n);
+            active.Or(_active);
+            return new VoxelGrid(Nx, Ny, Nz, (double[])Origin.Clone(), VoxelSizeMm, BuildRotation, active, nd, _excluded, Warnings);
+        }
+
         /// <summary>
         /// Grid from explicit voxel masks (dense element order). <paramref name="active"/> is intersected with
         /// ¬<paramref name="excluded"/>; <paramref name="nonDesign"/> voxels are forced active.

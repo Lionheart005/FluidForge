@@ -34,13 +34,16 @@ namespace FluidForge.Core.Workflow
     }
 
     /// <summary>
-    /// Input request passed to <see cref="ITopologyOptimizer.Optimize"/>.
+    /// Input request passed to <see cref="ITopologyOptimizer.Optimize"/>. <paramref name="Feedback"/> (WP 7.5-FEM.2B) carries
+    /// the CalculiX feedback of <see cref="TopologyFeedbackOrchestrator"/>: limit scales, reinforcement spheres (world mm),
+    /// warm-start and repulsion density fields; <c>null</c> = a plain first growth.
     /// </summary>
     public sealed record TopologyOptimizationRequest(
         CandidateRecord Candidate,
         WorkflowStepConfig Step,
         string StepWorkingDirectory,
-        ProjectContext ProjectContext);
+        ProjectContext ProjectContext,
+        TopologyFeedback? Feedback = null);
 
     /// <summary>
     /// Pure-Core interface for structural/thermal topology optimization backends.

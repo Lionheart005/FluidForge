@@ -286,7 +286,8 @@ namespace FluidForge.Cli
             SolverStage[] baseStages = definition.CreateStages(context);
             float effectiveVoxelResolution = VoxelResolutionAdvisor.Resolve(context.Simulation, context.Project, baseStages);
 
-            var factory = new CliWorkflowControllerFactory(SolverStageFactory.Default);
+            // WP 7.5-FEM.2B carry-over: the explicit --workflow path reaches the fingerprint salt and the specification tracker.
+            var factory = new CliWorkflowControllerFactory(SolverStageFactory.Default) { WorkflowFile = resolvedPath };
             var orchestrator = new WorkflowOrchestrator(
                 factory,
                 SolverStageFactory.Default,
@@ -371,6 +372,9 @@ namespace FluidForge.Cli
                 _stageFactory = stageFactory;
             }
 
+            /// <summary>Resolved workflow file of this run (explicit <c>--workflow</c> path or <c>workflow.json</c>).</summary>
+            public string? WorkflowFile { get; init; }
+
             public WorkflowControllerSession CreateForStep(
                 IProjectDefinition project,
                 ProjectContext baseContext,
@@ -407,7 +411,7 @@ namespace FluidForge.Cli
                     ? _stageFactory.BuildStages(stepContext, stageDtos)
                     : project.CreateStages(stepContext);
 
-                (int seed, RunJournal? journal, string effectiveConfigHash) = PrepareStepJournal(stepContext, step, stepWorkingDirectory, resume);
+                (int seed, RunJournal? journal, string effectiveConfigHash) = PrepareStepJournal(stepContext, step, stepWorkingDirectory, resume, WorkflowFile);
                 simContext.EffectiveConfigHash = effectiveConfigHash;
 
                 IModelValidator validator = new ChampionValidator(fitness, RunSeed.ForValidator(seed), stepContext.Project.ParameterBounds);
@@ -441,7 +445,7 @@ namespace FluidForge.Cli
 
                 // Phase 6 (6A.5): specification versioning per step working directory; a baseline (run 0) only for
                 // Optimize steps (Evaluate steps re-evaluate given candidates).
-                OptimizeCommand.AttachSpecification(controller, stepContext, stepWorkingDirectory);
+                OptimizeCommand.AttachSpecification(controller, stepContext, stepWorkingDirectory, WorkflowFile);
                 if (step.Type != WorkflowStepType.Optimize) controller.BaselineParameters = null;
 
                 // WP 7.5-FEM.3A: only multi-candidate Optimize steps defer the FEM double-mesh check to ChampionVerification;
@@ -456,9 +460,10 @@ namespace FluidForge.Cli
                 ProjectContext stepContext,
                 WorkflowStepConfig step,
                 string stepWorkingDirectory,
-                bool resume)
+                bool resume,
+                string? workflowFile = null)
             {
-                SortedDictionary<string, string> configurationSections = ConfigFingerprint.Sections(stepContext);
+                SortedDictionary<string, string> configurationSections = ConfigFingerprint.Sections(stepContext, workflowFile);
                 string effectiveConfigHash = ConfigFingerprint.Combine(configurationSections);
                 string simHashNoMaxIter = ConfigFingerprint.SimulationHashWithoutMaxIterations(stepContext);
                 string? projectsRoot = string.IsNullOrEmpty(stepContext.ProjectDirectory)
@@ -477,7 +482,7 @@ namespace FluidForge.Cli
                         source,
                         stepContext.Simulation.MaxIterations,
                         simHashNoMaxIter,
-                        ConfigFingerprint.LegacySections(stepContext));
+                        ConfigFingerprint.LegacySections(stepContext, workflowFile));
                     if (!plan.AlreadyCompleted && plan.Journal != null)
                     {
                         Console.WriteLine(

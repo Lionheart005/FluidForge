@@ -57,6 +57,51 @@
             "type": "boolean",
             "default": true
           },
+          "FeedbackLoop": {
+            "type": "object",
+            "properties": {
+              "AllowedDisplacementMm": {
+                "type": "number"
+              },
+              "Enabled": {
+                "type": "boolean",
+                "default": false
+              },
+              "HotSpotConcentrationRatio": {
+                "type": "number",
+                "default": 1.5
+              },
+              "MaxCorrections": {
+                "type": "integer",
+                "default": 3
+              },
+              "MaxRepulsionForms": {
+                "type": "integer",
+                "default": 1
+              },
+              "OversizedSafetyFactorMultiplier": {
+                "type": "number",
+                "default": 1.5
+              },
+              "ReconstructStepId": {
+                "type": "string"
+              },
+              "ReinforcementRadiusMm": {
+                "type": "number"
+              },
+              "RequiredSafetyFactor": {
+                "type": "number",
+                "default": 1.5
+              },
+              "TimeoutSeconds": {
+                "type": "number"
+              },
+              "TopologyStepId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
           "Filter": {
             "type": "array",
             "items": {

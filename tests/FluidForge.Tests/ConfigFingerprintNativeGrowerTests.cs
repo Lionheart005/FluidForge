@@ -55,6 +55,51 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void Explicit_Workflow_Path_With_Custom_File_Name_Carries_The_Salt()
+        {
+            // --workflow <path>: a project without workflow.json but with a custom-named workflow file
+            ProjectContext ctx = Load(null);
+            string custom = Path.Combine(ctx.ProjectDirectory!, "workflow_feedback_variant.json");
+            File.WriteAllText(custom, Workflow(", \"TargetVolumeFraction\": 0.3"));
+
+            Assert.Null(ConfigFingerprint.NativeGrowerSalt(ctx));
+            Assert.Equal("Topo=" + ConfigFingerprint.NativeGrowerFixedVolumeSalt, ConfigFingerprint.NativeGrowerSalt(ctx, custom));
+            // relative to the project directory as well
+            Assert.Equal("Topo=" + ConfigFingerprint.NativeGrowerFixedVolumeSalt, ConfigFingerprint.NativeGrowerSalt(ctx, "workflow_feedback_variant.json"));
+            Assert.Contains(ConfigFingerprint.NativeGrowerSection, ConfigFingerprint.Sections(ctx, custom).Keys);
+            Assert.Contains(ConfigFingerprint.NativeGrowerSection, ConfigFingerprint.LegacySections(ctx, custom).Keys);
+            Assert.DoesNotContain(ConfigFingerprint.NativeGrowerSection, ConfigFingerprint.Sections(ctx).Keys);
+
+            // an explicit path wins over <ProjectDirectory>/workflow.json
+            File.WriteAllText(Path.Combine(ctx.ProjectDirectory!, "workflow.json"), Workflow(""));
+            Assert.Equal("Topo=" + ConfigFingerprint.NativeGrowerLeastMaterialSalt, ConfigFingerprint.NativeGrowerSalt(ctx));
+            Assert.Equal("Topo=" + ConfigFingerprint.NativeGrowerFixedVolumeSalt, ConfigFingerprint.NativeGrowerSalt(ctx, custom));
+        }
+
+        [Fact]
+        public void Unparseable_Workflow_File_Logs_A_Warning_Instead_Of_Skipping_Silently()
+        {
+            ProjectContext ctx = Load(null);
+            string broken = Path.Combine(ctx.ProjectDirectory!, "broken_workflow.json");
+            File.WriteAllText(broken, "{ \"Steps\": [ { \"Id\": \"Topo\", ");
+
+            var previous = Console.Out;
+            using var sw = new StringWriter();
+            Console.SetOut(sw);
+            try
+            {
+                Assert.Null(ConfigFingerprint.NativeGrowerSalt(ctx, broken));
+            }
+            finally
+            {
+                Console.SetOut(previous);
+            }
+            string log = sw.ToString();
+            Assert.Contains("broken_workflow.json", log);
+            Assert.Contains(ConfigFingerprint.NativeGrowerSection, log);
+        }
+
+        [Fact]
         public void Workflows_Without_Topology_Step_Keep_Their_Fingerprint()
         {
             ProjectContext none = Load(null);

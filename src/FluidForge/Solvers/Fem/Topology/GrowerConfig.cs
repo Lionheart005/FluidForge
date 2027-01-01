@@ -27,7 +27,7 @@ namespace FluidForge.Solvers.Fem.Topology
     /// allowed displacement and build direction; everything else is derived (§E, <see cref="GrowerDerivedDefaults"/>) and
     /// explicit values always win.
     /// </summary>
-    public sealed class GrowerConfig
+    public sealed record GrowerConfig
     {
         /// <summary>Repulsion weight μ used with <see cref="PreviousPrintedDensity"/> (C.8).</summary>
         public const double DefaultRepulsionMu = 3.0;
@@ -115,6 +115,37 @@ namespace FluidForge.Solvers.Fem.Topology
         public double[]? PreviousPrintedDensity { get; init; }
 
         public double RepulsionMu { get; init; } = DefaultRepulsionMu;
+
+        // --- WP 7.5-FEM.2B: CalculiX → grower feedback ---
+
+        /// <summary>Default β at which a warm start re-enters the continuation (plan §WP 7.5-FEM.2B: keep p = 3, set β back to 2).</summary>
+        public const double DefaultWarmStartBeta = 2.0;
+
+        /// <summary>
+        /// Warm start (WP 7.5-FEM.2B): design variables x of an earlier run (active voxel order of the same grid, e.g. from
+        /// <c>VoxelDensityField.DesignVariableX</c>). The early penalty stages are skipped (p = <see cref="Penalty"/>), the β
+        /// continuation restarts at <see cref="WarmStartBeta"/> and the run uses a fresh MMA optimizer (no asymptote history).
+        /// </summary>
+        public double[]? InitialDesignX { get; init; }
+
+        /// <summary>β at which a warm start re-enters the continuation (default 2 → 4 → 8).</summary>
+        public double WarmStartBeta { get; init; } = DefaultWarmStartBeta;
+
+        /// <summary>
+        /// Feedback scale of every compliance limit c̄_l (internal and explicit). Below 1 tightens, above 1 relaxes. When a
+        /// load case has no compliance requirement (only a displacement limit) and the scale is below 1, the internal limit
+        /// <see cref="ComplianceLimitFactor"/> · scale · c_l(solid) is added so a CalculiX strength deficit still tightens the design.
+        /// </summary>
+        public double ComplianceLimitScale { get; init; } = 1.0;
+
+        /// <summary>Feedback scale of every displacement limit (calibrated by the grower / CalculiX model-error ratio).</summary>
+        public double DisplacementLimitScale { get; init; } = 1.0;
+
+        /// <summary>
+        /// Local reinforcement spheres (world mm). Every free design voxel whose centre lies within the radius is fixed to solid
+        /// (NonDesign, x = 1) for this run; voxels outside the design space (FluidVoid, KeepOut) are never touched.
+        /// </summary>
+        public IReadOnlyList<(double X, double Y, double Z, double RadiusMm)>? ReinforcementRegions { get; init; }
 
         /// <summary>Relative FCG tolerance inside the loop (final evaluation: 10⁻⁶).</summary>
         public double SolverTolerance { get; init; } = MultigridSolverOptions.LoopTolerance;
