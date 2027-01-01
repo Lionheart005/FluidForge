@@ -110,11 +110,11 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
   const zones: InspectionBoundaryZone[] = Array.isArray(s?.BoundaryZones) ? s!.BoundaryZones : [];
   const params: [string, unknown][] = s?.Parameters && typeof s.Parameters === "object" ? Object.entries(s.Parameters) : [];
 
-  // Two columns from 1600 px on (as before); the right column is resizable and the width is remembered.
+  // Two columns from 1200 px on (7.5.6); the right column is resizable and the width is remembered.
   const vw = useViewportWidth();
-  const twoCols = vw >= 1600;
+  const twoCols = vw >= 1200;
   const side = useStoredSize("ff.layout.preflight.sideWidth", 440, SIDE.min, SIDE.max);
-  const sideMax = Math.max(SIDE.min, Math.min(SIDE.max, vw - 148 - 300 - HANDLE - 420));
+  const sideMax = Math.max(SIDE.min, Math.min(SIDE.max, vw - 148 - 300 - HANDLE - 360));
   const sidePx = clampSize(side.size, SIDE.min, sideMax);
 
   return (
@@ -135,7 +135,7 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
           )}
         </Panel>
         {stripImages.length > 0 && (
-          <Panel title="Parameter extremes (Min / Nominal / Max, same scale per row)" bodyClass="p-0"
+          <Panel collapsible defaultOpen storageKey="ff.panel.preflight.strips" title="Parameter extremes (Min / Nominal / Max, same scale per row)" bodyClass="p-0"
             actions={<Button variant="ghost" className="h-6 text-xs" onClick={() => setLightbox({ images: stripImages, index: stripIdx })}>Zoom / Fullscreen</Button>}>
             <ImageGallery images={stripImages} active={stripIdx} onSelect={setStripIdx} label="Parameter strip" testId="parameter-strips"
               onOpen={() => setLightbox({ images: stripImages, index: stripIdx })} />
@@ -205,7 +205,7 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
             </div>
           </Panel>
         )}
-        <Panel title="Agent design summary (design_summary.md)">
+        <Panel collapsible defaultOpen storageKey="ff.panel.preflight.designSummary" title="Agent design summary (design_summary.md)">
           {pf.data?.designSummary ? <Markdown text={pf.data.designSummary} /> : (
             <div className="text-sm"><Marker tone="warn" label="design_summary.md missing" /><p className="mt-1 text-fg-2">The agent must write it (docs/templates/design_summary.template.md).</p></div>
           )}

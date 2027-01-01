@@ -44,7 +44,7 @@ export function IntegrityPanel({ integrity, compact = false, project, onChanged 
   const acceptedCount = integrity.acknowledgedCount ?? 0;
   const openCount = integrity.unacknowledgedCount ?? all.length;
   return (
-    <Panel title="Core integrity (independent git check)" id="integrity" actions={<span className="mono text-xs text-fg-2">{integrity.checkedAt.replace("T", " ").replace("Z", " UTC")}</span>}>
+    <Panel collapsible defaultOpen storageKey="ff.panel.integrity" title="Core integrity (independent git check)" id="integrity" actions={<span className="mono text-xs text-fg-2">{integrity.checkedAt.replace("T", " ").replace("Z", " UTC")}</span>}>
       <div className="mb-2 text-sm">
         <Marker strong tone={integrityTone(integrity.status)} label={integrity.message} />
       </div>
@@ -135,7 +135,7 @@ export function LockPanel({ check }: { check: LockCheck | null }) {
   if (!check) return <Panel title="Reference specification lock"><span className="text-fg-2">Loading…</span></Panel>;
   const integrityTone = check.integrity === "ok" ? "ok" : check.integrity === "missing" ? "neutral" : "bad";
   return (
-    <Panel title="Reference specification lock">
+    <Panel collapsible defaultOpen storageKey="ff.panel.lock" title="Reference specification lock">
       <div className="space-y-1 text-sm">
         <Marker strong tone={integrityTone} label={
           check.integrity === "ok" ? "constraints_lock.json intact (SHA-256 matches)" :
@@ -171,7 +171,7 @@ export function PresetTable({ run, lock, id, nativeMap, written, writtenFrom }: 
   const status = (e: PresetDiffEntry) => e.Status === "Preset" ? "preset" : e.Status === "RepeatsPreset" ? "repeats preset value"
     : approved.has(`${e.Section}|${e.Key}`) || e.AllowedByBrief ? "approved override" : e.QualityGate ? "unapproved gate override" : "unapproved override";
   return (
-    <Panel id={id} title="Preset & overrides (preset-diff.json)" bodyClass="p-0" actions={
+    <Panel collapsible defaultOpen storageKey="ff.panel.presets" id={id} title="Preset & overrides (preset-diff.json)" bodyClass="p-0" actions={
       <label className="flex items-center gap-1.5 text-xs text-fg-2"><input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} />show all {entries.length} preset keys</label>
     }>
       {(run?.presetDiff?.Presets ?? []).length > 0 && (

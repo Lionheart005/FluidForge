@@ -10,6 +10,7 @@ import {
   BUILD_DIRECTIONS, DEFAULT_BUILD_DIRECTION, isEmptyPrinter, materialProcessWarning, PRINTER_PROCESSES, printerFromPreset, type PrinterPreset
 } from "../../shared/printers";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
+import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { Button, ConfirmDialog, CopyButton, ErrorLine, InfoTip, KV, Marker, Panel } from "../ui";
@@ -70,6 +71,9 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
   const [ownName, setOwnName] = useState("");
   const [printerMsg, setPrinterMsg] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<PrinterPreset | null>(null);
+  // 7.5.6: two columns from 1200 px on; the right column is resizable (double-click resets) and remembered.
+  const vw = useViewportWidth();
+  const side = useStoredSize("ff.layout.brief.sideWidth", 420, 320, 760);
 
   useEffect(() => {
     if (res.data) { setBrief(res.data.brief); setDirty(false); setAgentBrief(res.data.agentBrief); setAttChanges(res.data.attachmentChanges ?? []); }
@@ -154,9 +158,13 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
     setPrinter({ BuildVolumeMm: next.X || next.Y || next.Z ? next : null });
   };
 
+  const twoCols = vw >= 1200;
+  const sideMax = Math.max(320, Math.min(760, vw - 148 - 300 - 5 - 460));
+  const sidePx = clampSize(side.size, 320, sideMax);
+
   return (
-    <div className="grid grid-cols-1 min-[1600px]:grid-cols-[minmax(0,1fr)_420px] gap-px bg-border" data-testid="brief-view">
-      <div className="space-y-px bg-border">
+    <div className={`grid gap-px bg-border ${twoCols ? "" : "grid-cols-1"}`} style={twoCols ? { gridTemplateColumns: `minmax(0,1fr) 5px ${sidePx}px` } : undefined} data-testid="brief-view">
+      <div className="min-w-0 space-y-px bg-border">
         <Panel title={`Project brief — ${ctx.project}`} actions={
           <>
             {dirty && <Marker tone="warn" label="unsaved changes" />}
@@ -205,7 +213,7 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
           onChange={next => set({ Attachments: next })} onListChanged={attachmentsChanged} />
 
         <Panel title="Tested presets" actions={<InfoTip help={BRIEF_HELP.Presets} align="right" />}>
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 min-[1600px]:grid-cols-4 gap-3">
             <PresetSelect text="Simulation (CFD)" help={BRIEF_HELP.PresetSimulation} role="Simulation" value={brief.Presets.Simulation} options={cat?.simulationPresets} onChange={v => set({ Presets: { ...brief.Presets, Simulation: v } })} />
             <PresetSelect text="FEM" help={BRIEF_HELP.PresetFem} role="Fem" value={brief.Presets.Fem} options={cat?.femPresets} onChange={v => set({ Presets: { ...brief.Presets, Fem: v } })} />
             <PresetSelect text="Material" help={BRIEF_HELP.PresetMaterial} role="Material" value={brief.Presets.Material} options={cat?.materials} onChange={v => set({ Presets: { ...brief.Presets, Material: v } })} />
@@ -219,8 +227,9 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
               <GroupHeading text="Allowed deviations from the presets (everything else is shown as an unapproved override)" help={BRIEF_HELP.AllowedDeviations} />
               <Button variant="ghost" onClick={() => set({ AllowedDeviations: [...brief.AllowedDeviations, { Section: "simulation.json", Key: "", Reason: "" }] })}>Add deviation</Button>
             </div>
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs text-fg-2"><tr><th className="w-52 font-normal">Section</th><th className="w-56 font-normal">Key</th><th className="w-28 font-normal">Value (optional)</th><th className="font-normal">Reason</th><th /></tr></thead>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-fg-2"><tr><th className="min-[1600px]:w-52 font-normal">Section</th><th className="min-[1600px]:w-56 font-normal">Key</th><th className="min-[1600px]:w-28 font-normal">Value (optional)</th><th className="font-normal">Reason</th><th /></tr></thead>
               <tbody>
                 {brief.AllowedDeviations.map((d, i) => (
                   <tr key={i}>
@@ -233,12 +242,13 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
                 ))}
                 {brief.AllowedDeviations.length === 0 && <tr><td colSpan={5} className="py-1 text-fg-3">None</td></tr>}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </Panel>
 
         <Panel title="Specification (reference at sign-off)">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 min-[1600px]:grid-cols-2 gap-4">
             <div>
               <div className="mb-1 flex items-center justify-between text-xs text-fg-2">
                 <GroupHeading text="Objectives" help={BRIEF_HELP.Objectives} />
@@ -282,7 +292,7 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
               </table>
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-4 gap-3">
+          <div className="mt-4 grid grid-cols-2 min-[1600px]:grid-cols-4 gap-3">
             <Field text="Max iterations" help={BRIEF_HELP.MaxIterations}>
               <input className="num" type="number" min={1} value={brief.Budget.MaxIterations} onChange={e => set({ Budget: { ...brief.Budget, MaxIterations: Number(e.target.value) } })} />
             </Field>
@@ -361,7 +371,7 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
         </>} bodyClass={showPrinter ? "p-3" : "p-0"}>
           {showPrinter && (
             <div data-testid="printer-section">
-              <div className="grid grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 min-[1600px]:grid-cols-4 gap-3">
                 <Field className="col-span-2" text="Printer preset (values are copied)" help={BRIEF_HELP.PrinterPreset}>
                   <select data-testid="printer-preset" value={printerPresetId} onChange={e => applyPreset(e.target.value)}>
                     <option value="">{printer?.PresetName ? `Copied from: ${printer.PresetName}` : "Choose a preset…"}</option>
@@ -424,7 +434,8 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
           onConfirm={() => confirmDelete && deleteOwnPrinter(confirmDelete)} onCancel={() => setConfirmDelete(null)} />
       </div>
 
-      <div className="space-y-px bg-border">
+      {twoCols && <ResizeHandle direction="col" grow={-1} size={sidePx} min={320} max={sideMax} onChange={side.set} onReset={side.reset} label="Resize side column" />}
+      <div className="min-w-0 space-y-px bg-border">
         <Panel title="Agent handover (no LLM inside FluidForge)">
           <p className="mb-2 text-sm text-fg-2">Paste into Claude Code, Codex, Cursor or Antigravity running in this workspace. The prompts point at files; the agent reads the brief and the playbook itself.</p>
           <div className="flex flex-wrap gap-2">
@@ -435,7 +446,7 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             <textarea rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. stress hot spot at the left junction" />
           </label>
         </Panel>
-        <Panel title="Reference specification (constraints_lock.json)">
+        <Panel collapsible defaultOpen storageKey="ff.panel.brief.lock" title="Reference specification (constraints_lock.json)">
           {lock ? (
             <div className="text-sm">
               <KV k="Signed off" v={lock.SignedOffUtc.replace("T", " ").replace("Z", " UTC")} />
@@ -446,7 +457,7 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             </div>
           ) : <div className="text-sm text-fg-2">Not signed off yet. Until then the first specification version that runs is the reference.</div>}
         </Panel>
-        <Panel title="AGENT_BRIEF.md (generated)" bodyClass="p-0">
+        <Panel collapsible defaultOpen storageKey="ff.panel.brief.agentBrief" title="AGENT_BRIEF.md (generated)" bodyClass="p-0">
           <pre className="mono max-h-[520px] overflow-auto whitespace-pre-wrap p-3 text-xs text-fg-2" data-testid="agent-brief">{agentBrief ?? "Saved briefs generate .control-room/AGENT_BRIEF.md from docs/templates/AGENT_BRIEF.template.md."}</pre>
         </Panel>
       </div>

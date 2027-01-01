@@ -30,16 +30,50 @@ export function Marker({ tone, label, title, mono = false, strong = false }: { t
   );
 }
 
-export function Panel({ title, actions, children, className = "", bodyClass = "p-3", id }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string; id?: string }) {
+function readOpen(storageKey: string | undefined, fallback: boolean): boolean {
+  if (!storageKey) return fallback;
+  try {
+    const v = window.localStorage.getItem(storageKey);
+    return v === "1" ? true : v === "0" ? false : fallback;
+  } catch { return fallback; }
+}
+
+export interface PanelProps {
+  title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string; id?: string;
+  /** Adds a square toggle in the header; header and actions stay visible while collapsed. */
+  collapsible?: boolean;
+  defaultOpen?: boolean;
+  /** localStorage key remembering the open state (optional). */
+  storageKey?: string;
+}
+
+export function Panel({ title, actions, children, className = "", bodyClass = "p-3", id, collapsible = false, defaultOpen = true, storageKey }: PanelProps) {
+  const [open, setOpen] = useState(() => (collapsible ? readOpen(storageKey, defaultOpen) : true));
+  const bodyId = useId();
+  const toggle = () => setOpen(o => {
+    const n = !o;
+    if (storageKey) { try { window.localStorage.setItem(storageKey, n ? "1" : "0"); } catch { /* storage unavailable */ } }
+    return n;
+  });
+  const shown = !collapsible || open;
   return (
-    <section id={id} className={`flex min-h-0 flex-col border border-border bg-panel ${className}`}>
-      {(title || actions) && (
-        <header className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-          <h2 className="truncate text-xs font-semibold uppercase tracking-wider text-fg-2">{title}</h2>
+    <section id={id} className={`flex min-h-0 flex-col border border-border bg-panel ${className}`} data-collapsed={collapsible && !open ? "true" : undefined}>
+      {(title || actions || collapsible) && (
+        <header className={`flex h-8 shrink-0 items-center justify-between gap-2 px-3 ${shown ? "border-b border-border" : ""}`}>
+          <div className="flex min-w-0 items-center gap-2">
+            {collapsible && (
+              <button type="button" onClick={toggle} aria-expanded={open} aria-controls={bodyId} data-testid="panel-toggle"
+                title={open ? "Collapse" : "Expand"} aria-label={open ? "Collapse panel" : "Expand panel"}
+                className="mono flex h-5 w-5 shrink-0 items-center justify-center border border-border text-xs leading-none text-fg-2 hover:border-fg-3 hover:text-fg">
+                {open ? "-" : "+"}
+              </button>
+            )}
+            <h2 className="truncate text-xs font-semibold uppercase tracking-wider text-fg-2">{title}</h2>
+          </div>
           <div className="flex items-center gap-2">{actions}</div>
         </header>
       )}
-      <div className={`min-h-0 flex-1 ${bodyClass}`}>{children}</div>
+      {shown && <div id={bodyId} className={`min-h-0 flex-1 ${bodyClass}`}>{children}</div>}
     </section>
   );
 }

@@ -20,7 +20,10 @@ describe("Control Room API (createApp against a temporary fixture repository)", 
     expect(projects.body[0]).toMatchObject({ hasBrief: true, hasLock: false, hasLogbook: true, hasDesignSummary: true, hasLocalResults: true });
 
     const overview = await json(await app.request("/api/projects/DemoManifold/overview"));
-    expect(overview.body).toMatchObject({ specVersion: "v3", outcome: "NoSignificantImprovement", resultGrade: "Exploration", runState: "PausedForApproval" });
+    expect(overview.body).toMatchObject({
+      specVersion: "v3", outcome: "NoSignificantImprovement", resultGrade: "Exploration", runState: "PausedForApproval",
+      hasInspection: true, hasDesignSummary: true
+    });
 
     const run = await json(await app.request("/api/projects/DemoManifold/run?dir=workflow/opt"));
     expect(run.body.rows).toHaveLength(49);

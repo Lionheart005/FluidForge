@@ -60,7 +60,7 @@ export function NativeCell({ setting, written }: { setting: NativeSetting | null
 export function FixedValuesPanel({ map }: { map: NativeMap | null }) {
   const sections = Object.entries(map ?? {}).filter(([n]) => n.includes("/")) as [string, { Tool?: string; Fixed?: { File: string; Key: string; Value: string; Note?: string }[] }][];
   return (
-    <Panel title="Always written by FluidForge (not configurable)" bodyClass="p-0">
+    <Panel collapsible defaultOpen storageKey="ff.panel.config.fixed" title="Always written by FluidForge (not configurable)" bodyClass="p-0">
       {sections.length === 0 ? <div className="p-3 text-sm text-fg-2">schemas/native-keywords.json not found.</div> : sections.map(([name, sec]) => (
         <details key={name} className="border-b border-border" data-testid="fixed-values">
           <summary className="cursor-pointer px-3 py-1 text-sm"><span className="text-fg">{sec.Tool}</span> <span className="mono text-fg-3">{name} ({sec.Fixed?.length ?? 0})</span></summary>

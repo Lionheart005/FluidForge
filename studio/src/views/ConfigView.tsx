@@ -5,6 +5,7 @@ import { FixedValuesPanel, findNative, findWritten, NativeCell, writtenIndex } f
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { IntegrityPanel, LockPanel, PresetTable } from "../components/TrustPanels";
+import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import { Button, ErrorLine, KV, Marker, Panel } from "../ui";
 
 /** 6B.1/6B.4: trust boundary details, preset & override table, full effective configuration, safe operational edits. */
@@ -21,10 +22,16 @@ export function ConfigView({ ctx }: { ctx: AppCtx }) {
   const written = useApi<NativeValuesRecord[]>(activeDir != null ? `/api/projects/${p}/native-values${qs({ dir: activeDir, source: src })}` : null);
   const writtenIdx = useMemo(() => writtenIndex(written.data), [written.data]);
   const sample = (written.data ?? []).map(r => r.File.replace(/\.json$/, "")).join(", ");
+  // 7.5.6: two columns from 1200 px on; the right column is resizable and remembered.
+  const vw = useViewportWidth();
+  const twoCols = vw >= 1200;
+  const side = useStoredSize("ff.layout.config.sideWidth", 440, 320, 760);
+  const sideMax = Math.max(320, Math.min(760, vw - 148 - 300 - 5 - 360));
+  const sidePx = clampSize(side.size, 320, sideMax);
 
   return (
-    <div className="grid grid-cols-1 min-[1600px]:grid-cols-[minmax(0,1fr)_460px] gap-px bg-border" data-testid="config-view">
-      <div className="space-y-px bg-border">
+    <div className={`grid gap-px bg-border ${twoCols ? "" : "grid-cols-1"}`} style={twoCols ? { gridTemplateColumns: `minmax(0,1fr) 5px ${sidePx}px` } : undefined} data-testid="config-view">
+      <div className="min-w-0 space-y-px bg-border">
         <div className="flex items-center gap-2 bg-panel px-3 py-1.5 text-sm">
           <span className="text-xs uppercase tracking-wider text-fg-2">Result directory</span>
           {dirs.map(d => (
@@ -34,7 +41,8 @@ export function ConfigView({ ctx }: { ctx: AppCtx }) {
         <PresetTable id="preset-table" run={run.data} lock={lock.data} nativeMap={nativeMap.data} written={writtenIdx} writtenFrom={sample} />
         <EffectiveConfig config={run.data?.effectiveConfig ?? null} nativeMap={nativeMap.data} written={writtenIdx} />
       </div>
-      <div className="space-y-px bg-border">
+      {twoCols && <ResizeHandle direction="col" grow={-1} size={sidePx} min={320} max={sideMax} onChange={side.set} onReset={side.reset} label="Resize side column" />}
+      <div className="min-w-0 space-y-px bg-border">
         <IntegrityPanel integrity={ctx.integrity} project={ctx.project} onChanged={ctx.refresh} />
         <LockPanel check={lock.data} />
         <OperationalEditor ctx={ctx} />
@@ -59,10 +67,10 @@ function EffectiveConfig({ config, nativeMap, written }: { config: Record<string
     }
     return out;
   }, [config]);
-  if (!config) return <Panel title="Effective configuration"><span className="text-sm text-fg-2">No effective-config.json in this result directory.</span></Panel>;
+  if (!config) return <Panel collapsible defaultOpen storageKey="ff.panel.config.effective" title="Effective configuration"><span className="text-sm text-fg-2">No effective-config.json in this result directory.</span></Panel>;
   const f = filter.toLowerCase();
   return (
-    <Panel title="Effective configuration (effective-config.json, read-only)" bodyClass="p-0" actions={<input aria-label="Filter keys" placeholder="filter keys" className="mono h-6 w-44 text-xs" value={filter} onChange={e => setFilter(e.target.value)} />}>
+    <Panel collapsible defaultOpen storageKey="ff.panel.config.effective" title="Effective configuration (effective-config.json, read-only)" bodyClass="p-0" actions={<input aria-label="Filter keys" placeholder="filter keys" className="mono h-6 w-44 text-xs" value={filter} onChange={e => setFilter(e.target.value)} />}>
       <div className="flex flex-wrap gap-4 border-b border-border px-3 py-2 text-sm">
         <Marker tone={config.ResultGrade === "Final" ? "ok" : "warn"} label={<span>ResultGrade <span className="mono">{config.ResultGrade}</span></span>} />
         <span className="text-fg-2">mesh factor <span className="mono text-fg">{config.EffectiveScaleFactor}</span> ({config.ScaleFactorSource})</span>

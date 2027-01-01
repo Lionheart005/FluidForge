@@ -63,7 +63,7 @@ export function AttachmentsPanel({ project, saved, attachments, onChange, onList
   const cadOnly = attachments.some(a => CAD_ONLY.includes(ext(a.File))) && !attachments.some(a => [".pdf", ".png", ".jpg", ".jpeg", ".svg"].includes(ext(a.File)));
 
   return (
-    <Panel title="Attachments — documents, images, drawings" actions={<>
+    <Panel collapsible defaultOpen storageKey="ff.panel.brief.attachments" title="Attachments — documents, images, drawings" actions={<>
       <InfoTip help={BRIEF_HELP.Attachments} align="right" />
       <Button onClick={() => input.current?.click()} disabled={!saved || busy} title={saved ? "Add files" : "Save the brief first"}>Add files</Button>
     </>}>

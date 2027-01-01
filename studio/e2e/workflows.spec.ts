@@ -271,3 +271,91 @@ test("WP 7.5.4: brief info tips open as accessible dialogs and the optional prin
   await expect(page.getByTestId("printer-process")).not.toHaveValue("");
   expect(await designViolations(page)).toEqual([]);
 });
+
+test("WP 7.5.6: collapsible panels toggle and remember state across reload", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/#/DemoManifold/brief");
+  const panel = page.locator("section", { hasText: "AGENT_BRIEF.md (generated)" });
+  const toggle = panel.getByTestId("panel-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("agent-brief")).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("agent-brief")).toHaveCount(0);
+  expect(await designViolations(page)).toEqual([]);
+
+  await page.reload();
+  await expect(panel.getByTestId("panel-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("agent-brief")).toHaveCount(0);
+  await panel.getByTestId("panel-toggle").click();
+  await expect(page.getByTestId("agent-brief")).toBeVisible();
+});
+
+test("WP 7.5.6: split-view ResizeHandle is visible at 1366x768 on Brief, Pre-Flight, Pipeline, Results and Config", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  for (const [view, testId, handleLabel] of [
+    ["brief", "brief-view", "Resize side column"],
+    ["preflight", "preflight-view", "Resize side column"],
+    ["pipeline", "pipeline-view", "Resize step details"],
+    ["results", "results-view", "Resize side column"],
+    ["config", "config-view", "Resize side column"]
+  ] as const) {
+    await page.goto(`/#/DemoManifold/${view}`);
+    const container = page.getByTestId(testId);
+    await expect(container).toBeVisible();
+    const handle = container.getByRole("separator", { name: handleLabel });
+    await expect(handle).toBeVisible();
+    const before = Number(await handle.getAttribute("aria-valuenow"));
+    await handle.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(async () => Number(await handle.getAttribute("aria-valuenow"))).toBeGreaterThan(before);
+    await handle.dblclick();
+    await expect.poll(async () => Number(await handle.getAttribute("aria-valuenow"))).toBe(before);
+    expect(await designViolations(page)).toEqual([]);
+  }
+});
+
+test("WP 7.5.6: guided workflow sidebar, status indicators and next-step bar", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/#/DemoManifold/brief");
+  await expect(page.getByTestId("nav-group-workflow")).toHaveText("Workflow");
+  await expect(page.getByTestId("nav-group-reference")).toHaveText("Reference");
+  for (const step of ["brief", "preflight", "pipeline", "run", "results"]) {
+    await expect(page.getByTestId(`nav-${step}`)).toBeVisible();
+    await expect(page.getByTestId(`step-status-${step}`)).toBeVisible();
+  }
+  await expect(page.getByTestId("nav-config")).toBeVisible();
+
+  const bar = page.getByTestId("next-step-bar");
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText("Next step");
+  await page.getByTestId("next-step-go").click();
+  await expect(page.getByTestId("view-pipeline")).toBeVisible();
+  expect(await designViolations(page)).toEqual([]);
+});
+
+test("WP 7.5.6: new unrun project lands on brief without explicit view in hash, explicit hash still wins", async ({ page, request }) => {
+  const root = await repoRoot(request);
+  const res = await request.post("/api/projects", { data: { name: "UnrunLanding", template: "Internal3D" } });
+  expect(res.status()).toBe(201);
+  try {
+    await page.goto("/#/UnrunLanding");
+    await expect(page.getByTestId("view-brief")).toBeVisible();
+    await expect(page.getByTestId("brief-view")).toContainText("Project brief — UnrunLanding");
+    await expect(page.getByTestId("next-step-bar")).toContainText("Fill in the project brief");
+    expect(await designViolations(page)).toEqual([]);
+
+    // Explicit hash view always wins even for an unrun project.
+    await page.goto("/#/UnrunLanding/config");
+    await expect(page.getByTestId("view-config")).toBeVisible();
+
+    // Switching projects in the dropdown picks the landing view for the newly chosen project.
+    const projectSelect = page.getByTestId("topbar").getByLabel("Project", { exact: true });
+    await projectSelect.selectOption("DemoManifold");
+    await expect(page.getByTestId("view-run")).toBeVisible();
+    await projectSelect.selectOption("UnrunLanding");
+    await expect(page.getByTestId("view-brief")).toBeVisible();
+  } finally {
+    fs.rmSync(path.join(root, "src/projects/UnrunLanding"), { recursive: true, force: true });
+  }
+});

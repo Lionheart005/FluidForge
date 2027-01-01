@@ -318,7 +318,7 @@ export function createApp(cfg: StudioConfig) {
 
   app.get("/api/projects/:p/overview", async c => {
     const p = c.req.param("p");
-    projectDir(cfg, p);
+    const projDir = projectDir(cfg, p);
     const source = src(c);
     const root = resultsRoot(cfg, p, source);
     const dirs = listRunDirs(root);
@@ -345,6 +345,9 @@ export function createApp(cfg: StudioConfig) {
       syncInfo: readJson(path.join(root, ".sync-info.json")),
       control: runStatus(cfg, p),
       lastVisit: loadState(cfg).lastVisit[p] ?? null,
+      // 7.5.6 guided workflow: cheap file-existence flags for the Pre-Flight step indicator.
+      hasInspection: exists(path.join(cfg.resultsDir, p, "inspection", "inspection-summary.json")),
+      hasDesignSummary: exists(path.join(projDir, "design_summary.md")),
       // K1: which code produced the shown results (run-info.json) next to the local tree the integrity badge checks.
       code: {
         run: info?.Source ? {

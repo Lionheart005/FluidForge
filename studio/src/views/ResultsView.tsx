@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import type { ResultsImage, ResultsSummary } from "../../shared/types";
 import { fmt, qs, resultImageUrl, useApi } from "../api";
 import type { AppCtx } from "../App";
@@ -26,13 +27,19 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
   const [open, setOpen] = useState<ResultsImage | null>(null);
   const d = res.data;
   const nothing = !!d && !d.summary && !d.workflow && !d.metrics.run && !d.metrics.spec && !d.metrics.summaryJson && d.images.length === 0;
+  // 7.5.6: two columns from 1200 px on; the right column is resizable and remembered.
+  const vw = useViewportWidth();
+  const twoCols = vw >= 1200;
+  const side = useStoredSize("ff.layout.results.sideWidth", 380, 300, 680);
+  const sideMax = Math.max(300, Math.min(680, vw - 148 - 300 - 5 - 360));
+  const sidePx = clampSize(side.size, 300, sideMax);
 
   return (
-    <div className="grid grid-cols-1 gap-px bg-border min-[1300px]:grid-cols-[minmax(0,1fr)_minmax(320px,420px)]" data-testid="results-view">
+    <div className={`grid gap-px bg-border ${twoCols ? "" : "grid-cols-1"}`} style={twoCols ? { gridTemplateColumns: `minmax(0,1fr) 5px ${sidePx}px` } : undefined} data-testid="results-view">
       <ErrorLine error={res.error} />
-      {!d && !res.error && <div className="bg-panel p-4 text-sm text-fg-2 min-[1300px]:col-span-2">Loading…</div>}
+      {!d && !res.error && <div className="bg-panel p-4 text-sm text-fg-2 col-span-full">Loading…</div>}
       {d && nothing && (
-        <div className="bg-panel p-4 text-sm min-[1300px]:col-span-2" data-testid="results-empty">
+        <div className="bg-panel p-4 text-sm col-span-full" data-testid="results-empty">
           <Marker tone="neutral" label={<span className="text-fg">No results yet for <span className="mono">{ctx.project}</span></span>} />
           <p className="mt-1 text-fg-2">
             There is no summary, workflow state, evaluation table or image to show{d.hasResultsDir ? "" : " (no results folder for this source)"}. Once the agent wrote
@@ -58,7 +65,7 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
               )}
             </Panel>
 
-            <Panel title={`Result images (${d.images.length}${d.imagesTruncated ? "+" : ""})`}>
+            <Panel collapsible defaultOpen storageKey="ff.panel.results.images" title={`Result images (${d.images.length}${d.imagesTruncated ? "+" : ""})`}>
               {d.images.length === 0 ? <Empty>No images yet (<span className="mono">media/</span> of the project or PNG / JPEG / WebP below the results folder).</Empty> : (
                 <>
                   <ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2" data-testid="results-gallery">
@@ -79,8 +86,9 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
             </Panel>
           </div>
 
+          {twoCols && <ResizeHandle direction="col" grow={-1} size={sidePx} min={300} max={sideMax} onChange={side.set} onReset={side.reset} label="Resize side column" />}
           <div className="min-w-0 space-y-px bg-border">
-            <Panel title="Workflow" actions={d.workflow && <span className="mono text-xs text-fg-2">workflow-state.json</span>}>
+            <Panel collapsible defaultOpen storageKey="ff.panel.results.workflow" title="Workflow" actions={d.workflow && <span className="mono text-xs text-fg-2">workflow-state.json</span>}>
               {d.workflow ? (
                 <div className="text-sm" data-testid="results-workflow">
                   <div className="mb-2"><Marker strong tone={stepTone(d.workflow.overallStatus ?? "")} label={d.workflow.overallStatus ?? "Unknown"} />

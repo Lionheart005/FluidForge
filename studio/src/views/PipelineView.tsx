@@ -4,6 +4,7 @@ import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node
 import type { PresetDiffEntry } from "../../shared/types";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
+import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import { Button, ErrorLine, KV, Marker, Panel, type Tone } from "../ui";
 
 interface GraphStage { Id: string; Solver: string; MetricPrefix?: string; InputGeometry?: string; InputField?: string | null; HasGate?: boolean; GateConstraintCount?: number; Calibrate?: boolean; RefinementFactorMultiplier?: number | null }
@@ -82,6 +83,12 @@ export function PipelineView({ ctx }: { ctx: AppCtx }) {
   const pipe = useApi<Pipeline>(`/api/projects/${p}/pipeline${qs({ source: ctx.source === "local" ? null : ctx.source })}`, 10000);
   const [selected, setSelected] = useState<string | null>(null);
   const graph = pipe.data?.graph;
+  // 7.5.6: resizable detail column from 1200 px on (width remembered, double-click resets).
+  const vw = useViewportWidth();
+  const twoCols = vw >= 1200;
+  const side = useStoredSize("ff.layout.pipeline.sideWidth", 380, 320, 720);
+  const sideMax = Math.max(320, Math.min(720, vw - 148 - 300 - 5 - 360));
+  const sidePx = clampSize(side.size, 320, sideMax);
 
   const { nodes, edges } = useMemo(() => {
     if (!graph) return { nodes: [] as Node[], edges: [] as Edge[] };
@@ -115,7 +122,7 @@ export function PipelineView({ ctx }: { ctx: AppCtx }) {
 
   const node = graph?.Nodes.find(n => n.Id === selected) ?? null;
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)_clamp(320px,26vw,420px)] gap-px bg-border" data-testid="pipeline-view">
+    <div className={`grid h-full gap-px bg-border ${twoCols ? "" : "grid-cols-1"}`} style={twoCols ? { gridTemplateColumns: `minmax(0,1fr) 5px ${sidePx}px` } : undefined} data-testid="pipeline-view">
       <Panel title={`Pipeline — ${graph?.WorkflowName ?? ctx.project}`} bodyClass="p-0" actions={
         <span className="flex gap-3 text-xs">
           {["Pending", "Running", "PausedForApproval", "Completed", "Failed"].map(s => <Marker key={s} tone={statusTone(s)} label={s} />)}
@@ -130,6 +137,7 @@ export function PipelineView({ ctx }: { ctx: AppCtx }) {
           </ReactFlow>
         </div>
       </Panel>
+      {twoCols && <ResizeHandle direction="col" grow={-1} size={sidePx} min={320} max={sideMax} onChange={side.set} onReset={side.reset} label="Resize step details" />}
       <div className="min-h-0 overflow-auto bg-bg">
         {node ? <NodeDetails ctx={ctx} node={node} pipe={pipe.data!} onChanged={pipe.reload} /> : (
           <Panel title="Step details"><p className="text-sm text-fg-2">Select a step to inspect its solver stages, presets, overrides and gates. The graph is read-only: workflow.json is authored in the project folder.</p></Panel>

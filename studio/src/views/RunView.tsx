@@ -59,9 +59,9 @@ export function RunView({ ctx }: { ctx: AppCtx }) {
         <>
           <Kpis data={data} />
           <div className="grid grid-cols-1 gap-px bg-border min-[1500px]:grid-cols-3">
-            <Panel title="Convergence (fitness per evaluation)" bodyClass="p-1"><Convergence data={data} onPick={setSelected} /></Panel>
-            <Panel title="Pareto front" bodyClass="p-1"><Pareto data={data} onPick={setSelected} /></Panel>
-            <Panel title="Failures & constraint margins" bodyClass="p-1"><Failures data={data} /></Panel>
+            <Panel collapsible defaultOpen storageKey="ff.panel.run.convergence" title="Convergence (fitness per evaluation)" bodyClass="p-1"><Convergence data={data} onPick={setSelected} /></Panel>
+            <Panel collapsible defaultOpen storageKey="ff.panel.run.pareto" title="Pareto front" bodyClass="p-1"><Pareto data={data} onPick={setSelected} /></Panel>
+            <Panel collapsible defaultOpen storageKey="ff.panel.run.failures" title="Failures & constraint margins" bodyClass="p-1"><Failures data={data} /></Panel>
           </div>
           <OutcomePanel data={data} />
           {/* Vertical split: plots above, table below (drag the bar; the table height is kept). Horizontal split: table | drawer. */}
