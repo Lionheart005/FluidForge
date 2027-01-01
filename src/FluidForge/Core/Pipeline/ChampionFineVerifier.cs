@@ -43,6 +43,54 @@ namespace FluidForge.Core
         }
 
         /// <summary>
+        /// Mesh factor of the verification run. WP 7.5-FEM.3A: when the loop deferred the FEM double-mesh check
+        /// (<see cref="SimulationContext.DeferFemConvergenceToVerification"/>), the champion is re-run at the production
+        /// factor itself: the h vs. h/1.5 pair at <see cref="FidelityLevels.Verification"/> is the refinement, so no extra
+        /// mesh-factor scaling is applied on top of <c>StandardFine</c>.
+        /// </summary>
+        internal static float ResolveFineFactor(SimulationContext context, FineVerification? fineVerification)
+        {
+            if (fineVerification != null) return fineVerification.MeshFactor;
+            if (context.DeferFemConvergenceToVerification) return context.EffectiveMeshRefinementFactor;
+            return CalculateFineFactor(context.EffectiveMeshRefinementFactor, context.Config.ChampionVerification.RefinementSteps);
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.3A: documents the champion's verification on the loop record. When the verified run carries the
+        /// full FEM convergence check, its <c>Fem_MeshConverged</c>/<c>Fem_MeshDelta*</c>/singularity keys replace the loop
+        /// record's <c>Fem_MeshConvergenceDeferred</c> marker, so the champion's grade becomes Final only after a passed
+        /// h vs. h/1.5 check (Exploration when it failed or the verification run failed). No-op for CFD/Thermal records.
+        /// </summary>
+        internal static void PromoteFemConvergence(ModelRecord candidate, ModelRecord verified)
+        {
+            string deferredKey = ResultGrading.MeshConvergenceDeferredMetric;
+            var deferredKeys = candidate.PassiveParameters.Keys
+                .Where(k => k.EndsWith(deferredKey, StringComparison.Ordinal))
+                .ToList();
+            if (deferredKeys.Count == 0) return;
+
+            var convergenceKeys = verified.SimulationFailed
+                ? new List<string>()
+                : verified.PassiveParameters.Keys
+                    .Where(k => k.Contains("Fem_MeshConverged", StringComparison.Ordinal)
+                                || k.Contains("Fem_MeshDelta", StringComparison.Ordinal)
+                                || k.Contains("Fem_StressSingularity", StringComparison.Ordinal)
+                                || k.Contains("Fem_SingularNodeCount", StringComparison.Ordinal))
+                    .ToList();
+            if (convergenceKeys.Count == 0)
+            {
+                candidate.PassiveParameters["FemConvergenceVerified"] = 0f;
+                return;
+            }
+
+            foreach (string key in convergenceKeys)
+                candidate.PassiveParameters[key] = verified.PassiveParameters[key];
+            foreach (string key in deferredKeys)
+                candidate.PassiveParameters.Remove(key);
+            candidate.PassiveParameters["FemConvergenceVerified"] = 1f;
+        }
+
+        /// <summary>
         /// Computes the maximum relative deviation across all monitored metrics between the normal and fine runs.
         /// </summary>
         public static float ComputeMaxRelativeDeviation(
@@ -150,9 +198,7 @@ namespace FluidForge.Core
             string mode = (context.Config.ChampionVerification.Mode ?? "Off").Trim();
             if (!mode.Equals("EachIteration", StringComparison.OrdinalIgnoreCase)) return;
 
-            float fineFactor = fineVerification?.MeshFactor ?? CalculateFineFactor(
-                context.EffectiveMeshRefinementFactor,
-                context.Config.ChampionVerification.RefinementSteps);
+            float fineFactor = ResolveFineFactor(context, fineVerification);
             string tagPrefix = fineVerification != null ? PresetVerificationTagPrefix : "Fine";
             float tolerance = VerificationTolerance(context.Config, fineVerification);
 
@@ -170,6 +216,7 @@ namespace FluidForge.Core
             // Document on record
             winner.PassiveParameters["FineVerified"] = 1f;
             winner.PassiveParameters["FineDeviation"] = maxRelDev;
+            PromoteFemConvergence(winner, fineRecord);
 
             SimulationLog.Detail($"Normal Fitness: {winner.Fitness:F4} | Fine Fitness: {fineRecord.Fitness:F4} | Max. Metric Deviation: {maxRelDev * 100:0.0} %");
 
@@ -199,9 +246,7 @@ namespace FluidForge.Core
                 return;
             }
 
-            float fineFactor = fineVerification?.MeshFactor ?? CalculateFineFactor(
-                context.EffectiveMeshRefinementFactor,
-                context.Config.ChampionVerification.RefinementSteps);
+            float fineFactor = ResolveFineFactor(context, fineVerification);
             string tagPrefix = fineVerification != null ? PresetVerificationTagPrefix : "Fine";
             float tolerance = VerificationTolerance(context.Config, fineVerification);
 
@@ -254,6 +299,7 @@ namespace FluidForge.Core
                 // Previously FineVerified = 1 and "ranking holds" were reported (server test 06.11.2026).
                 candidate.PassiveParameters["FineVerified"] = fineRecord.SimulationFailed ? 0f : 1f;
                 candidate.PassiveParameters["FineDeviation"] = maxDev;
+                PromoteFemConvergence(candidate, fineRecord);
 
                 results.Add(new VerificationRow
                 {
@@ -278,6 +324,12 @@ namespace FluidForge.Core
             bool rankingHolds = failedFine == 0 && results.All(r => r.NormalRank == r.FineRank);
 
             // Write verification.csv
+            foreach (VerificationRow row in results)
+            {
+                row.Grade = ResultGrading.ForResult(
+                    context.ConfigResultGrade, row.FineRecord.PassiveParameters, !row.FineRecord.SimulationFailed,
+                    row.FineRecord.Feasible, row.FineRecord.FidelityLevel).Grade;
+            }
             WriteVerificationCsv(Path.Combine(context.WorkingDirectory, VerificationCsvFileName), results, rankingHolds, monitoredMetrics);
 
             // Update results.csv with FineVerified/FineDeviation
@@ -344,6 +396,7 @@ namespace FluidForge.Core
             {
                 sb.Append($";{m}_Normal;{m}_Fine");
             }
+            sb.Append(";ResultGrade"); // WP 7.5-FEM.3A: grade of the verified record (appended last for name-based readers)
             sb.AppendLine();
 
             foreach (var r in rows)
@@ -361,6 +414,7 @@ namespace FluidForge.Core
                     float fineVal = r.FineRecord.PassiveParameters.TryGetValue(m, out float fv) ? fv : 0f;
                     sb.Append($";{normVal.ToString("F5", CultureInfo.InvariantCulture)};{fineVal.ToString("F5", CultureInfo.InvariantCulture)}");
                 }
+                sb.Append($";{r.Grade}");
                 sb.AppendLine();
             }
 
@@ -377,6 +431,7 @@ namespace FluidForge.Core
             public float FineFitness { get; set; }
             public float MaxDeviation { get; set; }
             public float MaxNormalized { get; set; }
+            public string Grade { get; set; } = ResultGrading.Exploration;
         }
     }
 }

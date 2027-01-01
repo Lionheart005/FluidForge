@@ -100,6 +100,8 @@ namespace FluidForge.Core
                     reasons.Add($"{kv.Key} = 0 (FEM mesh not converged)");
                 if (kv.Key.EndsWith("Fem_AbsoluteSizingOverride", StringComparison.Ordinal) && kv.Value >= 0.5f && !converged)
                     reasons.Add($"{kv.Key} = 1 (absolute element size without a passed convergence check)");
+                if (kv.Key.EndsWith(MeshConvergenceDeferredMetric, StringComparison.Ordinal) && kv.Value >= 0.5f)
+                    reasons.Add($"{kv.Key} = 1 (optimization-loop candidate on the single production mesh; h vs. h/1.5 check deferred to ChampionVerification)");
                 if (kv.Key.EndsWith(BudgetCappedKey, StringComparison.Ordinal) && kv.Value >= 0.5f && !StageConverged(metrics, kv.Key))
                     reasons.Add($"{kv.Key} = 1 (FEM mesh coarsened to the element budget without a passed convergence check)");
                 if (kv.Key.EndsWith(LaminarRegimeExceededMetric, StringComparison.Ordinal) && kv.Value >= 0.5f)
@@ -112,6 +114,12 @@ namespace FluidForge.Core
         }
 
         private const string BudgetCappedKey = "Fem_BudgetCapped";
+
+        /// <summary>
+        /// WP 7.5-FEM.3A: flag metric of an optimization-loop FEM evaluation that ran only the production mesh h (suffix
+        /// match). Such a candidate stays Exploration; only a ChampionVerification with a passed h vs. h/1.5 check is Final.
+        /// </summary>
+        public const string MeshConvergenceDeferredMetric = "Fem_MeshConvergenceDeferred";
 
         /// <summary>O7: flag metric written by the CHT post-processor when a laminar fluid region exceeds Re 2000 (suffix match).</summary>
         public const string LaminarRegimeExceededMetric = "Cht_LaminarRegimeExceeded";

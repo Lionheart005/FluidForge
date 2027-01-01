@@ -1429,9 +1429,9 @@
       "MaxElements": {
         "Kind": "FluidForgeOnly",
         "Native": [],
-        "Note": "Element budget checked before and after meshing.",
+        "Note": "Deprecated expert override of the element budget; by default derived from simulation.json MaxRamGb (125,000 C3D10 elements per GB, at least 100,000; 2,000,000 without MaxRamGb).",
         "FormerNames": [],
-        "Description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Element budget checked before and after meshing."
+        "Description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Deprecated expert override of the element budget; by default derived from simulation.json MaxRamGb (125,000 C3D10 elements per GB, at least 100,000; 2,000,000 without MaxRamGb)."
       },
       "MeshConvergenceCheck": {
         "Kind": "FluidForgeOnly",

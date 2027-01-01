@@ -27,14 +27,28 @@ namespace FluidForge.Solvers.Fem
         private readonly IFemCommandRunner _runner;
         private readonly Dictionary<string, float> _lastMeshMetrics = new(StringComparer.OrdinalIgnoreCase);
         private bool _netgenUnavailable;
+        private bool _deferralLogged;
+
+        /// <summary>
+        /// WP 7.5-FEM.3A: effective element budget (hardware limit). Resolved per request from the explicit legacy
+        /// <see cref="FemOptions.MaxElements"/> or <c>simulation.json</c> <c>MaxRamGb</c> (<see cref="FemOptions.ResolveMaxElements"/>).
+        /// </summary>
+        private int _maxElements;
 
         public GmshFemMesher(FemOptions options, IFemCommandRunner? runner = null)
         {
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _runner = runner ?? ProcessFemCommandRunner.Default;
+            _maxElements = FemOptions.ResolveMaxElements(_options.MaxElements, null).MaxElements;
         }
 
         public FemOptions Options => _options;
+
+        /// <summary>Effective element budget of the last (or next) mesh and where it came from.</summary>
+        public int EffectiveMaxElements => _maxElements;
+
+        /// <summary>Origin of <see cref="EffectiveMaxElements"/> (explicit override, MaxRamGb or default).</summary>
+        public string EffectiveMaxElementsSource { get; private set; } = "default (no MaxRamGb configured)";
 
         public IReadOnlyDictionary<string, float> LastMeshMetrics => _lastMeshMetrics;
 
@@ -114,8 +128,25 @@ namespace FluidForge.Solvers.Fem
             SurfaceGeometryStats stats = WallThicknessEstimator.Analyze(ReadStlTriangles(scaledStlPath));
 
             // 2. Relative, thickness-aware sizing + element budget
+            (_maxElements, string budgetSource) = FemOptions.ResolveMaxElements(_options.MaxElements, request.Config?.MaxRamGb);
+            EffectiveMaxElementsSource = budgetSource;
             FemSizing presetSizing = ResolveSizing(stats, refinement);
             FemBudgetSizing plan = PlanElementBudget(presetSizing, stats);
+
+            // WP 7.5-FEM.3A: optimization-loop evaluation -> single calibrated production mesh h. The budget is planned as if
+            // the check ran, so h is identical to the later ChampionVerification (h + h/1.5) of the same design.
+            bool convergenceDeferred = request.DeferMeshConvergenceCheck && _options.MeshConvergenceCheck && plan.Convergence != null;
+            if (convergenceDeferred)
+            {
+                plan = plan with { Convergence = null };
+                if (!_deferralLogged)
+                {
+                    _deferralLogged = true;
+                    SimulationLog.Detail(
+                        $"{OutputConventions.MeshTag} {OutputConventions.VerificationTag} Optimization loop: FEM mesh-convergence check (h vs. h/1.5) deferred to "
+                        + "ChampionVerification; loop candidates run the single production mesh h (Fem_MeshConvergenceDeferred = 1, graded Exploration until verified).");
+                }
+            }
 
             // 3./4. Primary mesh and WP2.5 convergence mesh (h / 1.5, sub-folder "refined"), each with the retry ladder inside
             string fineDir = Path.Combine(caseDir, "refined");
@@ -162,6 +193,9 @@ namespace FluidForge.Solvers.Fem
             FemSizing sizing = plan.Primary;
             meta.BudgetScaleFactor = sizing.TargetMm / presetSizing.TargetMm;
             meta.BudgetCapped = plan.ConvergenceSkipped || meta.BudgetScaleFactor != 1.0;
+            meta.ConvergenceDeferred = convergenceDeferred;
+            meta.MaxElements = _maxElements;
+            meta.MaxElementsSource = budgetSource;
             if (fine != null)
             {
                 FemMeshMeta fineMeta = fine.Value.Meta;
@@ -192,6 +226,11 @@ namespace FluidForge.Solvers.Fem
             _lastMeshMetrics["Fem_AbsoluteSizingOverride"] = sizing.Mode == "Absolute" ? 1f : 0f;
             _lastMeshMetrics["Fem_BudgetCapped"] = meta.BudgetCapped ? 1f : 0f;
             _lastMeshMetrics["Fem_BudgetScaleFactor"] = (float)meta.BudgetScaleFactor;
+            _lastMeshMetrics["Fem_MaxElements"] = _maxElements;
+            if (convergenceDeferred)
+                _lastMeshMetrics["Fem_MeshConvergenceDeferred"] = 1f;
+            else
+                _lastMeshMetrics.Remove("Fem_MeshConvergenceDeferred");
             if (fineQuality != null)
                 _lastMeshMetrics["Fem_ConvergenceMeshMinJacobian"] = (float)fineQuality.MinScaledJacobian;
 
@@ -223,7 +262,7 @@ namespace FluidForge.Solvers.Fem
             }
 
             FemBudgetSizing plan = ResolveBudgetScaledSizing(
-                sizing, sizing.EstimatedElements, fine.EstimatedElements, _options.MeshConvergenceCheck, _options.MaxElements);
+                sizing, sizing.EstimatedElements, fine.EstimatedElements, _options.MeshConvergenceCheck, _maxElements);
             LogBudgetScaling(sizing, previous: null, plan);
             return plan;
         }
@@ -313,7 +352,7 @@ namespace FluidForge.Solvers.Fem
                 primaryElements ?? measured,
                 primaryElements == null ? measured * Math.Pow(ConvergenceRefinementRatio, 3) : measured,
                 plan.Convergence != null,
-                _options.MaxElements);
+                _maxElements);
         }
 
         private void LogBudgetScaling(FemSizing preset, FemBudgetSizing? previous, FemBudgetSizing plan)
@@ -323,7 +362,7 @@ namespace FluidForge.Solvers.Fem
                 SimulationLog.Warning(
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"{OutputConventions.MeshTag} Scaled FEM target size h = {preset.TargetMm:F3} -> {plan.Primary.TargetMm:F3} mm to fit MaxElements = {_options.MaxElements} (Fem_BudgetCapped = 1). ")
+                        $"{OutputConventions.MeshTag} Scaled FEM target size h = {preset.TargetMm:F3} -> {plan.Primary.TargetMm:F3} mm to fit MaxElements = {_maxElements} (Fem_BudgetCapped = 1). ")
                     + "Note: for multi-variant optimization loops, use consistent run-level sizing so candidates share discretization fidelity.");
             }
 
@@ -332,7 +371,7 @@ namespace FluidForge.Solvers.Fem
                 SimulationLog.Warning(
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"{OutputConventions.MeshTag} FEM mesh-convergence check skipped: the h/1.5 mesh does not fit MaxElements = {_options.MaxElements} with at least one primary element through t_min = {plan.Primary.MinWallThicknessMm:G4} mm ")
+                        $"{OutputConventions.MeshTag} FEM mesh-convergence check skipped: the h/1.5 mesh does not fit MaxElements = {_maxElements} with at least one primary element through t_min = {plan.Primary.MinWallThicknessMm:G4} mm ")
                     + "(Fem_BudgetCapped = 1, no Fem_MeshConverged): the result is graded Exploration.");
             }
         }
@@ -354,7 +393,7 @@ namespace FluidForge.Solvers.Fem
 
         private void EnsureElementBudget(FemSizing sizing, SurfaceGeometryStats stats, string label)
         {
-            if (sizing.EstimatedElements <= _options.MaxElements)
+            if (sizing.EstimatedElements <= _maxElements)
                 return;
 
             double ratio = sizing.CharacteristicLengthMm > 0 ? sizing.MinWallThicknessMm / sizing.CharacteristicLengthMm : 1.0;
@@ -364,7 +403,7 @@ namespace FluidForge.Solvers.Fem
                 : " Reduce the part size or ElementsPerCharacteristicLength / ElementsThroughThickness only for exploration runs.";
             throw new MeshGenerationException(
                 $"FEM {label} mesh would need ~{sizing.EstimatedElements:N0} elements (V={stats.VolumeMm3:G4} mm³, h={sizing.TargetMm:G4} mm "
-                + $"for {_options.ElementsThroughThickness:G3} elements through t_min={sizing.MinWallThicknessMm:G4} mm), above MaxElements={_options.MaxElements:N0}."
+                + $"for {_options.ElementsThroughThickness:G3} elements through t_min={sizing.MinWallThicknessMm:G4} mm), above MaxElements={_maxElements:N0}."
                 + shellHint,
                 "FemTooManyElements");
         }
@@ -415,7 +454,7 @@ namespace FluidForge.Solvers.Fem
             int configured = _options.CurvatureElementsPerCircle;
             if (configured <= MinThrottledCurvatureElementsPerCircle
                 || _options.ElementBudgetPolicy != ElementBudgetPolicy.ScaleToFit
-                || _options.MaxElements <= 0
+                || _maxElements <= 0
                 || surface.Count == 0
                 || !(hMinMm > 0) || !(hTargetMm > 0))
                 return configured;
@@ -426,15 +465,15 @@ namespace FluidForge.Solvers.Fem
                 areaMm2 += 0.5 * Vector3.Cross(t.B - t.A, t.C - t.A).Length();
             double upperBound = EstimateElementCount(volumeMm3, hTargetMm)
                 + 0.5 * ElementCountConstant * areaMm2 * (1.0 / (hMinMm * hMinMm) - 1.0 / (hTargetMm * hTargetMm));
-            if (upperBound <= _options.MaxElements)
+            if (upperBound <= _maxElements)
                 return configured;
 
             long estimate = EstimateCurvatureRefinedElementCount(
                 surface, CurvatureSizeField.Compute(surface, hTargetMm, hMinMm, configured), volumeMm3, hTargetMm);
-            if (estimate <= _options.MaxElements)
+            if (estimate <= _maxElements)
                 return configured;
 
-            long budget = (long)(BudgetFillFraction * _options.MaxElements);
+            long budget = (long)(BudgetFillFraction * _maxElements);
             int chosen = configured;
             long chosenEstimate = estimate;
             foreach (double fraction in new[] { 0.75, 0.5, 1.0 / 3.0, 0.0 })
@@ -449,7 +488,7 @@ namespace FluidForge.Solvers.Fem
 
             SimulationLog.Warning(
                 FormattableString.Invariant($"{OutputConventions.MeshTag} Curvature refinement with CurvatureElementsPerCircle = {configured} would give ~{estimate:N0} elements ")
-                + FormattableString.Invariant($"(MaxElements = {_options.MaxElements:N0}); throttled to {chosen} per circle (~{chosenEstimate:N0} elements, ")
+                + FormattableString.Invariant($"(MaxElements = {_maxElements:N0}); throttled to {chosen} per circle (~{chosenEstimate:N0} elements, ")
                 + FormattableString.Invariant($"floor {MinThrottledCurvatureElementsPerCircle}). Recorded as CurvatureElementsPerCircleUsed/Throttled in mesh_meta.json; ")
                 + "raise MaxElements to keep the preset curvature resolution.");
             return chosen;
@@ -538,7 +577,7 @@ namespace FluidForge.Solvers.Fem
                 new("b", sizing.TargetMm, sizing.MinMm, SwapAlgorithm: true, OptimizeThreshold: 0.3, Smoothing: 5),
             };
             double refinedH = 0.7 * sizing.TargetMm;
-            if (EstimateElementCount(stats.VolumeMm3, refinedH) <= _options.MaxElements)
+            if (EstimateElementCount(stats.VolumeMm3, refinedH) <= _maxElements)
                 attempts.Add(new("c", refinedH, Math.Min(sizing.MinMm, refinedH), SwapAlgorithm: true, OptimizeThreshold: 0.3, Smoothing: 5));
 
             // Pre-Gmsh deterministic surface remeshing for heavily over-tessellated STLs (e.g., PicoGK Marching Cubes)
@@ -609,10 +648,10 @@ namespace FluidForge.Solvers.Fem
                 }
 
                 (Dictionary<int, FemNode> nodes, List<FemTetElement> elements) = ParseMsh2(mshPath);
-                if (elements.Count > _options.MaxElements)
+                if (elements.Count > _maxElements)
                 {
                     throw new ElementBudgetOverflowException(
-                        $"FEM mesh has {elements.Count:N0} elements (curvature refinement included), above MaxElements={_options.MaxElements:N0}. "
+                        $"FEM mesh has {elements.Count:N0} elements (curvature refinement included), above MaxElements={_maxElements:N0}. "
                         + "The geometry has more fine features than the element budget allows; simplify small features or use an exploration preset.",
                         elements.Count, attempt.TargetMm);
                 }

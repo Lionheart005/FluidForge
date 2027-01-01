@@ -731,7 +731,7 @@ namespace FluidForge.Core
                 domain: "Fem",
                 flowRegime: "StaticLinear",
                 accuracy: "FastAndDirty",
-                description: ExplorationNote + "Fast 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/12, t_min/1), curvature 12 per circle, element budget 300k, no convergence check. Documented accuracy (WP9 suite): <= 15 % on deflection and reference-point stress.",
+                description: ExplorationNote + "Fast 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/12, t_min/1), curvature 12 per circle, no convergence check (element budget is a hardware limit derived from MaxRamGb, not part of the preset). Documented accuracy (WP9 suite): <= 15 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -756,7 +756,6 @@ namespace FluidForge.Core
                         ["ElementsPerCharacteristicLength"] = 12.0,
                         ["ElementsThroughThickness"] = 1.0,
                         ["CurvatureElementsPerCircle"] = 12,
-                        ["MaxElements"] = 300000,
                         ["MeshConvergenceCheck"] = false,
                         ["OptimizeNetgen"] = false
                     }
@@ -767,7 +766,7 @@ namespace FluidForge.Core
                 domain: "Fem",
                 flowRegime: "StaticLinear",
                 accuracy: "Medium",
-                description: ExplorationNote + "Balanced 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/25, t_min/2), curvature 24 per circle, element budget 1M, no convergence check. Documented accuracy (WP9 suite): <= 5 % on deflection and reference-point stress.",
+                description: ExplorationNote + "Balanced 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/25, t_min/2), curvature 24 per circle, no convergence check (element budget is a hardware limit derived from MaxRamGb, not part of the preset). Documented accuracy (WP9 suite): <= 5 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -794,7 +793,6 @@ namespace FluidForge.Core
                         ["ElementsPerCharacteristicLength"] = 25.0,
                         ["ElementsThroughThickness"] = 2.0,
                         ["CurvatureElementsPerCircle"] = 24,
-                        ["MaxElements"] = 1000000,
                         ["MeshConvergenceCheck"] = false,
                         ["OptimizeNetgen"] = true
                     }
@@ -805,7 +803,7 @@ namespace FluidForge.Core
                 domain: "Fem",
                 flowRegime: "StaticLinear",
                 accuracy: "StandardFine",
-                description: ProductionNote + "3D linear static FEM: quadratic C3D10, relative sizing h = min(L/50, t_min/3), curvature 48 per circle, element budget 2M, mesh-convergence check at h/1.5 with stress-singularity detection, equilibrium/energy gates. Verified (WP9 suite): <= 2 % on every benchmark incl. thin-walled and x0.1/x10 scaled parts.",
+                description: ProductionNote + "3D linear static FEM: quadratic C3D10, relative sizing h = min(L/50, t_min/3), curvature 48 per circle, mesh-convergence check at h/1.5 with stress-singularity detection, equilibrium/energy gates. Standalone runs check every part at h and h/1.5; optimization loops run the single production mesh h per candidate and verify the Top-3 champions with h + h/1.5 (ChampionVerification FinalTopN), which alone reach ResultGrade Final. Element budget is a hardware limit derived from MaxRamGb, not part of the preset. Verified (WP9 suite): <= 2 % on every benchmark incl. thin-walled and x0.1/x10 scaled parts.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -817,9 +815,12 @@ namespace FluidForge.Core
                         ["Mode"] = "Manual",
                         ["Tolerance"] = 0.02f
                     },
+                    // WP 7.5-FEM.3A: loop candidates run the single production mesh; the Top-3 champions get h + h/1.5
                     ["ChampionVerification"] = new JsonObject
                     {
-                        ["Mode"] = "Off"
+                        ["Mode"] = "FinalTopN",
+                        ["TopN"] = 3,
+                        ["RefinementSteps"] = 1
                     }
                 },
                 solverOverrides: new Dictionary<string, JsonObject>
@@ -830,7 +831,6 @@ namespace FluidForge.Core
                         ["ElementsPerCharacteristicLength"] = 50.0,
                         ["ElementsThroughThickness"] = 3.0,
                         ["CurvatureElementsPerCircle"] = 48,
-                        ["MaxElements"] = 2000000,
                         ["MeshConvergenceCheck"] = true,
                         ["OptimizeNetgen"] = true
                     }

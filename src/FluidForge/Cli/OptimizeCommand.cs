@@ -171,6 +171,10 @@ namespace FluidForge.Cli
                     Console.WriteLine($"  Configuration:   {JsonConfigLoader.Label(effectiveConfig)}");
                     Console.WriteLine("==================================================");
 
+                    // WP 7.5-FEM.3A: after calibration, loop candidates of a StandardFine FEM run use the single production
+                    // mesh; ChampionVerification (FidelityLevels.Verification) runs the full h vs. h/1.5 check.
+                    EnableLoopVerificationStrategy(simulationContext, context.Simulation, context.Simulation.Stages);
+
                     controller.RunOptimization();
                     journal.MarkCompleted();
                     RunInfoWriter.Finish(workingDirectory, RunInfo.StatusCompleted, null, null, guard.ElapsedSeconds);
@@ -282,6 +286,23 @@ namespace FluidForge.Cli
             controller.BaselineParameters = tracker.ResolveBaseline(context.Project);
             controller.OutcomeProvider = tracker.Update;
             return tracker;
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.3A: sets <see cref="SimulationContext.DeferFemConvergenceToVerification"/> for an optimization loop
+        /// when <see cref="FemVerificationPolicy.DefersMeshConvergence"/> allows it, and says so once.
+        /// </summary>
+        internal static void EnableLoopVerificationStrategy(
+            SimulationContext simulationContext, SimulationConfig simulation, IReadOnlyList<StageConfigDto>? stages)
+        {
+            simulationContext.DeferFemConvergenceToVerification = FemVerificationPolicy.DefersMeshConvergence(simulation, stages);
+            if (simulationContext.DeferFemConvergenceToVerification)
+            {
+                Console.WriteLine(
+                    $"{OutputConventions.VerificationTag} FEM verification strategy: loop candidates run the single calibrated production mesh h; "
+                    + $"the h vs. h/1.5 convergence + singularity check runs on the ChampionVerification champions "
+                    + $"(Mode {simulation.ChampionVerification.Mode}), which alone can reach ResultGrade Final.");
+            }
         }
 
         /// <summary>Verification of the best designs with the finest preset; <c>null</c> keeps the mesh refinement steps.</summary>

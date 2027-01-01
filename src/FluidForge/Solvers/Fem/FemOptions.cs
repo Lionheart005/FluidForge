@@ -558,11 +558,44 @@ namespace FluidForge.Solvers.Fem
         public int CurvatureElementsPerCircle { get; set; } = 16;
 
         /// <summary>
-        /// Element-count guard. The mesher estimates the element count from volume and h_target before calling Gmsh and
+        /// WP 7.5-FEM.3A: deprecated legacy/expert override of the element-count guard. The guard is a hardware limit, not a
+        /// physics setting, so no preset sets it any more: when unset, the limit is derived from <c>simulation.json</c>
+        /// <c>MaxRamGb</c> (see <see cref="ResolveMaxElements"/>). An explicit value is still honoured and prints a
+        /// deprecation warning. The mesher estimates the element count from volume and h_target before calling Gmsh and
         /// checks the real mesh again; <see cref="ElementBudgetPolicy"/> decides what happens above the budget.
         /// </summary>
-        [Setting(SettingKind.FluidForgeOnly, "Element budget checked before and after meshing.")]
-        public int MaxElements { get; set; } = 1_000_000;
+        [Setting(SettingKind.FluidForgeOnly, "Deprecated expert override of the element budget; by default derived from simulation.json MaxRamGb (125,000 C3D10 elements per GB, at least 100,000; 2,000,000 without MaxRamGb).")]
+        public int? MaxElements { get; set; }
+
+        /// <summary>Conservative C3D10 (PARDISO/SPOOLES) element count per GB of <c>MaxRamGb</c>.</summary>
+        public const int ElementsPerRamGb = 125_000;
+
+        /// <summary>Lower clamp of the RAM-derived element budget.</summary>
+        public const int MinDerivedMaxElements = 100_000;
+
+        /// <summary>Upper clamp of the RAM-derived element budget.</summary>
+        public const int MaxDerivedMaxElements = 20_000_000;
+
+        /// <summary>Deterministic element budget when neither <see cref="MaxElements"/> nor <c>MaxRamGb</c> is set.</summary>
+        public const int DefaultMaxElements = 2_000_000;
+
+        /// <summary>
+        /// WP 7.5-FEM.3A: effective element budget and its origin. An explicit <paramref name="explicitMaxElements"/> (legacy
+        /// override) wins; otherwise <c>clamp(125,000 · MaxRamGb, 100,000, 20,000,000)</c>; without <c>MaxRamGb</c> the
+        /// deterministic default <see cref="DefaultMaxElements"/> (never the machine's RAM, so runs stay reproducible).
+        /// </summary>
+        public static (int MaxElements, string Source) ResolveMaxElements(int? explicitMaxElements, double? maxRamGb)
+        {
+            if (explicitMaxElements is int explicitLimit && explicitLimit > 0)
+                return (explicitLimit, "MaxElements (deprecated explicit override)");
+            if (maxRamGb is double ram && double.IsFinite(ram) && ram > 0)
+            {
+                double derived = Math.Round(ram * ElementsPerRamGb);
+                int limit = (int)Math.Clamp(derived, MinDerivedMaxElements, MaxDerivedMaxElements);
+                return (limit, FormattableString.Invariant($"MaxRamGb = {ram:G4} GB x {ElementsPerRamGb} elements/GB"));
+            }
+            return (DefaultMaxElements, "default (no MaxRamGb configured)");
+        }
 
         /// <summary>
         /// <c>ScaleToFit</c> (default) coarsens h to the finest size that fits <see cref="MaxElements"/>; the result is graded
@@ -715,6 +748,12 @@ namespace FluidForge.Solvers.Fem
                 throw new InvalidOperationException(
                     $"[CONFIG] FEM MinJacobianThreshold = {MinJacobianThreshold} is below the validity bound {DefaultMinJacobianThreshold}. "
                     + "Gates may not be lowered to get a run through (Phase 5.1 §0.2); the mesher repairs/retries instead. Remove the key.");
+            }
+
+            if (MaxElements != null)
+            {
+                warnings.Add($"[CONFIG] [WARNING] FEM MaxElements = {MaxElements} is deprecated (WP 7.5-FEM.3A): the element budget is a hardware limit "
+                    + "derived from simulation.json MaxRamGb. The explicit value is still honoured; prefer MaxRamGb and remove the key.");
             }
 
             if (MaxElementSizeMm != null)

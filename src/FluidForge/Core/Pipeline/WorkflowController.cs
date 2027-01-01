@@ -1002,7 +1002,8 @@ namespace FluidForge.Core
                         stageRefinement,
                         stageTag,
                         Geometry: geoResult,
-                        MaxSolverIterations: stageMaxIter);
+                        MaxSolverIterations: stageMaxIter,
+                        DeferMeshConvergenceCheck: _context.IsOptimizationLoopEvaluation);
 
                     string meshPath;
                     bool generatedNewMesh = false;

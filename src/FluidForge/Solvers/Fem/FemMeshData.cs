@@ -96,6 +96,18 @@ namespace FluidForge.Solvers.Fem
         /// <summary>True when the element budget forced a coarser mesh or dropped the requested mesh-convergence check.</summary>
         public bool BudgetCapped { get; set; }
 
+        /// <summary>
+        /// WP 7.5-FEM.3A: true when the requested h/1.5 convergence mesh was deferred to ChampionVerification because this
+        /// is an optimization-loop evaluation (single production mesh, <c>Fem_MeshConvergenceDeferred = 1</c>).
+        /// </summary>
+        public bool ConvergenceDeferred { get; set; }
+
+        /// <summary>WP 7.5-FEM.3A: effective element budget used for this mesh (hardware limit).</summary>
+        public int MaxElements { get; set; }
+
+        /// <summary>WP 7.5-FEM.3A: origin of <see cref="MaxElements"/> (explicit override, MaxRamGb or default).</summary>
+        public string? MaxElementsSource { get; set; }
+
         /// <summary>h_used / h_preset of the primary mesh (1 = not scaled).</summary>
         public double BudgetScaleFactor { get; set; } = 1.0;
 

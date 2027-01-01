@@ -168,6 +168,13 @@ namespace FluidForge.Solvers.Fem
                 for (int m = 0; m < modeLimit; m++)
                     summary[$"Fem_ModeFreqHz_{m + 1}"] = parsed.ModalFrequenciesHz[m];
             }
+            if (primary.Meta.MaxElements > 0)
+            {
+                summary["Fem_MaxElements"] = primary.Meta.MaxElements;
+                summary["Fem_MaxElementsSource"] = primary.Meta.MaxElementsSource;
+            }
+            if (primary.Meta.ConvergenceDeferred)
+                summary["Fem_MeshConvergenceDeferred"] = 1;
             if (convergence != null)
             {
                 summary["Fem_MeshConverged"] = convergence.Converged ? 1 : 0;
@@ -258,6 +265,11 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["Fem_BudgetScaleFactor"] = (float)primary.Meta.BudgetScaleFactor;
             record.PassiveParameters["Fem_UsedSurfaceRemesh"] = (meta.UsedSurfaceRemesh || primary.Meta.UsedSurfaceRemesh) ? 1f : 0f;
             record.PassiveParameters["Fem_SurfaceRemeshMaxDevMm"] = (float)Math.Max(primary.Meta.SurfaceRemeshMaxDevMm, meta.SurfaceRemeshMaxDevMm);
+            // WP 7.5-FEM.3A: loop candidate on the single production mesh -> no Fem_MeshConverged before ChampionVerification
+            if (primary.Meta.ConvergenceDeferred && convergence == null)
+                record.PassiveParameters["Fem_MeshConvergenceDeferred"] = 1f;
+            else
+                record.PassiveParameters.Remove("Fem_MeshConvergenceDeferred");
             if (convergence != null)
             {
                 record.PassiveParameters["Fem_MeshConverged"] = convergence.Converged ? 1f : 0f;

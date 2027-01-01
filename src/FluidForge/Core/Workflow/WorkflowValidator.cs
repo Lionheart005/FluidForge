@@ -103,7 +103,8 @@ namespace FluidForge.Core.Workflow
             {
                 "ElementOrder", "ElementsPerCharacteristicLength", "ElementsThroughThickness", "CharacteristicLengthMm",
                 "MinWallThicknessMm", "TargetElementSizeMm", "MinElementSizeMm", "MaxElementSizeMm", "CurvatureElementsPerCircle",
-                "MaxElements", "OptimizeNetgen", "SecondOrderLinear", "MeshConvergenceCheck", "MeshConvergenceTolerance",
+                // MaxElements is a hardware limit (WP 7.5-FEM.3A), never preset-owned
+                "OptimizeNetgen", "SecondOrderLinear", "MeshConvergenceCheck", "MeshConvergenceTolerance",
                 "SingularityGrowthThreshold", "MinJacobianThreshold", "RigidBodyDisplacementMultiplier", "ClampExclusionMultiplier"
             },
             ["solvers/openfoam.json"] = new(StringComparer.OrdinalIgnoreCase)

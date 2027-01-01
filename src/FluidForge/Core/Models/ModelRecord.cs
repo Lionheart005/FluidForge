@@ -52,6 +52,10 @@ namespace FluidForge.Core
                 || trimmed.Equals("FastConcept", StringComparison.OrdinalIgnoreCase)
                 || trimmed.Equals("Low", StringComparison.OrdinalIgnoreCase);
         }
+
+        /// <summary>Returns <c>true</c> for the <see cref="Verification"/> label (champion / reference verification runs).</summary>
+        public static bool IsVerification(string? level)
+            => !string.IsNullOrWhiteSpace(level) && level.Trim().Equals(Verification, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

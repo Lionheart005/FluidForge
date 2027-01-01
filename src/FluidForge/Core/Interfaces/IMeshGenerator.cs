@@ -13,8 +13,13 @@ namespace FluidForge.Core
         float RefinementFactor = 1.0f,
         string Tag = "",
         GeometryResult? Geometry = null,
-        int? MaxSolverIterations = null)
+        int? MaxSolverIterations = null,
+        bool DeferMeshConvergenceCheck = false)
     {
+        // WP 7.5-FEM.3A: DeferMeshConvergenceCheck = true marks an optimization-loop evaluation. Meshers with a
+        // double-mesh convergence check (h vs. h/1.5) then build only the production mesh; ChampionVerification,
+        // calibration/reference runs and standalone runs always pass false and keep the full check.
+
         /// <summary>
         /// Base suffix for generated mesh files (e.g., "Gen1_Var2" or "Gen1_Var2_Cal3").
         /// </summary>

@@ -33,15 +33,15 @@ $$h = \min\left(\frac{L_{ref}}{N_L},\ \frac{t_{min}}{n_t}\right),\qquad h_{min} 
 - Curved surfaces get $2\pi r/N_c$ from the principal curvature of the STL (`CurvatureSizeField`, $N_c$ = `CurvatureElementsPerCircle`, a Gmsh background field clamped to $[h_{min}, h]$). The curvature comes from vertex positions: a quadric fit gives the tangent plane, then exact osculating-circle normal curvatures 2z/(x²+y²+z²) and Euler's formula. Facet normals are not used, because the slivers of marching-cubes (PicoGK) surfaces make them noisy. The former per-edge dihedral-angle estimate pinned 32 % of a reconstructed part's surface at $h_{min}$. Gmsh's own `MeshSizeFromCurvature` is disabled: on faceted STLs it refined flat faces to $h_{min}$ (quarter cylinder: 1.19 M instead of 83 k tets).
 - The element count is estimated before meshing and checked on the real mesh. Above `MaxElements`, `ElementBudgetPolicy` applies (see below).
 
-| Preset | $N_L$ | $n_t$ | $N_c$ | `MaxElements` | Convergence check | Documented accuracy (§6) | Use |
-|---|---:|---:|---:|---:|---|---|---|
-| `Fem:StaticLinear:FastAndDirty` | 12 | 1 | 12 | 300 k | – | ≤ 15 % | smoke tests, exploration |
-| `Fem:StaticLinear:Medium` | 25 | 2 | 24 | 1 M | – | ≤ 5 % | screening, exploration |
-| `Fem:StaticLinear:StandardFine` | 50 | 3 | 48 | 2 M | $h$ vs. $h/1.5$, finer mesh reported | ≤ 2 % | **production default** |
+| Preset | $N_L$ | $n_t$ | $N_c$ | Convergence check | Documented accuracy (§6) | Use |
+|---|---:|---:|---:|---|---|---|
+| `Fem:StaticLinear:FastAndDirty` | 12 | 1 | 12 | – | ≤ 15 % | smoke tests, exploration |
+| `Fem:StaticLinear:Medium` | 25 | 2 | 24 | – (Top-K Champions re-checked with `StandardFine`) | ≤ 5 % | screening, exploration |
+| `Fem:StaticLinear:StandardFine` | 50 | 3 | 48 | $h$ vs. $h/1.5$ (standalone & Top-K Champions; single mesh inside optimization loops) | ≤ 2 % | **production default** |
 
 The shorthand `"Fem"` maps to `Fem:StaticLinear:StandardFine`. Per-stage presets are set on `StageConfigDto` entries (`"Preset": "Fem:StaticLinear:StandardFine"`). Project `fem.json` files should only define material, supports and loads; overriding a preset-owned numerical key is reported as `[PRESET-OVERRIDE]` and makes the result `Exploration` (see [physics presets §0](physics-presets.md#0-preset-policy--standardfine-is-the-production-default-phase-51)). `TargetElementSizeMm` / `MinElementSizeMm` remain as expert overrides (`Fem_AbsoluteSizingOverride = 1`); `MaxElementSizeMm` and `ClampExclusionMultiplier` are deprecated.
 
-**Element budget (`ElementBudgetPolicy`).** `MaxElements` limits each mesh (primary and $h/1.5$) separately.
+**Element budget (`ElementBudgetPolicy`).** Physics presets do not hardcode hardware limits: the effective element budget is derived deterministically from `Simulation.MaxRamGb` (~125 k C3D10 elements per GB, clamped to `[100 k, 20 M]`, default `2 M` when `MaxRamGb` is unset). Legacy `MaxElements` in `fem.json` remains accepted as an explicit upper bound with a deprecation warning (never a preset override). The budget limits each mesh (primary and $h/1.5$) separately.
 
 - **`ScaleToFit`** (default) coarsens to the finest size that fits: $h_{fit} = h\,\left(N / (0.9\,N_{max})\right)^{1/3}$.
   1. With the mesh-convergence check on, $h$ is scaled so that the $h/1.5$ mesh fits and the check still runs.
@@ -53,7 +53,7 @@ The shorthand `"Fem"` maps to `Fem:StaticLinear:StandardFine`. Per-stage presets
 
 `Fem_BudgetCapped = 1` marks a result whose mesh was scaled or whose convergence check was skipped; `Fem_BudgetScaleFactor` is $h_{used}/h_{preset}$ (it stays 1 when only the check was skipped). Such a result is graded `Exploration` unless `Fem_MeshConverged = 1` proves that the coarser mesh is still converged. Presets with $n_t = 1$ (`FastAndDirty`) cannot be scaled when the wall thickness governs $h$, because $h$ already equals $t_{min}$.
 
-**Optimization loops:** scaling is decided per variant, so variants near the budget can get different discretization errors, which biases the ranking. If the base design already reports `Fem_BudgetCapped = 1`, set one sizing for the whole run (e.g. lower `ElementsPerCharacteristicLength` / `ElementsThroughThickness`, or a higher `MaxElements`).
+**Optimization loops:** In `Fem:StaticLinear:StandardFine` optimization loops with `ChampionVerification` enabled (`FinalTopN` by default), loop candidates run only the single production mesh `h` (~3–4× faster) and receive `Fem_MeshConvergenceDeferred = 1` (`Exploration` until verified). Top-K Champions are automatically re-evaluated with the full $h$ vs. $h/1.5$ check + singularity detector and promoted to `ResultGrade: Final` when convergence passes. Standalone single-part runs (`--run-once`, `--verify-fem`) always run $h$ vs. $h/1.5$ immediately. Budget scaling is decided per variant, so if the base design already reports `Fem_BudgetCapped = 1`, adjust `MaxRamGb` or use consistent sizing across the run.
 
 **Fast parallel direct solvers (PaStiX / PARDISO).** `EquationSolver: Auto` first probes the CalculiX binary (`ldd`, never `strings` — Ubuntu `ccx 2.21` contains the text "the PASTIX library is not linked" without linking PaStiX): PaStiX if linked (or a PaStiX-capable `ccx_pastix` in `PATH` while `CalculixPath` is the default `ccx`), else PARDISO (`ccx_pardiso`), else the iterative/SPOOLES rules below. `EquationSolver: Pastix` / `Pardiso` are explicit: if the binary does not support them the run fails fast with `FemSolverUnavailable` (no silent fallback). The deck then uses `*STATIC, SOLVER=PASTIX` / `SOLVER=PARDISO`, `CCX_NPROC_EQUATION_SOLVER` is set to the configured thread count and `PASTIX_MIXED_PRECISION=0` keeps double precision for the physics gates. The solver actually used is written as `EquationSolverUsed` to `fem_summary.json`. `scripts/sim-runner.sh doctor` prints the `ccx` version and linked solvers (`SPOOLES`, `ARPACK`, `PaStiX`, `PARDISO`) plus a hint when PaStiX is missing (informational, exit code unchanged).
 

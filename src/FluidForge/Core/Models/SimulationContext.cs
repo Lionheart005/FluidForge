@@ -88,6 +88,20 @@ namespace FluidForge.Core
         /// </summary>
         public int? CurrentMaxSolverIterations { get; set; } = null;
 
+        /// <summary>
+        /// WP 7.5-FEM.3A: true only while an optimization loop evaluates its candidates and the run verifies its champions
+        /// afterwards (<see cref="FemVerificationPolicy.DefersMeshConvergence"/>). Loop evaluations then request a single
+        /// calibrated production mesh (<see cref="MeshRequest.DeferMeshConvergenceCheck"/>); pipeline calls at
+        /// <see cref="FidelityLevels.Verification"/> (ChampionVerification, reference runs) always keep the full h vs. h/1.5
+        /// check, and ChampionVerification re-runs at the production mesh factor without extra refinement. False by default,
+        /// so standalone runs (<c>--run-once</c>, <c>--verify-fem</c>, single workflow evaluations) and calibration keep the check.
+        /// </summary>
+        public bool DeferFemConvergenceToVerification { get; set; }
+
+        /// <summary>True when the current pipeline call is an optimization-loop evaluation that defers the FEM double-mesh check.</summary>
+        public bool IsOptimizationLoopEvaluation
+            => DeferFemConvergenceToVerification && !FidelityLevels.IsVerification(CurrentFidelityLevel);
+
         /// <param name="workingDirectory">
         /// Defaults to <c>results/&lt;ProjectName&gt;/</c> in the current working directory.
         /// </param>

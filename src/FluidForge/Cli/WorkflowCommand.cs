@@ -444,6 +444,11 @@ namespace FluidForge.Cli
                 OptimizeCommand.AttachSpecification(controller, stepContext, stepWorkingDirectory);
                 if (step.Type != WorkflowStepType.Optimize) controller.BaselineParameters = null;
 
+                // WP 7.5-FEM.3A: only multi-candidate Optimize steps defer the FEM double-mesh check to ChampionVerification;
+                // Evaluate steps (single workflow evaluations) keep the full h vs. h/1.5 check.
+                if (step.Type == WorkflowStepType.Optimize)
+                    OptimizeCommand.EnableLoopVerificationStrategy(simContext, stepContext.Simulation, stageDtos);
+
                 return new WorkflowControllerSession(controller, simContext, stepContext, journal);
             }
 
