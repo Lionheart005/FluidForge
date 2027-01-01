@@ -40,15 +40,24 @@ It copies `src/projects/_Template<…>/` to `src/projects/<Name>/` and replaces 
 
 If you believe the core has a genuine, problem-independent bug: stop, describe it as a `Question` entry in the logbook (§5) and continue within the project. Never patch the core to make one project pass.
 
-## 2. Required Verification Commands
+## 2. Keeping the Control Room Up to Date & Verification
 
-Run this from the repository root before you hand over (`<Name>` = your project):
+You never need to open or click the Control Room browser UI yourself — `studio/` reads the workspace files directly. Because the engineer may follow along in the Control Room while you work, keep its views current as you go (not only at the very end):
+
+| Control Room view | Updated by | When to update |
+| :--- | :--- | :--- |
+| **Pre-Flight** & **Pipeline** | `dotnet run --project src/FluidForge -- <Name> --preflight` | After every significant geometry, parameter, preset or `workflow.json` change, and before hand-over |
+| **Logbook** | `.control-room/logbook/status.md` & `entries.jsonl` | Immediately whenever the goal, phase, finding or specification changes (§5) |
+| **Run** & **Config** | FluidForge runs + `dotnet run --project src/FluidForge -- <Name> --diagnose` | Automatically during runs; run `--diagnose` after a finished run if missing |
+| **Results** | `src/projects/<Name>/design_summary.md` (+ optional images in `src/projects/<Name>/media/`) | After setting up the design space and after a completed run (§6) |
+
+Run this from the repository root whenever geometry or workflow changes, and before you hand over (`<Name>` = your project):
 
 ```bash
 dotnet run --project src/FluidForge -- <Name> --preflight
 ```
 
-`--preflight` runs `--check`, writes `results/<Name>/workflow-graph.json`, runs the smoke test with the **Engineering Inspection Sheet** (`results/<Name>/inspection/inspection-sheet.png`, rendered when pyvista is installed) and the design-space variation metrics (`Variation` in `inspection-summary.json`, always written), and checks that `design_summary.md` and `logbook/status.md` are filled in. It ends with a `PASS / WARN / FAIL` checklist and exits 1 only for a failed check or smoke test. Resolve every `FAIL`; explain remaining `WARN`s in `status.md`. Look at the inspection sheet: boundary zones, wall thickness and parameter extremes must make physical sense before anybody spends server hours. A small variation spread for the chosen design freedom, or non-watertight extremes, is shown as a warning in the Control Room.
+`--preflight` runs `--check`, writes `results/<Name>/workflow-graph.json`, runs the smoke test with the **Engineering Inspection Sheet** (`results/<Name>/inspection/inspection-sheet.png` plus individual high-res views `view_*.png` and `param_*.png` when pyvista is installed) and the design-space variation metrics (`Variation` in `inspection-summary.json`, always written), and checks that `design_summary.md` and `logbook/status.md` are filled in. It ends with a `PASS / WARN / FAIL` checklist and exits 1 only for a failed check or smoke test. Resolve every `FAIL`; explain remaining `WARN`s in `status.md`. Look at the inspection sheet: boundary zones, wall thickness and parameter extremes must make physical sense before anybody spends server hours. A small variation spread for the chosen design freedom, or non-watertight extremes, is shown as a warning in the Control Room.
 
 The individual commands, for reference:
 

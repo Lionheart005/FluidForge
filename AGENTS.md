@@ -59,10 +59,12 @@ Design freedom levels (details in `AGENT_BRIEF.md`):
   1. Decide early whether and where to split, and treat the joint faces as fixed interfaces of each piece.
   2. Apply the forces acting at the joint as loads to **each** piece; otherwise every piece passes on its own while the assembly fails. FluidForge does not verify the joint itself (glue, screws, plug connections); state this on the print sheet.
 
-## Verify before hand-over
+## Keep the Control Room current & verify before hand-over
+
+You do not operate the Control Room browser UI yourself — it reads your workspace files live. Update `logbook/status.md` / `entries.jsonl` as milestones happen, keep `design_summary.md` current (also shown in **Results**), and re-run `--preflight` after any significant geometry or workflow change so **Pre-Flight** and **Pipeline** stay up to date:
 
 ```bash
 dotnet run --project src/FluidForge -- <Name> --preflight
 ```
 
-It runs `--check`, writes `results/<Name>/workflow-graph.json`, runs the smoke test with the inspection sheet and the design-space variation metrics (`results/<Name>/inspection/inspection-summary.json`), and checks that `design_summary.md` and `logbook/status.md` are filled in. It ends with a `PASS / WARN / FAIL` checklist. Resolve every `FAIL`; explain any remaining `WARN` in `status.md`. Look at `results/<Name>/inspection/inspection-sheet.png` when it was rendered.
+It runs `--check`, writes `results/<Name>/workflow-graph.json`, runs the smoke test with the inspection sheet (`inspection-sheet.png`, `view_*.png`, `param_*.png`) and the design-space variation metrics (`results/<Name>/inspection/inspection-summary.json`), and checks that `design_summary.md` and `logbook/status.md` are filled in. It ends with a `PASS / WARN / FAIL` checklist. Resolve every `FAIL`; explain any remaining `WARN` in `status.md`. Look at the rendered inspection views before hand-over.
