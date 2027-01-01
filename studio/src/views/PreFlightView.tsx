@@ -189,6 +189,22 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
             </div>
           ) : <div className="text-sm text-fg-2">Not rendered yet.</div>}
         </Panel>
+        {pf.data?.printer && (
+          <Panel title="Printer (from the brief)">
+            <div className="text-sm" data-testid="preflight-printer">
+              <KV k="Printer" v={pf.data.printer.PresetName ?? "own values"} mono={false} />
+              {pf.data.printer.Process && <KV k="Process" v={pf.data.printer.Process} />}
+              {pf.data.printer.BuildVolumeMm && (
+                <KV k="Build volume" v={`${pf.data.printer.BuildVolumeMm.X} × ${pf.data.printer.BuildVolumeMm.Y} × ${pf.data.printer.BuildVolumeMm.Z}`} unit="mm" />
+              )}
+              <KV k="Build direction" v={pf.data.printer.BuildDirection ?? "+Z"} />
+              {(pf.data.printerNotices ?? []).map(n => (
+                <div key={n} className="mt-1" data-testid="printer-notice"><Marker tone="warn" label={n} title="Notice only; never blocks a run" /></div>
+              ))}
+              {(pf.data.printerNotices ?? []).length === 0 && <div className="mt-1 text-fg-2">No printer notices.</div>}
+            </div>
+          </Panel>
+        )}
         <Panel title="Agent design summary (design_summary.md)">
           {pf.data?.designSummary ? <Markdown text={pf.data.designSummary} /> : (
             <div className="text-sm"><Marker tone="warn" label="design_summary.md missing" /><p className="mt-1 text-fg-2">The agent must write it (docs/templates/design_summary.template.md).</p></div>

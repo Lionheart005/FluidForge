@@ -134,9 +134,31 @@ export interface ProjectBrief {
   Attachments?: BriefAttachment[];
   /** WP 7.5.2: design freedom 1..5 (null/absent = 5). Agent guidance only, never part of the lock. */
   DesignFreedom?: number | null;
+  /**
+   * WP 7.5.4: optional printer settings (absent = printer-independent). Values are copied from a preset, so later preset
+   * changes never alter the project. Agent guidance only, never part of the lock. No voxel resolutions (the agent decides).
+   */
+  Printer?: BriefPrinter | null;
 }
 
-export interface ConstraintsLock extends Omit<ProjectBrief, "ProjectName" | "ProblemStatement" | "Interfaces" | "KeepOuts" | "ManufacturingMethod" | "PhysicsIntent" | "Budget" | "Notes" | "UpdatedUtc" | "SchemaVersion" | "DesignFreedom"> {
+/** WP 7.5.4: box dimensions in mm. */
+export interface BriefDimensionsMm { X: number; Y: number; Z: number }
+
+export type PrinterProcess = "FDM" | "MetalLPBF";
+
+/** WP 7.5.4: optional printer section of the brief (C#: Core.ControlRoom.BriefPrinter). Every field is optional. */
+export interface BriefPrinter {
+  PresetName?: string | null;
+  Process?: PrinterProcess | string | null;
+  NozzleDiameterMm?: number | null;
+  LineWidthMm?: number | null;
+  MinThicknessMm?: number | null;
+  BuildVolumeMm?: BriefDimensionsMm | null;
+  /** "+Z" (default), "-Z", "+X", "-X", "+Y", "-Y". */
+  BuildDirection?: string | null;
+}
+
+export interface ConstraintsLock extends Omit<ProjectBrief, "ProjectName" | "ProblemStatement" | "Interfaces" | "KeepOuts" | "ManufacturingMethod" | "PhysicsIntent" | "Budget" | "Notes" | "UpdatedUtc" | "SchemaVersion" | "DesignFreedom" | "Printer"> {
   SchemaVersion: number;
   Project: string;
   SignedOffUtc: string;
@@ -381,5 +403,8 @@ export interface PreFlightData {
     parameterStrips: InspectionParameterStrip[];
   };
   designFreedom?: number;
+  /** WP 7.5.4: printer of the brief (null = printer-independent) and informative notices (never blockers). */
+  printer?: BriefPrinter | null;
+  printerNotices?: string[];
   command: string;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { unitOf } from "./api";
 
 /** Status vocabulary: colour always paired with a square marker AND a text label (never colour alone). */
@@ -81,6 +81,62 @@ export function Empty({ children }: { children: ReactNode }) {
 
 export function ErrorLine({ error }: { error: string | null }) {
   return error ? <div className="border border-bad/60 bg-bad/10 px-3 py-1.5 text-sm text-bad">{error}</div> : null;
+}
+
+/**
+ * WP 7.5.4: subtle square `i` button next to a setting. A click opens a compact anchored popover (2-4 sentences);
+ * click outside, Escape or a second click closes it. Nothing but the 16 px square is visible while closed. The
+ * accessible name is deliberately generic ("More information", topic in `title` / the popover label) so it never
+ * competes with the field's own label.
+ */
+export function InfoTip({ help, title, text, extra, align, testId, className = "" }: {
+  help?: { title: string; text: ReactNode }; title?: string; text?: ReactNode; extra?: ReactNode;
+  align?: "left" | "right"; testId?: string; className?: string;
+}) {
+  const heading = title ?? help?.title ?? "";
+  const body = text ?? help?.text ?? null;
+  const [open, setOpen] = useState(false);
+  const [side, setSide] = useState<"left" | "right">(align ?? "left");
+  const wrap = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key, true);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key, true); };
+  }, [open]);
+  const toggle = () => {
+    if (!open && !align && button.current) {
+      // Open towards the side with room: a 288 px box must not run off the right edge of the window.
+      setSide(button.current.getBoundingClientRect().left + 300 > window.innerWidth ? "right" : "left");
+    }
+    setOpen(o => !o);
+  };
+  return (
+    <span ref={wrap} className={`relative inline-flex shrink-0 align-middle normal-case tracking-normal ${className}`}>
+      <button ref={button} type="button" onClick={toggle} aria-label="More information" title={heading ? `${heading}: more information` : "More information"}
+        aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined} data-testid={testId ?? "infotip"}
+        className={`inline-flex h-4 w-4 items-center justify-center border text-[10px] font-semibold leading-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent ${open ? "border-accent bg-accent-dim text-fg" : "border-border bg-transparent text-fg-3 hover:border-fg-3 hover:text-fg"}`}>
+        i
+      </button>
+      {open && (
+        <div id={id} role="dialog" aria-label={heading || "More information"} data-testid="infotip-popover"
+          className={`absolute top-5 z-40 w-72 border border-border bg-raised p-2.5 text-left text-xs font-normal leading-snug text-fg-2 shadow-overlay ${side === "right" ? "right-0" : "left-0"}`}>
+          {heading && <div className="mb-1 font-semibold text-fg">{heading}</div>}
+          <div>{body}</div>
+          {extra && <div className="mt-1.5 border-t border-border pt-1.5">{extra}</div>}
+        </div>
+      )}
+    </span>
+  );
 }
 
 /** The only modal of the app: confirmation of destructive actions (plan section 3.4). */

@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkLock, emptyBrief, lockHash, readBrief, readLock, renderAgentBrief, semanticProblems, signOff, writeBrief } from "../src/brief.js";
+import { checkLock, emptyBrief, lockHash, readBrief, readLock, renderAgentBrief, renderPrinter, semanticProblems, signOff, writeBrief } from "../src/brief.js";
+import { PRINTER_CATALOG, printerFromPreset } from "../../shared/printers.js";
+import { templateFor } from "../../shared/templates.js";
 import { SchemaRegistry } from "../src/schemas.js";
 import { loadRunData } from "../src/runs.js";
 import { git, makeTestRepo } from "./helpers.js";
@@ -175,6 +177,65 @@ describe("project brief, AGENT_BRIEF.md and sign-off (6B.2, 6B.1 lock verificati
       expect(run.stop).toEqual({ reason: "WallTimeLimitExceeded", message: "[BUDGET] WallTimeLimitExceeded: 2 h measured, limit 2 h.", elapsedWallTimeSeconds: 7200, source: "run-info.json" });
       fs.writeFileSync(path.join(dir, "run-info.json"), JSON.stringify({ Status: "running" }));
       expect(loadRunData(t.cfg, "DemoManifold", "local", "workflow/opt").stop ?? null).toBeNull();
+    });
+  });
+
+  describe("Printer section and structural template (WP 7.5.4)", () => {
+    const base = () => ({ ...emptyBrief("NewPart"), ProblemStatement: "Bracket" });
+
+    it("StructuralFem preselects the Fem template presets: FEM StandardFine, no CFD preset", () => {
+      const b = emptyBrief("Bracket", "StructuralFem");
+      expect(templateFor("StructuralFem").key).toBe("Fem");
+      expect(b.Presets.Fem).toBe("Fem:StaticLinear:StandardFine");
+      expect(b.Presets.Simulation ?? null).toBeNull();
+      expect(emptyBrief("Duct", "InternalCfd").Presets).toMatchObject({ Simulation: "Internal3D:Turbulent:StandardFine" });
+      expect(emptyBrief("Duct", "InternalCfd").Presets.Fem).toBeUndefined();
+    });
+
+    it("a brief without Printer stays valid and renders printer-independent; values are validated when set", () => {
+      expect(semanticProblems(base())).toEqual([]);
+      expect(renderPrinter(undefined)).toContain("printer-independent");
+      expect(semanticProblems({ ...base(), Printer: { Process: "FDM", LineWidthMm: 0.42, BuildVolumeMm: { X: 256, Y: 256, Z: 256 }, BuildDirection: "+Z" } })).toEqual([]);
+      expect(semanticProblems({ ...base(), Printer: { LineWidthMm: 0, NozzleDiameterMm: -1, MinThicknessMm: Number.NaN } })).toEqual([
+        expect.stringMatching(/^Printer\.NozzleDiameterMm:/), expect.stringMatching(/^Printer\.LineWidthMm:/), expect.stringMatching(/^Printer\.MinThicknessMm:/)
+      ]);
+      expect(semanticProblems({ ...base(), Printer: { Process: "SLA", BuildVolumeMm: { X: 100, Y: 0, Z: 100 }, BuildDirection: "up" } })).toEqual([
+        expect.stringMatching(/^Printer\.Process:/), expect.stringMatching(/^Printer\.BuildVolumeMm\.Y:/), expect.stringMatching(/^Printer\.BuildDirection:/)
+      ]);
+    });
+
+    it("renders {{Printer}} with the copied preset values and the joint rules, writes it schema-valid and never locks it", async () => {
+      const t = makeTestRepo(); cleanup = t.cleanup;
+      const schemas = new SchemaRegistry(t.cfg.schemasDir);
+      const printer = printerFromPreset(PRINTER_CATALOG.find(p => p.Id === "catalog:eos-m290")!);
+      const brief = { ...readBrief(t.cfg, "DemoManifold")!, Printer: printer, Presets: { ...readBrief(t.cfg, "DemoManifold")!.Presets, Material: "PLA_FDM_Z" } };
+      const res = writeBrief(t.cfg, schemas, "DemoManifold", brief);
+      expect(res.problems).toEqual([]);
+      const md = fs.readFileSync(path.join(t.root, "src/projects/DemoManifold/.control-room/AGENT_BRIEF.md"), "utf8");
+      expect(md).not.toMatch(/\{\{/);
+      expect(md).toContain("## Printer");
+      expect(md).toContain("- **Preset (values copied into this brief):** EOS M 290 (LPBF)");
+      expect(md).toContain("- **Printing process:** Metal LPBF (laser powder bed fusion) (`MetalLPBF`)");
+      expect(md).toContain("- **Build volume:** 250 × 250 × 325 mm");
+      expect(md).toContain("- **Build direction:** `+Z`");
+      expect(md).toContain("PLA_FDM_Z is a polymer");
+      expect(md).toContain("write the printing process, line width, minimum thickness and build direction into it");
+      expect(md).toContain("treat the joint faces as fixed interfaces of each piece");
+      expect(md).toContain("as loads to **each** piece");
+      const stored = JSON.parse(fs.readFileSync(path.join(t.root, "src/projects/DemoManifold/.control-room/project_brief.json"), "utf8"));
+      expect(stored.Printer).toEqual({ PresetName: "EOS M 290 (LPBF)", Process: "MetalLPBF", LineWidthMm: 0.1, MinThicknessMm: 0.4, BuildVolumeMm: { X: 250, Y: 250, Z: 325 }, BuildDirection: "+Z" });
+      const { lock, problems } = await signOff(t.cfg, schemas, "DemoManifold", "engineer");
+      expect(problems).toEqual([]);
+      expect(lock).not.toHaveProperty("Printer");
+    });
+
+    it("an emptied printer section is removed instead of stored as {}", () => {
+      const t = makeTestRepo(); cleanup = t.cleanup;
+      const schemas = new SchemaRegistry(t.cfg.schemasDir);
+      const res = writeBrief(t.cfg, schemas, "DemoManifold", { ...readBrief(t.cfg, "DemoManifold")!, Printer: { PresetName: null, Process: null, BuildVolumeMm: null } });
+      expect(res.problems).toEqual([]);
+      expect(readBrief(t.cfg, "DemoManifold")).not.toHaveProperty("Printer");
+      expect(fs.readFileSync(path.join(t.root, "src/projects/DemoManifold/.control-room/AGENT_BRIEF.md"), "utf8")).toContain("design the part printer-independent");
     });
   });
 });

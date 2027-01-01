@@ -12,10 +12,10 @@ FluidForge is **agent-authored, deterministically verified**: you write the proj
 The engineer usually creates the project in the Control Room (*New project*) and writes the brief. If the brief asks you to create it, use the same command (Linux, WSL, macOS or Windows):
 
 ```bash
-dotnet run --project src/FluidForge -- --new-project <Name> --template <Internal3D|Vascular3D|3D|2D>
+dotnet run --project src/FluidForge -- --new-project <Name> --template <Internal3D|Vascular3D|3D|2D|Fem>
 ```
 
-It copies `src/projects/_Template<…>/` to `src/projects/<Name>/` and replaces the placeholder name in file names, classes, namespaces and JSON headers. The name must be a C# identifier (letter first, then letters, digits, `_`). It never overwrites a folder. Pick the template from the brief's `PhysicsIntent`: `InternalCfd` → `Internal3D`, `Vascular3D` → `Vascular3D`, `External3D` → `3D`, `Planar2D` → `2D`. There is no FEM-only template: structural and coupled problems start from the template of their geometry or flow part and add FEM stages in `workflow.json` ([Modular Workflows](modular-workflows.md)). **Never edit a `_Template*` folder**: templates are public and read-only. On Windows, `scripts/new-project.ps1 <Name> -Template <Key>` wraps the same command.
+It copies `src/projects/_Template<…>/` to `src/projects/<Name>/` and replaces the placeholder name in file names, classes, namespaces and JSON headers. The name must be a C# identifier (letter first, then letters, digits, `_`). It never overwrites a folder. Pick the template from the brief's `PhysicsIntent`: `InternalCfd` → `Internal3D`, `Vascular3D` → `Vascular3D`, `External3D` → `3D`, `Planar2D` → `2D`, `StructuralFem` → `Fem` (PicoGK solid → CalculiX, no CFD). Coupled problems start from the template of their flow part and add FEM stages in `workflow.json` ([Modular Workflows](modular-workflows.md)). **Never edit a `_Template*` folder**: templates are public and read-only. On Windows, `scripts/new-project.ps1 <Name> -Template <Key>` wraps the same command.
 
 **Your role.** You are the *search-space & physics architect*, not the manual part designer: build a generator whose parameters span a broad, physically meaningful design space, set up the physics deterministically, and let FluidForge explore. How open the space must be is set by the brief's **Design freedom** level (1–5, default 5; see `AGENT_BRIEF.md`). The short entry point for every agent is [`AGENTS.md`](../AGENTS.md).
 

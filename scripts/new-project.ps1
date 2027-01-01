@@ -21,7 +21,8 @@
 
 .PARAMETER Template
     Template to copy: '3D' (uses _Template3D, default), '2D' (uses _Template2D), 'Internal3D' (uses _TemplateInternal3D),
-    or 'Vascular3D' (uses _TemplateVascular3D, organic branched channels via FluidForge.Kernels.Vascular).
+    'Vascular3D' (uses _TemplateVascular3D, organic branched channels via FluidForge.Kernels.Vascular),
+    or 'Fem' (uses _TemplateFem, structural-only PicoGK solid -> CalculiX, no CFD).
 
 .EXAMPLE
     .\scripts\new-project.ps1 Propeller
@@ -33,7 +34,7 @@ param(
     [string]$Name,
 
     [Parameter(Position = 1)]
-    [ValidateSet('3D', '2D', 'Internal3D', 'Vascular3D')]
+    [ValidateSet('3D', '2D', 'Internal3D', 'Vascular3D', 'Fem')]
     [string]$Template = '3D'
 )
 

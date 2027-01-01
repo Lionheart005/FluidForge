@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { InspectionParameterStrip, InspectionView, ProjectBrief, ResultsImage, ResultsSummary, ResultsWorkflowStep, RunData, SyncStatus } from "../../shared/types.js";
+import type { BriefPrinter, InspectionParameterStrip, InspectionView, ProjectBrief, ResultsImage, ResultsSummary, ResultsWorkflowStep, RunData, SyncStatus } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
 import { ATTACHMENT_TYPES, attachmentChanges, attachmentPath, deleteAttachmentFile, storeAttachment } from "./attachments.js";
 import { checkLock, emptyBrief, lockHash, persistBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
-import { exists, nowUtc, readJson, readText, safeJoin } from "./fsx.js";
+import { exists, listDirs, nowUtc, readJson, readText, safeJoin } from "./fsx.js";
 import { headCommit } from "./git.js";
 import { adoptIntoRegister } from "./register.js";
 import { acceptResults } from "./resultWatch.js";
@@ -18,6 +18,7 @@ import { applyOperational, approveCandidates, previewOperational, readOperationa
 import { controlRoomDir, HttpError, listProjects, projectDir, resultsRoot, syncedServers } from "./projects.js";
 import { initialBuildPrompt, refinementPrompt } from "./prompts.js";
 import { createProject } from "./newProject.js";
+import { allPrinters, deleteOwnPrinter, printerNotices, saveOwnPrinter } from "./printers.js";
 import { PROJECT_TEMPLATES, TEMPLATE_FOR_INTENT } from "../../shared/templates.js";
 import { listRunDirs, loadNativeValues, loadPipeline, loadRunData, runDirPath } from "./runs.js";
 import { runStatus, startRun, stopRun } from "./runControl.js";
@@ -296,8 +297,23 @@ export function createApp(cfg: StudioConfig) {
       femPresets: presets.filter(p => p.startsWith("Fem:")),
       materials,
       optimizers: ["Bayes", "BoTorch", "Pymoo", "IdwBaseline", "Rsm", "ExternalPython"],
-      physicsIntents: PHYSICS_INTENTS
+      physicsIntents: PHYSICS_INTENTS,
+      // WP 7.5.4: servers results were synced from (SSH aliases) for the guided "Target machine" selector.
+      servers: listDirs(cfg.syncDir).sort()
     });
+  });
+
+  // ---- WP 7.5.4 printer presets: typed catalog + own printers in <stateDir>/printers.json (outside the repository) --
+  app.get("/api/printers", c => c.json(allPrinters(cfg)));
+
+  app.post("/api/printers", async c => {
+    const body = (await c.req.json().catch(() => ({}))) as { Name?: string; Printer?: BriefPrinter };
+    return c.json({ printer: saveOwnPrinter(cfg, body), ...allPrinters(cfg) }, 201);
+  });
+
+  app.delete("/api/printers/:id", c => {
+    if (!deleteOwnPrinter(cfg, c.req.param("id"))) throw new HttpError(404, "No own printer with this id (catalog printers cannot be deleted).");
+    return c.json(allPrinters(cfg));
   });
 
   app.get("/api/projects/:p/overview", async c => {
@@ -488,6 +504,7 @@ export function createApp(cfg: StudioConfig) {
     const dir = projectDir(cfg, p);
     const inspection = path.join(cfg.resultsDir, p, "inspection");
     const summary = readJson<Record<string, any>>(path.join(inspection, "inspection-summary.json"));
+    const brief = readBrief(cfg, p);
     return c.json({
       designSummary: readText(path.join(dir, "design_summary.md")),
       inspection: {
@@ -498,7 +515,9 @@ export function createApp(cfg: StudioConfig) {
         views: inspectionViews(inspection, summary),
         parameterStrips: inspectionParameterStrips(inspection, summary)
       },
-      designFreedom: readBrief(cfg, p)?.DesignFreedom ?? 5, // read-only: an old brief is never rewritten
+      designFreedom: brief?.DesignFreedom ?? 5, // read-only: an old brief is never rewritten
+      printer: brief?.Printer ?? null,
+      printerNotices: printerNotices(brief?.Printer, summary, readJson<Record<string, unknown>>(path.join(dir, "workflow.json"))),
       command: `dotnet run --project src/FluidForge -- ${p} --preflight`
     });
   });

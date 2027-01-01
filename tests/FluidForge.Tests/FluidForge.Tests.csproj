@@ -51,6 +51,8 @@
              Exclude="..\..\src\projects\_TemplateInternal3D\**\bin\**;..\..\src\projects\_TemplateInternal3D\**\obj\**" />
     <Compile Include="..\..\src\projects\_TemplateVascular3D\**\*.cs"
              Exclude="..\..\src\projects\_TemplateVascular3D\**\bin\**;..\..\src\projects\_TemplateVascular3D\**\obj\**" />
+    <Compile Include="..\..\src\projects\_TemplateFem\**\*.cs"
+             Exclude="..\..\src\projects\_TemplateFem\**\bin\**;..\..\src\projects\_TemplateFem\**\obj\**" />
   </ItemGroup>
 
   <!--

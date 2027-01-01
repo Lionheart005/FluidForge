@@ -18,6 +18,15 @@
 
 Your role is the *search-space & physics architect*: build the space FluidForge explores, do not pre-design the part. Small geometry sanity checks and analytical estimates for bounds are fine; no own CFD/FEM/surrogate solvers or search loops outside FluidForge (rules: `AGENTS.md`, `docs/agent-playbook.md`).
 
+## Printer
+
+{{Printer}}
+
+**Parts larger than the build volume.** Splitting is a design decision of the engineer and you; FluidForge handles every piece as an independent part with its own run.
+
+1. Decide early whether and where to split, and treat the joint faces as fixed interfaces of each piece.
+2. Apply the forces acting at the joint as loads to **each** piece; otherwise every piece passes on its own while the assembly fails. FluidForge does not verify the joint itself (glue, screws, plug connections); state this on the print sheet.
+
 ## Attachments (read these before you start)
 
 {{Attachments}}

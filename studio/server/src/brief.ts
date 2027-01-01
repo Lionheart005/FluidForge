@@ -3,6 +3,8 @@ import path from "node:path";
 import type { AllowedDeviation, ConstraintsLock, LockCheck, PresetDiffEntry, ProjectBrief } from "../../shared/types.js";
 import { templateFor } from "../../shared/templates.js";
 import { designFreedomLevel, DEFAULT_DESIGN_FREEDOM } from "../../shared/designFreedom.js";
+import { DEFAULT_BUILD_DIRECTION, isEmptyPrinter, materialProcessWarning, PRINTER_PROCESSES } from "../../shared/printers.js";
+import { printerProblems } from "./printers.js";
 import type { StudioConfig } from "./config.js";
 import { canonicalJson, exists, nowUtc, readJson, readText, sha256Hex, writeJsonAtomic, writeTextAtomic } from "./fsx.js";
 import { headCommit } from "./git.js";
@@ -31,15 +33,22 @@ export function dropEmpty<T>(value: T): T {
   return value;
 }
 
-/** An unsaved brief; `intent` (from "New project") preselects PhysicsIntent and the template's production preset. */
+/**
+ * An unsaved brief; `intent` (from "New project") preselects PhysicsIntent and the template's production preset(s).
+ * Structural-only intents (template "Fem") get no CFD preset, only the FEM preset.
+ */
 export function emptyBrief(project: string, intent?: string | null): ProjectBrief {
   const physicsIntent = intent && PHYSICS_INTENTS.includes(intent) ? intent : "InternalCfd";
+  const template = templateFor(physicsIntent);
+  const presets: ProjectBrief["Presets"] = { Optimizer: "Bayes" };
+  if (template.simulationPreset) presets.Simulation = template.simulationPreset;
+  if (template.femPreset) presets.Fem = template.femPreset;
   return {
     SchemaVersion: 1,
     ProjectName: project,
     ProblemStatement: "",
     PhysicsIntent: physicsIntent,
-    Presets: { Simulation: templateFor(physicsIntent).simulationPreset, Optimizer: "Bayes" },
+    Presets: presets,
     AllowedDeviations: [],
     Objectives: [],
     Constraints: [],
@@ -70,6 +79,8 @@ export function writeBrief(cfg: StudioConfig, schemas: SchemaRegistry, project: 
 /** Validates and writes project_brief.json + AGENT_BRIEF.md (attachments taken as given). */
 export function persistBrief(cfg: StudioConfig, schemas: SchemaRegistry, project: string, input: ProjectBrief): { brief: ProjectBrief; problems: string[] } {
   const brief = dropEmpty({ ...input, SchemaVersion: 1, ProjectName: project, UpdatedUtc: nowUtc() }) as ProjectBrief;
+  // WP 7.5.4: an emptied printer section means "printer-independent": the key is removed, never stored as {}.
+  if (isEmptyPrinter(brief.Printer)) delete brief.Printer;
   const problems = [...schemas.validate("project-brief.schema.json", brief), ...semanticProblems(brief)];
   if (problems.length > 0) return { brief, problems };
   const dir = controlRoomDir(cfg, project);
@@ -107,6 +118,7 @@ export function semanticProblems(b: ProjectBrief): string[] {
     p.push("Baseline.MinSignificantImprovement: relative value between 0 and 1 (e.g. 0.03 = 3 %)");
   if (b.DesignFreedom != null && !(Number.isInteger(b.DesignFreedom) && b.DesignFreedom >= 1 && b.DesignFreedom <= 5))
     p.push("DesignFreedom: whole number from 1 (sizing only) to 5 (maximum exploration)");
+  p.push(...printerProblems(b.Printer));
   return p;
 }
 
@@ -134,6 +146,34 @@ export function renderBudget(budget: ProjectBrief["Budget"]): string {
   return `${base}. Hard limits: ${limits.join(", ")}. You plan stage/solver budgets, iterations, core counts, solver \`TimeoutSeconds\` `
     + "and optional `StorageConfig` compaction within these limits; `ArtifactJanitor` is not enforced. When a limit is exceeded, "
     + "the FluidForge core stops hard and resumably (`WallTimeLimitExceeded` / `RamLimitExceeded` / `DiskLimitExceeded`).";
+}
+
+const mm = (v: number | null | undefined): string | null => (typeof v === "number" && Number.isFinite(v) ? `${v} mm` : null);
+
+/**
+ * WP 7.5.4: `{{Printer}}` text. Without a printer the part is printer-independent. With one, the agent writes process,
+ * line width, minimum thickness and build direction into the topology step of workflow.json (if the workflow has one);
+ * the build volume is information plus a Pre-Flight notice, never a limit.
+ */
+export function renderPrinter(printer: ProjectBrief["Printer"], material?: string | null): string {
+  if (!printer || isEmptyPrinter(printer)) return "None: design the part printer-independent (the manufacturing method above states any process limits).";
+  const p = printer;
+  const process = PRINTER_PROCESSES.find(x => x.value === p.Process)?.label ?? p.Process ?? null;
+  const v = p.BuildVolumeMm;
+  const rows = [
+    p.PresetName ? `- **Preset (values copied into this brief):** ${p.PresetName}` : null,
+    process ? `- **Printing process:** ${process} (\`${p.Process}\`)` : null,
+    mm(p.NozzleDiameterMm) ? `- **Nozzle diameter:** ${mm(p.NozzleDiameterMm)}` : null,
+    mm(p.LineWidthMm) ? `- **Line width:** ${mm(p.LineWidthMm)}` : null,
+    mm(p.MinThicknessMm) ? `- **Minimum thickness (override):** ${mm(p.MinThicknessMm)}` : null,
+    v ? `- **Build volume:** ${v.X} × ${v.Y} × ${v.Z} mm (information only, never a hard limit; Pre-Flight shows a notice when the part is larger)` : null,
+    `- **Build direction:** \`${p.BuildDirection || DEFAULT_BUILD_DIRECTION}\``
+  ].filter((x): x is string => x != null);
+  const warning = materialProcessWarning(material, p.Process);
+  if (warning) rows.push(`- **Check:** ${warning}`);
+  rows.push("", "If `workflow.json` has a topology step, write the printing process, line width, minimum thickness and build direction into it; "
+    + "Pre-Flight shows a notice when they differ from this brief. Voxel resolutions are not part of the brief: choose them from the requirements.");
+  return rows.join("\n");
 }
 
 /** Renders docs/templates/AGENT_BRIEF.template.md (single template shared with the documentation). */
@@ -168,7 +208,8 @@ export function renderAgentBrief(cfg: StudioConfig, b: ProjectBrief): string {
     SpecChangePolicy: b.SpecChangePolicy,
     Attachments: renderAttachments(b.ProjectName, b.Attachments ?? []),
     Notes: md(b.Notes, "None."),
-    DesignFreedom: renderDesignFreedom(b.DesignFreedom)
+    DesignFreedom: renderDesignFreedom(b.DesignFreedom),
+    Printer: renderPrinter(b.Printer, b.Presets.Material)
   };
   return template.replace(/\{\{([A-Za-z.]+)\}\}/g, (m, key: string) => (key in values ? values[key] : m));
 }

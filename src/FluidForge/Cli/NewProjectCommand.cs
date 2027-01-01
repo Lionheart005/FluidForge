@@ -9,7 +9,7 @@ using FluidForge.Core;
 namespace FluidForge.Cli
 {
     /// <summary>
-    /// <c>FluidForge --new-project &lt;Name&gt; [--template 3D|2D|Internal3D|Vascular3D]</c>: creates
+    /// <c>FluidForge --new-project &lt;Name&gt; [--template 3D|2D|Internal3D|Vascular3D|Fem]</c>: creates
     /// <c>src/projects/&lt;Name&gt;/</c> from a template and replaces the placeholder name in file names, class names,
     /// namespaces and JSON headers.
     ///
@@ -38,7 +38,8 @@ namespace FluidForge.Cli
             new Template("3D", ProjectPaths.TemplateDirectoryName, BasePlaceholder, "external flow 3D (PicoGK -> Gmsh 3D -> SU2)"),
             new Template("2D", ProjectPaths.Template2DDirectoryName, "MyProject2D", "external flow 2D (Planar2D -> Gmsh 2D -> SU2)"),
             new Template("Internal3D", ProjectPaths.TemplateInternal3DDirectoryName, "MyInternalProject", "internal flow 3D (PicoGK + ShapeKernel -> OpenFOAM)"),
-            new Template("Vascular3D", "_TemplateVascular3D", "MyVascularProject", "vascular branched channels (Kernels.Vascular -> OpenFOAM)")
+            new Template("Vascular3D", "_TemplateVascular3D", "MyVascularProject", "vascular branched channels (Kernels.Vascular -> OpenFOAM)"),
+            new Template("Fem", ProjectPaths.TemplateFemDirectoryName, "MyFemProject", "structural FEM (PicoGK solid -> CalculiX, no CFD)")
         };
 
         /// <summary>Files whose content carries the placeholder; everything else (STL, images) is copied unchanged.</summary>
@@ -203,6 +204,13 @@ namespace FluidForge.Cli
                     + $"    1. Problem     {dir}/{name}Problem.cs -- ports, keep-in space, keep-out obstacles\n"
                     + $"    2. Parameters  {dir}/project.json -- DNA bounds, cross-section profile, wall thickness\n"
                     + $"    3. Fluid       {dir}/solvers/openfoam.json -- fluid properties, inlet flow rate\n"
+                    + verify;
+            if (template.Key == "Fem")
+                return "\nNext steps (docs/creating-a-project.md):\n"
+                    + $"    1. Geometry    {dir}/{name}GeometryGenerator.cs -- your solid part + named boundary zones\n"
+                    + $"    2. Load case   {dir}/solvers/fem.json -- material, supports and loads on those zones\n"
+                    + $"    3. Fitness     {dir}/{name}FitnessCalculator.cs -- mass / stress / stiffness objectives\n"
+                    + $"    4. Parameters  {dir}/project.json -- start values, bounds, optimization targets\n"
                     + verify;
             return "\nNext steps (docs/creating-a-project.md):\n"
                 + $"    1. Geometry    {dir}/{name}GeometryGenerator.cs -- replace the placeholder geometry\n"

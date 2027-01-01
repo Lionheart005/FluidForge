@@ -21,6 +21,7 @@ dotnet run --project src/FluidForge -- --new-project Propeller --template 3D    
 dotnet run --project src/FluidForge -- --new-project MyAirfoil --template 2D           # External 2D (Planar2D -> Gmsh 2D -> SU2)
 dotnet run --project src/FluidForge -- --new-project MyPipe --template Internal3D      # Internal 3D (PicoGK + ShapeKernel -> OpenFOAM)
 dotnet run --project src/FluidForge -- --new-project MyManifold --template Vascular3D  # Organic branched channels (Kernels.Vascular -> OpenFOAM)
+dotnet run --project src/FluidForge -- --new-project MyBracket --template Fem         # Structural FEM (PicoGK solid -> CalculiX, no CFD)
 ```
 
 The same command runs behind the Control Room's *New project* dialog and the Windows wrapper `.\scripts\new-project.ps1 <Name> -Template <Key>` (default `3D`). It never overwrites an existing folder and never changes the template.

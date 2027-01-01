@@ -1,30 +1,61 @@
-import { useEffect, useState } from "react";
-import type { AttachmentChange, BriefAttachment, BriefConstraint, BriefObjective, ConstraintsLock, ProjectBrief } from "../../shared/types";
+import { cloneElement, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
+import type { AttachmentChange, BriefAttachment, BriefConstraint, BriefObjective, BriefPrinter, ConstraintsLock, ProjectBrief } from "../../shared/types";
 import { isProductionPreset } from "../../shared/presets";
 import { DESIGN_FREEDOM_LEVELS, designFreedomLevel } from "../../shared/designFreedom";
+import {
+  BRIEF_HELP, CONSTRAINT_KIND_LABELS, designFreedomHelp, INTENT_HELP, intentLabel, LOCAL_TARGET, presetHelp,
+  SPEC_CHANGE_POLICY_OPTIONS, type HelpEntry
+} from "../../shared/briefHelp";
+import {
+  BUILD_DIRECTIONS, DEFAULT_BUILD_DIRECTION, isEmptyPrinter, materialProcessWarning, PRINTER_PROCESSES, printerFromPreset, type PrinterPreset
+} from "../../shared/printers";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { api, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
-import { Button, CopyButton, ErrorLine, KV, Marker, Panel } from "../ui";
+import { Button, ConfirmDialog, CopyButton, ErrorLine, InfoTip, KV, Marker, Panel } from "../ui";
 
 interface BriefResponse { brief: ProjectBrief; saved: boolean; lock: ConstraintsLock | null; agentBrief: string | null; attachmentChanges: AttachmentChange[] }
-interface Catalog { simulationPresets: string[]; femPresets: string[]; materials: string[]; optimizers: string[]; physicsIntents: string[] }
+interface Catalog { simulationPresets: string[]; femPresets: string[]; materials: string[]; optimizers: string[]; physicsIntents: string[]; servers?: string[] }
+interface PrintersResponse { catalog: PrinterPreset[]; own: PrinterPreset[] }
 
 const label = "flex flex-col gap-1 text-xs text-fg-2";
 
 /** WP 7.5.5: optional hard resource limits of the brief budget (empty = unlimited). */
-const BUDGET_LIMITS: { key: "MaxWallTimeHours" | "MaxRamGb" | "MaxDiskUsageGb"; label: string; step: number; help: string }[] = [
-  { key: "MaxWallTimeHours", label: "Total time [h]", step: 0.5, help: "Total wall time available for the whole optimization (cumulative across resumes). Empty = unlimited." },
-  { key: "MaxRamGb", label: "Max RAM [GB]", step: 1, help: "RAM ceiling for FluidForge and its solver processes. Empty = unlimited." },
-  { key: "MaxDiskUsageGb", label: "Max disk [GB]", step: 1, help: "Disk ceiling for the project's results directory. Empty = unlimited." }
+const BUDGET_LIMITS: { key: "MaxWallTimeHours" | "MaxRamGb" | "MaxDiskUsageGb"; label: string; step: number }[] = [
+  { key: "MaxWallTimeHours", label: "Total time [h]", step: 0.5 },
+  { key: "MaxRamGb", label: "Max RAM [GB]", step: 1 },
+  { key: "MaxDiskUsageGb", label: "Max disk [GB]", step: 1 }
 ];
 const field = "w-full";
+const CUSTOM_TARGET = "__custom__";
+
+/** WP 7.5.4: a labelled form control with its `i` help next to the label (the help button is never inside the <label>). */
+function Field({ text, help, extra, className = "", children }: { text: ReactNode; help?: HelpEntry; extra?: ReactNode; className?: string; children: ReactElement<{ id?: string }> }) {
+  const id = useId();
+  return (
+    <div className={`${label} ${className}`}>
+      <span className="flex items-center gap-1.5">
+        <label htmlFor={id}>{text}</label>
+        {help && <InfoTip help={help} extra={extra} />}
+      </span>
+      {cloneElement(children, { id })}
+    </div>
+  );
+}
+
+/** Heading of an input group (tables, fieldsets) with its `i` help. */
+function GroupHeading({ text, help }: { text: ReactNode; help: HelpEntry }) {
+  return <span className="flex items-center gap-1.5"><span>{text}</span><InfoTip help={help} /></span>;
+}
+
+const numOrNull = (v: string): number | null => (v === "" ? null : Number(v));
 
 /** 6B.2: structured Project Setup Form, sign-off and 1-click agent handover. Writes only .control-room/ files. */
 export function BriefView({ ctx }: { ctx: AppCtx }) {
   const p = encodeURIComponent(ctx.project);
   const res = useApi<BriefResponse>(`/api/projects/${p}/brief${qs({ intent: ctx.draftIntent })}`);
   const catalog = useApi<Catalog>("/api/catalog");
+  const printers = useApi<PrintersResponse>("/api/printers");
   const [brief, setBrief] = useState<ProjectBrief | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [status, setStatus] = useState<string | null>(null);
@@ -33,6 +64,12 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
   const [dirty, setDirty] = useState(false);
   const [agentBrief, setAgentBrief] = useState<string | null>(null);
   const [attChanges, setAttChanges] = useState<AttachmentChange[]>([]);
+  const [customTarget, setCustomTarget] = useState(false);
+  const [printerOpen, setPrinterOpen] = useState<boolean | null>(null); // null = follow the brief (open when filled)
+  const [printerPresetId, setPrinterPresetId] = useState("");
+  const [ownName, setOwnName] = useState("");
+  const [printerMsg, setPrinterMsg] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<PrinterPreset | null>(null);
 
   useEffect(() => {
     if (res.data) { setBrief(res.data.brief); setDirty(false); setAgentBrief(res.data.agentBrief); setAttChanges(res.data.attachmentChanges ?? []); }
@@ -77,6 +114,46 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
   const updObj = (i: number, patch: Partial<BriefObjective>) => set({ Objectives: brief.Objectives.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
   const updCon = (i: number, patch: Partial<BriefConstraint>) => set({ Constraints: brief.Constraints.map((o, j) => (j === i ? { ...o, ...patch } : o)) });
 
+  // ---- guided target machine: local, known servers (synced results) or an own SSH alias ----------------------------
+  const servers = cat?.servers ?? [];
+  const target = brief.Budget.ServerTarget ?? LOCAL_TARGET;
+  const knownTarget = target === LOCAL_TARGET || servers.includes(target);
+  const showCustomTarget = customTarget || !knownTarget;
+
+  // ---- WP 7.5.4 optional printer ------------------------------------------------------------------------------------
+  const printer = brief.Printer ?? null;
+  const showPrinter = printerOpen ?? !isEmptyPrinter(printer);
+  const setPrinter = (patch: Partial<BriefPrinter>) => set({ Printer: { BuildDirection: DEFAULT_BUILD_DIRECTION, ...(printer ?? {}), ...patch } });
+  const allPresets = [...(printers.data?.catalog ?? []), ...(printers.data?.own ?? [])];
+  const selectedPreset = allPresets.find(x => x.Id === printerPresetId) ?? null;
+  const processWarning = materialProcessWarning(brief.Presets.Material, printer?.Process);
+  const applyPreset = (id: string) => {
+    setPrinterPresetId(id); setPrinterMsg(null);
+    const preset = allPresets.find(x => x.Id === id);
+    if (preset) set({ Printer: printerFromPreset(preset) }); // copy: later preset changes never alter this brief
+  };
+  const saveOwnPrinter = async () => {
+    setPrinterMsg(null);
+    try {
+      const r = await api<PrintersResponse & { printer: PrinterPreset }>("/api/printers", { method: "POST", json: { Name: ownName, Printer: printer ?? {} } });
+      printers.reload(); setPrinterPresetId(r.printer.Id); setPrinter({ PresetName: r.printer.Name });
+      setPrinterMsg(`Saved "${r.printer.Name}" as own printer (stored locally, outside the repository).`); setOwnName("");
+    } catch (e) { setPrinterMsg((e as Error).message); }
+  };
+  const deleteOwnPrinter = async (preset: PrinterPreset) => {
+    setConfirmDelete(null); setPrinterMsg(null);
+    try {
+      await api(`/api/printers/${encodeURIComponent(preset.Id)}`, { method: "DELETE" });
+      printers.reload(); setPrinterPresetId("");
+      setPrinterMsg(`Deleted own printer "${preset.Name}". Briefs that copied its values keep them.`);
+    } catch (e) { setPrinterMsg((e as Error).message); }
+  };
+  const vol = printer?.BuildVolumeMm ?? null;
+  const setVol = (axis: "X" | "Y" | "Z", value: string) => {
+    const next = { X: vol?.X ?? 0, Y: vol?.Y ?? 0, Z: vol?.Z ?? 0, [axis]: value === "" ? 0 : Number(value) };
+    setPrinter({ BuildVolumeMm: next.X || next.Y || next.Z ? next : null });
+  };
+
   return (
     <div className="grid grid-cols-1 min-[1600px]:grid-cols-[minmax(0,1fr)_420px] gap-px bg-border" data-testid="brief-view">
       <div className="space-y-px bg-border">
@@ -95,43 +172,51 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             </ul>
           )}
           <div className="grid grid-cols-2 gap-3">
-            <label className={`${label} col-span-2`}>Engineering problem statement (goals, interfaces, keep-outs, manufacturing)
+            <Field className="col-span-2" text="Engineering problem statement (goals, interfaces, keep-outs, manufacturing)" help={BRIEF_HELP.ProblemStatement}>
               <textarea rows={3} className={field} value={brief.ProblemStatement} onChange={e => set({ ProblemStatement: e.target.value })} />
-            </label>
-            <label className={label}>Interfaces<input className={field} value={brief.Interfaces ?? ""} onChange={e => set({ Interfaces: e.target.value })} /></label>
-            <label className={label}>Keep-outs<input className={field} value={brief.KeepOuts ?? ""} onChange={e => set({ KeepOuts: e.target.value })} /></label>
-            <label className={label}>Manufacturing method<input className={field} value={brief.ManufacturingMethod ?? ""} onChange={e => set({ ManufacturingMethod: e.target.value })} /></label>
-            <label className={label}>Workflow intent
+            </Field>
+            <Field text="Interfaces" help={BRIEF_HELP.Interfaces}>
+              <input className={field} value={brief.Interfaces ?? ""} onChange={e => set({ Interfaces: e.target.value })} />
+            </Field>
+            <Field text="Keep-outs" help={BRIEF_HELP.KeepOuts}>
+              <input className={field} value={brief.KeepOuts ?? ""} onChange={e => set({ KeepOuts: e.target.value })} />
+            </Field>
+            <Field text="Manufacturing method" help={BRIEF_HELP.ManufacturingMethod}>
+              <input className={field} value={brief.ManufacturingMethod ?? ""} onChange={e => set({ ManufacturingMethod: e.target.value })} />
+            </Field>
+            <Field text="Workflow intent" help={BRIEF_HELP.PhysicsIntent}
+              extra={INTENT_HELP[brief.PhysicsIntent] ? <><span className="text-fg">{intentLabel(brief.PhysicsIntent)}:</span> {INTENT_HELP[brief.PhysicsIntent]}</> : null}>
               <select className={field} value={brief.PhysicsIntent} onChange={e => set({ PhysicsIntent: e.target.value })}>
-                {(cat?.physicsIntents ?? [brief.PhysicsIntent]).map(x => <option key={x}>{x}</option>)}
+                {(cat?.physicsIntents ?? [brief.PhysicsIntent]).map(x => <option key={x} value={x}>{intentLabel(x)}</option>)}
               </select>
-            </label>
-            <label className={`${label} col-span-2`}>Design freedom (1–5)
+            </Field>
+            <Field className="col-span-2" text="Design freedom (1–5)" help={BRIEF_HELP.DesignFreedom}
+              extra={(() => { const h = designFreedomHelp(brief.DesignFreedom); return <><span className="text-fg">{h.title}.</span> {h.text}</>; })()}>
               <select className={field} data-testid="design-freedom" value={brief.DesignFreedom ?? designFreedomLevel(null).level}
                 onChange={e => set({ DesignFreedom: Number(e.target.value) })}>
                 {DESIGN_FREEDOM_LEVELS.map(l => <option key={l.level} value={l.level}>{l.level} — {l.title}{l.level === 5 ? " (default)" : ""}</option>)}
               </select>
-              <span className="text-fg-3">{designFreedomLevel(brief.DesignFreedom).summary}</span>
-            </label>
+            </Field>
+            <span className="col-span-2 -mt-2 text-xs text-fg-3">{designFreedomLevel(brief.DesignFreedom).summary}</span>
           </div>
         </Panel>
 
         <AttachmentsPanel project={ctx.project} saved={!!res.data?.saved} attachments={brief.Attachments ?? []} changes={attChanges}
           onChange={next => set({ Attachments: next })} onListChanged={attachmentsChanged} />
 
-        <Panel title="Tested presets">
+        <Panel title="Tested presets" actions={<InfoTip help={BRIEF_HELP.Presets} align="right" />}>
           <div className="grid grid-cols-4 gap-3">
-            <PresetSelect label="Simulation (CFD)" value={brief.Presets.Simulation} options={cat?.simulationPresets} onChange={v => set({ Presets: { ...brief.Presets, Simulation: v } })} />
-            <PresetSelect label="FEM" value={brief.Presets.Fem} options={cat?.femPresets} onChange={v => set({ Presets: { ...brief.Presets, Fem: v } })} />
-            <PresetSelect label="Material" value={brief.Presets.Material} options={cat?.materials} onChange={v => set({ Presets: { ...brief.Presets, Material: v } })} />
-            <PresetSelect label="Optimizer" value={brief.Presets.Optimizer} options={cat?.optimizers} onChange={v => set({ Presets: { ...brief.Presets, Optimizer: v } })} />
+            <PresetSelect text="Simulation (CFD)" help={BRIEF_HELP.PresetSimulation} role="Simulation" value={brief.Presets.Simulation} options={cat?.simulationPresets} onChange={v => set({ Presets: { ...brief.Presets, Simulation: v } })} />
+            <PresetSelect text="FEM" help={BRIEF_HELP.PresetFem} role="Fem" value={brief.Presets.Fem} options={cat?.femPresets} onChange={v => set({ Presets: { ...brief.Presets, Fem: v } })} />
+            <PresetSelect text="Material" help={BRIEF_HELP.PresetMaterial} role="Material" value={brief.Presets.Material} options={cat?.materials} onChange={v => set({ Presets: { ...brief.Presets, Material: v } })} />
+            <PresetSelect text="Optimizer" help={BRIEF_HELP.PresetOptimizer} role="Optimizer" value={brief.Presets.Optimizer} options={cat?.optimizers} onChange={v => set({ Presets: { ...brief.Presets, Optimizer: v } })} />
           </div>
           {[brief.Presets.Simulation, brief.Presets.Fem].some(x => x && !isProductionPreset(x)) && (
             <div className="mt-2 text-sm"><Marker tone="warn" label="FastAndDirty/Medium presets give Exploration-grade results only. StandardFine is the production default." /></div>
           )}
           <div className="mt-3">
             <div className="mb-1 flex items-center justify-between text-xs text-fg-2">
-              <span>Allowed deviations from the presets (everything else is shown as an unapproved override)</span>
+              <GroupHeading text="Allowed deviations from the presets (everything else is shown as an unapproved override)" help={BRIEF_HELP.AllowedDeviations} />
               <Button variant="ghost" onClick={() => set({ AllowedDeviations: [...brief.AllowedDeviations, { Section: "simulation.json", Key: "", Reason: "" }] })}>Add deviation</Button>
             </div>
             <table className="w-full text-sm">
@@ -156,7 +241,7 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <div className="mb-1 flex items-center justify-between text-xs text-fg-2">
-                <span>Objectives</span>
+                <GroupHeading text="Objectives" help={BRIEF_HELP.Objectives} />
                 <Button variant="ghost" onClick={() => set({ Objectives: [...brief.Objectives, { Name: "", Direction: "Minimize", Weight: 1 }] })}>Add objective</Button>
               </div>
               <table className="w-full text-sm">
@@ -176,16 +261,18 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             </div>
             <div>
               <div className="mb-1 flex items-center justify-between text-xs text-fg-2">
-                <span>Hard constraints</span>
+                <GroupHeading text="Hard constraints" help={BRIEF_HELP.Constraints} />
                 <Button variant="ghost" onClick={() => set({ Constraints: [...brief.Constraints, { Name: "", Kind: "AtMost", Limit: 0 }] })}>Add constraint</Button>
               </div>
               <table className="w-full text-sm">
-                <thead className="text-left text-xs text-fg-2"><tr><th className="font-normal">Name</th><th className="font-normal">Kind</th><th className="w-20 font-normal">Limit</th><th className="w-14 font-normal">Unit</th><th /></tr></thead>
+                <thead className="text-left text-xs text-fg-2"><tr><th className="font-normal">Name</th><th className="font-normal"><GroupHeading text="Limit type" help={BRIEF_HELP.ConstraintKind} /></th><th className="w-20 font-normal">Limit</th><th className="w-14 font-normal">Unit</th><th /></tr></thead>
                 <tbody>
                   {brief.Constraints.map((c, i) => (
                     <tr key={i}>
                       <td><input className="mono w-full" value={c.Name} onChange={e => updCon(i, { Name: e.target.value })} /></td>
-                      <td><select value={c.Kind} onChange={e => updCon(i, { Kind: e.target.value as BriefConstraint["Kind"] })}><option value="AtMost">≤ AtMost</option><option value="AtLeast">≥ AtLeast</option></select></td>
+                      <td><select value={c.Kind} onChange={e => updCon(i, { Kind: e.target.value as BriefConstraint["Kind"] })}>
+                        <option value="AtMost">{CONSTRAINT_KIND_LABELS.AtMost}</option><option value="AtLeast">{CONSTRAINT_KIND_LABELS.AtLeast}</option>
+                      </select></td>
                       <td><input className="num w-full" type="number" value={c.Limit} onChange={e => updCon(i, { Limit: Number(e.target.value) })} /></td>
                       <td><input className="mono w-full" value={c.Unit ?? ""} onChange={e => updCon(i, { Unit: e.target.value || null })} /></td>
                       <td><Button variant="ghost" onClick={() => set({ Constraints: brief.Constraints.filter((_, j) => j !== i) })}>Remove</Button></td>
@@ -196,12 +283,34 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             </div>
           </div>
           <div className="mt-4 grid grid-cols-4 gap-3">
-            <label className={label}>Max iterations<input className="num" type="number" min={1} value={brief.Budget.MaxIterations} onChange={e => set({ Budget: { ...brief.Budget, MaxIterations: Number(e.target.value) } })} /></label>
-            <label className={label}>Variants per iteration<input className="num" type="number" min={1} value={brief.Budget.VariantsPerIteration} onChange={e => set({ Budget: { ...brief.Budget, VariantsPerIteration: Number(e.target.value) } })} /></label>
-            <label className={label}>Server target<input className="mono" value={brief.Budget.ServerTarget ?? ""} onChange={e => set({ Budget: { ...brief.Budget, ServerTarget: e.target.value || null } })} /></label>
+            <Field text="Max iterations" help={BRIEF_HELP.MaxIterations}>
+              <input className="num" type="number" min={1} value={brief.Budget.MaxIterations} onChange={e => set({ Budget: { ...brief.Budget, MaxIterations: Number(e.target.value) } })} />
+            </Field>
+            <Field text="Variants per iteration" help={BRIEF_HELP.VariantsPerIteration}>
+              <input className="num" type="number" min={1} value={brief.Budget.VariantsPerIteration} onChange={e => set({ Budget: { ...brief.Budget, VariantsPerIteration: Number(e.target.value) } })} />
+            </Field>
+            <Field text="Target machine" help={BRIEF_HELP.ServerTarget}>
+              <select data-testid="brief-target" value={showCustomTarget ? CUSTOM_TARGET : target}
+                onChange={e => {
+                  const v = e.target.value;
+                  if (v === CUSTOM_TARGET) { setCustomTarget(true); if (target === LOCAL_TARGET) set({ Budget: { ...brief.Budget, ServerTarget: null } }); return; }
+                  setCustomTarget(false); set({ Budget: { ...brief.Budget, ServerTarget: v } });
+                }}>
+                <option value={LOCAL_TARGET}>Local machine (this workstation)</option>
+                {servers.map(s => <option key={s} value={s}>Server: {s}</option>)}
+                <option value={CUSTOM_TARGET}>Other server (SSH alias)…</option>
+              </select>
+            </Field>
+            {showCustomTarget && (
+              <Field text="SSH alias of the server">
+                <input className="mono" placeholder="e.g. cfd-node-1" value={target === LOCAL_TARGET ? "" : target}
+                  onChange={e => set({ Budget: { ...brief.Budget, ServerTarget: e.target.value.trim() || null } })} />
+              </Field>
+            )}
             {/* WP 7.5.5: optional hard limits; empty = unlimited (key removed). The agent plans within them; FluidForge stops hard and resumably. */}
             {BUDGET_LIMITS.map(l => (
-              <label key={l.key} className={label} title={l.help}>{l.label}
+              <div key={l.key} className={label}>
+                <span className="flex items-center gap-1.5"><span>{l.label}</span><InfoTip help={BRIEF_HELP[l.key]} /></span>
                 <input className="num" type="number" min={0} step={l.step} placeholder="unlimited" aria-label={l.label} data-testid={`brief-budget-${l.key}`}
                   value={brief.Budget[l.key] ?? ""}
                   onChange={e => {
@@ -209,37 +318,110 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
                     if (e.target.value === "") delete next[l.key]; else next[l.key] = Number(e.target.value);
                     set({ Budget: next });
                   }} />
-              </label>
+              </div>
             ))}
-            <label className={label}>Baseline (run 0)
+            <Field text="Baseline (run 0)" help={BRIEF_HELP.Baseline}>
               <select value={brief.Baseline.Mode} onChange={e => set({ Baseline: { ...brief.Baseline, Mode: e.target.value as ProjectBrief["Baseline"]["Mode"] } })}>
                 <option value="Nominal">Nominal parameter set</option><option value="Parameters">Reference design (parameters)</option><option value="None">None</option>
               </select>
-            </label>
+            </Field>
             {brief.Baseline.Mode === "Parameters" && (
-              <label className={`${label} col-span-2`}>Reference design parameters (Name=value, comma separated)
+              <Field className="col-span-2" text="Reference design parameters (Name=value, comma separated)">
                 <input className="mono" value={Object.entries(brief.Baseline.Parameters).map(([k, v]) => `${k}=${v}`).join(", ")}
                   onChange={e => set({ Baseline: { ...brief.Baseline, Parameters: Object.fromEntries(e.target.value.split(",").map(s => s.split("=").map(x => x.trim())).filter(x => x.length === 2 && x[0] && Number.isFinite(Number(x[1]))).map(([k, v]) => [k, Number(v)])) } })} />
-              </label>
+              </Field>
             )}
-            <label className={label}>Minimum significant improvement [%]
+            <Field text="Minimum significant improvement [%]" help={BRIEF_HELP.MinSignificantImprovement}>
               <input className="num" type="number" min={0} max={99} step={0.5} value={brief.Baseline.MinSignificantImprovement != null ? brief.Baseline.MinSignificantImprovement * 100 : ""}
                 onChange={e => set({ Baseline: { ...brief.Baseline, MinSignificantImprovement: e.target.value === "" ? null : Number(e.target.value) / 100 } })} />
-            </label>
+            </Field>
             <fieldset className={`${label} col-span-2`}>
-              <legend className="mb-1">Specification change policy</legend>
-              <div className="flex gap-4 text-sm text-fg">
-                {(["Autonomous", "ApprovalRequired"] as const).map(v => (
-                  <label key={v} className="flex items-center gap-1.5">
-                    <input type="radio" name="policy" checked={brief.SpecChangePolicy === v} onChange={() => set({ SpecChangePolicy: v })} />
-                    {v === "Autonomous" ? "Autonomous (changes take effect, cards are created)" : "Approval required (runner pauses)"}
+              <legend className="mb-1"><GroupHeading text="Specification change policy" help={BRIEF_HELP.SpecChangePolicy} /></legend>
+              <div className="flex flex-col gap-1 text-sm text-fg">
+                {SPEC_CHANGE_POLICY_OPTIONS.map(o => (
+                  <label key={o.value} className="flex items-center gap-1.5" title={o.help}>
+                    <input type="radio" name="policy" checked={brief.SpecChangePolicy === o.value} onChange={() => set({ SpecChangePolicy: o.value })} />
+                    {o.label}
                   </label>
                 ))}
               </div>
             </fieldset>
           </div>
-          <label className={`${label} mt-3`}>Notes for the agent<textarea rows={2} value={brief.Notes ?? ""} onChange={e => set({ Notes: e.target.value })} /></label>
+          <Field className="mt-3" text="Notes for the agent" help={BRIEF_HELP.Notes}>
+            <textarea rows={2} value={brief.Notes ?? ""} onChange={e => set({ Notes: e.target.value })} />
+          </Field>
         </Panel>
+
+        <Panel title="Printer (optional — leave empty for printer-independent parts)" actions={<>
+          {!showPrinter && !isEmptyPrinter(printer) && <span className="text-xs text-fg-2">{printer?.PresetName ?? printer?.Process ?? "set"}</span>}
+          <InfoTip help={BRIEF_HELP.Printer} align="right" />
+          <Button variant="ghost" className="h-6 text-xs" aria-expanded={showPrinter} data-testid="printer-toggle" onClick={() => setPrinterOpen(!showPrinter)}>
+            {showPrinter ? "Collapse" : "Expand"}
+          </Button>
+        </>} bodyClass={showPrinter ? "p-3" : "p-0"}>
+          {showPrinter && (
+            <div data-testid="printer-section">
+              <div className="grid grid-cols-4 gap-3">
+                <Field className="col-span-2" text="Printer preset (values are copied)" help={BRIEF_HELP.PrinterPreset}>
+                  <select data-testid="printer-preset" value={printerPresetId} onChange={e => applyPreset(e.target.value)}>
+                    <option value="">{printer?.PresetName ? `Copied from: ${printer.PresetName}` : "Choose a preset…"}</option>
+                    <optgroup label="Catalog">
+                      {(printers.data?.catalog ?? []).map(x => <option key={x.Id} value={x.Id}>{x.Name}</option>)}
+                    </optgroup>
+                    {(printers.data?.own.length ?? 0) > 0 && (
+                      <optgroup label="Own printers (local)">
+                        {printers.data!.own.map(x => <option key={x.Id} value={x.Id}>{x.Name}</option>)}
+                      </optgroup>
+                    )}
+                  </select>
+                </Field>
+                <Field className="col-span-2" text="Printing process" help={BRIEF_HELP.PrinterProcess}>
+                  <select data-testid="printer-process" value={printer?.Process ?? ""} onChange={e => setPrinter({ Process: e.target.value || null })}>
+                    <option value="">(not set)</option>
+                    {PRINTER_PROCESSES.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+                  </select>
+                </Field>
+                <Field text="Nozzle diameter [mm]" help={BRIEF_HELP.NozzleDiameterMm}>
+                  <input className="num" type="number" min={0} step={0.05} value={printer?.NozzleDiameterMm ?? ""} onChange={e => setPrinter({ NozzleDiameterMm: numOrNull(e.target.value) })} />
+                </Field>
+                <Field text="Line width [mm]" help={BRIEF_HELP.LineWidthMm}>
+                  <input className="num" type="number" min={0} step={0.01} value={printer?.LineWidthMm ?? ""} onChange={e => setPrinter({ LineWidthMm: numOrNull(e.target.value) })} />
+                </Field>
+                <Field text="Min. thickness override [mm]" help={BRIEF_HELP.MinThicknessMm}>
+                  <input className="num" type="number" min={0} step={0.05} placeholder="derived" value={printer?.MinThicknessMm ?? ""} onChange={e => setPrinter({ MinThicknessMm: numOrNull(e.target.value) })} />
+                </Field>
+                <Field text="Build direction" help={BRIEF_HELP.BuildDirection}>
+                  <select value={printer?.BuildDirection ?? DEFAULT_BUILD_DIRECTION} onChange={e => setPrinter({ BuildDirection: e.target.value })}>
+                    {BUILD_DIRECTIONS.map(d => <option key={d} value={d}>{d}{d === DEFAULT_BUILD_DIRECTION ? " (default)" : ""}</option>)}
+                  </select>
+                </Field>
+                <div className={`${label} col-span-2`}>
+                  <span className="flex items-center gap-1.5"><span>Build volume X × Y × Z [mm]</span><InfoTip help={BRIEF_HELP.BuildVolumeMm} /></span>
+                  <div className="flex items-center gap-1.5">
+                    {(["X", "Y", "Z"] as const).map((a, i) => (
+                      <span key={a} className="flex items-center gap-1.5">
+                        {i > 0 && <span className="text-fg-3">×</span>}
+                        <input className="num w-20" type="number" min={0} step={1} aria-label={`Build volume ${a} [mm]`} value={vol?.[a] || ""} onChange={e => setVol(a, e.target.value)} />
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {processWarning && <div className="mt-2 text-sm" data-testid="printer-material-warning"><Marker tone="warn" label={processWarning} title="Plausibility hint only; the material stays the one in Tested presets" /></div>}
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2">
+                <input className="w-56" placeholder="Name for your own printer" aria-label="Own printer name" value={ownName} onChange={e => setOwnName(e.target.value)} />
+                <Button onClick={saveOwnPrinter} disabled={!ownName.trim() || isEmptyPrinter(printer)} title="Stored locally in the Control Room state folder, never in git">Save as own printer</Button>
+                {selectedPreset?.Source === "own" && <Button variant="danger" onClick={() => setConfirmDelete(selectedPreset)}>Delete own printer</Button>}
+                <span className="flex-1" />
+                <Button variant="ghost" disabled={isEmptyPrinter(printer)} onClick={() => { setPrinterPresetId(""); setPrinterMsg(null); set({ Printer: null }); }}>Clear printer</Button>
+              </div>
+              {printerMsg && <div className="mt-1 text-xs text-fg-2">{printerMsg}</div>}
+            </div>
+          )}
+        </Panel>
+        <ConfirmDialog open={!!confirmDelete} title="Delete own printer" confirmLabel="Delete"
+          body={<>Delete the saved printer <span className="mono">{confirmDelete?.Name}</span>? Briefs that already copied its values keep them.</>}
+          onConfirm={() => confirmDelete && deleteOwnPrinter(confirmDelete)} onCancel={() => setConfirmDelete(null)} />
       </div>
 
       <div className="space-y-px bg-border">
@@ -272,15 +454,20 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
   );
 }
 
-function PresetSelect({ label: l, value, options, onChange }: { label: string; value?: string | null; options?: string[]; onChange: (v: string | null) => void }) {
+/** Preset selector with the field help plus the help of the currently selected preset (dynamic). */
+function PresetSelect({ text, help, role, value, options, onChange }: {
+  text: string; help: HelpEntry; role: "Simulation" | "Fem" | "Material" | "Optimizer";
+  value?: string | null; options?: string[]; onChange: (v: string | null) => void;
+}) {
   const opts = options ?? [];
+  const selected = presetHelp(role, value);
   return (
-    <label className={label}>{l}
+    <Field text={text} help={help} extra={selected ? <><span className="mono text-fg">{selected.title}:</span> {selected.text}</> : null}>
       <select className="mono w-full" value={value ?? ""} onChange={e => onChange(e.target.value || null)}>
         <option value="">(none)</option>
         {value && !opts.includes(value) && <option value={value}>{value}</option>}
         {opts.map(o => <option key={o} value={o}>{o}</option>)}
       </select>
-    </label>
+    </Field>
   );
 }

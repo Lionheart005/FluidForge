@@ -206,6 +206,48 @@
       },
       "additionalProperties": false
     },
+    "Printer": {
+      "type": "object",
+      "properties": {
+        "BuildDirection": {
+          "type": "string"
+        },
+        "BuildVolumeMm": {
+          "type": "object",
+          "properties": {
+            "X": {
+              "type": "number",
+              "default": 0
+            },
+            "Y": {
+              "type": "number",
+              "default": 0
+            },
+            "Z": {
+              "type": "number",
+              "default": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "LineWidthMm": {
+          "type": "number"
+        },
+        "MinThicknessMm": {
+          "type": "number"
+        },
+        "NozzleDiameterMm": {
+          "type": "number"
+        },
+        "PresetName": {
+          "type": "string"
+        },
+        "Process": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "ProblemStatement": {
       "type": "string",
       "default": ""

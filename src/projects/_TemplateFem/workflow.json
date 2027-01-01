@@ -1,0 +1,21 @@
+{
+  // MyFemProject -- structural-only workflow: one Optimize step with a single CalculiX stage (no CFD).
+  // The stage reads the primary geometry (= the solid STL, also exported as "geometry.solid").
+  // Stage metrics carry the prefix "Fem_" (Fem_MassKg, Fem_MaxVonMisesMPa, ...). See docs/modular-workflows.md
+  "$schema": "../../../schemas/workflow.schema.json",
+  "WorkflowName": "MyFemProject_Structural",
+  "Steps": [
+    {
+      "Id": "fem_opt",
+      "Type": "Optimize",
+      "SimulationConfig": "simulation.json",
+      "Stages": [
+        {
+          "Id": "Fem",
+          "Solver": "CalculiX",
+          "Preset": "Fem:StaticLinear:StandardFine"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  // MyFemProject -- Project Settings (Single Source of Truth). See docs/creating-a-project.md
+  // Tapered cantilever bracket: HeightRatio / WidthRatio relative to LengthMm, TaperRatio = tip / root height,
+  // HoleRatio = lightening-hole diameter / mid-span height (0 = no hole).
+  "$schema": "../../../schemas/project.schema.json",
+  "BaseParameters": { "HeightRatio": 0.2, "WidthRatio": 0.15, "TaperRatio": 0.6, "HoleRatio": 0.3 },
+  "ParameterBounds": {
+    "HeightRatio": { "Min": 0.1, "Max": 0.35 },
+    "WidthRatio":  { "Min": 0.08, "Max": 0.3 },
+    "TaperRatio":  { "Min": 0.3, "Max": 1.0 },
+    "HoleRatio":   { "Min": 0.0, "Max": 0.6 }
+  },
+  "OptimizationTargets": { "LengthMm": 120.0, "AllowableStressMPa": 150.0 },
+  "DimensionalParameters": []
+}

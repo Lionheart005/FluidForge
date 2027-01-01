@@ -46,7 +46,7 @@
     Project JSON files are intentionally NOT copied to bin/: otherwise edits to source JSON
     would only take effect after a rebuild, which causes confusion during long runs.
 
-    Templates (_Template3D, _Template2D, _TemplateInternal3D, _TemplateVascular3D) are EXCLUDED
+    Templates (_Template3D, _Template2D, _TemplateInternal3D, _TemplateVascular3D, _TemplateFem) are EXCLUDED
     from the application build because they contain placeholder IProjectDefinition classes with
     no matching active project folder. They are compiled by FluidForge.Tests instead so any
     framework interface change is caught immediately by dotnet test.
@@ -55,7 +55,7 @@
     kept local (not in the public repository) brings its own tests, and a clone without it still builds.
   -->
   <ItemGroup>
-    <Compile Include="..\projects\**\*.cs" Exclude="..\projects\**\bin\**;..\projects\**\obj\**;..\projects\_Template3D\**;..\projects\_Template2D\**;..\projects\_TemplateInternal3D\**;..\projects\_TemplateVascular3D\**;..\projects\*\Tests\**" />
+    <Compile Include="..\projects\**\*.cs" Exclude="..\projects\**\bin\**;..\projects\**\obj\**;..\projects\_Template3D\**;..\projects\_Template2D\**;..\projects\_TemplateInternal3D\**;..\projects\_TemplateVascular3D\**;..\projects\_TemplateFem\**;..\projects\*\Tests\**" />
   </ItemGroup>
 
   <!--

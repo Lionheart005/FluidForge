@@ -79,6 +79,7 @@ src/projects/*
 !src/projects/_Template3D/
 !src/projects/_TemplateInternal3D/
 !src/projects/_TemplateVascular3D/
+!src/projects/_TemplateFem/
 !src/projects/TwoTierRing/
 
 # SI-10: optional second, fully private project root (never published, no exceptions). Same rules as src/projects/,

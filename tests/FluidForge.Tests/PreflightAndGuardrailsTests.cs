@@ -62,6 +62,40 @@ namespace FluidForge.Tests
             Assert.DoesNotContain("DesignFreedom", File.ReadAllText(Path.Combine(RepoRoot, "schemas", "constraints-lock.schema.json")));
         }
 
+        // ---- Printer (WP 7.5.4) -------------------------------------------------------------------------------------
+
+        [Fact]
+        public void Printer_Roundtrips_Is_Omitted_When_Null_And_Is_Not_Part_Of_The_Lock()
+        {
+            var brief = new ProjectBrief
+            {
+                ProjectName = "P",
+                Printer = new BriefPrinter { PresetName = "X1", Process = "FDM", NozzleDiameterMm = 0.4f, LineWidthMm = 0.45f, BuildDirection = "+Z" }
+            };
+            string json = JsonSerializer.Serialize(brief, ControlRoomFiles.WriteOptions);
+            Assert.Contains("\"Printer\"", json);
+            Assert.DoesNotContain("MinThicknessMm", json);
+            BriefPrinter back = JsonSerializer.Deserialize<ProjectBrief>(json, ControlRoomFiles.ReadOptions)!.Printer!;
+            Assert.Equal("X1", back.PresetName);
+            Assert.Equal("FDM", back.Process);
+            Assert.Equal(0.4f, back.NozzleDiameterMm);
+            Assert.Equal(0.45f, back.LineWidthMm);
+            Assert.Equal("+Z", back.BuildDirection);
+            Assert.Null(back.MinThicknessMm);
+            Assert.Null(back.BuildVolumeMm);
+
+            Assert.DoesNotContain("Printer", JsonSerializer.Serialize(new ProjectBrief { ProjectName = "P" }, ControlRoomFiles.WriteOptions));
+
+            string dir = ControlRoomPaths.DirectoryFor(_root);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, ControlRoomPaths.BriefFileName),
+                "{ \"SchemaVersion\": 1, \"ProjectName\": \"Old\", \"ProblemStatement\": \"x\", \"PhysicsIntent\": \"InternalCfd\" }");
+            Assert.Null(ControlRoomFiles.TryReadBrief(_root)!.Printer);
+
+            Assert.Null(typeof(ConstraintsLock).GetProperty("Printer"));
+            Assert.DoesNotContain("Printer", File.ReadAllText(Path.Combine(RepoRoot, "schemas", "constraints-lock.schema.json")));
+        }
+
         // ---- DesignVariationAnalyzer --------------------------------------------------------------------------------
 
         private static IEnumerable<StlTriangle> Box(Vector3 min, Vector3 max, bool inward = false)

@@ -59,6 +59,11 @@ namespace FluidForge.Core
         /// </summary>
         public const string TemplateInternal3DDirectoryName = "_TemplateInternal3D";
 
+        /// <summary>
+        /// Structural-only FEM (PicoGK solid -> CalculiX) template for new projects (WP 7.5.4). Not counted as a project.
+        /// </summary>
+        public const string TemplateFemDirectoryName = "_TemplateFem";
+
         /// <summary>Any folder starting with this prefix is a template, not a runnable project.</summary>
         public const string TemplatePrefix = "_Template";
 

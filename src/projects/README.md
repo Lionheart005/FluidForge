@@ -19,6 +19,7 @@ src/projects/
 ├── _Template2D/          2D external-flow template (Planar2D -> Gmsh 2D -> SU2; see _Template2D/README.md)
 ├── _TemplateInternal3D/  3D internal-flow template (PicoGK + ShapeKernel -> OpenFOAM; see _TemplateInternal3D/README.md)
 ├── _TemplateVascular3D/  vascular branched-channel template (Kernels.Vascular -> OpenFOAM; see docs/vascular-routing.md)
+├── _TemplateFem/         structural FEM template (PicoGK solid -> CalculiX, no CFD; see _TemplateFem/README.md)
 └── TwoTierRing/          1-to-20 distributor ring in two tiers; Scenario A: OpenFOAM CFD -> SIMP topology optimization -> CalculiX
 ```
 
@@ -52,11 +53,12 @@ dotnet run --project src/FluidForge -- --new-project Propeller --template 3D    
 dotnet run --project src/FluidForge -- --new-project MyAirfoil --template 2D           # External 2D (Planar2D -> Gmsh 2D -> SU2)
 dotnet run --project src/FluidForge -- --new-project MyPipe --template Internal3D      # Internal 3D (PicoGK + ShapeKernel -> OpenFOAM)
 dotnet run --project src/FluidForge -- --new-project MyManifold --template Vascular3D  # Organic branched channels (Kernels.Vascular -> OpenFOAM)
+dotnet run --project src/FluidForge -- --new-project MyBracket --template Fem         # Structural FEM (PicoGK solid -> CalculiX, no CFD)
 ```
 
 The same command runs behind the Control Room's *New project* dialog and the Windows wrapper `.\scripts\new-project.ps1 <Name> -Template <Key>` (default `3D`). It never overwrites an existing folder and never changes the template.
 
-This copies `_Template3D/`, `_Template2D/`, `_TemplateInternal3D/`, or `_TemplateVascular3D/` to `<Name>/` and replaces the placeholder (`MyProject`, `MyProject2D`, `MyInternalProject`, or `MyVascularProject`) everywhere — in filenames, class names, namespaces, and JSON comment headers. The name must be a valid C# identifier because it also becomes the class and namespace name.
+This copies `_Template3D/`, `_Template2D/`, `_TemplateInternal3D/`, `_TemplateVascular3D/`, or `_TemplateFem/` to `<Name>/` and replaces the placeholder (`MyProject`, `MyProject2D`, `MyInternalProject`, `MyVascularProject`, or `MyFemProject`) everywhere — in filenames, class names, namespaces, and JSON comment headers. The name must be a valid C# identifier because it also becomes the class and namespace name.
 
 The generated folder contains:
 

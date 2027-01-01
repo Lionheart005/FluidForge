@@ -224,6 +224,66 @@ namespace FluidForge.Core.ControlRoom
         /// <c>.control-room/attachments/</c>, are never committed to git and are not copied to the server.
         /// </summary>
         public List<BriefAttachment> Attachments { get; set; } = new();
+
+        /// <summary>
+        /// WP 7.5.4: optional printer settings for a part that is meant to be printed on a concrete machine. <c>null</c>
+        /// (the default, and every older brief) means printer-independent. Values are copied from a preset when one is
+        /// chosen, so later preset changes never alter an existing project. Agent guidance only: deliberately not part
+        /// of <see cref="ConstraintsLock"/>. Voxel resolutions are not part of it (the agent chooses them).
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public BriefPrinter? Printer { get; set; }
+    }
+
+    /// <summary>Printing processes of <see cref="BriefPrinter.Process"/>.</summary>
+    public static class PrinterProcesses
+    {
+        public const string Fdm = "FDM";
+        public const string MetalLpbf = "MetalLPBF";
+    }
+
+    /// <summary>
+    /// WP 7.5.4: optional printer section of the brief. Every field is optional; the agent writes process, line width,
+    /// minimum thickness and build direction into the topology step of <c>workflow.json</c>. The build volume is
+    /// information only (Pre-Flight notice), never a hard limit.
+    /// </summary>
+    public sealed class BriefPrinter
+    {
+        /// <summary>Name of the catalog or own preset the values were copied from (information only).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? PresetName { get; set; }
+
+        /// <summary><see cref="PrinterProcesses"/>: <c>FDM</c> or <c>MetalLPBF</c>.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Process { get; set; }
+
+        /// <summary>Nozzle diameter in mm (FDM).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public float? NozzleDiameterMm { get; set; }
+
+        /// <summary>Extrusion line width (FDM) or track width (LPBF) in mm; determines the minimum member size.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public float? LineWidthMm { get; set; }
+
+        /// <summary>Optional override of the derived minimum thickness in mm.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public float? MinThicknessMm { get; set; }
+
+        /// <summary>Print bed / build volume in mm (information for the agent and a Pre-Flight notice, never a limit).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public BriefDimensionsMm? BuildVolumeMm { get; set; }
+
+        /// <summary>Build direction, e.g. <c>+Z</c> (default), <c>-Z</c>, <c>+X</c>.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? BuildDirection { get; set; }
+    }
+
+    /// <summary>Box dimensions in mm.</summary>
+    public sealed class BriefDimensionsMm
+    {
+        public float X { get; set; }
+        public float Y { get; set; }
+        public float Z { get; set; }
     }
 
     /// <summary>Kinds of <see cref="BriefAttachment"/>.</summary>

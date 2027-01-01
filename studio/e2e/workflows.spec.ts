@@ -250,3 +250,24 @@ test("pre-flight: inspection sheet opens in the zoom/pan lightbox (WP 7.5.3), le
     fs.rmSync(view, { force: true });
   }
 });
+
+test("WP 7.5.4: brief info tips open as accessible dialogs and the optional printer section takes a preset", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/#/DemoManifold/brief");
+  await expect(page.getByTestId("brief-view")).toBeVisible();
+  await page.getByTestId("brief-view").getByTestId("infotip").first().click();
+  await expect(page.getByTestId("infotip-popover")).toBeVisible();
+  expect(await designViolations(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("infotip-popover")).toHaveCount(0);
+
+  const toggle = page.getByTestId("printer-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(page.getByTestId("printer-section")).toBeVisible();
+  const preset = page.getByTestId("printer-preset");
+  await expect.poll(async () => preset.locator("option").count()).toBeGreaterThan(1);
+  await preset.selectOption({ index: 1 });
+  await expect(preset).not.toHaveValue("");
+  await expect(page.getByTestId("printer-process")).not.toHaveValue("");
+  expect(await designViolations(page)).toEqual([]);
+});

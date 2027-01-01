@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import type { AttachmentChange, BriefAttachment } from "../../shared/types";
 import { api } from "../api";
-import { Button, ErrorLine, Marker, Panel } from "../ui";
+import { BRIEF_HELP } from "../../shared/briefHelp";
+import { Button, ErrorLine, InfoTip, Marker, Panel } from "../ui";
 import { StlViewer } from "./StlViewer";
 
 const KINDS: BriefAttachment["Kind"][] = ["Requirements", "Drawing", "Image", "ReferenceGeometry", "Other"];
@@ -62,9 +63,10 @@ export function AttachmentsPanel({ project, saved, attachments, onChange, onList
   const cadOnly = attachments.some(a => CAD_ONLY.includes(ext(a.File))) && !attachments.some(a => [".pdf", ".png", ".jpg", ".jpeg", ".svg"].includes(ext(a.File)));
 
   return (
-    <Panel title="Attachments — documents, images, drawings" actions={
+    <Panel title="Attachments — documents, images, drawings" actions={<>
+      <InfoTip help={BRIEF_HELP.Attachments} align="right" />
       <Button onClick={() => input.current?.click()} disabled={!saved || busy} title={saved ? "Add files" : "Save the brief first"}>Add files</Button>
-    }>
+    </>}>
       <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" data-testid="attachment-input"
         onChange={e => e.target.files && upload(e.target.files)} />
       <div

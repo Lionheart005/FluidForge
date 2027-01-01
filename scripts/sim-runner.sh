@@ -101,7 +101,7 @@ list_root_folders() {
     [ -d "$root" ] || return 0
 
     find "$root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
-        | grep -Ev '^(_Template3D|_Template2D|_TemplateInternal3D|_TemplateVascular3D|bin|obj|\..*)$' | sort || true
+        | grep -Ev '^(_Template3D|_Template2D|_TemplateInternal3D|_TemplateVascular3D|_TemplateFem|bin|obj|\..*)$' | sort || true
 }
 
 # List project directories as seen by the application: src/projects/ plus the optional src/projects-private/.

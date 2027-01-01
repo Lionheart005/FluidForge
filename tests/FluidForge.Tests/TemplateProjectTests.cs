@@ -7,8 +7,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
 
+using FluidForge.Cli;
 using FluidForge.Core;
 using FluidForge.Projects.MantaAuv;
+using FluidForge.Projects.MyFemProject;
 using FluidForge.Projects.MyInternalProject;
 using FluidForge.Projects.MyProject;
 using FluidForge.Projects.MyProject2D;
@@ -459,6 +461,76 @@ namespace FluidForge.Tests
                 new MyProject2DProject().Name,
                 registry.Names,
                 StringComparer.OrdinalIgnoreCase);
+        }
+
+        // ------------------------------------------------------------------
+        //  Fem template tests (WP 7.5.4)
+        // ------------------------------------------------------------------
+
+        [Theory]
+        [InlineData("project.json")]
+        [InlineData("simulation.json")]
+        [InlineData("workflow.json")]
+        [InlineData("solvers/fem.json")]
+        [InlineData("MyFemProjectProject.cs")]
+        [InlineData("MyFemProjectGeometryGenerator.cs")]
+        [InlineData("MyFemProjectFitnessCalculator.cs")]
+        [InlineData("README.md")]
+        public void The_Fem_Template_Is_Complete(string relativeName)
+        {
+            string root = ProjectPaths.ResolveProjectsRoot()!;
+            string path = Path.Combine(root, ProjectPaths.TemplateFemDirectoryName, relativeName.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(path), $"Missing {path}");
+        }
+
+        [Fact]
+        public void The_Fem_Template_Has_Valid_Schema_References_And_Is_Isolated_From_Program()
+        {
+            string root = ProjectPaths.ResolveProjectsRoot()!;
+            string templateDir = Path.Combine(root, ProjectPaths.TemplateFemDirectoryName);
+            foreach (string rel in new[] { "project.json", "simulation.json", "workflow.json", "solvers/fem.json" })
+            {
+                string filePath = Path.Combine(templateDir, rel.Replace('/', Path.DirectorySeparatorChar));
+                string text = File.ReadAllText(filePath);
+                Assert.Contains("//", text);
+                var obj = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions
+                {
+                    CommentHandling = JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true
+                }) as JsonObject;
+                Assert.NotNull(obj);
+                string? schemaRel = obj!["$schema"]?.GetValue<string>();
+                Assert.False(string.IsNullOrWhiteSpace(schemaRel), $"_TemplateFem/{rel} has no $schema");
+                string resolvedSchema = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(filePath)!, schemaRel!));
+                Assert.True(File.Exists(resolvedSchema), $"_TemplateFem/{rel} $schema target missing: {resolvedSchema}");
+                Assert.NotNull(JsonNode.Parse(File.ReadAllText(resolvedSchema)));
+            }
+            Assert.DoesNotContain(ProjectPaths.TemplateFemDirectoryName, ProjectPaths.ListProjectNames(), StringComparer.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void The_Fem_Template_Passes_The_Workflow_Check()
+        {
+            string root = ProjectPaths.ResolveProjectsRoot()!;
+            var project = new MyFemProjectProject();
+            // The loader resolves <projectsRoot>/<Name>/; copy the read-only template under its placeholder name.
+            string tempRoot = Path.Combine(Path.GetTempPath(), "ff_femtpl_" + Guid.NewGuid().ToString("N"));
+            string source = Path.Combine(root, ProjectPaths.TemplateFemDirectoryName);
+            try
+            {
+                foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+                {
+                    string target = Path.Combine(tempRoot, project.Name, Path.GetRelativePath(source, file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(file, target);
+                }
+                ProjectContext context = OptimizeCommand.LoadConfiguration(project, tempRoot);
+                Assert.True(WorkflowCommand.CheckProject(project, context, null));
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { /* best effort */ }
+            }
         }
 
         // ------------------------------------------------------------------

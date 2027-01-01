@@ -56,11 +56,28 @@ describe("new project from a template; templates are read-only (K3)", () => {
     expect(brief.body.brief.Presets.Simulation).toBe("External3D:Turbulent:StandardFine");
   });
 
+  it("WP 7.5.4: offers the structural Fem template and maps StructuralFem to it without a CFD preset", async () => {
+    const { t, app, post, calls } = setup();
+    fs.mkdirSync(path.join(t.cfg.projectsDir, "_TemplateFem"), { recursive: true });
+    fs.writeFileSync(path.join(t.cfg.projectsDir, "_TemplateFem", "MyFemProjectProject.cs"), "// template\n");
+    const templates = await json(await app.request("/api/templates"));
+    expect(templates.body.templates.map((x: any) => x.key)).toEqual(["3D", "Fem"]);
+    expect(templates.body.templateForIntent.StructuralFem).toBe("Fem");
+    expect(templates.body.templates.find((x: any) => x.key === "Fem")).toMatchObject({ simulationPreset: "", femPreset: "Fem:StaticLinear:StandardFine" });
+
+    expect((await post("/api/projects", { name: "Bracket", template: "Fem" })).status).toBe(201);
+    expect(calls).toEqual([["dotnet", t.cfg.appDll, "--new-project", "Bracket", "--template", "Fem"]]);
+    const brief = await json(await app.request("/api/projects/Bracket/brief?intent=StructuralFem"));
+    expect(brief.body.brief.PhysicsIntent).toBe("StructuralFem");
+    expect(brief.body.brief.Presets.Fem).toBe("Fem:StaticLinear:StandardFine");
+    expect(brief.body.brief.Presets.Simulation).toBeUndefined();
+  });
+
   it("refuses invalid names, unknown templates and existing folders (case-insensitive) without running the CLI", async () => {
     const { post, calls } = setup();
     expect((await post("/api/projects", { name: "has-hyphen", template: "3D" })).status).toBe(400);
     expect((await post("/api/projects", { name: "_TemplateX", template: "3D" })).status).toBe(400);
-    expect((await post("/api/projects", { name: "Propeller", template: "Fem" })).status).toBe(400);
+    expect((await post("/api/projects", { name: "Propeller", template: "Nope" })).status).toBe(400);
     expect((await post("/api/projects", { name: "demomanifold", template: "3D" })).status).toBe(409);
     expect(calls).toHaveLength(0);
   });

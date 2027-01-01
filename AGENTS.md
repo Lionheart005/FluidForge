@@ -54,6 +54,10 @@ Design freedom levels (details in `AGENT_BRIEF.md`):
 - Never start, stop or delete server runs yourself; propose it in the logbook.
 - **Time, RAM and disk budget:** fit the whole run into the brief's `Budget` (total time, RAM, disk): choose stage/solver budgets, iteration and core counts, solver `TimeoutSeconds` and optional `Storage` compaction accordingly.
   Enabling `ArtifactJanitor` / compaction stays your free choice. FluidForge's hard guards stop the run resumably when a limit is exceeded (`WallTimeLimitExceeded`, `RamLimitExceeded`, `DiskLimitExceeded`).
+- **Printer (optional):** when the brief names a printer, write its process, line width, minimum thickness and build direction into the topology step of `workflow.json` (if there is one). The build volume is never a hard limit; Pre-Flight only shows a notice. Voxel resolutions are your choice, not part of the brief.
+- **Parts larger than the build volume:** splitting is a design decision; every piece is an independent part with its own run.
+  1. Decide early whether and where to split, and treat the joint faces as fixed interfaces of each piece.
+  2. Apply the forces acting at the joint as loads to **each** piece; otherwise every piece passes on its own while the assembly fails. FluidForge does not verify the joint itself (glue, screws, plug connections); state this on the print sheet.
 
 ## Verify before hand-over
 

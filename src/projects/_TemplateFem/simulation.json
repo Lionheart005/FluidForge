@@ -1,0 +1,8 @@
+{
+  // MyFemProject -- Framework Settings (structural only: no CFD preset). FEM numerics come from the stage preset in
+  // workflow.json (Fem:StaticLinear:StandardFine). Presets & overrides: docs/physics-presets.md | All keys: docs/config-reference.md
+  "$schema": "../../../schemas/simulation.schema.json",
+  // Optimizer budget belongs to the project (presets set accuracy only): size it for your problem.
+  "MaxIterations": 5,
+  "VariantsPerIteration": 5
+}

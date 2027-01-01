@@ -35,6 +35,7 @@ namespace FluidForge.Tests
         [InlineData("2D")]
         [InlineData("Internal3D")]
         [InlineData("Vascular3D")]
+        [InlineData("Fem")]
         public void Creates_A_Project_Without_Any_Placeholder_Left(string templateKey)
         {
             var template = NewProjectCommand.Templates.Single(t => t.Key == templateKey);
@@ -85,6 +86,7 @@ namespace FluidForge.Tests
         [InlineData("MyProject")]
         [InlineData("MyProjectile")]
         [InlineData("MyVascularProject")]
+        [InlineData("MyFemProject")]
         public void Refuses_Names_That_Would_Not_Compile_Or_Collide_With_A_Placeholder(string name)
         {
             Assert.Throws<ArgumentException>(() => NewProjectCommand.Create(_projectsRoot, name, "3D"));
@@ -94,7 +96,7 @@ namespace FluidForge.Tests
         [Fact]
         public void Refuses_An_Unknown_Template()
         {
-            Assert.Throws<ArgumentException>(() => NewProjectCommand.Create(_projectsRoot, "Propeller", "Fem"));
+            Assert.Throws<ArgumentException>(() => NewProjectCommand.Create(_projectsRoot, "Propeller", "UnknownTemplate"));
         }
 
         [Fact]

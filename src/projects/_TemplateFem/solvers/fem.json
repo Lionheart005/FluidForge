@@ -1,0 +1,12 @@
+{
+  // MyFemProject -- structural load case (CalculiX). Numerics (mesh, element order, gates) come from the stage preset
+  // Fem:StaticLinear:StandardFine in workflow.json; this file holds only the physics: material and boundary conditions
+  // on the named zones exported by the geometry generator (fixed_support = root face, load_face = tip face).
+  "$schema": "../../../../schemas/fem.schema.json",
+  "AnalysisType": "StaticLinear",
+  "Material": { "Preset": "AlSi10Mg_LPBF_StressRelieved" },
+  "BoundaryConditions": [
+    { "Zone": "fixed_support", "Type": "Fixed" },
+    { "Zone": "load_face", "Type": "TotalForce", "ForceN": [0.0, 0.0, -500.0] }
+  ]
+}
