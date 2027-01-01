@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { ProjectBrief, ResultsImage, ResultsSummary, ResultsWorkflowStep, RunData, SyncStatus } from "../../shared/types.js";
+import type { InspectionParameterStrip, InspectionView, ProjectBrief, ResultsImage, ResultsSummary, ResultsWorkflowStep, RunData, SyncStatus } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
 import { ATTACHMENT_TYPES, attachmentChanges, attachmentPath, deleteAttachmentFile, storeAttachment } from "./attachments.js";
 import { checkLock, emptyBrief, lockHash, persistBrief, PHYSICS_INTENTS, readBrief, readLock, signOff, writeBrief } from "./brief.js";
@@ -82,6 +82,52 @@ function seconds(from: unknown, to: unknown): number | null {
   const a = typeof from === "string" ? Date.parse(from) : NaN;
   const b = typeof to === "string" ? Date.parse(to) : NaN;
   return Number.isFinite(a) && Number.isFinite(b) && b >= a ? Math.round((b - a) / 1000) : null;
+}
+
+// ---- WP 7.5.3 individual inspection views ------------------------------------------------------------------------
+const VIEW_LABELS: Record<string, string> = { top: "Top view", front: "Front view", side: "Side view", iso: "Isometric", section: "Cross-section" };
+const VIEW_ORDER = Object.keys(VIEW_LABELS);
+const INSPECTION_PNG = /^[A-Za-z0-9_.-]+\.png$/;
+
+/** `inspection/<file>` when `file` is a plain PNG name that exists directly in `dir` (no folders, no traversal). */
+function inspectionFile(dir: string, file: unknown): string | null {
+  if (typeof file !== "string" || !INSPECTION_PNG.test(file) || file.startsWith(".")) return null;
+  const full = safeJoin(dir, file);
+  try { return full && fs.statSync(full).isFile() ? `inspection/${file}` : null; } catch { return null; }
+}
+
+/** Views listed in the summary (`Views`), else the `view_*.png` files found in the folder; only existing files. */
+export function inspectionViews(dir: string, summary: Record<string, any> | null): InspectionView[] {
+  const out: InspectionView[] = [];
+  const seen = new Set<string>();
+  const add = (id: string, label: string, file: unknown) => {
+    const rel = inspectionFile(dir, file);
+    if (rel && !seen.has(rel)) { seen.add(rel); out.push({ id, label, path: rel }); }
+  };
+  if (Array.isArray(summary?.Views))
+    for (const v of summary!.Views) if (v && typeof v.Id === "string") add(v.Id, typeof v.Label === "string" ? v.Label : VIEW_LABELS[v.Id] ?? v.Id, v.File);
+  if (out.length === 0) {
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir).filter(n => /^view_[A-Za-z0-9_]+\.png$/.test(n)); } catch { /* no inspection folder */ }
+    const rank = (n: string) => { const i = VIEW_ORDER.indexOf(n.slice(5, -4)); return i < 0 ? VIEW_ORDER.length : i; };
+    for (const n of names.sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1))) {
+      const id = n.slice(5, -4);
+      add(id, VIEW_LABELS[id] ?? id, n);
+    }
+  }
+  return out;
+}
+
+/** Per-parameter strip images listed in the summary (`ParameterStrips`); only existing files. */
+export function inspectionParameterStrips(dir: string, summary: Record<string, any> | null): InspectionParameterStrip[] {
+  if (!Array.isArray(summary?.ParameterStrips)) return [];
+  const out: InspectionParameterStrip[] = [];
+  for (const s of summary!.ParameterStrips) {
+    if (!s || typeof s.Parameter !== "string") continue;
+    const rel = inspectionFile(dir, s.File);
+    if (rel) out.push({ parameter: s.Parameter, unit: typeof s.Unit === "string" && s.Unit ? s.Unit : null, path: rel });
+  }
+  return out;
 }
 
 /** Image files below `dir` (recursive, no symlinks, no thumbnail folders), `scanned` counts every candidate seen. */
@@ -441,13 +487,16 @@ export function createApp(cfg: StudioConfig) {
     const p = c.req.param("p");
     const dir = projectDir(cfg, p);
     const inspection = path.join(cfg.resultsDir, p, "inspection");
+    const summary = readJson<Record<string, any>>(path.join(inspection, "inspection-summary.json"));
     return c.json({
       designSummary: readText(path.join(dir, "design_summary.md")),
       inspection: {
         sheet: exists(path.join(inspection, "inspection-sheet.png")) ? "inspection/inspection-sheet.png" : null,
         strip: exists(path.join(inspection, "parameter-strip.png")) ? "inspection/parameter-strip.png" : null,
-        summary: readJson(path.join(inspection, "inspection-summary.json")),
-        renderedUtc: exists(path.join(inspection, "inspection-sheet.png")) ? fs.statSync(path.join(inspection, "inspection-sheet.png")).mtime.toISOString() : null
+        summary,
+        renderedUtc: exists(path.join(inspection, "inspection-sheet.png")) ? fs.statSync(path.join(inspection, "inspection-sheet.png")).mtime.toISOString() : null,
+        views: inspectionViews(inspection, summary),
+        parameterStrips: inspectionParameterStrips(inspection, summary)
       },
       designFreedom: readBrief(cfg, p)?.DesignFreedom ?? 5, // read-only: an old brief is never rewritten
       command: `dotnet run --project src/FluidForge -- ${p} --preflight`

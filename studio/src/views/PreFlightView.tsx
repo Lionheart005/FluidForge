@@ -1,19 +1,64 @@
-import type { LockCheck, RunData } from "../../shared/types";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { InspectionBoundaryZone, LockCheck, PreFlightData, RunData } from "../../shared/types";
 import { fileUrl, fmt, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
+import { ImageLightbox, type LightboxImage } from "../components/ImageLightbox";
 import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
 import { IntegrityPanel, LockPanel, PresetTable } from "../components/TrustPanels";
 import { designFreedomLevel } from "../../shared/designFreedom";
-import { KV, Markdown, Marker, Panel } from "../ui";
+import { Button, KV, Markdown, Marker, Panel } from "../ui";
 
 const SIDE = { min: 320, max: 800 };
 const HANDLE = 5;
 
-interface PreFlight {
-  designSummary: string | null;
-  inspection: { sheet: string | null; strip: string | null; summary: Record<string, any> | null; renderedUtc: string | null };
-  designFreedom?: number;
-  command: string;
+type PreFlight = PreFlightData;
+type Inspection = PreFlightData["inspection"] | undefined;
+
+/** Overview sheet first, then the individual views (WP 7.5.3); legacy renders give the sheet only. */
+export function inspectionImages(project: string, insp: Inspection): (LightboxImage & { tab: string })[] {
+  if (!insp) return [];
+  const out: (LightboxImage & { tab: string })[] = [];
+  if (insp.sheet) out.push({ tab: "Overview sheet", label: "Overview sheet", src: fileUrl(project, insp.sheet),
+    alt: "Engineering inspection sheet: orthographic views, isometric view, cross-section and boundary zones" });
+  for (const v of insp.views ?? []) out.push({ tab: v.label.replace(/ view$/, ""), label: v.label, src: fileUrl(project, v.path), alt: `Inspection view: ${v.label}` });
+  return out;
+}
+
+/** Combined strip first, then one image per parameter; legacy renders give the combined strip only. */
+export function stripGalleryImages(project: string, insp: Inspection): (LightboxImage & { tab: string })[] {
+  if (!insp) return [];
+  const out: (LightboxImage & { tab: string })[] = [];
+  if (insp.strip) out.push({ tab: "Combined strip", label: "Parameter extremes: combined strip", src: fileUrl(project, insp.strip),
+    alt: "Parameter strip: minimum, nominal and maximum geometry of the most influential parameters" });
+  for (const p of insp.parameterStrips ?? []) {
+    const label = `${p.parameter}${p.unit ? ` [${p.unit}]` : ""}: Min / Nominal / Max`;
+    out.push({ tab: p.parameter, label, src: fileUrl(project, p.path), alt: `Parameter extremes of ${p.parameter}` });
+  }
+  return out;
+}
+
+/** Tab switcher (only with more than one image) plus the active image; a click on the image opens the lightbox. */
+function ImageGallery({ images, active, onSelect, onOpen, label, testId }: {
+  images: (LightboxImage & { tab: string })[]; active: number; onSelect: (i: number) => void; onOpen: () => void; label: string; testId: string;
+}) {
+  const idx = Math.min(active, images.length - 1);
+  useEffect(() => { if (active !== idx) onSelect(idx); }, [active, idx, onSelect]);
+  const img = images[idx];
+  return (
+    <div data-testid={testId}>
+      {images.length > 1 && (
+        <div className="flex flex-wrap gap-px border-b border-border bg-border" role="tablist" aria-label={`${label}s`}>
+          {images.map((im, i) => (
+            <button key={im.src} type="button" role="tab" aria-selected={i === idx} onClick={() => onSelect(i)}
+              className={`h-7 px-3 text-xs ${i === idx ? "bg-raised text-fg" : "bg-panel text-fg-2 hover:text-fg"}`}>{im.tab}</button>
+          ))}
+        </div>
+      )}
+      <button type="button" className="block w-full cursor-zoom-in" onClick={onOpen} title="Click to zoom" aria-label={`Zoom ${img.label}`}>
+        <img src={img.src} alt={img.alt ?? img.label} className="block w-full" />
+      </button>
+    </div>
+  );
 }
 
 interface Variation {
@@ -55,6 +100,15 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
   const run = useApi<RunData>(ctx.overview?.runDirs.length ? `/api/projects/${p}/run${qs({ dir: runDir, source: ctx.source === "local" ? null : ctx.source })}` : null);
   const lock = useApi<LockCheck>(`/api/projects/${p}/lock-check${qs({ dir: runDir, source: ctx.source === "local" ? null : ctx.source })}`);
   const s = pf.data?.inspection.summary;
+  const insp = pf.data?.inspection;
+  const sheetImages = useMemo(() => inspectionImages(ctx.project, insp), [ctx.project, insp]);
+  const stripImages = useMemo(() => stripGalleryImages(ctx.project, insp), [ctx.project, insp]);
+  const [viewIdx, setViewIdx] = useState(0);
+  const [stripIdx, setStripIdx] = useState(0);
+  const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
+  const closeLightbox = useCallback(() => setLightbox(null), []);
+  const zones: InspectionBoundaryZone[] = Array.isArray(s?.BoundaryZones) ? s!.BoundaryZones : [];
+  const params: [string, unknown][] = s?.Parameters && typeof s.Parameters === "object" ? Object.entries(s.Parameters) : [];
 
   // Two columns from 1600 px on (as before); the right column is resizable and the width is remembered.
   const vw = useViewportWidth();
@@ -66,11 +120,13 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
   return (
     <div className={`grid gap-px bg-border ${twoCols ? "" : "grid-cols-1"}`} style={twoCols ? { gridTemplateColumns: `minmax(0,1fr) ${HANDLE}px ${sidePx}px` } : undefined} data-testid="preflight-view">
       <div className="min-w-0 space-y-px bg-border">
-        <Panel title="Engineering inspection sheet" actions={<span className="mono text-xs text-fg-2">{pf.data?.inspection.renderedUtc ? `rendered ${pf.data.inspection.renderedUtc.replace("T", " ").slice(0, 16)}` : ""}</span>} bodyClass="p-0">
-          {pf.data?.inspection.sheet ? (
-            <a href={fileUrl(ctx.project, pf.data.inspection.sheet)} target="_blank" rel="noreferrer" title="Open full resolution">
-              <img src={fileUrl(ctx.project, pf.data.inspection.sheet)} alt="Engineering inspection sheet: orthographic views, isometric view, cross-section and boundary zones" className="block w-full" />
-            </a>
+        <Panel title="Engineering inspection sheet" actions={<>
+          <span className="mono text-xs text-fg-2">{pf.data?.inspection.renderedUtc ? `rendered ${pf.data.inspection.renderedUtc.replace("T", " ").slice(0, 16)}` : ""}</span>
+          {sheetImages.length > 0 && <Button variant="ghost" className="h-6 text-xs" onClick={() => setLightbox({ images: sheetImages, index: viewIdx })}>Zoom / Fullscreen</Button>}
+        </>} bodyClass="p-0">
+          {sheetImages.length > 0 ? (
+            <ImageGallery images={sheetImages} active={viewIdx} onSelect={setViewIdx} label="Inspection view" testId="inspection-views"
+              onOpen={() => setLightbox({ images: sheetImages, index: viewIdx })} />
           ) : (
             <div className="p-4 text-sm text-fg-2">
               No inspection sheet yet. Run the pre-flight check (geometry kernel only, no solver):
@@ -78,11 +134,14 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
             </div>
           )}
         </Panel>
-        {pf.data?.inspection.strip && (
-          <Panel title="Parameter extremes (Min / Nominal / Max, same scale per row)" bodyClass="p-0">
-            <img src={fileUrl(ctx.project, pf.data.inspection.strip)} alt="Parameter strip: minimum, nominal and maximum geometry of the most influential parameters" className="block w-full" />
+        {stripImages.length > 0 && (
+          <Panel title="Parameter extremes (Min / Nominal / Max, same scale per row)" bodyClass="p-0"
+            actions={<Button variant="ghost" className="h-6 text-xs" onClick={() => setLightbox({ images: stripImages, index: stripIdx })}>Zoom / Fullscreen</Button>}>
+            <ImageGallery images={stripImages} active={stripIdx} onSelect={setStripIdx} label="Parameter strip" testId="parameter-strips"
+              onOpen={() => setLightbox({ images: stripImages, index: stripIdx })} />
           </Panel>
         )}
+        {lightbox && <ImageLightbox images={lightbox.images} index={lightbox.index} onClose={closeLightbox} />}
         <PresetTable run={run.data} lock={lock.data} />
       </div>
       {twoCols && <ResizeHandle direction="col" grow={-1} size={sidePx} min={SIDE.min} max={sideMax} onChange={side.set} onReset={side.reset} label="Resize side column" />}
@@ -100,6 +159,33 @@ export function PreFlightView({ ctx }: { ctx: AppCtx }) {
               <KV k="Thickness measured on" v={s.ThicknessOf ?? "—"} mono={false} />
               <KV k="Strip parameters" v={(s.StripParameters ?? []).join(", ") || "—"} />
               {s.Variation && <VariationBlock v={s.Variation} designFreedom={pf.data?.designFreedom} />}
+              {zones.length > 0 && (
+                <div className="mt-2 border-t border-border pt-2" data-testid="boundary-zones">
+                  <div className="mb-1 text-xs text-fg-2">Boundary zones</div>
+                  {zones.map(z => (
+                    <div key={z.Role} className="flex items-baseline gap-2 py-0.5">
+                      <span className="inline-block h-2.5 w-2.5 shrink-0 border border-border" style={{ backgroundColor: z.Color }} aria-hidden="true" />
+                      <span className="shrink-0">{z.Label}</span>
+                      <span className="mono min-w-0 truncate text-xs text-fg-2" title={z.Names.join(", ")}>{z.Names.join(", ")}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {params.length > 0 && (
+                <div className="mt-2 border-t border-border pt-2" data-testid="nominal-parameters">
+                  <div className="mb-1 text-xs text-fg-2">Nominal parameters</div>
+                  <table className="w-full text-sm">
+                    <tbody>
+                      {params.map(([k, v]) => (
+                        <tr key={k} className="border-b border-border/60 last:border-b-0">
+                          <td className="mono py-0.5 pr-3 text-fg-2">{k}</td>
+                          <td className="num py-0.5 text-right">{typeof v === "number" ? fmt(v, 4) : String(v)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           ) : <div className="text-sm text-fg-2">Not rendered yet.</div>}
         </Panel>

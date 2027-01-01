@@ -92,6 +92,19 @@ def main() -> int:
         check(s["MinThicknessMm"] is not None and 1.8 < s["ThicknessP01Mm"] < 2.2,
               f"1st-percentile thickness ~2.0 mm (got min {s['MinThicknessMm']}, p01 {s['ThicknessP01Mm']})", failures)
         check(s.get("StripParameters") == ["LengthMm"], "strip lists LengthMm", failures)
+        # WP 7.5.3: individual high-res views, per-parameter strips and HTML-panel metadata.
+        inspection_dir = os.path.dirname(request["out"]["sheet"])
+        check([v["Id"] for v in s.get("Views", [])] == ["top", "front", "side", "iso", "section"], "Views manifest", failures)
+        check(s.get("ParameterStrips") == [{"Parameter": "LengthMm", "Unit": "mm", "File": "param_LengthMm.png"}],
+              "ParameterStrips manifest", failures)
+        check(s.get("Parameters") == {"LengthMm": 60.0, "WallMm": 2.0}, "nominal Parameters", failures)
+        check({z["Role"] for z in s.get("BoundaryZones", [])} == {"Inlet", "Outlet", "Mount", "Load"}, "BoundaryZones roles", failures)
+        from PIL import Image as _Image
+        for v in s.get("Views", []):
+            with _Image.open(os.path.join(inspection_dir, v["File"])) as img:
+                check(img.size == r.VIEW_SIZE, f"{v['File']} is {r.VIEW_SIZE} px (got {img.size})", failures)
+        with _Image.open(os.path.join(inspection_dir, "param_LengthMm.png")) as img:
+            check(img.size == r.PARAM_SIZE, f"param_LengthMm.png is {r.PARAM_SIZE} px (got {img.size})", failures)
 
         from PIL import Image  # pillow ships with matplotlib/pyvista environments
 

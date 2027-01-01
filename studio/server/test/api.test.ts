@@ -114,6 +114,43 @@ describe("Control Room API (createApp against a temporary fixture repository)", 
     expect((await app.request("/api/projects/..%2F..%2Fetc/overview")).status).toBe(400);
   });
 
+  it("lists individual inspection views and parameter strips for the pre-flight (WP 7.5.3), legacy renders included", async () => {
+    const t = makeTestRepo(); cleanup = t.cleanup;
+    const app = createApp(t.cfg);
+    const dir = path.join(t.root, "results/DemoManifold/inspection");
+    const legacy = await json(await app.request("/api/projects/DemoManifold/preflight"));
+    expect(legacy.body.inspection.sheet).toBe("inspection/inspection-sheet.png");
+    expect(legacy.body.inspection.views).toEqual([]);
+    expect(legacy.body.inspection.parameterStrips).toEqual([]);
+
+    // Fallback without a Views manifest: existing view_*.png files in canonical order.
+    const png = fs.readFileSync(path.join(dir, "inspection-sheet.png"));
+    for (const f of ["view_side.png", "view_top.png", "param_WallThicknessMm.png"]) fs.writeFileSync(path.join(dir, f), png);
+    const found = await json(await app.request("/api/projects/DemoManifold/preflight"));
+    expect(found.body.inspection.views).toEqual([
+      { id: "top", label: "Top view", path: "inspection/view_top.png" },
+      { id: "side", label: "Side view", path: "inspection/view_side.png" }
+    ]);
+
+    // Manifest: only existing plain file names inside inspection/ are returned.
+    const summaryPath = path.join(dir, "inspection-summary.json");
+    const summary = { ...(JSON.parse(fs.readFileSync(summaryPath, "utf8")) as object),
+      Views: [{ Id: "side", Label: "Side view", File: "view_side.png" }, { Id: "front", Label: "Front view", File: "view_front.png" },
+              { Id: "evil", Label: "x", File: "../../../src/projects/DemoManifold/project.json" }, { Id: "top", Label: "Top view", File: "view_top.png" }],
+      ParameterStrips: [{ Parameter: "WallThicknessMm", Unit: "mm", File: "param_WallThicknessMm.png" },
+                        { Parameter: "Missing", Unit: null, File: "param_Missing.png" }, { Parameter: "Evil", File: "../x.png" }] };
+    fs.writeFileSync(summaryPath, JSON.stringify(summary));
+    const res = await json(await app.request("/api/projects/DemoManifold/preflight"));
+    expect(res.body.inspection.views.map((v: any) => v.id)).toEqual(["side", "top"]);
+    expect(res.body.inspection.parameterStrips).toEqual([{ parameter: "WallThicknessMm", unit: "mm", path: "inspection/param_WallThicknessMm.png" }]);
+    for (const p of [...res.body.inspection.views.map((v: any) => v.path), res.body.inspection.parameterStrips[0].path]) {
+      const served = await app.request(`/api/projects/DemoManifold/file?rel=${encodeURIComponent(p)}`);
+      expect(served.status).toBe(200);
+      expect(served.headers.get("Content-Type")).toBe("image/png");
+    }
+    expect((await app.request("/api/projects/DemoManifold/file?rel=inspection/../../../src/projects/DemoManifold/project.json")).status).toBe(400);
+  });
+
   it("parses results.csv rows including older files without SpecVersion", () => {
     const csv = parseResultsCsv("Iteration;Variant;A;Fitness;StlPath;MeshPath;SimulationFailed;Disqualified;Feasible;FailedStage;FidelityLevel;Obj_Drag;Con_Stress_Margin;ResultGrade\n1;2;0.5;3.1;m.stl;;0;0;0;PostConstraint;High;1.2;-4;Exploration\n");
     const { rows, columns } = toVariantRows(csv, ["A"], () => null);

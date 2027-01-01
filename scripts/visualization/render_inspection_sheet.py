@@ -6,6 +6,9 @@ Renders, without any window, from a generated geometry:
                             colour-coded boundary zones and an information panel (bounding box in mm,
                             watertightness, volume, surface area, minimum local thickness estimate),
   * parameter-strip.png   - Min / Nominal / Max renders of the most influential design parameters,
+  * view_top.png, view_front.png, view_side.png, view_iso.png, view_section.png - every sheet view on its own at
+                            1200x900 px with larger annotations (WP 7.5.3, zoomable in the Control Room),
+  * param_<name>.png      - one 1650x500 px Min / Nominal / Max image per strip row (identical scale per row),
   * inspection-summary.json - the numbers shown on the sheet plus the design-space ``Variation`` metrics
                             across the strip (machine readable, for the Control Room),
   * or a single small isometric thumbnail (--thumbnail).
@@ -26,6 +29,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -66,6 +70,19 @@ ROLE_LABELS = {
 
 SHEET_SIZE = (1920, 1200)
 THUMB_SIZE = (320, 240)
+VIEW_SIZE = (1200, 900)
+PARAM_SIZE = (1650, 500)
+VIEW_FONT = 15
+VIEW_SUB_FONT = 11
+
+# WP 7.5.3: individual views (id, label, file); order = order in the Control Room view switcher.
+VIEWS = [
+    ("top", "Top view", "view_top.png"),
+    ("front", "Front view", "view_front.png"),
+    ("side", "Side view", "view_side.png"),
+    ("iso", "Isometric", "view_iso.png"),
+    ("section", "Cross-section", "view_section.png"),
+]
 THICKNESS_SAMPLES = 600
 SHAPE_SAMPLES = 400      # deterministic triangle-centre samples per mesh (same as DesignVariationAnalyzer.cs)
 SHAPE_TARGETS = 20000    # nearest-point targets per mesh
@@ -80,6 +97,36 @@ class Geometry:
     parameters: Dict[str, float] = field(default_factory=dict)
     scale: float = 1.0  # geometry-file units -> mm (rubber-band scaler)
     solid: Optional[str] = None  # structural solid (geometry.solid) used for cross-section and wall thickness
+
+
+def sanitize_name(name: str) -> str:
+    """File-name safe parameter name (same rule as InspectionCommand.Sanitize: non-alphanumerics -> '_')."""
+    return re.sub(r"[^A-Za-z0-9]", "_", str(name))
+
+
+def param_file_name(name: str) -> str:
+    return f"param_{sanitize_name(name)}.png"
+
+
+def views_manifest() -> List[dict]:
+    """``Views`` entry of inspection-summary.json."""
+    return [{"Id": vid, "Label": label, "File": file} for vid, label, file in VIEWS]
+
+
+def parameter_strips_manifest(rows: Sequence[dict]) -> List[dict]:
+    """``ParameterStrips`` entry of inspection-summary.json (rows: {"parameter", "unit"})."""
+    return [{"Parameter": r["parameter"], "Unit": r.get("unit") or None, "File": param_file_name(r["parameter"])}
+            for r in rows]
+
+
+def boundary_zones(entries) -> List[dict]:
+    """``BoundaryZones`` entry: (role, name) pairs grouped by role, sorted, with Okabe-Ito colour and label."""
+    grouped: Dict[str, set] = {}
+    for role, name in entries:
+        if role:
+            grouped.setdefault(role, set()).add(str(name))
+    return [{"Role": role, "Label": ROLE_LABELS.get(role, role), "Color": ROLE_COLOURS.get(role, ROLE_COLOURS["Patch"]),
+             "Names": sorted(names)} for role, names in sorted(grouped.items())]
 
 
 def _import_pyvista():
@@ -370,10 +417,10 @@ def _camera(plotter, mesh, view: str, common_bounds=None):
     plotter.reset_camera_clipping_range()
 
 
-def _title(plotter, text: str, sub: Optional[str] = None):
-    plotter.add_text(text, position="upper_left", font_size=11, color=TEXT, font="courier")
+def _title(plotter, text: str, sub: Optional[str] = None, size: int = 11, sub_size: int = 8):
+    plotter.add_text(text, position="upper_left", font_size=size, color=TEXT, font="courier")
     if sub:
-        plotter.add_text(sub, position="lower_left", font_size=8, color=TEXT_SECONDARY, font="courier")
+        plotter.add_text(sub, position="lower_left", font_size=sub_size, color=TEXT_SECONDARY, font="courier")
 
 
 def _cross_section(pv, mesh):
@@ -401,11 +448,12 @@ def _cross_section(pv, mesh):
     return filled, section, "XYZ"[axis], normal, origin
 
 
-def _legend(plotter, roles):
+def _legend(plotter, roles, offset: int = 14, size: int = 10):
     """Legend as coloured text lines (no truncation, square markers + text, never colour alone)."""
+    step = int(size * 2.2)
     for i, role in enumerate(roles):
-        plotter.add_text(ROLE_LABELS.get(role, role), position=(12, 14 + 22 * (len(roles) - 1 - i)),
-                         font_size=10, color=ROLE_COLOURS.get(role, ROLE_COLOURS["Patch"]), font="courier")
+        plotter.add_text(ROLE_LABELS.get(role, role), position=(12, offset + step * (len(roles) - 1 - i)),
+                         font_size=size, color=ROLE_COLOURS.get(role, ROLE_COLOURS["Patch"]), font="courier")
 
 
 def solid_mesh(pv, geo: Geometry):
@@ -416,6 +464,53 @@ def solid_mesh(pv, geo: Geometry):
     return None
 
 
+def _draw_view(plotter, pv, geo: Geometry, mesh, overlays, solid, view: str, bbox: dict,
+               size: int = 11, sub_size: int = 8) -> None:
+    """One sheet view into the active (sub)plot; shared by the combined sheet and the individual exports."""
+    ortho = {"top": ("TOP", "X-Y"), "front": ("FRONT", "X-Z"), "side": ("SIDE", "Y-Z")}
+    if view in ortho:
+        label, axes = ortho[view]
+        _add_geometry(plotter, mesh, overlays)
+        _camera(plotter, mesh, view)
+        _title(plotter, f"{label}  ({axes}, orthographic)",
+               f"X {bbox['X']:.1f} mm  Y {bbox['Y']:.1f} mm  Z {bbox['Z']:.1f} mm", size, sub_size)
+        return
+    if view == "iso":
+        _add_geometry(plotter, mesh, overlays)
+        plotter.show_bounds(color=TEXT_SECONDARY, font_size=max(8, sub_size), xtitle="X [mm]", ytitle="Y [mm]",
+                            ztitle="Z [mm]", grid=False, location="outer", ticks="outside")
+        _camera(plotter, mesh, "iso")
+        _title(plotter, "ISOMETRIC", geo.label, size, sub_size)
+        return
+    section_source = solid if solid is not None else mesh
+    filled, section, axis_name, _normal, _origin = _cross_section(pv, section_source)
+    if filled is not None:
+        plotter.add_mesh(filled, color=GEOMETRY, lighting=False)
+    if section.n_points > 0:
+        plotter.add_mesh(section, color=TEXT, line_width=2, lighting=False)
+    _camera(plotter, mesh, {"X": "side", "Y": "front", "Z": "top"}[axis_name])
+    _title(plotter, f"CROSS-SECTION  (mid-plane normal {axis_name}{', structural solid' if solid is not None else ''})",
+           "grey = cut body (solid part, or fluid domain for internal flow)   white = contour   holes = enclosed voids",
+           size, sub_size)
+
+
+def render_views(pv, geo: Geometry, out_dir: str, summary: dict) -> List[dict]:
+    """WP 7.5.3: every sheet view as its own VIEW_SIZE PNG in ``out_dir``; returns the ``Views`` manifest."""
+    mesh, overlays = load_geometry(pv, geo)
+    solid = solid_mesh(pv, geo)
+    roles = sorted({r for r, _n, _m in overlays})
+    os.makedirs(out_dir, exist_ok=True)
+    for vid, _label, file in VIEWS:
+        plotter = pv.Plotter(off_screen=True, window_size=VIEW_SIZE)
+        plotter.set_background(BACKGROUND)
+        _draw_view(plotter, pv, geo, mesh, overlays, solid, vid, summary["BoundingBoxMm"], VIEW_FONT, VIEW_SUB_FONT)
+        if roles and vid != "section":
+            _legend(plotter, roles, offset=40, size=VIEW_SUB_FONT)
+        plotter.screenshot(os.path.join(out_dir, file))
+        plotter.close()
+    return views_manifest()
+
+
 def render_sheet(pv, geo: Geometry, out_png: str, title: str, summary: dict) -> None:
     mesh, overlays = load_geometry(pv, geo)
     solid = solid_mesh(pv, geo)
@@ -424,31 +519,13 @@ def render_sheet(pv, geo: Geometry, out_png: str, title: str, summary: dict) -> 
     plotter.set_background(BACKGROUND)
     bbox = summary["BoundingBoxMm"]
 
-    for col, (view, label, axes) in enumerate([("top", "TOP", "X-Y"), ("front", "FRONT", "X-Z"), ("side", "SIDE", "Y-Z")]):
+    for col, view in enumerate(("top", "front", "side")):
         plotter.subplot(0, col)
-        _add_geometry(plotter, mesh, overlays)
-        _camera(plotter, mesh, view)
-        _title(plotter, f"{label}  ({axes}, orthographic)",
-               f"X {bbox['X']:.1f} mm  Y {bbox['Y']:.1f} mm  Z {bbox['Z']:.1f} mm")
-
+        _draw_view(plotter, pv, geo, mesh, overlays, solid, view, bbox)
     plotter.subplot(1, 0)
-    _add_geometry(plotter, mesh, overlays)
-    plotter.show_bounds(color=TEXT_SECONDARY, font_size=8, xtitle="X [mm]", ytitle="Y [mm]", ztitle="Z [mm]",
-                        grid=False, location="outer", ticks="outside")
-    _camera(plotter, mesh, "iso")
-    _title(plotter, "ISOMETRIC", geo.label)
-
+    _draw_view(plotter, pv, geo, mesh, overlays, solid, "iso", bbox)
     plotter.subplot(1, 1)
-    section_source = solid if solid is not None else mesh
-    filled, section, axis_name, normal, origin = _cross_section(pv, section_source)
-    if filled is not None:
-        plotter.add_mesh(filled, color=GEOMETRY, lighting=False)
-    if section.n_points > 0:
-        plotter.add_mesh(section, color=TEXT, line_width=2, lighting=False)
-    view = {"X": "side", "Y": "front", "Z": "top"}[axis_name]
-    _camera(plotter, mesh, view)
-    _title(plotter, f"CROSS-SECTION  (mid-plane normal {axis_name}{', structural solid' if solid is not None else ''})",
-           "grey = cut body (solid part, or fluid domain for internal flow)   white = contour   holes = enclosed voids")
+    _draw_view(plotter, pv, geo, mesh, overlays, solid, "section", bbox)
 
     plotter.subplot(1, 2)
     lines = [
@@ -494,31 +571,49 @@ def render_strip(pv, rows: List[dict], out_png: str) -> None:
                          border_color=EDGE, border_width=1)
     plotter.set_background(BACKGROUND)
     for r, row in enumerate(rows):
-        loaded = {}
-        for key in ("min", "nominal", "max"):
-            geo = row.get(key)
-            if geo is not None and os.path.isfile(geo.stl):
-                loaded[key] = (geo,) + load_geometry(pv, geo)
-        union = None
-        for _geo, mesh, _ov in loaded.values():
-            b = mesh.bounds
-            union = list(b) if union is None else [min(union[0], b[0]), max(union[1], b[1]), min(union[2], b[2]),
-                                                   max(union[3], b[3]), min(union[4], b[4]), max(union[5], b[5])]
-        for c, key in enumerate(("min", "nominal", "max")):
-            plotter.subplot(r, c)
-            if key not in loaded:
-                _title(plotter, f"{row['parameter']} {key.upper()}", "geometry not available")
-                continue
-            geo, mesh, overlays = loaded[key]
-            _add_geometry(plotter, mesh, overlays)
-            _camera(plotter, mesh, "iso", common_bounds=union)
-            value = geo.parameters.get(row["parameter"])
-            unit = row.get("unit") or ""
-            b = mesh.bounds
-            _title(plotter, f"{row['parameter']} = {value:.4g} {unit}".rstrip() + f"   [{key.upper()}]",
-                   f"bbox {b[1]-b[0]:.1f} x {b[3]-b[2]:.1f} x {b[5]-b[4]:.1f} mm   (same scale in this row)")
+        _draw_strip_row(plotter, pv, row, r)
     plotter.screenshot(out_png)
     plotter.close()
+
+
+def _draw_strip_row(plotter, pv, row: dict, r: int, size: int = 11, sub_size: int = 8) -> None:
+    """One Min / Nominal / Max row (same camera scale for all three) into plotter row ``r``."""
+    loaded = {}
+    for key in ("min", "nominal", "max"):
+        geo = row.get(key)
+        if geo is not None and os.path.isfile(geo.stl):
+            loaded[key] = (geo,) + load_geometry(pv, geo)
+    union = None
+    for _geo, mesh, _ov in loaded.values():
+        b = mesh.bounds
+        union = list(b) if union is None else [min(union[0], b[0]), max(union[1], b[1]), min(union[2], b[2]),
+                                               max(union[3], b[3]), min(union[4], b[4]), max(union[5], b[5])]
+    for c, key in enumerate(("min", "nominal", "max")):
+        plotter.subplot(r, c)
+        if key not in loaded:
+            _title(plotter, f"{row['parameter']} {key.upper()}", "geometry not available", size, sub_size)
+            continue
+        geo, mesh, overlays = loaded[key]
+        _add_geometry(plotter, mesh, overlays)
+        _camera(plotter, mesh, "iso", common_bounds=union)
+        value = geo.parameters.get(row["parameter"])
+        unit = row.get("unit") or ""
+        b = mesh.bounds
+        _title(plotter, f"{row['parameter']} = {value:.4g} {unit}".rstrip() + f"   [{key.upper()}]",
+               f"bbox {b[1]-b[0]:.1f} x {b[3]-b[2]:.1f} x {b[5]-b[4]:.1f} mm   (same scale in this row)", size, sub_size)
+
+
+def render_parameter_strips(pv, rows: List[dict], out_dir: str) -> List[dict]:
+    """WP 7.5.3: one PARAM_SIZE PNG per strip row in ``out_dir`` (same scale within the row); returns the manifest."""
+    os.makedirs(out_dir, exist_ok=True)
+    for row in rows:
+        plotter = pv.Plotter(off_screen=True, shape=(1, 3), window_size=PARAM_SIZE, border=True,
+                             border_color=EDGE, border_width=1)
+        plotter.set_background(BACKGROUND)
+        _draw_strip_row(plotter, pv, row, 0, VIEW_FONT - 1, VIEW_SUB_FONT)
+        plotter.screenshot(os.path.join(out_dir, param_file_name(row["parameter"])))
+        plotter.close()
+    return parameter_strips_manifest(rows)
 
 
 def render_thumbnail(pv, geo: Geometry, out_png: str) -> None:
@@ -586,6 +681,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         summary["Project"] = req.get("project")
         summary["Label"] = main_geo.label
         render_sheet(pv, main_geo, out["sheet"], title, summary)
+        out_dir = os.path.dirname(os.path.abspath(out["sheet"]))
+        summary["Parameters"] = dict(sorted(main_geo.parameters.items()))
+        summary["BoundaryZones"] = boundary_zones((role, name) for role, name, _m in load_geometry(pv, main_geo)[1])
+        summary["Views"] = render_views(pv, main_geo, out_dir, summary)
         rows = []
         for row in req.get("strip") or []:
             rows.append({"parameter": row["parameter"], "unit": row.get("unit"),
@@ -594,6 +693,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if rows and out.get("strip"):
             render_strip(pv, rows, out["strip"])
             summary["StripParameters"] = [r["parameter"] for r in rows]
+            summary["ParameterStrips"] = render_parameter_strips(pv, rows, os.path.dirname(os.path.abspath(out["strip"])))
         summary["Variation"] = design_variation(pv, main_geo, rows)
         if out.get("summary"):
             with open(out["summary"], "w", encoding="utf-8") as fh:

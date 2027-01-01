@@ -171,7 +171,9 @@ namespace FluidForge.Cli
                 ["Label"] = request["main"]?["label"]?.GetValue<string>(),
                 ["StripParameters"] = strip,
                 ["MeasuredBy"] = "FluidForge C# fallback (no pyvista)",
-                ["Variation"] = variation == null ? null : JsonSerializer.SerializeToNode(variation)
+                ["Variation"] = variation == null ? null : JsonSerializer.SerializeToNode(variation),
+                ["Parameters"] = NominalParameters(request["main"] as JsonObject),
+                ["BoundaryZones"] = BoundaryZones(request["main"] as JsonObject)
             };
             Directory.CreateDirectory(Path.GetDirectoryName(summaryPath)!);
             File.WriteAllText(summaryPath, summary.ToJsonString(JsonOptions));
@@ -179,6 +181,74 @@ namespace FluidForge.Cli
         }
 
         private static double R(double v) => Math.Round(v, 3);
+
+        // Okabe-Ito role colours and labels: same table as scripts/visualization/render_inspection_sheet.py.
+        private static readonly Dictionary<string, (string Color, string Label)> Roles = new(StringComparer.Ordinal)
+        {
+            ["Inlet"] = ("#0072B2", "Inlet"),
+            ["Outlet"] = ("#009E73", "Outlet"),
+            ["KeepOut"] = ("#E69F00", "Keep-out"),
+            ["NonDesign"] = ("#E69F00", "Keep-out / non-design"),
+            ["Mount"] = ("#D55E00", "Fixed support"),
+            ["CompressionSupport"] = ("#D55E00", "Compression support"),
+            ["Load"] = ("#CC79A7", "Force / pressure load"),
+            ["FluidWall"] = ("#56B4E9", "Fluid wall"),
+            ["ExcludeFromStressEval"] = ("#F0E442", "Excluded from stress eval"),
+            ["Patch"] = ("#8B949E", "Other patch"),
+        };
+
+        /// <summary>Patch role from its name (same rules as <c>classify_patch</c> in the renderer); "" = the geometry itself.</summary>
+        internal static string ClassifyPatch(string name)
+        {
+            string n = name.ToLowerInvariant();
+            if (n.StartsWith("inlet", StringComparison.Ordinal)) return "Inlet";
+            if (n.StartsWith("outlet", StringComparison.Ordinal)) return "Outlet";
+            if (n.Contains("keep") || n.Contains("nondesign") || n.Contains("non_design")) return "KeepOut";
+            if (n.Contains("fix") || n.Contains("mount") || n.Contains("support")) return "Mount";
+            if (n.Contains("load") || n.Contains("force") || n.Contains("pressure")) return "Load";
+            if (n.StartsWith("wall", StringComparison.Ordinal)) return "";
+            return "Patch";
+        }
+
+        /// <summary><c>Parameters</c>: nominal parameter values of the request's main geometry (name-sorted).</summary>
+        internal static JsonObject NominalParameters(JsonObject? main)
+        {
+            var result = new JsonObject();
+            if (main?["parameters"] is JsonObject parameters)
+                foreach (var kv in parameters.OrderBy(k => k.Key, StringComparer.Ordinal))
+                    result[kv.Key] = kv.Value?.DeepClone();
+            return result;
+        }
+
+        /// <summary><c>BoundaryZones</c>: patches (classified by name) and zone specs grouped by role, same format as the renderer.</summary>
+        internal static JsonArray BoundaryZones(JsonObject? main)
+        {
+            var grouped = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+            void Add(string role, string name)
+            {
+                if (string.IsNullOrEmpty(role)) return;
+                if (!grouped.TryGetValue(role, out var names)) grouped[role] = names = new SortedSet<string>(StringComparer.Ordinal);
+                names.Add(name);
+            }
+            if (main?["patches"] is JsonObject patches)
+                foreach (var kv in patches)
+                    if (kv.Value?.GetValue<string>() is string p && File.Exists(p)) Add(ClassifyPatch(kv.Key), kv.Key);
+            if (main?["zones"] is JsonArray zones)
+                foreach (JsonNode? z in zones)
+                {
+                    string role = z?["Role"]?.GetValue<string>() ?? "Patch";
+                    Add(role, z?["Name"]?.GetValue<string>() ?? role);
+                }
+            var result = new JsonArray();
+            foreach (var (role, names) in grouped)
+            {
+                (string color, string label) = Roles.TryGetValue(role, out var r) ? r : (Roles["Patch"].Color, role);
+                var list = new JsonArray();
+                foreach (string n in names) list.Add(n);
+                result.Add(new JsonObject { ["Role"] = role, ["Label"] = label, ["Color"] = color, ["Names"] = list });
+            }
+            return result;
+        }
 
         /// <summary>
         /// Request for the renderer: Base probe as main geometry and, for the <see cref="StripParameters"/> most

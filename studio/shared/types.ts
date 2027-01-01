@@ -357,3 +357,29 @@ export interface ResultsSummary {
   imagesTruncated: boolean;
   hasResultsDir: boolean;
 }
+
+/** WP 7.5.3: one individual high-resolution inspection view (path relative to the results root). */
+export interface InspectionView { id: string; label: string; path: string }
+
+/** WP 7.5.3: one per-parameter Min / Nominal / Max image (path relative to the results root). */
+export interface InspectionParameterStrip { parameter: string; unit?: string | null; path: string }
+
+/** WP 7.5.3: `BoundaryZones` entry of inspection-summary.json. */
+export interface InspectionBoundaryZone { Role: string; Label: string; Color: string; Names: string[] }
+
+/** GET /api/projects/:p/preflight */
+export interface PreFlightData {
+  designSummary: string | null;
+  inspection: {
+    sheet: string | null;
+    strip: string | null;
+    summary: Record<string, any> | null;
+    renderedUtc: string | null;
+    /** Individual views that exist on disk (empty for legacy renders). */
+    views: InspectionView[];
+    /** Per-parameter strip images that exist on disk (empty for legacy renders). */
+    parameterStrips: InspectionParameterStrip[];
+  };
+  designFreedom?: number;
+  command: string;
+}

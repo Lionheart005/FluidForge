@@ -176,6 +176,45 @@ namespace FluidForge.Tests
                 Assert.True(row.ContainsKey(key), key);
         }
 
+        [Fact]
+        public void Fallback_Summary_Contains_Parameters_And_Boundary_Zones()
+        {
+            string stl = Path.Combine(_root, "nominal.stl");
+            StlWriter.WriteBinary(stl, Box(Vector3.Zero, new Vector3(10)).ToList());
+            string inlet = Path.Combine(_root, "inlet.stl");
+            StlWriter.WriteBinary(inlet, Box(Vector3.Zero, new Vector3(1)).ToList());
+            var request = new JsonObject
+            {
+                ["project"] = "Demo",
+                ["main"] = new JsonObject
+                {
+                    ["label"] = "Base", ["stl"] = stl, ["scale"] = 1.0f,
+                    ["patches"] = new JsonObject { ["inlet"] = inlet, ["wall"] = stl, ["outlet_missing"] = Path.Combine(_root, "nope.stl") },
+                    ["zones"] = new JsonArray(
+                        new JsonObject { ["Name"] = "clamp_b", ["Role"] = "Mount", ["Shape"] = "Box" },
+                        new JsonObject { ["Name"] = "clamp_a", ["Role"] = "Mount", ["Shape"] = "Box" },
+                        new JsonObject { ["Name"] = "tip", ["Role"] = "Load", ["Shape"] = "Box" }),
+                    ["parameters"] = new JsonObject { ["WallMm"] = 2.0f, ["LengthMm"] = 60.0f }
+                },
+                ["strip"] = new JsonArray()
+            };
+            string summaryPath = Path.Combine(_root, "inspection", InspectionCommand.SummaryFileName);
+            InspectionCommand.WriteFallbackSummary(request, summaryPath);
+            JsonObject summary = JsonNode.Parse(File.ReadAllText(summaryPath))!.AsObject();
+
+            JsonObject parameters = summary["Parameters"]!.AsObject();
+            Assert.Equal(new[] { "LengthMm", "WallMm" }, parameters.Select(kv => kv.Key).ToArray());
+            Assert.Equal(60.0, parameters["LengthMm"]!.GetValue<double>(), 3);
+
+            JsonArray zones = summary["BoundaryZones"]!.AsArray();
+            Assert.Equal(new[] { "Inlet", "Load", "Mount" }, zones.Select(z => z!["Role"]!.GetValue<string>()).ToArray());
+            JsonObject mount = zones[2]!.AsObject();
+            Assert.Equal("Fixed support", mount["Label"]!.GetValue<string>());
+            Assert.Equal("#D55E00", mount["Color"]!.GetValue<string>());
+            Assert.Equal(new[] { "clamp_a", "clamp_b" }, mount["Names"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+            Assert.Equal("#0072B2", zones[0]!["Color"]!.GetValue<string>());
+        }
+
         // ---- PreflightCommand -----------------------------------------------------------------------------------------
 
         [Fact]

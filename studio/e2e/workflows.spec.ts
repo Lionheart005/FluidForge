@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { designViolations } from "./design";
 
 /** Functional end-to-end checks of the Control Room against the synthetic fixture repository. */
 test.describe.configure({ mode: "serial" });
@@ -210,4 +211,42 @@ test("K2: lock and approvals the register does not know are listed; adopting the
   await page.getByRole("button", { name: "Adopt", exact: true }).click();
   await expect(page.getByTestId("integrity-badge")).toHaveText(/^Core Verified @ [0-9a-f]{7}$/);
   await expect(findings).toHaveCount(0);
+});
+
+test("pre-flight: inspection sheet opens in the zoom/pan lightbox (WP 7.5.3), legacy and individual views", async ({ page, request }) => {
+  const root = await repoRoot(request);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/#/DemoManifold/preflight");
+  const sheet = page.getByRole("button", { name: "Zoom Overview sheet" });
+  await expect(sheet).toBeVisible();
+  await sheet.click();
+  const dialog = page.getByRole("dialog", { name: "Overview sheet" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute("aria-modal", "true");
+  await expect(page.getByTestId("lightbox-zoom")).toHaveText("100%");
+  await dialog.getByRole("button", { name: "Zoom in" }).click();
+  await expect(page.getByTestId("lightbox-zoom")).toHaveText("125%");
+  await page.keyboard.press("0");
+  await expect(page.getByTestId("lightbox-zoom")).toHaveText("100%");
+  expect(await designViolations(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // Individual views: the switcher appears, the lightbox opens at the active view and the arrow keys navigate.
+  const dir = path.join(root, "results/DemoManifold/inspection");
+  const view = path.join(dir, "view_top.png");
+  fs.copyFileSync(path.join(dir, "inspection-sheet.png"), view);
+  try {
+    await page.reload();
+    await page.getByTestId("inspection-views").getByRole("tab", { name: "Top" }).click();
+    await page.getByRole("button", { name: "Zoom Top view" }).click();
+    await expect(page.getByRole("dialog", { name: "Top view" })).toBeVisible();
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("dialog", { name: "Overview sheet" })).toBeVisible();
+    expect(await designViolations(page)).toEqual([]);
+    await page.getByTestId("image-lightbox").click({ position: { x: 5, y: 5 } });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    fs.rmSync(view, { force: true });
+  }
 });
