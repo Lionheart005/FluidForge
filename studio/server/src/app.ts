@@ -90,11 +90,15 @@ const VIEW_LABELS: Record<string, string> = { top: "Top view", front: "Front vie
 const VIEW_ORDER = Object.keys(VIEW_LABELS);
 const INSPECTION_PNG = /^[A-Za-z0-9_.-]+\.png$/;
 
-/** `inspection/<file>` when `file` is a plain PNG name that exists directly in `dir` (no folders, no traversal). */
+/** `inspection/<file>` when `file` is a plain PNG regular file directly in `dir` (no folders, no symlinks, no traversal). */
 function inspectionFile(dir: string, file: unknown): string | null {
   if (typeof file !== "string" || !INSPECTION_PNG.test(file) || file.startsWith(".")) return null;
   const full = safeJoin(dir, file);
-  try { return full && fs.statSync(full).isFile() ? `inspection/${file}` : null; } catch { return null; }
+  try {
+    if (!full) return null;
+    const st = fs.lstatSync(full);
+    return !st.isSymbolicLink() && st.isFile() ? `inspection/${file}` : null;
+  } catch { return null; }
 }
 
 /** Views listed in the summary (`Views`), else the `view_*.png` files found in the folder; only existing files. */

@@ -81,22 +81,81 @@ describe("printer presets and Pre-Flight printer notices (WP 7.5.4)", () => {
     const pf = await json(await app.request("/api/projects/DemoManifold/preflight"));
     expect(pf.status).toBe(200);
     expect(pf.body.printer).toMatchObject({ PresetName: "Tiny" });
-    expect(pf.body.printerNotices).toEqual([expect.stringMatching(/exceeds the build volume of Tiny \(120 × 120 × 120 mm\) along X/)]);
+    expect(pf.body.printerNotices).toEqual([expect.stringMatching(/exceeds the build volume of Tiny \(120 × 120 × 120 mm\): bed/)]);
 
     const big = { ...small, BuildVolumeMm: { X: 256, Y: 256, Z: 256 } };
     writeBrief(t.cfg, schemas, "DemoManifold", { ...readBrief(t.cfg, "DemoManifold")!, Printer: big });
     expect((await json(await app.request("/api/projects/DemoManifold/preflight"))).body.printerNotices).toEqual([]);
   });
 
-  it("Pre-Flight: the topology step of workflow.json is compared with the brief's direction, process and minimum thickness", () => {
+  it("saveOwnPrinter whitelists known BriefPrinter fields and returns 409 on slug collisions with a different name", async () => {
+    const { send } = setup();
+    const saved = await json(await send("/api/printers", "POST", {
+      Name: "A B",
+      Printer: {
+        PresetName: "ignored", Process: "FDM", NozzleDiameterMm: 0.4, LineWidthMm: 0.45, MinThicknessMm: 0.8,
+        BuildVolumeMm: { X: 200, Y: 200, Z: 200, Extra: 999 }, BuildDirection: "+Z",
+        UnknownKey: "should be stripped", HugePayload: "x".repeat(500)
+      }
+    }));
+    expect(saved.status).toBe(201);
+    expect(saved.body.printer.Printer).toEqual({
+      Process: "FDM", NozzleDiameterMm: 0.4, LineWidthMm: 0.45, MinThicknessMm: 0.8,
+      BuildVolumeMm: { X: 200, Y: 200, Z: 200 }, BuildDirection: "+Z"
+    });
+    // Exact same name updates in place.
+    const updated = await json(await send("/api/printers", "POST", { Name: "A B", Printer: { Process: "MetalLPBF" } }));
+    expect(updated.status).toBe(201);
+    expect(updated.body.printer.Printer).toEqual({ Process: "MetalLPBF" });
+    // Different label with identical slug ("own:a-b") is rejected with 409.
+    const collision = await json(await send("/api/printers", "POST", { Name: "a-b", Printer: { Process: "FDM" } }));
+    expect(collision.status).toBe(409);
+    // Name > 80 characters is rejected with 400.
+    expect((await send("/api/printers", "POST", { Name: "x".repeat(81), Printer: {} })).status).toBe(400);
+  });
+
+  it("Pre-Flight: build-volume check swaps axes according to BuildDirection, allows 90° bed rotation, and guards NaN", () => {
+    // Part: X=180, Y=100, Z=50. Bed: X=120, Y=200, Z=150.
+    const bb = { BoundingBoxMm: { X: 180, Y: 100, Z: 50 } };
+    const vol = { X: 120, Y: 200, Z: 150 };
+    // +Z / -Z: height=Z=50 <= 150; bed sorted (100, 180) <= (120, 200) -> fits via 90° bed rotation!
+    expect(printerNotices({ PresetName: "P", BuildVolumeMm: vol, BuildDirection: "+Z" }, bb, null)).toEqual([]);
+    expect(printerNotices({ PresetName: "P", BuildVolumeMm: vol, BuildDirection: "-Z" }, bb, null)).toEqual([]);
+    // +X / -X: height=X=180 > Z=150 -> height notice (bed Y×Z = 50×100 <= 120×200 fits).
+    expect(printerNotices({ PresetName: "P", BuildVolumeMm: vol, BuildDirection: "+X" }, bb, null))
+      .toEqual([expect.stringMatching(/height \(X = 180 mm vs Z 150 mm for \+X\)/)]);
+    expect(printerNotices({ PresetName: "P", BuildVolumeMm: vol, BuildDirection: "-X" }, bb, null))
+      .toEqual([expect.stringMatching(/height \(X = 180 mm vs Z 150 mm for -X\)/)]);
+    // +Y / -Y: height=Y=100 <= 150; bed X×Z = (50, 180) <= (120, 200) -> fits; with taller Y=160 -> height notice.
+    expect(printerNotices({ PresetName: "P", BuildVolumeMm: vol, BuildDirection: "+Y" }, bb, null)).toEqual([]);
+    expect(printerNotices({ PresetName: "P", BuildVolumeMm: vol, BuildDirection: "-Y" }, { BoundingBoxMm: { X: 180, Y: 160, Z: 50 } }, null))
+      .toEqual([expect.stringMatching(/height \(Y = 160 mm vs Z 150 mm for -Y\)/)]);
+    // Non-finite / NaN bounding box dimensions are safely ignored (never throw or produce NaN text).
+    expect(printerNotices({ PresetName: "P", BuildVolumeMm: vol, BuildDirection: "+Z" }, { BoundingBoxMm: { X: NaN, Y: 100, Z: 50 } }, null)).toEqual([]);
+  });
+
+  it("Pre-Flight: topology step checks BuildDirection (incl. NaN/zero), and only flags Process/MinThicknessMm/LineWidthMm when set & differing/invalid", () => {
     const printer = { Process: "MetalLPBF", MinThicknessMm: 0.4, LineWidthMm: 0.1, BuildDirection: "+Z" };
     const workflow = (step: Record<string, unknown>) => ({ Steps: [{ Id: "cfd", Type: "Optimize" }, { Id: "topopt_am", Type: "TopologyOptimize", ...step }] });
+    // Matching values -> no notices.
     expect(printerNotices(printer, null, workflow({ BuildDirection: [0, 0, 1], Options: { Process: "MetalLPBF", MinThicknessMm: 0.4, LineWidthMm: 0.1 } }))).toEqual([]);
-    const notices = printerNotices(printer, null, workflow({ BuildDirection: [1, 0, 0], Process: "FDM" }));
-    expect(notices).toEqual([
+    // Absent Process / MinThicknessMm / LineWidthMm (not yet in Core schema) -> no false-positive notices!
+    expect(printerNotices(printer, null, workflow({ BuildDirection: [0, 0, 1] }))).toEqual([]);
+    // Explicitly differing values -> notices.
+    expect(printerNotices(printer, null, workflow({ BuildDirection: [1, 0, 0], Process: "FDM", MinThicknessMm: 0.8, LineWidthMm: 0.4 }))).toEqual([
       expect.stringMatching(/BuildDirection \[1, 0, 0\] differs from the brief's build direction \+Z/),
       expect.stringMatching(/process FDM differs from the brief \(MetalLPBF\)/),
-      expect.stringMatching(/minimum thickness not set \(brief: 0.4 mm\)/)
+      expect.stringMatching(/minimum thickness 0\.8 mm differs from the brief \(0\.4 mm\)/),
+      expect.stringMatching(/line width 0\.4 mm differs from the brief \(0\.1 mm\)/)
+    ]);
+    // Broken / NaN / zero values produce explicit notices instead of silent false.
+    expect(printerNotices(printer, null, workflow({ BuildDirection: [NaN, 0, 1], Options: { MinThicknessMm: "abc", LineWidthMm: -1 } }))).toEqual([
+      expect.stringMatching(/invalid BuildDirection/),
+      expect.stringMatching(/invalid minimum thickness/),
+      expect.stringMatching(/invalid line width/)
+    ]);
+    expect(printerNotices(printer, null, workflow({ BuildDirection: [0, 0, 0] }))).toEqual([
+      expect.stringMatching(/invalid BuildDirection/)
     ]);
     expect(printerNotices(printer, null, { Steps: [{ Id: "cfd", Type: "Optimize" }] })).toEqual([]); // no topology step
     expect(printerNotices(null, { BoundingBoxMm: { X: 1e6, Y: 1, Z: 1 } }, workflow({}))).toEqual([]); // printer-independent

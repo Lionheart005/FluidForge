@@ -228,9 +228,15 @@ test("pre-flight: inspection sheet opens in the zoom/pan lightbox (WP 7.5.3), le
   await expect(page.getByTestId("lightbox-zoom")).toHaveText("125%");
   await page.keyboard.press("0");
   await expect(page.getByTestId("lightbox-zoom")).toHaveText("100%");
+  // Focus trap: Tab and Shift+Tab stay inside the lightbox dialog; Escape restores focus to the trigger.
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="image-lightbox"]'))).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="image-lightbox"]'))).toBe(true);
   expect(await designViolations(page)).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(sheet).toBeFocused();
 
   // Individual views: the switcher appears, the lightbox opens at the active view and the arrow keys navigate.
   const dir = path.join(root, "results/DemoManifold/inspection");

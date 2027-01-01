@@ -173,7 +173,7 @@ export function InfoTip({ help, title, text, extra, align, testId, className = "
   );
 }
 
-/** The only modal of the app: confirmation of destructive actions (plan section 3.4). */
+/** Modal confirmation dialog for destructive actions (plan section 3.4; alongside ImageLightbox for fullscreen inspection). */
 export function ConfirmDialog({ open, title, body, confirmLabel, onConfirm, onCancel }: { open: boolean; title: string; body: ReactNode; confirmLabel: string; onConfirm: () => void; onCancel: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {

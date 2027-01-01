@@ -126,19 +126,21 @@ describe("Control Room API (createApp against a temporary fixture repository)", 
     expect(legacy.body.inspection.views).toEqual([]);
     expect(legacy.body.inspection.parameterStrips).toEqual([]);
 
-    // Fallback without a Views manifest: existing view_*.png files in canonical order.
+    // Fallback without a Views manifest: existing view_*.png files in canonical order (symlinks rejected).
     const png = fs.readFileSync(path.join(dir, "inspection-sheet.png"));
     for (const f of ["view_side.png", "view_top.png", "param_WallThicknessMm.png"]) fs.writeFileSync(path.join(dir, f), png);
+    fs.symlinkSync(path.join(dir, "inspection-sheet.png"), path.join(dir, "view_iso.png"));
     const found = await json(await app.request("/api/projects/DemoManifold/preflight"));
     expect(found.body.inspection.views).toEqual([
       { id: "top", label: "Top view", path: "inspection/view_top.png" },
       { id: "side", label: "Side view", path: "inspection/view_side.png" }
     ]);
 
-    // Manifest: only existing plain file names inside inspection/ are returned.
+    // Manifest: only existing plain regular files inside inspection/ are returned (traversal & symlinks ignored).
     const summaryPath = path.join(dir, "inspection-summary.json");
     const summary = { ...(JSON.parse(fs.readFileSync(summaryPath, "utf8")) as object),
       Views: [{ Id: "side", Label: "Side view", File: "view_side.png" }, { Id: "front", Label: "Front view", File: "view_front.png" },
+              { Id: "iso", Label: "Symlink view", File: "view_iso.png" },
               { Id: "evil", Label: "x", File: "../../../src/projects/DemoManifold/project.json" }, { Id: "top", Label: "Top view", File: "view_top.png" }],
       ParameterStrips: [{ Parameter: "WallThicknessMm", Unit: "mm", File: "param_WallThicknessMm.png" },
                         { Parameter: "Missing", Unit: null, File: "param_Missing.png" }, { Parameter: "Evil", File: "../x.png" }] };

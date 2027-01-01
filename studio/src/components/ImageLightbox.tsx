@@ -19,6 +19,7 @@ export function ImageLightbox({ images, index, onClose }: { images: LightboxImag
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -45,11 +46,29 @@ export function ImageLightbox({ images, index, onClose }: { images: LightboxImag
     setZoom(1); setPan({ x: 0, y: 0 });
   }, [images.length]);
 
-  useEffect(() => { closeRef.current?.focus(); }, []);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    return () => { if (previous && previous.isConnected) previous.focus(); };
+  }, []);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); onClose(); }
+      if (e.key === "Tab") {
+        const root = dialogRef.current;
+        if (!root) return;
+        const focusables = Array.from(root.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )).filter(el => el.offsetParent !== null);
+        e.preventDefault();
+        if (focusables.length === 0) { closeRef.current?.focus(); return; }
+        const idx = focusables.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey
+          ? (idx <= 0 ? focusables.length - 1 : idx - 1)
+          : (idx < 0 || idx >= focusables.length - 1 ? 0 : idx + 1);
+        focusables[next].focus();
+      }
+      else if (e.key === "Escape") { e.preventDefault(); onClose(); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
       else if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
       else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomBy(STEP); }
@@ -86,7 +105,7 @@ export function ImageLightbox({ images, index, onClose }: { images: LightboxImag
   if (!image) return null;
   const cursor = zoom > 1 ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-default";
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label={image.label}
+    <div ref={dialogRef} className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label={image.label}
       data-testid="image-lightbox" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="flex h-full max-h-[94vh] w-full max-w-[1800px] flex-col border border-border bg-raised shadow-overlay">
         <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
