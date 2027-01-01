@@ -619,22 +619,24 @@ cmd_doctor() {
     if [ -n "$ccx_bin" ]; then
     # Linked equation solvers are read from the shared-library dependencies (ldd), never from `strings`:
     # Ubuntu ccx 2.21 contains the text "the PASTIX library is not linked" without linking PaStiX.
-    local ccx_cands="$ccx_bin" ccx_pastix_bin="" ccx_c="" ccx_ldd=""
+    local ccx_cands="$ccx_bin" ccx_pastix_bin="" ccx_pardiso_bin="" ccx_c="" ccx_ldd=""
     ccx_pastix_bin="$(command -v ccx_pastix 2>/dev/null || true)"
+    ccx_pardiso_bin="$(command -v ccx_pardiso 2>/dev/null || true)"
     [ -n "$ccx_pastix_bin" ] && ccx_cands="$ccx_cands $ccx_pastix_bin"
-    local ccx_have_pastix=0
+    [ -n "$ccx_pardiso_bin" ] && ccx_cands="$ccx_cands $ccx_pardiso_bin"
+    local ccx_have_parallel=0
     for ccx_c in $ccx_cands; do
         ccx_ldd="$(ldd "$ccx_c" 2>/dev/null || true)"
         local s_spooles="no" s_arpack="no" s_pastix="no" s_pardiso="no"
         printf '%s' "$ccx_ldd" | grep -qi 'libspooles' && s_spooles="yes"
         printf '%s' "$ccx_ldd" | grep -qi 'libarpack' && s_arpack="yes"
-        printf '%s' "$ccx_ldd" | grep -qi 'libpastix' && { s_pastix="yes"; ccx_have_pastix=1; }
-        printf '%s' "$ccx_ldd" | grep -qiE 'libpardiso|libmkl_rt|libmkl_intel' && s_pardiso="yes"
+        printf '%s' "$ccx_ldd" | grep -qi 'libpastix' && { s_pastix="yes"; ccx_have_parallel=1; }
+        printf '%s' "$ccx_ldd" | grep -qiE 'libpardiso|libmkl_rt|libmkl_intel|libmkl_core|libmkl_gf' && { s_pardiso="yes"; ccx_have_parallel=1; }
         say "  solvers   $(basename "$ccx_c"): SPOOLES=$s_spooles ARPACK=$s_arpack PaStiX=$s_pastix PARDISO=$s_pardiso"
     done
-    if [ "$ccx_have_pastix" -eq 0 ]; then
-        say "  [INFO]    PaStiX not available (optional): multi-threaded direct solving needs a PaStiX-linked ccx."
-        say "            Install it as 'ccx_pastix' in PATH; FluidForge EquationSolver=Auto then uses it automatically."
+    if [ "$ccx_have_parallel" -eq 0 ]; then
+        say "  [INFO]    Neither PaStiX nor PARDISO available (optional): multi-threaded direct solving needs a PaStiX- or PARDISO-linked ccx."
+        say "            Install as 'ccx_pastix' or 'ccx_pardiso' in PATH; FluidForge EquationSolver=Auto then uses it automatically."
     fi
 
     fi

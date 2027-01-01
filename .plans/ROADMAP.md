@@ -87,6 +87,7 @@
          - First-class PicoGK Voxel/SDF & VTU field artifact contracts (skipping lossy STL roundtrips)
          - Opt-in "ML-Ready by Default" verified dataset manifest (StandardFine/Bouncer runs only)
          - Unified worker.manifest.json + optional Docker/DevContainer setup & Apptainer worker isolation
+           (pre-check before Docker: audit all external solvers/tools for newer/better versions to upgrade first)
                                         |
                                         v
   [Medium Term] Phase 9 — Voxel-Native GPU Screening & Extended Structural Multiphysics

@@ -41,9 +41,19 @@ namespace FluidForge.Solvers.Fem
                 version,
                 HasSpooles: Has("libspooles"),
                 HasPastix: Has("libpastix"),
-                HasPardiso: Has("libpardiso") || Has("libmkl_rt") || Has("libmkl_intel"),
+                HasPardiso: Has("libpardiso") || Has("libmkl_rt") || Has("libmkl_intel") || Has("libmkl_core") || Has("libmkl_gf"),
                 HasArpack: Has("libarpack"));
         }
+
+        private static readonly Regex PardisoSymbolRegex = new(@"\bU\s+pardiso_?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// True if <c>nm -D --undefined-only</c> output imports the PARDISO entry point (<c>pardiso_</c> or
+        /// <c>pardiso</c>); checked line by line, so e.g. <c>pardiso_main</c> or <c>dgemm_</c> never match.
+        /// </summary>
+        internal static bool HasPardisoSymbol(string nmUndefinedOutput)
+            => !string.IsNullOrEmpty(nmUndefinedOutput)
+               && nmUndefinedOutput.Split('\n').Any(l => PardisoSymbolRegex.IsMatch(l.TrimEnd('\r')));
 
         /// <summary>Parses e.g. <c>Version 2.21</c>; null if absent.</summary>
         internal static string? ParseVersion(string ccxVersionOutput)
@@ -82,6 +92,14 @@ namespace FluidForge.Solvers.Fem
                     return Defaults(full, version);
 
                 CalculixCapabilities parsed = ParseLddOutput(ldd, full, version);
+                // MKL may be linked only for BLAS (no -DPARDISO): confirm the PARDISO entry point is imported.
+                // If nm is unavailable, the ldd result stands.
+                if (parsed.HasPardiso && !ldd.Contains("libpardiso", StringComparison.OrdinalIgnoreCase))
+                {
+                    (int nmRc, string nmOut) = RunCapture("nm", "-D --undefined-only \"" + full + "\"", 10);
+                    if (nmRc == 0 && !string.IsNullOrWhiteSpace(nmOut) && !HasPardisoSymbol(nmOut))
+                        parsed = parsed with { HasPardiso = false };
+                }
                 // ccx binaries with a statically linked SPOOLES do not list it; SPOOLES is the CalculiX default.
                 return parsed with { HasSpooles = true };
             }
@@ -94,13 +112,16 @@ namespace FluidForge.Solvers.Fem
         /// <summary>
         /// Resolves the executable and its capabilities. Only for the bare default name <c>ccx</c> (no explicit user
         /// path) a <c>ccx_pastix</c> / <c>ccx_pardiso</c> in PATH is considered, and only if it really supports the
-        /// capability; there is never a silent switch to a binary that cannot do it.
+        /// capability; there is never a silent switch to a binary that cannot do it. With
+        /// <paramref name="requireArpack"/> (eigenvalue steps *BUCKLE / *FREQUENCY) a replacement binary is only
+        /// chosen if it also links ARPACK.
         /// </summary>
         public static CalculixCapabilities ResolveExecutableAndCapabilities(
             string configuredPath,
             FemEquationSolver requested,
             Func<string, CalculixCapabilities>? probe = null,
-            Func<string, string?>? findOnPath = null)
+            Func<string, string?>? findOnPath = null,
+            bool requireArpack = false)
         {
             string path = string.IsNullOrWhiteSpace(configuredPath) ? "ccx" : configuredPath;
             probe ??= Probe;
@@ -116,7 +137,7 @@ namespace FluidForge.Solvers.Fem
             if (wantPastix && !baseCaps.HasPastix && findOnPath("ccx_pastix") is { } pastixExe)
             {
                 CalculixCapabilities c = probe(pastixExe);
-                if (c.HasPastix)
+                if (c.HasPastix && (!requireArpack || c.HasArpack))
                     return c;
             }
 
@@ -124,7 +145,7 @@ namespace FluidForge.Solvers.Fem
                 && findOnPath("ccx_pardiso") is { } pardisoExe)
             {
                 CalculixCapabilities c = probe(pardisoExe);
-                if (c.HasPardiso)
+                if (c.HasPardiso && (!requireArpack || c.HasArpack))
                     return c;
             }
 

@@ -223,6 +223,33 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void MixedPrecision_Is_On_For_Lower_OpenFoam_Tiers_And_Off_For_StandardFine_And_Cht()
+        {
+            foreach (string family in new[] { "External3D:Turbulent", "Internal3D:Turbulent", "Thermal:Convection" })
+            {
+                foreach (string accuracy in new[] { "FastAndDirty", "Medium" })
+                {
+                    PresetDefinition preset = SimulationPresets.Resolve($"{family}:{accuracy}")!;
+                    Assert.True(preset.GetSolverOverrides("solvers/openfoam.json")?["MixedPrecision"]?.GetValue<bool>(), preset.Name);
+                }
+            }
+
+            foreach (PresetDefinition preset in SimulationPresets.All)
+            {
+                bool lowerOpenFoamTier = preset.Accuracy != "StandardFine"
+                    && (preset.Name.StartsWith("External3D:Turbulent:", StringComparison.Ordinal)
+                        || preset.Name.StartsWith("Internal3D:Turbulent:", StringComparison.Ordinal)
+                        || preset.Name.StartsWith("Thermal:Convection:", StringComparison.Ordinal));
+                if (lowerOpenFoamTier)
+                    continue;
+                JsonObject? openFoam = preset.GetSolverOverrides("solvers/openfoam.json");
+                Assert.Null(openFoam?["MixedPrecision"]);
+            }
+
+            Assert.False(new OpenFoamOptions().MixedPrecision);
+        }
+
+        [Fact]
         public void Presets_Separate_Accuracy_From_Budget_And_Label_Exploration()
         {
             // Phase 5.1 WP10: optimizer budget belongs to the project, not to an accuracy preset.

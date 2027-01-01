@@ -32,13 +32,19 @@ namespace FluidForge.Solvers.Fem
             Func<string, FemEquationSolver, CalculixCapabilities>? capabilityResolver = null)
         {
             _capabilityResolver = capabilityResolver ?? ((path, requested) =>
-                CalculixSolverCapabilities.ResolveExecutableAndCapabilities(path, requested));
+                CalculixSolverCapabilities.ResolveExecutableAndCapabilities(
+                    path, requested, requireArpack: RequiresArpack(_run!)));
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _run = _options;
             _runner = runner ?? ProcessFemCommandRunner.Default;
         }
 
         public FemOptions Options => _options;
+
+        /// <summary>True if the deck contains eigenvalue steps (*BUCKLE / *FREQUENCY) that need ARPACK.</summary>
+        internal static bool RequiresArpack(FemOptions o)
+            => o.AnalysisType is FemAnalysisType.Buckling or FemAnalysisType.Frequency
+               || o.ComputeBucklingModes > 0 || o.ComputeModalModes > 0;
 
         public string Name => "CalculiX";
 
@@ -619,6 +625,12 @@ namespace FluidForge.Solvers.Fem
             };
             if (parallelDirect)
                 env["PASTIX_MIXED_PRECISION"] = "0"; // double precision for the physics gates
+            if (solver == FemEquationSolver.Pardiso)
+            {
+                // gfortran MKL build (mkl_gnu_thread): keep MKL on libgomp so libiomp5/libgomp do not oversubscribe.
+                env["MKL_NUM_THREADS"] = threads.ToString(CultureInfo.InvariantCulture);
+                env["MKL_THREADING_LAYER"] = "GNU";
+            }
 
             FemCommandResult cmd = _runner.Run(ccxExe, "-i job", caseDir, env, _run.TimeoutSeconds);
             File.WriteAllText(Path.Combine(caseDir, "ccx.log"), cmd.StdOut + Environment.NewLine + cmd.StdErr);

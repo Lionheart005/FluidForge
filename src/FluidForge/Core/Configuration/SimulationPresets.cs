@@ -378,7 +378,7 @@ namespace FluidForge.Core
                 domain: "External3D",
                 flowRegime: "Turbulent",
                 accuracy: "FastAndDirty",
-                description: ExplorationNote + "Fast 3D external CFD smoke-test/concept run with manual 1.5x mesh, prism y+ ~ 2.0 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 2k iters in 500-iter blocks, 30% trailing window), DetailBox off, and verification off.",
+                description: ExplorationNote + "Fast 3D external CFD smoke-test/concept run with manual 1.5x mesh, prism y+ ~ 2.0 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 2k iters in 500-iter blocks, 30% trailing window), DetailBox off, and verification off. OpenFOAM uses SPDP mixed precision when an SPDP build is installed (else DP).",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -416,6 +416,7 @@ namespace FluidForge.Core
                         // MinLayerCoveragePercent stays). FastAndDirty results are Exploration-grade screening anyway;
                         // docs/physics-presets.md explains why the gate makes no sense here.
                         ["LayerCoverageGate"] = "Warn",
+                        ["MixedPrecision"] = true, // SPDP if an SPDP OpenFOAM build is installed, else clean DP fallback
                         ["DomainMode"] = "External3D",
                         ["SymmetryPlane"] = "None",
                         ["TurbulenceModel"] = "kOmegaSST",
@@ -443,7 +444,7 @@ namespace FluidForge.Core
                 domain: "External3D",
                 flowRegime: "Turbulent",
                 accuracy: "Medium",
-                description: ExplorationNote + "Balanced 3D external RANS optimization with auto mesh calibration (5%), prism y+ ~ 1.5 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 4k iters in 1k blocks, 30% trailing window), and Top-3 verification.",
+                description: ExplorationNote + "Balanced 3D external RANS optimization with auto mesh calibration (5%), prism y+ ~ 1.5 (SU2) / wall functions y+ ~ 50 (OpenFOAM, up to 4k iters in 1k blocks, 30% trailing window), and Top-3 verification. OpenFOAM uses SPDP mixed precision when an SPDP build is installed (else DP).",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -478,6 +479,7 @@ namespace FluidForge.Core
                     },
                     ["solvers/openfoam.json"] = new JsonObject
                     {
+                        ["MixedPrecision"] = true, // SPDP if an SPDP OpenFOAM build is installed, else clean DP fallback
                         ["DomainMode"] = "External3D",
                         ["SymmetryPlane"] = "None",
                         ["TurbulenceModel"] = "kOmegaSST",
@@ -573,7 +575,7 @@ namespace FluidForge.Core
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
                 accuracy: "FastAndDirty",
-                description: ExplorationNote + "Fast 3D internal OpenFOAM screening with manual 1.5x mesh, automatic wall layers, wall functions at y+ ~ 50, up to 2k simpleFoam iterations in 500-iter convergence blocks, 30% trailing window, and verification off.",
+                description: ExplorationNote + "Fast 3D internal OpenFOAM screening with manual 1.5x mesh, automatic wall layers, wall functions at y+ ~ 50, up to 2k simpleFoam iterations in 500-iter convergence blocks, 30% trailing window, and verification off. OpenFOAM uses SPDP mixed precision when an SPDP build is installed (else DP).",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -598,6 +600,7 @@ namespace FluidForge.Core
                         // MinLayerCoveragePercent stays). FastAndDirty results are Exploration-grade screening anyway;
                         // docs/physics-presets.md explains why the gate makes no sense here.
                         ["LayerCoverageGate"] = "Warn",
+                        ["MixedPrecision"] = true, // SPDP if an SPDP OpenFOAM build is installed, else clean DP fallback
                         ["DomainMode"] = "Internal3D",
                         ["MesherBackend"] = "SnappyHexMesh",
                         ["TurbulenceModel"] = "kOmegaSST",
@@ -626,7 +629,7 @@ namespace FluidForge.Core
                 domain: "Internal3D",
                 flowRegime: "Turbulent",
                 accuracy: "Medium",
-                description: ExplorationNote + "Balanced 3D internal OpenFOAM RANS optimization with auto mesh calibration (5%), automatic wall layers, wall functions at y+ ~ 50, up to 4k simpleFoam iterations in 1k convergence blocks, 30% trailing window, and Top-3 verification.",
+                description: ExplorationNote + "Balanced 3D internal OpenFOAM RANS optimization with auto mesh calibration (5%), automatic wall layers, wall functions at y+ ~ 50, up to 4k simpleFoam iterations in 1k convergence blocks, 30% trailing window, and Top-3 verification. OpenFOAM uses SPDP mixed precision when an SPDP build is installed (else DP).",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -648,6 +651,7 @@ namespace FluidForge.Core
                 {
                     ["solvers/openfoam.json"] = new JsonObject
                     {
+                        ["MixedPrecision"] = true, // SPDP if an SPDP OpenFOAM build is installed, else clean DP fallback
                         ["DomainMode"] = "Internal3D",
                         ["MesherBackend"] = "SnappyHexMesh",
                         ["TurbulenceModel"] = "kOmegaSST",
@@ -838,7 +842,7 @@ namespace FluidForge.Core
                 domain: "Thermal",
                 flowRegime: "Convection",
                 accuracy: "FastAndDirty",
-                description: ExplorationNote + "Fast single-region convective heat transfer screening (buoyantSimpleFoam) with manual 1.5x mesh (10 cells/Dh), wall functions y+ ~ 50, Prt = 0.85, energy balance gate Warn (10%), and verification off.",
+                description: ExplorationNote + "Fast single-region convective heat transfer screening (buoyantSimpleFoam) with manual 1.5x mesh (10 cells/Dh), wall functions y+ ~ 50, Prt = 0.85, energy balance gate Warn (10%), and verification off. OpenFOAM uses SPDP mixed precision when an SPDP build is installed (else DP).",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -860,6 +864,7 @@ namespace FluidForge.Core
                     ["solvers/openfoam.json"] = new JsonObject
                     {
                         ["LayerCoverageGate"] = "Warn",
+                        ["MixedPrecision"] = true, // SPDP if an SPDP OpenFOAM build is installed, else clean DP fallback
                         ["DomainMode"] = "Internal3D",
                         ["MesherBackend"] = "SnappyHexMesh",
                         ["TurbulenceModel"] = "kOmegaSST",
@@ -896,7 +901,7 @@ namespace FluidForge.Core
                 domain: "Thermal",
                 flowRegime: "Convection",
                 accuracy: "Medium",
-                description: ExplorationNote + "Balanced single-region convective heat transfer optimization (buoyantSimpleFoam) with auto mesh calibration (5%), 20 cells/Dh, wall functions y+ ~ 50, Prt = 0.85, hard energy balance gate (<= 2%), and Top-3 verification.",
+                description: ExplorationNote + "Balanced single-region convective heat transfer optimization (buoyantSimpleFoam) with auto mesh calibration (5%), 20 cells/Dh, wall functions y+ ~ 50, Prt = 0.85, hard energy balance gate (<= 2%), and Top-3 verification. OpenFOAM uses SPDP mixed precision when an SPDP build is installed (else DP).",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -918,6 +923,7 @@ namespace FluidForge.Core
                 {
                     ["solvers/openfoam.json"] = new JsonObject
                     {
+                        ["MixedPrecision"] = true, // SPDP if an SPDP OpenFOAM build is installed, else clean DP fallback
                         ["DomainMode"] = "Internal3D",
                         ["MesherBackend"] = "SnappyHexMesh",
                         ["TurbulenceModel"] = "kOmegaSST",
@@ -1007,6 +1013,8 @@ namespace FluidForge.Core
                     }
                 }),
 
+            // Thermal:CHT:* / Thermal:CHTLaminar:* deliberately keep MixedPrecision at its default (false = DP): the coupled
+            // multi-region CHT energy-balance gates stay double precision; opt in manually with "MixedPrecision": true.
             new(
                 name: "Thermal:CHT:FastAndDirty",
                 domain: "Thermal",

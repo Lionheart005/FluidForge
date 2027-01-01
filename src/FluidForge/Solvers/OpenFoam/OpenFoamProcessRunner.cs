@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -21,6 +22,18 @@ namespace FluidForge.Solvers.OpenFoam
             !string.IsNullOrEmpty(StdOut) && !string.IsNullOrEmpty(StdErr) ? Environment.NewLine : string.Empty,
             StdErr ?? string.Empty);
     }
+
+    /// <summary>
+    /// Effective OpenFOAM environment: which <c>etc/bashrc</c> is sourced and with which precision
+    /// (<c>"DP"</c> or <c>"SPDP"</c>). <see cref="PassPrecisionArgToBashrc"/> means
+    /// <c>source "&lt;bashrc&gt;" WM_PRECISION_OPTION=SPDP</c>.
+    /// </summary>
+    public sealed record OpenFoamEnvironmentSelection(
+        string BashrcPath,
+        string PrecisionOption,
+        bool PassPrecisionArgToBashrc,
+        bool FellBackToDoublePrecision,
+        string? FallbackReason);
 
     /// <summary>
     /// Abstraction over OpenFOAM shell execution for unit testing without an OpenFOAM installation.
@@ -111,6 +124,157 @@ namespace FluidForge.Solvers.OpenFoam
             return primary;
         }
 
+        private static readonly ConcurrentDictionary<string, bool> LoggedPrecisionFallbacks = new(StringComparer.Ordinal);
+
+        private static readonly Regex ProjectVersionRegex = new(
+            @"^\s*(?:export\s+)?WM_PROJECT_VERSION=['""]?([^'""\s;#]+)",
+            RegexOptions.Compiled | RegexOptions.Multiline);
+
+        /// <summary>
+        /// Resolves the OpenFOAM environment (bashrc + precision) for a run. With
+        /// <see cref="OpenFoamOptions.MixedPrecision"/> the order is: explicit
+        /// <see cref="OpenFoamOptions.OpenFoamSpdpBashrcPath"/>, an SPDP platform under the DP root,
+        /// <c>$HOME/software/openfoam-spdp</c>; otherwise a clean fallback to <c>DP</c>.
+        /// All file-system access is injectable for deterministic tests.
+        /// </summary>
+        public static OpenFoamEnvironmentSelection ResolveEffectiveEnvironment(
+            OpenFoamOptions options,
+            string? homeOverride = null,
+            Func<string, bool>? fileExists = null,
+            Func<string, IEnumerable<string>>? directoryEnumerator = null,
+            Func<string, string?>? readFileText = null)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            string dpBashrc = ResolveEffectiveBashrcPath(options, homeOverride, fileExists, directoryEnumerator);
+            if (!options.MixedPrecision)
+                return new OpenFoamEnvironmentSelection(dpBashrc, "DP", false, false, null);
+
+            Func<string, bool> exists = fileExists ?? File.Exists;
+            Func<string, IEnumerable<string>> enumDirs = directoryEnumerator ?? (dir =>
+                Directory.Exists(dir) ? Directory.EnumerateDirectories(dir) : Array.Empty<string>());
+            Func<string, string?> readText = readFileText ?? (path =>
+            {
+                try { return File.Exists(path) ? File.ReadAllText(path) : null; }
+                catch { return null; }
+            });
+
+            string? dpVersion = ReadProjectVersion(dpBashrc, readText);
+
+            // Returns null when the candidate is usable, otherwise the reason it is not.
+            string? RejectCandidate(string candidate)
+            {
+                if (!exists(candidate))
+                    return $"SPDP bashrc '{candidate}' does not exist";
+                if (!HasSpdpPlatform(candidate, enumDirs))
+                    return $"no SPDP platform (platforms/*SPDP*/bin) next to '{candidate}'";
+                string? spdpVersion = ReadProjectVersion(candidate, readText);
+                if ((dpVersion == null || spdpVersion == null)
+                    && LoggedPrecisionFallbacks.TryAdd("version-unreadable|" + dpBashrc + "|" + candidate, true))
+                {
+                    SimulationLog.Warning(
+                        $"[OpenFOAM] Could not read WM_PROJECT_VERSION for SPDP/DP version check " +
+                        $"(DP '{dpBashrc}': {dpVersion ?? "unreadable"}, SPDP '{candidate}': {spdpVersion ?? "unreadable"}); " +
+                        "version compatibility is not verified.");
+                }
+                if (dpVersion != null && spdpVersion != null && !string.Equals(dpVersion, spdpVersion, StringComparison.Ordinal))
+                    return $"SPDP build version {spdpVersion} at '{candidate}' differs from DP version {dpVersion}";
+                return null;
+            }
+
+            var reasons = new List<string>();
+
+            // 1. Explicit SPDP bashrc.
+            if (!string.IsNullOrWhiteSpace(options.OpenFoamSpdpBashrcPath))
+            {
+                string explicitPath = ExpandUnixHome(options.OpenFoamSpdpBashrcPath.Trim(), homeOverride);
+                string? reason = RejectCandidate(explicitPath);
+                if (reason == null)
+                    return new OpenFoamEnvironmentSelection(explicitPath, "SPDP", true, false, null);
+                reasons.Add(reason);
+            }
+            else
+            {
+                // 2. SPDP platform compiled in parallel under the DP root.
+                if (HasSpdpPlatform(dpBashrc, enumDirs))
+                    return new OpenFoamEnvironmentSelection(dpBashrc, "SPDP", true, false, null);
+
+                // 3. Standard user build under $HOME/software/openfoam-spdp.
+                string home = homeOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!string.IsNullOrWhiteSpace(home))
+                {
+                    string spdpBase = $"{home.TrimEnd('/', '\\').Replace('\\', '/')}/software/openfoam-spdp";
+                    var candidates = new List<string>();
+                    foreach (string dir in enumDirs(spdpBase)
+                        .Where(d => GetLastSegment(d).StartsWith("OpenFOAM-", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(d => d, StringComparer.Ordinal))
+                    {
+                        candidates.Add($"{dir.Replace('\\', '/').TrimEnd('/')}/etc/bashrc");
+                    }
+                    candidates.Add($"{spdpBase}/etc/bashrc");
+
+                    foreach (string candidate in candidates)
+                    {
+                        if (!exists(candidate))
+                            continue;
+                        string? reason = RejectCandidate(candidate);
+                        if (reason == null)
+                            return new OpenFoamEnvironmentSelection(candidate, "SPDP", true, false, null);
+                        reasons.Add(reason);
+                    }
+                }
+            }
+
+            string fallbackReason = reasons.Count > 0
+                ? string.Join("; ", reasons)
+                : "no SPDP OpenFOAM build found (no platforms/*SPDP*/bin under the DP root, none under ~/software/openfoam-spdp)";
+            return new OpenFoamEnvironmentSelection(dpBashrc, "DP", false, true, fallbackReason);
+        }
+
+        private static bool HasSpdpPlatform(string bashrcPath, Func<string, IEnumerable<string>> enumDirs)
+        {
+            string? root = GetOpenFoamRoot(bashrcPath);
+            if (root == null)
+                return false;
+            foreach (string platform in enumDirs($"{root}/platforms"))
+            {
+                if (!GetLastSegment(platform).Contains("SPDP", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string platformDir = platform.Replace('\\', '/').TrimEnd('/');
+                if (enumDirs(platformDir).Any(d => string.Equals(GetLastSegment(d), "bin", StringComparison.Ordinal)))
+                    return true;
+            }
+            return false;
+        }
+
+        private static string? ReadProjectVersion(string bashrcPath, Func<string, string?> readText)
+        {
+            string? text;
+            try { text = readText(bashrcPath); }
+            catch { return null; }
+            if (string.IsNullOrEmpty(text))
+                return null;
+            Match m = ProjectVersionRegex.Match(text);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        private static string? GetOpenFoamRoot(string bashrcPath)
+        {
+            string normalized = bashrcPath.Replace('\\', '/').TrimEnd('/');
+            int etcSlash = normalized.LastIndexOf('/');
+            if (etcSlash <= 0)
+                return null;
+            string etcDir = normalized.Substring(0, etcSlash);
+            int rootSlash = etcDir.LastIndexOf('/');
+            return rootSlash < 0 ? null : (rootSlash == 0 ? "" : etcDir.Substring(0, rootSlash));
+        }
+
+        private static string GetLastSegment(string path)
+        {
+            string normalized = path.Replace('\\', '/').TrimEnd('/');
+            int slash = normalized.LastIndexOf('/');
+            return slash < 0 ? normalized : normalized.Substring(slash + 1);
+        }
+
         /// <summary>
         /// Resolves the MPI launcher path for OpenFOAM (always avoiding Conda/MPICH).
         /// </summary>
@@ -147,6 +311,24 @@ namespace FluidForge.Solvers.OpenFoam
                 $"\"{mpiRun}\" -np {mpiCores} {trimmedTool}{trimmedArgs} -parallel");
         }
 
+        private static readonly Regex MixedPrecisionTargetRegex = new(
+            @"(?<![\w.\-/])(?:[^\s""']*/)?(simpleFoam|buoyantSimpleFoam|potentialFoam|chtMultiRegionSimpleFoam|foamRun)(?![\w.\-])",
+            RegexOptions.Compiled);
+
+        /// <summary>
+        /// True when the OpenFOAM tool in <paramref name="command"/> (also behind
+        /// <c>"mpirun" -np N ...</c>) is a flow solver eligible for SPDP
+        /// (<c>simpleFoam</c>, <c>buoyantSimpleFoam</c>, <c>potentialFoam</c>,
+        /// <c>chtMultiRegionSimpleFoam</c>, <c>foamRun</c>). Meshing, decomposition and check
+        /// utilities return <c>false</c> and always run in DP.
+        /// </summary>
+        public static bool IsMixedPrecisionTargetCommand(string command)
+        {
+            if (string.IsNullOrWhiteSpace(command))
+                return false;
+            return MixedPrecisionTargetRegex.IsMatch(command);
+        }
+
         /// <summary>
         /// Builds a self-contained bash script that strips Conda/MPICH from <c>PATH</c> and
         /// <c>LD_LIBRARY_PATH</c>, ensures standard system paths, sources OpenFOAM's <c>etc/bashrc</c>,
@@ -158,12 +340,34 @@ namespace FluidForge.Solvers.OpenFoam
             int mpiCores = 1,
             string? homeOverride = null,
             Func<string, bool>? fileExists = null,
-            Func<string, IEnumerable<string>>? directoryEnumerator = null)
+            Func<string, IEnumerable<string>>? directoryEnumerator = null,
+            Func<string, string?>? readFileText = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(command);
             ArgumentNullException.ThrowIfNull(options);
 
-            string bashrcPath = ResolveEffectiveBashrcPath(options, homeOverride, fileExists, directoryEnumerator);
+            // Meshing/decomposition/utility tools always run in DP; only flow solvers may use SPDP.
+            OpenFoamEnvironmentSelection env = options.MixedPrecision && IsMixedPrecisionTargetCommand(command)
+                ? ResolveEffectiveEnvironment(options, homeOverride, fileExists, directoryEnumerator, readFileText)
+                : new OpenFoamEnvironmentSelection(
+                    ResolveEffectiveBashrcPath(options, homeOverride, fileExists, directoryEnumerator),
+                    "DP", false, false, null);
+            string bashrcPath = env.BashrcPath;
+            if (env.FellBackToDoublePrecision
+                && LoggedPrecisionFallbacks.TryAdd(bashrcPath + "|" + env.FallbackReason, true))
+            {
+                if (!string.IsNullOrWhiteSpace(options.OpenFoamSpdpBashrcPath))
+                {
+                    SimulationLog.Warning(
+                        $"[OpenFOAM] Explicit OpenFoamSpdpBashrcPath unusable ({env.FallbackReason}); running in DP.");
+                }
+                else
+                {
+                    Console.WriteLine(
+                        $"[OpenFOAM] MixedPrecision requested but no usable local SPDP build ({env.FallbackReason}); running in DP.");
+                }
+            }
+            string sourceSuffix = env.PassPrecisionArgToBashrc ? " WM_PRECISION_OPTION=SPDP" : string.Empty;
             string sanitizedCommand = command.Trim();
 
             // Strip Conda/MPICH, restore system paths, source OpenFOAM bashrc with set +u/set -u, and set OpenMPI guards.
@@ -172,7 +376,7 @@ namespace FluidForge.Solvers.OpenFoam
             sb.AppendLine("export LD_LIBRARY_PATH=\"$(printf '%s' \"${LD_LIBRARY_PATH:-}\" | tr ':' '\\n' | grep -viE '(miniconda|anaconda|conda|mpich)' | paste -sd: -)\"");
             sb.AppendLine("export PATH=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH\"");
             sb.AppendLine("set +u");
-            sb.AppendLine($"source \"{EscapeDoubleQuoted(bashrcPath)}\"");
+            sb.AppendLine($"source \"{EscapeDoubleQuoted(bashrcPath)}\"{sourceSuffix}");
             sb.AppendLine("set -u");
             sb.AppendLine("export HWLOC_HIDE_ERRORS=1");
             sb.AppendLine("export OMPI_MCA_btl_vader_single_copy_mechanism=none");

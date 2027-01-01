@@ -195,6 +195,162 @@ namespace FluidForge.Tests
             Assert.Equal("v2506", OpenFoamProcessRunner.DetectOpenFoamVersion(runnerMock.Object, opts, Root));
         }
 
+        // --- WP2: mixed precision (SPDP) selection with clean DP fallback ---
+
+        private const string DpBashrc = "/opt/of/OpenFOAM-v2506/etc/bashrc";
+
+        private static Func<string, IEnumerable<string>> FakeDirs(Dictionary<string, string[]> tree)
+            => dir => tree.TryGetValue(dir, out string[]? children) ? children : Array.Empty<string>();
+
+        private static Func<string, string?> FakeText(Dictionary<string, string> files)
+            => path => files.TryGetValue(path, out string? text) ? text : null;
+
+        [Fact]
+        public void ResolveEffectiveEnvironment_MixedPrecisionOff_Keeps_Unchanged_Dp_Script()
+        {
+            var opts = new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc };
+            OpenFoamEnvironmentSelection env = OpenFoamProcessRunner.ResolveEffectiveEnvironment(opts, "/home/tester");
+            Assert.Equal(new OpenFoamEnvironmentSelection(DpBashrc, "DP", false, false, null), env);
+
+            string script = OpenFoamProcessRunner.BuildIsolatedBashScript("simpleFoam", opts, 1, "/home/tester");
+            Assert.Contains($"source \"{DpBashrc}\"\n", script.Replace("\r\n", "\n"));
+            Assert.DoesNotContain("WM_PRECISION_OPTION", script);
+        }
+
+        [Fact]
+        public void ResolveEffectiveEnvironment_MixedPrecision_Without_Spdp_Falls_Back_To_Dp()
+        {
+            var opts = new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc, MixedPrecision = true };
+            var dirs = FakeDirs(new Dictionary<string, string[]>
+            {
+                ["/opt/of/OpenFOAM-v2506/platforms"] = new[] { "/opt/of/OpenFOAM-v2506/platforms/linux64GccDPInt32Opt" },
+                ["/opt/of/OpenFOAM-v2506/platforms/linux64GccDPInt32Opt"] = new[] { "/opt/of/OpenFOAM-v2506/platforms/linux64GccDPInt32Opt/bin" }
+            });
+            OpenFoamEnvironmentSelection env = OpenFoamProcessRunner.ResolveEffectiveEnvironment(
+                opts, "/home/tester", _ => false, dirs, _ => null);
+
+            Assert.Equal(DpBashrc, env.BashrcPath);
+            Assert.Equal("DP", env.PrecisionOption);
+            Assert.False(env.PassPrecisionArgToBashrc);
+            Assert.True(env.FellBackToDoublePrecision);
+            Assert.False(string.IsNullOrWhiteSpace(env.FallbackReason));
+
+            string script = OpenFoamProcessRunner.BuildIsolatedBashScript("simpleFoam", opts, 1, "/home/tester", _ => false, dirs, _ => null);
+            Assert.DoesNotContain("WM_PRECISION_OPTION", script);
+        }
+
+        [Fact]
+        public void ResolveEffectiveEnvironment_MixedPrecision_With_Spdp_Platform_Under_Dp_Root_Uses_Spdp()
+        {
+            var opts = new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc, MixedPrecision = true };
+            var dirs = FakeDirs(new Dictionary<string, string[]>
+            {
+                ["/opt/of/OpenFOAM-v2506/platforms"] = new[]
+                {
+                    "/opt/of/OpenFOAM-v2506/platforms/linux64GccDPInt32Opt",
+                    "/opt/of/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt"
+                },
+                ["/opt/of/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt"] = new[] { "/opt/of/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt/bin" }
+            });
+            OpenFoamEnvironmentSelection env = OpenFoamProcessRunner.ResolveEffectiveEnvironment(
+                opts, "/home/tester", p => p == DpBashrc, dirs, _ => null);
+
+            Assert.Equal(new OpenFoamEnvironmentSelection(DpBashrc, "SPDP", true, false, null), env);
+            string script = OpenFoamProcessRunner.BuildIsolatedBashScript("simpleFoam", opts, 1, "/home/tester", p => p == DpBashrc, dirs, _ => null);
+            Assert.Contains($"source \"{DpBashrc}\" WM_PRECISION_OPTION=SPDP", script);
+        }
+
+        [Theory]
+        [InlineData("simpleFoam", true)]
+        [InlineData("\"/usr/bin/mpirun\" -np 8 simpleFoam -parallel", true)]
+        [InlineData("buoyantSimpleFoam", true)]
+        [InlineData("potentialFoam -writephi", true)]
+        [InlineData("chtMultiRegionSimpleFoam", true)]
+        [InlineData("snappyHexMesh -overwrite", false)]
+        [InlineData("blockMesh", false)]
+        [InlineData("checkMesh", false)]
+        [InlineData("decomposePar -force", false)]
+        [InlineData("\"/usr/bin/mpirun\" -np 8 snappyHexMesh -overwrite -parallel", false)]
+        public void IsMixedPrecisionTargetCommand_Detects_Flow_Solvers_Only(string command, bool expected)
+        {
+            Assert.Equal(expected, OpenFoamProcessRunner.IsMixedPrecisionTargetCommand(command));
+        }
+
+        [Fact]
+        public void BuildIsolatedBashScript_Meshing_Stays_Dp_Even_With_Spdp_Build()
+        {
+            var opts = new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc, MixedPrecision = true };
+            var dirs = FakeDirs(new Dictionary<string, string[]>
+            {
+                ["/opt/of/OpenFOAM-v2506/platforms"] = new[] { "/opt/of/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt" },
+                ["/opt/of/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt"] = new[] { "/opt/of/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt/bin" }
+            });
+
+            string mesh = OpenFoamProcessRunner.BuildIsolatedBashScript("snappyHexMesh -overwrite", opts, 1, "/home/tester", p => p == DpBashrc, dirs, _ => null);
+            string dpOnly = OpenFoamProcessRunner.BuildIsolatedBashScript("snappyHexMesh -overwrite", new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc }, 1, "/home/tester", p => p == DpBashrc, dirs, _ => null);
+            Assert.DoesNotContain("WM_PRECISION_OPTION", mesh);
+            Assert.Equal(dpOnly, mesh);
+
+            string solve = OpenFoamProcessRunner.BuildIsolatedBashScript("simpleFoam", opts, 1, "/home/tester", p => p == DpBashrc, dirs, _ => null);
+            Assert.Contains("WM_PRECISION_OPTION=SPDP", solve);
+        }
+
+        [Fact]
+        public void ResolveEffectiveEnvironment_Explicit_Spdp_Bashrc_With_Matching_Version_Uses_Spdp()
+        {
+            const string spdp = "/opt/spdp/OpenFOAM-v2506/etc/bashrc";
+            var opts = new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc, MixedPrecision = true, OpenFoamSpdpBashrcPath = spdp };
+            var dirs = FakeDirs(new Dictionary<string, string[]>
+            {
+                ["/opt/spdp/OpenFOAM-v2506/platforms"] = new[] { "/opt/spdp/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt" },
+                ["/opt/spdp/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt"] = new[] { "/opt/spdp/OpenFOAM-v2506/platforms/linux64GccSPDPInt32Opt/bin" }
+            });
+            var text = FakeText(new Dictionary<string, string>
+            {
+                [DpBashrc] = "export WM_PROJECT=OpenFOAM\nexport WM_PROJECT_VERSION=v2506\n",
+                [spdp] = "export WM_PROJECT_VERSION=v2506\n"
+            });
+            OpenFoamEnvironmentSelection env = OpenFoamProcessRunner.ResolveEffectiveEnvironment(
+                opts, "/home/tester", p => p == DpBashrc || p == spdp, dirs, text);
+
+            Assert.Equal(new OpenFoamEnvironmentSelection(spdp, "SPDP", true, false, null), env);
+            string script = OpenFoamProcessRunner.BuildIsolatedBashScript("simpleFoam", opts, 1, "/home/tester", p => p == DpBashrc || p == spdp, dirs, text);
+            Assert.Contains($"source \"{spdp}\" WM_PRECISION_OPTION=SPDP", script);
+        }
+
+        [Fact]
+        public void ResolveEffectiveEnvironment_Spdp_Build_With_Different_Version_Falls_Back_To_Dp()
+        {
+            const string spdp = "/home/tester/software/openfoam-spdp/OpenFOAM-v2412/etc/bashrc";
+            var opts = new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc, MixedPrecision = true };
+            var dirs = FakeDirs(new Dictionary<string, string[]>
+            {
+                ["/home/tester/software/openfoam-spdp"] = new[] { "/home/tester/software/openfoam-spdp/OpenFOAM-v2412" },
+                ["/home/tester/software/openfoam-spdp/OpenFOAM-v2412/platforms"] = new[] { "/home/tester/software/openfoam-spdp/OpenFOAM-v2412/platforms/linux64GccSPDPInt32Opt" },
+                ["/home/tester/software/openfoam-spdp/OpenFOAM-v2412/platforms/linux64GccSPDPInt32Opt"] = new[] { "/home/tester/software/openfoam-spdp/OpenFOAM-v2412/platforms/linux64GccSPDPInt32Opt/bin" }
+            });
+            var text = FakeText(new Dictionary<string, string>
+            {
+                [DpBashrc] = "export WM_PROJECT_VERSION=v2506\n",
+                [spdp] = "export WM_PROJECT_VERSION=v2412\n"
+            });
+            OpenFoamEnvironmentSelection env = OpenFoamProcessRunner.ResolveEffectiveEnvironment(
+                opts, "/home/tester", p => p == DpBashrc || p == spdp, dirs, text);
+
+            Assert.Equal(DpBashrc, env.BashrcPath);
+            Assert.Equal("DP", env.PrecisionOption);
+            Assert.False(env.PassPrecisionArgToBashrc);
+            Assert.True(env.FellBackToDoublePrecision);
+            Assert.Contains("v2412", env.FallbackReason);
+
+            // Explicit path with a mismatched version falls back too.
+            var explicitOpts = new OpenFoamOptions { OpenFoamBashrcPath = DpBashrc, MixedPrecision = true, OpenFoamSpdpBashrcPath = spdp };
+            OpenFoamEnvironmentSelection explicitEnv = OpenFoamProcessRunner.ResolveEffectiveEnvironment(
+                explicitOpts, "/home/tester", p => p == DpBashrc || p == spdp, dirs, text);
+            Assert.True(explicitEnv.FellBackToDoublePrecision);
+            Assert.Equal("DP", explicitEnv.PrecisionOption);
+        }
+
         // ------------------------------------------------------------------
         // 3. Case Generation (Internal3D, External3D, Scaling, Overrides)
         // ------------------------------------------------------------------

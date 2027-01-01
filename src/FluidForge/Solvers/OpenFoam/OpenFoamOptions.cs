@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 using FluidForge.Core;
 using FluidForge.Solvers.OpenFoam.Thermal;
 
@@ -471,6 +472,23 @@ namespace FluidForge.Solvers.OpenFoam
         /// </summary>
         [Setting(SettingKind.Machine, "Path of etc/bashrc.")]
         public string OpenFoamBashrcPath { get; set; } = "";
+
+        /// <summary>
+        /// Use OpenFOAM mixed precision (<c>SPDP</c>) when an SPDP build is installed; otherwise the run falls back to <c>DP</c>.
+        /// Only affects flow-solver execution (<c>simpleFoam</c>/<c>buoyantSimpleFoam</c>/<c>potentialFoam</c>/
+        /// <c>chtMultiRegionSimpleFoam</c>/<c>foamRun</c>); meshing, <c>checkMesh</c>, decomposition and other
+        /// utilities always run in <c>DP</c>. The precision actually used is recorded as metric
+        /// <c>OpenFoam_UsedSpdp</c> (<c>1</c> = SPDP, <c>0</c> = DP). <c>StandardFine</c> fingerprints are unchanged.
+        /// Omitted from serialized configs when <c>false</c> so existing fingerprints stay unchanged.
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Use OpenFOAM mixed precision (SPDP: single-precision fields, double-precision linear-solver sums) when an SPDP OpenFOAM build is installed; falls back cleanly to double precision (DP) otherwise.")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool MixedPrecision { get; set; } = false;
+
+        /// <summary>Optional path to an SPDP-compiled OpenFOAM <c>etc/bashrc</c> (empty = auto-detect).</summary>
+        [Setting(SettingKind.Machine, "Optional path to an SPDP-compiled OpenFOAM etc/bashrc (used when MixedPrecision is true; empty = auto-detect SPDP platform under OpenFoamBashrcPath or ~/software/openfoam-spdp).")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public string OpenFoamSpdpBashrcPath { get; set; } = "";
 
         /// <summary>
         /// MPI launcher used for OpenFOAM parallel runs (default <c>/usr/bin/mpirun</c>,

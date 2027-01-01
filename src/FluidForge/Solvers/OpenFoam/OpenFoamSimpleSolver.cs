@@ -279,6 +279,9 @@ namespace FluidForge.Solvers.OpenFoam
 
             record.PassiveParameters["OpenFoam_Iterations"] = verdict.Iterations;
             record.PassiveParameters["OpenFoam_Converged"] = verdict.Converged ? 1.0f : 0.0f;
+            OpenFoamEnvironmentSelection env = OpenFoamProcessRunner.ResolveEffectiveEnvironment(_options);
+            record.PassiveParameters["OpenFoam_UsedSpdp"] =
+                string.Equals(env.PrecisionOption, "SPDP", StringComparison.OrdinalIgnoreCase) ? 1.0f : 0.0f;
             record.PassiveParameters["OpenFoam_Unsteady"] = verdict.IsUnsteadyStationary ? 1.0f : 0.0f;
             record.PassiveParameters["OpenFoam_Restarts"] = restartsUsed;
 
@@ -619,6 +622,9 @@ namespace FluidForge.Solvers.OpenFoam
             ChtResidualCheck residuals = OpenFoamChtPostProcessor.EvaluateResiduals(
                 perRegionResiduals, _options.Cht?.ResidualTarget ?? 1e-5f);
             record.PassiveParameters["OpenFoam_Converged"] = residuals.WithinTarget ? 1f : 0f;
+            OpenFoamEnvironmentSelection chtEnv = OpenFoamProcessRunner.ResolveEffectiveEnvironment(_options);
+            record.PassiveParameters["OpenFoam_UsedSpdp"] =
+                string.Equals(chtEnv.PrecisionOption, "SPDP", StringComparison.OrdinalIgnoreCase) ? 1f : 0f;
             if (double.IsFinite(residuals.WorstResidual))
                 record.PassiveParameters["Cht_WorstFinalResidual"] = (float)residuals.WorstResidual;
             if (!residuals.WithinTarget)

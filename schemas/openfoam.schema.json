@@ -563,6 +563,11 @@
       "default": 2.5,
       "description": "FluidForge only (no OpenFOAM keyword). Gate: minimum oscillation periods inside the averaging window."
     },
+    "MixedPrecision": {
+      "type": "boolean",
+      "default": false,
+      "description": "FluidForge only (no OpenFOAM keyword). Use OpenFOAM mixed precision (SPDP: single-precision fields, double-precision linear-solver sums) when an SPDP OpenFOAM build is installed; falls back cleanly to double precision (DP) otherwise."
+    },
     "MpiRunPath": {
       "type": "string",
       "default": "/usr/bin/mpirun",
@@ -602,6 +607,11 @@
       "type": "string",
       "default": "",
       "description": "Machine setting (not part of the problem). Path of etc/bashrc."
+    },
+    "OpenFoamSpdpBashrcPath": {
+      "type": "string",
+      "default": "",
+      "description": "Machine setting (not part of the problem). Optional path to an SPDP-compiled OpenFOAM etc/bashrc (used when MixedPrecision is true; empty = auto-detect SPDP platform under OpenFoamBashrcPath or ~/software/openfoam-spdp)."
     },
     "OutletPatchPrefix": {
       "type": "string",

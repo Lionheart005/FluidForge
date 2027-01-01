@@ -52,11 +52,34 @@ namespace FluidForge.Tests
         [InlineData("libpardiso.so => /opt/libpardiso.so (0x1)")]
         [InlineData("libmkl_rt.so.2 => /opt/intel/libmkl_rt.so.2 (0x1)")]
         [InlineData("libmkl_intel_lp64.so => /opt/intel/libmkl_intel_lp64.so (0x1)")]
+        [InlineData("libmkl_gf_lp64.so.2 => /home/u/miniconda/envs/ccx-mkl/lib/libmkl_gf_lp64.so.2 (0x1)")]
+        [InlineData("libmkl_core.so.2 => /home/u/miniconda/envs/ccx-mkl/lib/libmkl_core.so.2 (0x1)")]
         public void ParseLddOutput_Detects_Pardiso(string line)
         {
             CalculixCapabilities c = CalculixSolverCapabilities.ParseLddOutput(UbuntuLdd + "\n" + line);
             Assert.True(c.HasPardiso);
             Assert.False(c.HasPastix);
+        }
+
+        [Theory]
+        [InlineData("                 U pardiso_", true)]
+        [InlineData("                 U pardiso", true)]
+        [InlineData("                 U dgemm_\n                 U free", false)]
+        [InlineData("                 U dgemm_\n                 U PARDISO_\n", true)]
+        [InlineData("0000000000001234 T pardiso_main", false)]
+        [InlineData("", false)]
+        public void HasPardisoSymbol_Detects_Only_The_Pardiso_Import(string nmOutput, bool expected)
+            => Assert.Equal(expected, CalculixSolverCapabilities.HasPardisoSymbol(nmOutput));
+
+        [Fact]
+        public void Live_Probe_Of_Local_CcxPardiso_Reports_Pardiso_And_Arpack()
+        {
+            const string path = "/home/leonardo/software/bin/ccx_pardiso";
+            if (!OperatingSystem.IsLinux() || !File.Exists(path))
+                return; // local build not present on this machine
+            CalculixCapabilities c = CalculixSolverCapabilities.Probe(path);
+            Assert.True(c.HasPardiso);
+            Assert.True(c.HasArpack);
         }
 
         [Fact]
@@ -102,6 +125,51 @@ namespace FluidForge.Tests
             CalculixCapabilities r = CalculixSolverCapabilities.ResolveExecutableAndCapabilities("ccx", FemEquationSolver.Pardiso, Probe, Find);
             Assert.Equal("/opt/ccx_pardiso", r.ExecutablePath);
             Assert.True(r.HasPardiso);
+        }
+
+        [Fact]
+        public void Resolve_RequireArpack_Skips_Replacement_Binaries_Without_Arpack()
+        {
+            // Third-party ccx_pastix / ccx_pardiso with the capability but without ARPACK.
+            CalculixCapabilities NoArpack(string p) => new(p, "2.21", true, p == "/opt/ccx_pastix", p == "/opt/ccx_pardiso", p == "ccx");
+            string? Find(string n) => n == "ccx_pastix" ? "/opt/ccx_pastix" : n == "ccx_pardiso" ? "/opt/ccx_pardiso" : null;
+
+            // Default (requireArpack: false) keeps the old behaviour.
+            Assert.Equal("/opt/ccx_pardiso", CalculixSolverCapabilities.ResolveExecutableAndCapabilities("ccx", FemEquationSolver.Pardiso, NoArpack, Find).ExecutablePath);
+            Assert.Equal("/opt/ccx_pastix", CalculixSolverCapabilities.ResolveExecutableAndCapabilities("ccx", FemEquationSolver.Pastix, NoArpack, Find).ExecutablePath);
+
+            // Eigenvalue steps: never switch to a binary without ARPACK.
+            CalculixCapabilities r = CalculixSolverCapabilities.ResolveExecutableAndCapabilities("ccx", FemEquationSolver.Pardiso, NoArpack, Find, requireArpack: true);
+            Assert.Equal("ccx", r.ExecutablePath);
+            Assert.True(r.HasArpack);
+            Assert.Equal("ccx", CalculixSolverCapabilities.ResolveExecutableAndCapabilities("ccx", FemEquationSolver.Pastix, NoArpack, Find, requireArpack: true).ExecutablePath);
+
+            // With ARPACK the replacement is still chosen.
+            CalculixCapabilities WithArpack(string p) => new(p, "2.21", true, false, p == "/opt/ccx_pardiso", true);
+            Assert.Equal("/opt/ccx_pardiso", CalculixSolverCapabilities.ResolveExecutableAndCapabilities("ccx", FemEquationSolver.Pardiso, WithArpack, Find, requireArpack: true).ExecutablePath);
+        }
+
+        [Theory]
+        [InlineData(FemAnalysisType.StaticLinear, 0, 0, false)]
+        [InlineData(FemAnalysisType.Buckling, 0, 0, true)]
+        [InlineData(FemAnalysisType.Frequency, 0, 0, true)]
+        [InlineData(FemAnalysisType.StaticLinear, 3, 0, true)]
+        [InlineData(FemAnalysisType.StaticLinear, 0, 4, true)]
+        public void RequiresArpack_For_Eigenvalue_Steps(FemAnalysisType type, int buckling, int modal, bool expected)
+            => Assert.Equal(expected, CalculixSolver.RequiresArpack(new FemOptions { AnalysisType = type, ComputeBucklingModes = buckling, ComputeModalModes = modal }));
+
+        [Fact]
+        public void Pardiso_Sets_Mkl_Threads_And_Gnu_Threading_Layer()
+        {
+            var caps = new CalculixCapabilities("ccx", "2.21", true, false, true, true);
+            Run run = Solve(new FemOptions { EquationSolver = FemEquationSolver.Pardiso, Threads = 6 }, (_, _) => caps);
+            Assert.Equal("6", run.Env["MKL_NUM_THREADS"]);
+            Assert.Equal("GNU", run.Env["MKL_THREADING_LAYER"]);
+
+            Run pastix = Solve(new FemOptions { EquationSolver = FemEquationSolver.Pastix, Threads = 6 },
+                (_, _) => new CalculixCapabilities("ccx", "2.21", true, true, false, true));
+            Assert.False(pastix.Env.ContainsKey("MKL_NUM_THREADS"));
+            Assert.False(pastix.Env.ContainsKey("MKL_THREADING_LAYER"));
         }
 
         [Theory]
