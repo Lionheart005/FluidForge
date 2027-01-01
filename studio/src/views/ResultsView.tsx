@@ -36,7 +36,7 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
 
   return (
     <div className={`grid gap-px bg-border ${twoCols ? "" : "grid-cols-1"}`} style={twoCols ? { gridTemplateColumns: `minmax(0,1fr) 5px ${sidePx}px` } : undefined} data-testid="results-view">
-      <ErrorLine error={res.error} />
+      {res.error && <div className="col-span-full"><ErrorLine error={res.error} /></div>}
       {!d && !res.error && <div className="bg-panel p-4 text-sm text-fg-2 col-span-full">Loading…</div>}
       {d && nothing && (
         <div className="bg-panel p-4 text-sm col-span-full" data-testid="results-empty">

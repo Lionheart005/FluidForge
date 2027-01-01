@@ -177,8 +177,8 @@ export function App() {
   useEffect(() => {
     const onHash = () => {
       const h = readHash();
-      if (h.project) setProject(h.project);
-      if (h.source !== undefined) setSource(h.source);
+      if (h.project) { setProject(h.project); setSource(h.source ?? "local"); }
+      else if (h.source !== undefined) setSource(h.source);
       if (h.view) { setLanding(false); setView(h.view); }
       else if (h.project) setLanding(true);
     };
@@ -223,8 +223,9 @@ export function App() {
   // visible in its tooltip and in the Config view.
   const accepted = integ?.status === "modified" && integ.launchBlocked === false;
   const badgeTone = accepted ? "warn" : integ?.status === "verified" ? "ok" : integ?.status === "attention" ? "warn" : integ?.status === "modified" ? "bad" : "neutral";
-  const tones = stepTones(ov ?? null, integ ?? null);
-  const hint = nextStep(ov && ov.project === project ? ov : null, integ ?? null);
+  const currentOv = ov && ov.project === project ? ov : null;
+  const tones = stepTones(currentOv, integ ?? null);
+  const hint = nextStep(currentOv, integ ?? null);
   const navButton = (v: { id: ViewId; label: string }) => (
     <button
       key={v.id}
