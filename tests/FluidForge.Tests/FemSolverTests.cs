@@ -631,12 +631,12 @@ namespace FluidForge.Tests
             Assert.True(File.Exists(vtuPath));
 
             // Validate generated VTU XML structure
-            XDocument vtuXml = XDocument.Load(vtuPath!);
-            Assert.Equal("VTKFile", vtuXml.Root?.Name.LocalName);
-            Assert.Contains("Displacement_mm", File.ReadAllText(vtuPath!));
-            Assert.Contains("VonMises_MPa", File.ReadAllText(vtuPath!));
-            Assert.Contains("StressExcluded", File.ReadAllText(vtuPath!));
-            Assert.Contains("24", vtuXml.Descendants("DataArray").First(e => (string?)e.Attribute("Name") == "types").Value);
+            // WP 7.5-FEM.1: binary ZLib appended data; decoded by the independent test reader
+            VtuTestReader.File vtu = VtuTestReader.Read(vtuPath!);
+            Assert.Contains("Displacement_mm", vtu.PointData.Keys);
+            Assert.Contains("VonMises_MPa", vtu.PointData.Keys);
+            Assert.Contains("StressExcluded", vtu.PointData.Keys);
+            Assert.Contains(24.0, vtu.Cells["types"].Values);
 
             // Test ISolverArtifactCompactor prunes .frd/.cvg/.sta/.12d and retains .vtu & summary
             File.WriteAllText(Path.Combine(caseDir!, "job.cvg"), "cvg");

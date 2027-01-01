@@ -292,7 +292,24 @@ namespace FluidForge.Core
                     if (!IsSafeToPrune(fullWorkDir, path, protectStls))
                         continue;
 
-                    if (Directory.Exists(path))
+                    if (Directory.Exists(path) && IsFemCaseDirectory(path))
+                    {
+                        // WP 7.5-FEM.1: FEM case folders keep their lightweight metadata (fem_summary.json, mesh_meta.json),
+                        // STLs (KeepAllStls / dataset) and job.vtu (ExportDatasetManifest); heavy mesh.inp/job.vtu/raw files go.
+                        foreach (string file in CollectFemCaseHeavyFiles(path, protectStls, storage.ExportDatasetManifest))
+                        {
+                            long fileBytes = new FileInfo(file).Length;
+                            deleted.Add(file);
+                            totalBytes += fileBytes;
+                            variantHadPruned = true;
+                            if (!dryRun)
+                            {
+                                try { File.Delete(file); }
+                                catch (Exception ex) { warnings.Add($"Failed to delete file '{file}': {ex.Message}"); }
+                            }
+                        }
+                    }
+                    else if (Directory.Exists(path))
                     {
                         long dirBytes = MeasureDirectoryBytes(path);
                         deleted.Add(path);
@@ -410,6 +427,34 @@ namespace FluidForge.Core
             }
             catch { }
             return sum;
+        }
+
+        /// <summary>FEM case files that survive pruning of an unprotected variant (lightweight metadata).</summary>
+        private static readonly string[] FemCaseMetadataExtensions = { ".json", ".csv", ".jsonl" };
+
+        /// <summary>A <c>FemCase_*</c> directory or any solver folder carrying a <c>fem_summary.json</c>.</summary>
+        internal static bool IsFemCaseDirectory(string dir)
+            => Path.GetFileName(Path.TrimEndingDirectorySeparator(dir)).StartsWith("FemCase_", StringComparison.OrdinalIgnoreCase)
+               || File.Exists(Path.Combine(dir, "fem_summary.json"));
+
+        /// <summary>
+        /// Heavy files of an unprotected FEM case folder (recursive, sorted): everything except <c>*.json</c>/<c>*.csv</c>
+        /// metadata (<c>fem_summary.json</c>, <c>mesh_meta.json</c>), STLs when <paramref name="protectStls"/>, and
+        /// <c>.vtu</c> fields when <paramref name="exportDatasetManifest"/>.
+        /// </summary>
+        internal static List<string> CollectFemCaseHeavyFiles(string caseDir, bool protectStls, bool exportDatasetManifest)
+        {
+            var files = new List<string>();
+            foreach (string file in Directory.EnumerateFiles(caseDir, "*", SearchOption.AllDirectories))
+            {
+                string ext = Path.GetExtension(file);
+                if (FemCaseMetadataExtensions.Any(e => string.Equals(e, ext, StringComparison.OrdinalIgnoreCase))) continue;
+                if (protectStls && string.Equals(ext, ".stl", StringComparison.OrdinalIgnoreCase)) continue;
+                if (exportDatasetManifest && LightweightDatasetExtensions.Any(e => string.Equals(e, ext, StringComparison.OrdinalIgnoreCase))) continue;
+                files.Add(Path.GetFullPath(file));
+            }
+            files.Sort(StringComparer.Ordinal);
+            return files;
         }
 
         private static bool IsLightweightDatasetArtifactKey(string key)

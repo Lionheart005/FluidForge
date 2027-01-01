@@ -238,6 +238,11 @@
       "default": 300000,
       "description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *STATIC, SOLVER= (value computed by FluidForge). Equation count above which Auto selects ITERATIVE CHOLESKY."
     },
+    "KeepMeshIntermediates": {
+      "type": "boolean",
+      "default": false,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Debug: keeps mesh.msh, size_field_*.pos, .geo and raw ccx files after a successful solve."
+    },
     "KeepRawFrd": {
       "type": "boolean",
       "default": false,

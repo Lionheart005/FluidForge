@@ -129,9 +129,10 @@ namespace FluidForge.Solvers.Fem
                     if (plan.Convergence != null)
                     {
                         Directory.CreateDirectory(fineDir);
-                        string fineStl = Path.Combine(fineDir, "input_mm.stl");
-                        File.Copy(scaledStlPath, fineStl, overwrite: true);
-                        fine = BuildCase(request, fineDir, fineStl, order, plan.Convergence, stats);
+                        // WP 7.5-FEM.1: no duplicate refined/input_mm.stl; the .geo merges "../input_mm.stl".
+                        string staleCopy = Path.Combine(fineDir, "input_mm.stl");
+                        if (File.Exists(staleCopy)) File.Delete(staleCopy);
+                        fine = BuildCase(request, fineDir, scaledStlPath, order, plan.Convergence, stats);
                     }
                     break;
                 }
@@ -1011,7 +1012,9 @@ namespace FluidForge.Solvers.Fem
                 ["OMP_NUM_THREADS"] = threads.ToString(CultureInfo.InvariantCulture)
             };
 
-            string stlFileName = Path.GetFileName(stlPath);
+            // WP 7.5-FEM.1: relative to the case directory, so the convergence mesh (refined/) can reference the parent
+            // case's input_mm.stl ("../input_mm.stl") instead of a duplicate copy.
+            string stlFileName = Path.GetRelativePath(caseDir, stlPath).Replace('\\', '/');
             string mshFileName = Path.GetFileName(mshPath);
 
             // ISO4401 bug #14: probe Netgen support once per Gmsh path (cached per process) before the first real run.

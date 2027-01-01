@@ -1018,6 +1018,19 @@ namespace FluidForge.Solvers.Fem
         public bool KeepRawFrd { get; set; } = false;
 
         /// <summary>
+        /// Debug flag (WP 7.5-FEM.1). When <c>false</c> (default), a <b>successful</b> solve (results parsed and
+        /// <c>fem_summary.json</c> written) deletes the mesh/solver intermediates <c>mesh.msh</c>, <c>size_field_*.pos</c>,
+        /// the Gmsh <c>*.geo</c> scripts and the raw CalculiX files (<c>.cvg</c>, <c>.sta</c>, <c>.12d</c>; <c>.frd</c> per <see cref="KeepRawFrd"/>) in the
+        /// case directory and its <c>refined/</c> convergence sub-folder. <c>fem_summary.json</c>, <c>mesh_meta.json</c>,
+        /// <c>mesh.inp</c>, <c>job.inp</c>, <c>input_mm.stl</c> and <c>job.vtu</c> are always kept. A failed solve never cleans up.
+        /// When <c>true</c>, every intermediate except <c>job.frd</c> is kept (<see cref="KeepRawFrd"/> governs <c>job.frd</c> in both modes).
+        /// Excluded from the config fingerprint, so toggling it does not break <c>--resume</c>.
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Debug: keeps mesh.msh, size_field_*.pos, .geo and raw ccx files after a successful solve.")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool KeepMeshIntermediates { get; set; } = false;
+
+        /// <summary>
         /// Opt-in: emits <c>*EL PRINT, ELSET=EALL</c> (<c>S</c>) to CalculiX <c>job.dat</c> and parses unextrapolated
         /// Gauss integration-point stresses as <c>Fem_MaxVonMisesIpMPa</c>. Disabled by default because printing all
         /// integration points on large meshes produces large <c>.dat</c> files. <c>Fem_MaxVonMisesMPa</c> (nodal)

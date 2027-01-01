@@ -200,7 +200,10 @@ namespace FluidForge.Solvers.Fem.Verification
             options.Material = material ?? new FemMaterialOptions { Preset = Material };
             options.GravityMmS2 = null;
             options.Threads = threads;
-            options.KeepRawFrd = true; // keep job.frd so reviewers can re-parse the raw CalculiX output
+            // WP 7.5-FEM.1: the benchmark evaluates the in-memory parse result only; job.frd, mesh.msh and the raw ccx
+            // files are removed after fem_summary.json is written (fields stay available in the compressed job.vtu).
+            options.KeepRawFrd = false;
+            options.KeepMeshIntermediates = false;
             options.OutputIntegrationPointStress = outputIntegrationPointStress;
             options.BoundaryConditions = bcs.ToList();
             options.Validate();

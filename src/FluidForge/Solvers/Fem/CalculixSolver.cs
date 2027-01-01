@@ -338,13 +338,62 @@ namespace FluidForge.Solvers.Fem
             if (!string.IsNullOrWhiteSpace(reported.VtuPath))
                 record.Artifacts["field.fem.vtu"] = reported.VtuPath!;
 
-            // Prune raw .frd if KeepRawFrd is false and VTU was exported
-            if (!_options.KeepRawFrd && _options.ExportVtu)
+            // WP 7.5-FEM.1: post-solve cleanup. Only reached after a successful parse and fem_summary.json write;
+            // every failure path above throws first, so a failed solve keeps .sta/.cvg/mesh.msh for debugging.
+            CleanupAfterSuccessfulSolve(caseDir, _options);
+        }
+
+        /// <summary>
+        /// Post-solve cleanup of a <b>successfully</b> solved case directory (and its <c>refined/</c> sub-folder). Does
+        /// nothing unless <c>fem_summary.json</c> exists. With <see cref="FemOptions.KeepMeshIntermediates"/> = false, deletes
+        /// <c>mesh.msh</c>, <c>size_field_*.pos</c>, <c>*.geo</c> and the raw <c>.cvg/.sta/.12d</c> files. <c>.frd</c> is deleted
+        /// (in both modes) only when <see cref="FemOptions.KeepRawFrd"/> = false and <see cref="FemOptions.ExportVtu"/> = true.
+        /// With <c>KeepMeshIntermediates</c> = true, everything else is kept.
+        /// <c>fem_summary.json</c>, <c>mesh_meta.json</c>, <c>mesh.inp</c>, <c>job.inp</c>, STLs and <c>job.vtu</c> are never deleted.
+        /// </summary>
+        /// <returns>Number of deleted files.</returns>
+        public static int CleanupAfterSuccessfulSolve(string caseDir, FemOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            if (string.IsNullOrWhiteSpace(caseDir) || !Directory.Exists(caseDir)
+                || !File.Exists(Path.Combine(caseDir, "fem_summary.json")))
+                return 0;
+
+            var dirs = new List<string> { caseDir };
+            string refined = Path.Combine(caseDir, "refined");
+            if (Directory.Exists(refined)) dirs.Add(refined);
+
+            int deleted = 0;
+            foreach (string dir in dirs)
             {
-                PruneRawFiles(caseDir, dryRun: false);
-                if (convergence != null)
-                    PruneRawFiles(reported.CaseDirectory, dryRun: false);
+                foreach (string file in Directory.EnumerateFiles(dir).OrderBy(f => f, StringComparer.Ordinal).ToList())
+                {
+                    if (!IsPostSolveIntermediate(Path.GetFileName(file), options)) continue;
+                    try { File.Delete(file); deleted++; }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
             }
+            return deleted;
+        }
+
+        private static bool IsPostSolveIntermediate(string fileName, FemOptions options)
+        {
+            string ext = Path.GetExtension(fileName);
+            bool isFrd = string.Equals(ext, ".frd", StringComparison.OrdinalIgnoreCase);
+            bool isRawCcx = CompactableExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase);
+
+            // job.frd is the only copy of the fields unless job.vtu was exported.
+            bool dropFrd = isFrd && !options.KeepRawFrd && options.ExportVtu;
+            if (options.KeepMeshIntermediates)
+                return dropFrd;
+
+            if (isFrd) return dropFrd;
+            if (isRawCcx) return true;
+            if (string.Equals(fileName, "mesh.msh", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(ext, ".geo", StringComparison.OrdinalIgnoreCase)) return true;
+            return fileName.StartsWith("size_field_", StringComparison.OrdinalIgnoreCase)
+                   && string.Equals(ext, ".pos", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

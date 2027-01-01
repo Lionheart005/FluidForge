@@ -47,7 +47,7 @@ namespace FluidForge.Core
         /// Keys removed from every solver section (<c>solvers/*.json</c>, also per-stage <c>stages/&lt;Id&gt;/solvers/*.json</c>)
         /// and from <c>simulation.json</c> → <c>Stages[*]</c> / <c>Stages[*].SolverOverrides</c>.
         /// </summary>
-        public static readonly IReadOnlyList<string> ExcludedSolverKeys = new[] { "TimeoutSeconds" };
+        public static readonly IReadOnlyList<string> ExcludedSolverKeys = new[] { "TimeoutSeconds", "KeepMeshIntermediates" };
 
         /// <summary>One hash per section (<c>simulation.json</c>, <c>project.json</c>, <c>solvers/su2.json</c>, ...).</summary>
         public static SortedDictionary<string, string> Sections(ProjectContext context)

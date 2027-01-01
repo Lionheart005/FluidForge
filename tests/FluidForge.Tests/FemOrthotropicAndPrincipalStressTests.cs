@@ -297,16 +297,16 @@ namespace FluidForge.Tests
             string vtuPath = Path.Combine(_tempRoot, "test.vtu");
             CalculixVtuWriter.Write(vtuPath, nodes, elements, parsed);
 
-            XDocument doc = XDocument.Load(vtuPath);
-            var arrays = doc.Descendants("DataArray").ToDictionary(e => (string?)e.Attribute("Name") ?? "", e => e);
+            // WP 7.5-FEM.1: ZLib-compressed binary appended data (Float32 by default)
+            var arrays = VtuTestReader.Read(vtuPath).PointData;
             Assert.True(arrays.ContainsKey("MaxPrincipal_MPa"));
             Assert.True(arrays.ContainsKey("BuildDirStress_MPa"));
-            Assert.Equal("Float64", (string?)arrays["MaxPrincipal_MPa"].Attribute("type"));
-            Assert.Equal("1", (string?)arrays["MaxPrincipal_MPa"].Attribute("NumberOfComponents"));
-            Assert.Equal("Float64", (string?)arrays["BuildDirStress_MPa"].Attribute("type"));
-            Assert.Equal("1", (string?)arrays["BuildDirStress_MPa"].Attribute("NumberOfComponents"));
-            Assert.Contains("17.5", arrays["MaxPrincipal_MPa"].Value);
-            Assert.Contains("8.25", arrays["BuildDirStress_MPa"].Value);
+            Assert.Equal("Float32", arrays["MaxPrincipal_MPa"].Type);
+            Assert.Equal(1, arrays["MaxPrincipal_MPa"].Components);
+            Assert.Equal("Float32", arrays["BuildDirStress_MPa"].Type);
+            Assert.Equal(1, arrays["BuildDirStress_MPa"].Components);
+            Assert.Contains(17.5, arrays["MaxPrincipal_MPa"].Values);
+            Assert.Contains(8.25, arrays["BuildDirStress_MPa"].Values);
         }
 
         [Fact]
