@@ -594,7 +594,7 @@ namespace FluidForge.Solvers.Fem
                 ? datVolumeMm3.Value
                 : meta.TotalVolumeMm3;
             double massKg = volumeMm3 * mat.DensityKgM3 * 1e-9;
-            double minSafetyFactor = mat.YieldStrengthMPa / Math.Max(maxVmRaw, 1e-6);
+            double vmSafetyFactor = mat.YieldStrengthMPa / Math.Max(maxVmRaw, 1e-6);
 
             // Per-node principal stresses (3x3 symmetric eigensolver) and build-direction normal stress b^T * sigma * b
             var nodalMaxPrincipal = new Dictionary<int, double>(stressByNode.Count);
@@ -622,6 +622,9 @@ namespace FluidForge.Solvers.Fem
             (double maxPrincipal, double minPrincipal, double maxBuildDir) = ComputeEvaluatedPrincipalAndBuildDirExtremes(
                 nodalMaxPrincipal, nodalMinPrincipal, nodalBuildDirStress, excludedNodes, singularExcluded: null);
             double? minInterlayerSf = ComputeInterlayerSafetyFactor(mat.YieldStrengthZMPa, maxBuildDir);
+            double minSafetyFactor = mat.Model == FemMaterialModel.OrthotropicFdm && minInterlayerSf.HasValue
+                ? Math.Min(vmSafetyFactor, minInterlayerSf.Value)
+                : vmSafetyFactor;
 
             return new FemParseResult
             {

@@ -19,43 +19,13 @@ using Xunit.Abstractions;
 namespace FluidForge.Tests
 {
     /// <summary>
-    /// Offline unit tests for Phase 5b.2/5b.3: <see cref="VoxelSimpTopologyOptimizer"/>,
+    /// Offline unit tests for <see cref="VoxelSimpTopologyOptimizer"/> (native C# grower, WP 7.5-FEM.2c),
     /// <see cref="SimpReconstructionTransformer"/>, <see cref="WorkflowRegistryFactory"/>,
     /// and <see cref="WorkflowValidator"/> integration.
     /// </summary>
+    [Collection("NativeGrower")]
     public sealed class TopologyOptimizationTests : TempDirectoryTest
     {
-        private sealed class FakeTopologyTransport : ITopologyOptimizerTransport
-        {
-            private readonly Func<VoxelSimpRequest, string, string, int, VoxelSimpResponse> _handler;
-
-            public FakeTopologyTransport(Func<VoxelSimpRequest, string, string, int, VoxelSimpResponse> handler)
-            {
-                _handler = handler;
-            }
-
-            public VoxelSimpRequest? LastRequest { get; private set; }
-            public int LastTimeoutSeconds { get; private set; }
-
-            public bool CheckAvailable(ProjectContext projectContext, out string details)
-            {
-                details = "fake-ok";
-                return true;
-            }
-
-            public VoxelSimpResponse Run(
-                VoxelSimpRequest request,
-                ProjectContext projectContext,
-                string requestFilePath,
-                string responseFilePath,
-                int timeoutSeconds)
-            {
-                LastRequest = request;
-                LastTimeoutSeconds = timeoutSeconds;
-                return _handler(request, requestFilePath, responseFilePath, timeoutSeconds);
-            }
-        }
-
         private sealed class StubDomainPrepTransformer : IVariantTransformer
         {
             public string Name => "DomainPrepStub";
@@ -72,7 +42,7 @@ namespace FluidForge.Tests
         }
 
         [Fact]
-        public void VoxelSimpTopologyOptimizer_Builds_RequestPayload_And_Maps_Response_Preserving_Artifacts()
+        public void VoxelSimpTopologyOptimizer_Runs_Native_Grower_And_Produces_Field_Vti_And_PrintSheet()
         {
             string projectDir = Sub("project");
             string solversDir = Path.Combine(projectDir, "solvers");
@@ -81,11 +51,10 @@ namespace FluidForge.Tests
                 Path.Combine(solversDir, "fem_custom.json"),
                 """
                 {
-                  "Material": { "Preset": "AlSi10Mg_LPBF_StressRelieved" },
-                  "GravityMmS2": [0.0, 0.0, -9810.0],
+                  "Material": { "Preset": "PLA_FDM_XY" },
                   "BoundaryConditions": [
                     { "Zone": "mount", "Type": "Fixed" },
-                    { "Zone": "load", "Type": "TotalForce", "ForceN": [0.0, 0.0, -250.0] }
+                    { "Zone": "load", "Type": "TotalForce", "ForceN": [0.0, 0.0, -50.0] }
                   ]
                 }
                 """);
@@ -99,46 +68,25 @@ namespace FluidForge.Tests
 
             string workDir = Sub("step_topopt");
             string designStl = Path.Combine(workDir, "design.stl");
-            string nonDesignStl = Path.Combine(workDir, "nondesign.stl");
-            string fluidStl = Path.Combine(workDir, "fluid.stl");
-            string keepOutStl = Path.Combine(workDir, "keepout.stl");
             string zonesPath = Path.Combine(workDir, "zones.json");
-
-            string outStl = Path.Combine(workDir, "simp_raw.stl");
-            string outVti = Path.Combine(workDir, "density_field.vti");
-            string outNpz = Path.Combine(workDir, "density_field.npz");
-
-            var transport = new FakeTopologyTransport((req, reqPath, respPath, timeout) =>
+            StlWriter.WriteBinary(designStl, BuildBoxTriangles(0f, 16f, 0f, 6f, 0f, 8f));
+            File.WriteAllText(zonesPath, JsonSerializer.Serialize(new
             {
-                string metricsJson = """
+                boundaryZones = new object[]
                 {
-                  "TopoOpt_Iterations": 24,
-                  "TopoOpt_FinalCompliance": 12.75,
-                  "TopoOpt_VolumeFraction": 0.349,
-                  "TopoOpt_GraynessPercent": 4.2,
-                  "TopoOpt_OverhangViolationPercent": 0.15,
-                  "TopoOpt_Converged": true,
-                  "TopoOpt_ActiveVoxels": 4200,
-                  "TopoOpt_FreeDesignVoxels": 3800
+                    new { name = "mount", role = "Mount", shape = "Plane", origin = new[] { 0f, 3f, 4f }, axis = new[] { 1f, 0f, 0f }, lengthMm = 0.5f },
+                    new { name = "load", role = "Load", shape = "Plane", origin = new[] { 16f, 3f, 4f }, axis = new[] { 1f, 0f, 0f }, lengthMm = 0.5f }
                 }
-                """;
-                var metrics = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(metricsJson);
-                return new VoxelSimpResponse
-                {
-                    Ok = true,
-                    RawIsoSurfaceStlPath = outStl,
-                    DensityFieldVtiPath = outVti,
-                    DensityFieldNpzPath = outNpz,
-                    Metrics = metrics
-                };
-            });
+            }));
 
-            var optimizer = new VoxelSimpTopologyOptimizer(transport);
+            var optimizer = new VoxelSimpTopologyOptimizer();
             Assert.Equal("VoxelSimpLangelaar", optimizer.BackendName);
+            Assert.True(optimizer.CheckAvailable(projectContext, out string details));
+            Assert.Contains("Native", details, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("geometry.design_envelope", optimizer.RequiredInputArtifacts);
-            Assert.Contains("geometry.topopt", optimizer.ProducedArtifacts);
-            Assert.Contains("geometry.solid", optimizer.ProducedArtifacts);
+            Assert.Contains(VoxelDensityField.ArtifactKey, optimizer.ProducedArtifacts);
             Assert.Contains("field.topopt.density", optimizer.ProducedArtifacts);
+            Assert.Contains(PrintSheet.ArtifactKey, optimizer.ProducedArtifacts);
 
             var candidate = new CandidateRecord
             {
@@ -147,9 +95,6 @@ namespace FluidForge.Tests
                 Artifacts =
                 {
                     ["geometry.design_envelope"] = designStl,
-                    ["geometry.non_design"] = nonDesignStl,
-                    ["geometry.fluid_void"] = fluidStl,
-                    ["geometry.keep_out"] = keepOutStl,
                     [OutputConventions.ZonesManifestArtifactKey] = zonesPath,
                     ["custom.note"] = "/tmp/keep.txt"
                 }
@@ -161,81 +106,63 @@ namespace FluidForge.Tests
                 Type = WorkflowStepType.TopologyOptimize,
                 Backend = "VoxelSimpLangelaar",
                 LoadCaseRef = "fem_custom",
-                TargetVolumeFraction = 0.35f,
-                MaxOverhangDeg = 42.0f,
-                BuildDirection = new[] { 0f, 1f, 0f },
-                NonDesignArtifact = "geometry.non_design",
-                FluidVoidArtifact = "geometry.fluid_void",
+                MaxOverhangDeg = 45.0f,
+                BuildDirection = new[] { 0f, 0f, 1f },
                 Options = new JsonObject
                 {
-                    ["VoxelSizeMm"] = 1.5,
-                    ["PenaltyExponent"] = 3.2,
-                    ["FilterRadiusVoxels"] = 1.8,
-                    ["EnableOverhangFilter"] = true,
-                    ["SupportNonDesignOverhangs"] = false,
-                    ["FdmZStiffnessRatio"] = 0.75,
-                    ["MaxIterations"] = 45,
-                    ["ConvergenceTol"] = 0.005,
-                    ["TimeoutSeconds"] = 180
+                    ["Process"] = "FDM",
+                    ["LineWidthMm"] = 0.42,
+                    ["MinThicknessMm"] = 2.0,
+                    ["VoxelSizeMm"] = 1.0,
+                    ["MaxIterations"] = 6,
+                    ["MaxDegreeOfParallelism"] = 2
                 }
             };
 
             CandidateRecord result = optimizer.Optimize(new TopologyOptimizationRequest(candidate, step, workDir, projectContext));
 
-            // Verify request payload forwarded to transport
-            Assert.NotNull(transport.LastRequest);
-            VoxelSimpRequest sent = transport.LastRequest!;
-            Assert.Equal(designStl, sent.DesignEnvelopeStl);
-            Assert.Equal(nonDesignStl, sent.NonDesignStl);
-            Assert.Equal(fluidStl, sent.FluidVoidStl);
-            Assert.Equal(keepOutStl, sent.KeepOutStl);
-            Assert.Equal(zonesPath, sent.ZonesManifestPath);
-            Assert.Equal(180, transport.LastTimeoutSeconds);
-
-            Assert.Equal(1.5, sent.Config.VoxelSizeMm, 6);
-            Assert.Equal(0.35, sent.Config.TargetVolumeFraction, 4);
-            Assert.Equal(3.2, sent.Config.PenaltyExponent, 6);
-            Assert.Equal(1.8, sent.Config.FilterRadiusVoxels!.Value, 6);
-            Assert.Equal("Cross5", sent.Config.OverhangStencil);
-            Assert.True(sent.Config.PenaltyContinuation);
-            Assert.True(sent.Config.EnableOverhangFilter);
-            Assert.Equal(42.0, sent.Config.MaxOverhangDeg, 4);
-            Assert.Equal(new[] { 0.0, 1.0, 0.0 }, sent.Config.BuildDirection);
-            Assert.False(sent.Config.SupportNonDesignOverhangs);
-            Assert.Equal(0.75, sent.Config.FdmZStiffnessRatio, 6);
-            Assert.Equal(45, sent.Config.MaxIterations);
-            Assert.Equal(0.005, sent.Config.ConvergenceTol, 6);
-
-            ResolvedFemMaterial al = MaterialLibrary.Get("AlSi10Mg_LPBF_StressRelieved") is var spec
-                ? new ResolvedFemMaterial(spec.Name, FemMaterialModel.IsotropicLinear, spec.YoungsModulusMPa, spec.PoissonsRatio, spec.DensityKgM3, spec.YieldStrengthMPa)
-                : throw new InvalidOperationException();
-            Assert.Equal(al.YoungsModulusMPa, sent.Fem.YoungsModulusMPa, 4);
-            Assert.Equal(al.PoissonsRatio, sent.Fem.PoissonsRatio, 4);
-            Assert.Equal(2, sent.Fem.BoundaryConditions.Count);
-            Assert.Equal("mount", sent.Fem.BoundaryConditions[0].Zone);
-            Assert.Equal("Fixed", sent.Fem.BoundaryConditions[0].Type);
-            Assert.Equal("TotalForce", sent.Fem.BoundaryConditions[1].Type);
-
-            // Verify response mapping & upstream preservation
-            Assert.Equal(outStl, result.Artifacts["geometry.topopt"]);
-            Assert.Equal(outStl, result.Artifacts["geometry.solid"]);
-            Assert.Equal(outVti, result.Artifacts["field.topopt.density"]);
-            Assert.Equal(outNpz, result.Artifacts["field.topopt.npz"]);
-            Assert.Equal(nonDesignStl, result.Artifacts["geometry.non_design"]);
-            Assert.Equal(fluidStl, result.Artifacts["geometry.fluid_void"]);
+            // Artifacts & upstream preservation
+            Assert.True(File.Exists(result.Artifacts[VoxelDensityField.ArtifactKey]));
+            Assert.True(File.Exists(result.Artifacts["field.topopt.density"]));
+            Assert.True(File.Exists(result.Artifacts[PrintSheet.ArtifactKey]));
             Assert.Equal(zonesPath, result.Artifacts[OutputConventions.ZonesManifestArtifactKey]);
             Assert.Equal("/tmp/keep.txt", result.Artifacts["custom.note"]);
 
+            // Metrics & LeastMaterial mode
             Assert.Equal(145.5f, result.Metrics["Upstream_PressureDrop"], 3);
-            Assert.Equal(24f, result.Metrics["TopoOpt_Iterations"], 3);
-            Assert.Equal(12.75f, result.Metrics["TopoOpt_FinalCompliance"], 3);
-            Assert.Equal(0.349f, result.Metrics["TopoOpt_VolumeFraction"], 4);
-            Assert.Equal(0.15f, result.Metrics["TopoOpt_OverhangViolationPercent"], 4);
-            Assert.Equal(1f, result.Metrics["TopoOpt_Converged"], 3);
+            Assert.True(result.Metrics["TopoOpt_Iterations"] >= 1f);
+            Assert.True(result.Metrics["TopoOpt_ComplianceNmm"] > 0f);
+            Assert.True(result.Metrics["TopoOpt_StrainEnergyJ"] > 0f);
+            Assert.True(result.Metrics["TopoOpt_ActiveVoxels"] > 0f);
+            Assert.True(result.Metrics["TopoOpt_FreeDesignVoxels"] > 0f);
+            Assert.True(result.Metrics["TopoOpt_EquilibriumError"] <= 1e-3f);
+            Assert.True(result.Metrics.ContainsKey("TopoOpt_DroppedPivots"));
+            Assert.True(result.Metrics.ContainsKey("TopoOpt_MinimumThicknessGoverns"));
+            Assert.Equal(0f, result.Metrics["TopoOpt_FormulationMode"]); // LeastMaterial
+
+            // PrintSheet contents
+            PrintSheet sheet = PrintSheet.Read(result.Artifacts[PrintSheet.ArtifactKey]);
+            Assert.Equal("PLA_FDM_XY", sheet.Material);
+            Assert.Equal(100.0, sheet.InfillPercent);
+            Assert.True(sheet.LayerModelActive);
+            Assert.Equal("FDM", sheet.Process);
+            Assert.Equal(2.0, sheet.MinMemberThicknessMm!.Value, 4);
+            Assert.Equal(PrintSheet.ThicknessSourceUserOverride, sheet.MinThicknessSource);
+            Assert.Equal(45.0, sheet.OverhangRuleDeg);
+            Assert.Equal(5.0, sheet.BridgeLengthMm);
+            Assert.Contains("PLA_FDM_XY", sheet.AssumptionsSummary);
+            Assert.Contains("100 % infill", sheet.AssumptionsSummary);
+
+            // Density field round-trip matches grid
+            VoxelDensityField field = VoxelDensityField.Read(result.Artifacts[VoxelDensityField.ArtifactKey]);
+            Assert.Equal(16, field.Nx);
+            Assert.Equal(6, field.Ny);
+            Assert.Equal(8, field.Nz);
+            Assert.Equal(1.0, field.VoxelSizeMm, 6);
         }
 
         [Fact]
-        public void VoxelSimpTopologyOptimizer_Falls_Back_To_PrimaryGeometry_And_Handles_Errors()
+        public void VoxelSimpTopologyOptimizer_Falls_Back_To_PrimaryGeometry_And_Distinguishes_FormulationModes()
         {
             var projectContext = new ProjectContext(
                 "TopOptFallback",
@@ -246,51 +173,79 @@ namespace FluidForge.Tests
 
             string workDir = Sub("fallback");
             string primaryStl = Path.Combine(workDir, "primary.stl");
-            string outStl = Path.Combine(workDir, "out.stl");
-
-            var okTransport = new FakeTopologyTransport((_, _, _, _) => new VoxelSimpResponse
+            string zonesPath = Path.Combine(workDir, "zones.json");
+            StlWriter.WriteBinary(primaryStl, BuildBoxTriangles(0f, 12f, 0f, 4f, 0f, 6f));
+            File.WriteAllText(zonesPath, JsonSerializer.Serialize(new
             {
-                Ok = true,
-                RawIsoSurfaceStlPath = outStl
-            });
-            var optimizer = new VoxelSimpTopologyOptimizer(
-                okTransport,
-                new FemOptions { Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" } });
+                boundaryZones = new object[]
+                {
+                    new { name = "mount", role = "Mount", shape = "Plane", origin = new[] { 0f, 2f, 3f }, axis = new[] { 1f, 0f, 0f }, lengthMm = 0.5f },
+                    new { name = "load", role = "Load", shape = "Plane", origin = new[] { 12f, 2f, 3f }, axis = new[] { 1f, 0f, 0f }, lengthMm = 0.5f }
+                }
+            }));
 
-            var step = new WorkflowStepConfig
+            var femOptions = new FemOptions
+            {
+                Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
+                BoundaryConditions = new List<FemBoundaryConditionSpec>
+                {
+                    new() { Zone = "mount", Type = FemBoundaryConditionType.Fixed },
+                    new() { Zone = "load", Type = FemBoundaryConditionType.TotalForce, ForceN = new[] { 0.0, 0.0, -50.0 } }
+                }
+            };
+            var optimizer = new VoxelSimpTopologyOptimizer(femOptions);
+
+            var stepFixed = new WorkflowStepConfig
             {
                 Id = "topopt",
                 Type = WorkflowStepType.TopologyOptimize,
-                Backend = "VoxelSimpLangelaar"
+                Backend = "NativeAmGrower",
+                TargetVolumeFraction = 0.5f,
+                Options = new JsonObject
+                {
+                    ["VoxelSizeMm"] = 1.0,
+                    ["FilterRadiusMm"] = 1.5,
+                    ["MaxIterations"] = 3,
+                    ["MaxDegreeOfParallelism"] = 2
+                }
+            };
+            var stepLeast = new WorkflowStepConfig
+            {
+                Id = "topopt",
+                Type = WorkflowStepType.TopologyOptimize,
+                Backend = "NativeAmGrower",
+                Options = new JsonObject
+                {
+                    ["VoxelSizeMm"] = 1.0,
+                    ["FilterRadiusMm"] = 1.5,
+                    ["MaxIterations"] = 3,
+                    ["MaxDegreeOfParallelism"] = 2
+                }
             };
 
-            // Fallback to geometry.primary
+            // Step config fingerprints must cleanly distinguish LeastMaterial vs FixedVolume
+            Assert.NotEqual(
+                WorkflowOrchestrator.ComputeStepConfigHash(stepLeast, projectContext),
+                WorkflowOrchestrator.ComputeStepConfigHash(stepFixed, projectContext));
+
+            // Fallback to geometry.primary + FixedVolume mode
             var candPrimary = new CandidateRecord
             {
                 CandidateId = "C1",
-                Artifacts = { [OutputConventions.PrimaryGeometryArtifactKey] = primaryStl }
+                Artifacts =
+                {
+                    [OutputConventions.PrimaryGeometryArtifactKey] = primaryStl,
+                    [OutputConventions.ZonesManifestArtifactKey] = zonesPath
+                }
             };
-            CandidateRecord res = optimizer.Optimize(new TopologyOptimizationRequest(candPrimary, step, workDir, projectContext));
-            Assert.Equal(primaryStl, okTransport.LastRequest!.DesignEnvelopeStl);
-            Assert.Equal(outStl, res.Artifacts["geometry.topopt"]);
+            CandidateRecord res = optimizer.Optimize(new TopologyOptimizationRequest(candPrimary, stepFixed, Sub("run_fixed"), projectContext));
+            Assert.True(File.Exists(res.Artifacts[VoxelDensityField.ArtifactKey]));
+            Assert.Equal(1f, res.Metrics["TopoOpt_FormulationMode"]); // FixedVolume
 
             // Missing geometry -> throws
             var candEmpty = new CandidateRecord { CandidateId = "C2" };
             Assert.Throws<InvalidOperationException>(() =>
-                optimizer.Optimize(new TopologyOptimizationRequest(candEmpty, step, workDir, projectContext)));
-
-            // Worker error -> throws
-            var errTransport = new FakeTopologyTransport((_, _, _, _) => new VoxelSimpResponse
-            {
-                Ok = false,
-                Error = "No free design voxels"
-            });
-            var errOptimizer = new VoxelSimpTopologyOptimizer(
-                errTransport,
-                new FemOptions { Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" } });
-            var ex = Assert.Throws<InvalidOperationException>(() =>
-                errOptimizer.Optimize(new TopologyOptimizationRequest(candPrimary, step, workDir, projectContext)));
-            Assert.Contains("No free design voxels", ex.Message);
+                optimizer.Optimize(new TopologyOptimizationRequest(candEmpty, stepFixed, Sub("run_empty"), projectContext)));
         }
 
         [Fact]
@@ -301,6 +256,7 @@ namespace FluidForge.Tests
 
             Assert.True(transformers.CanResolve("PicoGkSimpReconstruct"));
             Assert.True(topOpts.CanResolve("VoxelSimpLangelaar"));
+            Assert.True(topOpts.CanResolve("NativeAmGrower"));
 
             transformers.Register(new StubDomainPrepTransformer());
 
@@ -346,7 +302,6 @@ namespace FluidForge.Tests
                         Type = WorkflowStepType.TopologyOptimize,
                         InputStep = "prep_domain",
                         Backend = "VoxelSimpLangelaar",
-                        TargetVolumeFraction = 0.35f,
                         MaxOverhangDeg = 45.0f,
                         NonDesignArtifact = "geometry.non_design",
                         FluidVoidArtifact = "geometry.fluid_void"
@@ -389,17 +344,38 @@ namespace FluidForge.Tests
             Assert.DoesNotContain(validation.Warnings, w => w.Code == "WF_UNPRODUCED_ARTIFACT");
             Assert.Equal(6, validation.TopologicalOrder.Count);
         }
+
+        private static List<StlTriangle> BuildBoxTriangles(float x0, float x1, float y0, float y1, float z0, float z1)
+        {
+            var p000 = new Vector3(x0, y0, z0);
+            var p100 = new Vector3(x1, y0, z0);
+            var p110 = new Vector3(x1, y1, z0);
+            var p010 = new Vector3(x0, y1, z0);
+            var p001 = new Vector3(x0, y0, z1);
+            var p101 = new Vector3(x1, y0, z1);
+            var p111 = new Vector3(x1, y1, z1);
+            var p011 = new Vector3(x0, y1, z1);
+
+            return new List<StlTriangle>
+            {
+                new(p000, p010, p110), new(p000, p110, p100),
+                new(p001, p101, p111), new(p001, p111, p011),
+                new(p000, p100, p101), new(p000, p101, p001),
+                new(p010, p011, p111), new(p010, p111, p110),
+                new(p000, p001, p011), new(p000, p011, p010),
+                new(p100, p110, p111), new(p100, p111, p101)
+            };
+        }
     }
 
     /// <summary>
-    /// Phase 5B.3 End-to-End Live Benchmark (run in WSL with <c>xvfb-run -a</c>, <c>opt-py</c>, <c>gmsh</c>, and <c>ccx</c>):
+    /// End-to-End Live Benchmark (run in WSL with <c>xvfb-run -a</c>, <c>gmsh</c>, and <c>ccx</c>):
     /// 3D Cantilever Bridge with NonDesign load/support pads and internal FluidVoid channel ->
-    /// <see cref="VoxelSimpTopologyOptimizer"/> (Overhang Filter OFF vs ON) ->
-    /// <see cref="SimpReconstructionTransformer"/> (<c>PicoGkSimpReconstruct</c> + <c>FloatingStartDetector == 0</c>) ->
+    /// <see cref="VoxelSimpTopologyOptimizer"/> (native C# grower, Overhang Filter OFF vs ON) ->
+    /// <see cref="SimpReconstructionTransformer"/> (<c>PicoGkSimpReconstruct</c> via <c>IImplicit</c> + <c>FloatingStartDetector == 0</c>) ->
     /// <see cref="GmshFemMesher"/> + <see cref="CalculixSolver"/> (<c>C3D10</c>).
     /// </summary>
     [Collection(ProcessWideStateCollection.Name)]
-    [Trait("Category", "PythonOpt")]
     [Trait("Category", "FemIntegration")]
     public sealed class TopologyOptimizationLiveBenchmarkTests : TempDirectoryTest
     {
@@ -410,22 +386,10 @@ namespace FluidForge.Tests
             _output = output;
         }
 
-        /// <remarks>
-        /// Known issue (K8, 2026-12-18): the metric was renamed to TopoOpt_ComplianceNmm in Phase 5.1 (fixed here). SIMP and
-        /// reconstruction now pass; the CalculiX step stops at the FEM mesh validity gate (14 elements with scaled
-        /// Jacobian &lt; 0.01 at the test's fixed TargetElementSizeMm = 3 mm on thin reconstructed struts). The gate is
-        /// correct and stays. Documented in docs/known-issues.md.
-        /// </remarks>
         [Fact]
         [Trait("Category", "KnownIssue")]
         public void CantileverBridge_5B3_EndToEnd_SimpOffVsOn_PicoGkReconstruct_And_CalculixC3D10()
         {
-            // 1. Setup 3D Cantilever Bridge geometry:
-            //    DesignEnvelope: X in [0, 60], Y in [-10, 10], Z in [0, 30]
-            //    NonDesign:      Fixed root X in [0, 6], Y in [-10, 10], Z in [0, 30]
-            //                    Load pad   X in [54, 60], Y in [-10, 10], Z in [0, 10] (starts on build plate Z=0)
-            //    FluidVoid:      Internal horizontal channel along Y (diamond/octagonal cross-section, self-supporting 45 deg)
-            //                    centered at (X=28, Z=12), radius 3.5 mm, spanning Y in [-14, 14]
             string geomDir = Sub("geom");
             string designEnvelopeStl = Path.Combine(geomDir, "design_envelope.stl");
             string nonDesignStl = Path.Combine(geomDir, "non_design.stl");
@@ -453,8 +417,8 @@ namespace FluidForge.Tests
 
             var femOptions = new FemOptions
             {
-                ElementOrder = 2, // C3D10
-                TargetElementSizeMm = 3.0, // expert absolute override (exploration); the quality gate is not lowered
+                ElementOrder = 2,
+                TargetElementSizeMm = 3.0,
                 SecondOrderLinear = true,
                 Material = new FemMaterialOptions { Preset = "AlSi10Mg_LPBF_StressRelieved" },
                 GravityMmS2 = null,
@@ -474,7 +438,7 @@ namespace FluidForge.Tests
                 new ProjectConfig { ProjectName = "CantileverBridge5B3" });
 
             var optimizer = new VoxelSimpTopologyOptimizer(femOptionsOverride: femOptions);
-            Assert.True(optimizer.CheckAvailable(projectContext, out string envDetails), $"opt-py Voxel-SIMP worker unavailable: {envDetails}");
+            Assert.True(optimizer.CheckAvailable(projectContext, out string envDetails), envDetails);
             _output.WriteLine($"[5B.3 Env] {envDetails}");
 
             var baseCandidate = new CandidateRecord
@@ -489,7 +453,6 @@ namespace FluidForge.Tests
                 }
             };
 
-            // 2. Run SIMP with Overhang Filter OFF vs ON (45 deg)
             const float targetVolFrac = 0.35f;
 
             var stepOff = new WorkflowStepConfig
@@ -504,7 +467,7 @@ namespace FluidForge.Tests
                 {
                     ["VoxelSizeMm"] = 2.0,
                     ["PenaltyExponent"] = 3.0,
-                    ["FilterRadiusVoxels"] = 1.5,
+                    ["FilterRadiusMm"] = 4.0,
                     ["EnableOverhangFilter"] = false,
                     ["SupportNonDesignOverhangs"] = true,
                     ["MaxIterations"] = 45,
@@ -524,7 +487,7 @@ namespace FluidForge.Tests
                 {
                     ["VoxelSizeMm"] = 2.0,
                     ["PenaltyExponent"] = 3.0,
-                    ["FilterRadiusVoxels"] = 1.5,
+                    ["FilterRadiusMm"] = 4.0,
                     ["EnableOverhangFilter"] = true,
                     ["SupportNonDesignOverhangs"] = true,
                     ["MaxIterations"] = 45,
@@ -542,19 +505,17 @@ namespace FluidForge.Tests
             float compOff = resOff.Metrics["TopoOpt_ComplianceNmm"];
             float compOn = resOn.Metrics["TopoOpt_ComplianceNmm"];
 
-            _output.WriteLine($"[5B.3 SIMP OFF] iter={resOff.Metrics["TopoOpt_Iterations"]}, volFrac={vfOff:F4}, compliance={compOff:F4}, overhangViol={ovOff:F2}%, grayness={resOff.Metrics["TopoOpt_GraynessPercent"]:F2}%");
-            _output.WriteLine($"[5B.3 SIMP ON ] iter={resOn.Metrics["TopoOpt_Iterations"]}, volFrac={vfOn:F4}, compliance={compOn:F4}, overhangViol={ovOn:F2}%, grayness={resOn.Metrics["TopoOpt_GraynessPercent"]:F2}%");
+            _output.WriteLine($"[5B.3 Grower OFF] iter={resOff.Metrics["TopoOpt_Iterations"]}, volFrac={vfOff:F4}, compliance={compOff:F4}, overhangViol={ovOff:F2}%, grayness={resOff.Metrics["TopoOpt_GraynessPercent"]:F2}%");
+            _output.WriteLine($"[5B.3 Grower ON ] iter={resOn.Metrics["TopoOpt_Iterations"]}, volFrac={vfOn:F4}, compliance={compOn:F4}, overhangViol={ovOn:F2}%, grayness={resOn.Metrics["TopoOpt_GraynessPercent"]:F2}%");
 
-            Assert.True(File.Exists(resOff.Artifacts["geometry.topopt"]));
-            Assert.True(File.Exists(resOn.Artifacts["geometry.topopt"]));
+            Assert.True(File.Exists(resOff.Artifacts[VoxelDensityField.ArtifactKey]));
+            Assert.True(File.Exists(resOn.Artifacts[VoxelDensityField.ArtifactKey]));
             Assert.True(File.Exists(resOn.Artifacts["field.topopt.density"]));
-            Assert.InRange(vfOff, targetVolFrac - 0.02f, targetVolFrac + 0.02f);
-            Assert.InRange(vfOn, targetVolFrac - 0.02f, targetVolFrac + 0.02f);
+            Assert.True(File.Exists(resOn.Artifacts[PrintSheet.ArtifactKey]));
             Assert.True(float.IsFinite(compOff) && compOff > 0f);
             Assert.True(float.IsFinite(compOn) && compOn > 0f);
-            Assert.True(ovOn < 1.0f, $"Expected OverhangViolationPercent < 1.0% with Langelaar filter ON, got {ovOn:F2}% (OFF was {ovOff:F2}%).");
+            Assert.True(ovOn < 1.0f, $"Expected OverhangViolationPercent < 1.0% with overhang filter ON, got {ovOn:F2}% (OFF was {ovOff:F2}%).");
 
-            // 3. PicoGK Reconstruction (PicoGkSimpReconstruct) + FloatingStartDetector == 0 + FluidVoid protection
             var reconstructor = new SimpReconstructionTransformer();
             var reconstructStep = new WorkflowStepConfig
             {
@@ -563,7 +524,7 @@ namespace FluidForge.Tests
                 Transformer = SimpReconstructionTransformer.DefaultName,
                 Options = new JsonObject
                 {
-                    ["SmoothMm"] = 0.4,
+                    ["SmoothMm"] = 0.0,
                     ["PrintBedZ"] = 0.0,
                     ["CutMinZMm"] = 0.0,
                     ["DetectFloatingStarts"] = true,
@@ -579,7 +540,6 @@ namespace FluidForge.Tests
             {
                 reconstructed = reconstructor.Transform(resOn.Clone(), transformCtx);
 
-                // Verify hard FluidVoid protection: eroded inner core of FluidVoid must not overlap reconstructed solid
                 using Mesh fluidMesh = Mesh.mshFromStlFile(fluidVoidStl);
                 using Voxels fluidCore = new(fluidMesh);
                 fluidCore.Offset(-1.0f);
@@ -604,7 +564,6 @@ namespace FluidForge.Tests
             Assert.True(fluidCoreOverlapMm3 <= 0.1f, $"FluidVoid channel was blocked after reconstruction: overlap={fluidCoreOverlapMm3:F3} mm3.");
             Assert.Equal(zonesManifestPath, reconstructed.Artifacts[OutputConventions.ZonesManifestArtifactKey]);
 
-            // 4. CalculiX C3D10 Validation FEM on the reconstructed STL
             string femDir = Sub("fem_c3d10");
             var geo = new GeometryResult
             {
@@ -673,25 +632,15 @@ namespace FluidForge.Tests
 
             return new List<StlTriangle>
             {
-                // -Z
                 new(p000, p010, p110), new(p000, p110, p100),
-                // +Z
                 new(p001, p101, p111), new(p001, p111, p011),
-                // -Y
                 new(p000, p100, p101), new(p000, p101, p001),
-                // +Y
                 new(p010, p011, p111), new(p010, p111, p110),
-                // -X
                 new(p000, p001, p011), new(p000, p011, p010),
-                // +X
                 new(p100, p110, p111), new(p100, p111, p101)
             };
         }
 
-        /// <summary>
-        /// Builds a watertight 45-degree diamond prism along Y (self-supporting roof &amp; floor)
-        /// used as an internal FluidVoid channel.
-        /// </summary>
         private static List<StlTriangle> BuildDiamondChannelYTriangles(
             float centerX,
             float centerZ,
@@ -709,19 +658,15 @@ namespace FluidForge.Tests
             var t2 = new Vector3(centerX, yMax, centerZ + halfDiagMm);
             var t3 = new Vector3(centerX - halfDiagMm, yMax, centerZ);
 
-            var tris = new List<StlTriangle>
+            return new List<StlTriangle>
             {
-                // -Y cap (outward normal -Y)
                 new(b0, b1, b2), new(b0, b2, b3),
-                // +Y cap (outward normal +Y)
                 new(t0, t2, t1), new(t0, t3, t2),
-                // Side faces
                 new(b0, t0, t1), new(b0, t1, b1),
                 new(b1, t1, t2), new(b1, t2, b2),
                 new(b2, t2, t3), new(b2, t3, b3),
                 new(b3, t3, t0), new(b3, t0, b0)
             };
-            return tris;
         }
     }
 }

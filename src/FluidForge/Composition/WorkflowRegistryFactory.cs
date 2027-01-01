@@ -24,12 +24,14 @@ namespace FluidForge.Composition
 
         /// <summary>
         /// Creates a <see cref="TopologyOptimizerRegistry"/> pre-registered with built-in topology
-        /// optimization backends (including <c>VoxelSimpLangelaar</c>).
+        /// optimization backends (<c>VoxelSimpLangelaar</c> and alias <c>NativeAmGrower</c>).
         /// </summary>
         public static TopologyOptimizerRegistry CreateDefaultTopologyOptimizers()
         {
             var registry = new TopologyOptimizerRegistry();
-            registry.Register(new VoxelSimpTopologyOptimizer());
+            var grower = new VoxelSimpTopologyOptimizer();
+            registry.Register(grower);
+            registry.Register(VoxelSimpTopologyOptimizer.NativeBackendAlias, _ => grower);
             return registry;
         }
     }

@@ -402,11 +402,12 @@
         "Model": {
           "type": "string",
           "enum": [
+            "Auto",
             "IsotropicLinear",
             "OrthotropicFdm",
             "Plasticity"
           ],
-          "default": "IsotropicLinear"
+          "default": "Auto"
         },
         "Name": {
           "type": "string"

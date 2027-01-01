@@ -77,14 +77,14 @@ namespace FluidForge.Tests
         }
 
         [Fact]
-        public void DiscoverAll_Finds_Exactly_The_Three_Worker_Manifests()
+        public void DiscoverAll_Finds_Exactly_The_Two_Worker_Manifests()
         {
             IReadOnlyList<WorkerManifest> manifests = WorkerManifest.DiscoverAll(RepoRoot);
 
-            Assert.Equal(3, manifests.Count);
+            Assert.Equal(2, manifests.Count);
             HashSet<string> names = manifests.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
             Assert.Equal(
-                new[] { "botorch_worker", "pymoo_worker", "voxel_simp_langelaar" }.ToHashSet(StringComparer.Ordinal),
+                new[] { "botorch_worker", "pymoo_worker" }.ToHashSet(StringComparer.Ordinal),
                 names);
         }
 
@@ -112,10 +112,6 @@ namespace FluidForge.Tests
             Assert.Equal("optimizer", byName["pymoo_worker"].Kind);
             Assert.Equal("status_ok", byName["pymoo_worker"].Cli.CheckResponseStyle);
             Assert.Equal("scripts/optimizers/pymoo_worker.py", byName["pymoo_worker"].Entrypoint);
-
-            Assert.Equal("topology", byName["voxel_simp_langelaar"].Kind);
-            Assert.Equal("bool_ok", byName["voxel_simp_langelaar"].Cli.CheckResponseStyle);
-            Assert.Equal("scripts/topology/voxel_simp_langelaar.py", byName["voxel_simp_langelaar"].Entrypoint);
         }
 
         [Fact]

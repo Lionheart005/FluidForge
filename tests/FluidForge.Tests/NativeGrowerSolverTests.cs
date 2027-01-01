@@ -19,6 +19,7 @@ namespace FluidForge.Tests
     /// The CalculiX comparison runs in category <c>FemIntegration</c> (needs gmsh + ccx), the 0.6 mm thin frame in
     /// <c>Performance</c>.
     /// </summary>
+    [Collection("NativeGrower")]
     public sealed class NativeGrowerSolverTests
     {
         private const string Metal = "AlSi10Mg_LPBF_StressRelieved";

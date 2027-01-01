@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
-import type { ResultsImage, ResultsSummary } from "../../shared/types";
+import type { PrintSheet, ResultsImage, ResultsSummary } from "../../shared/types";
 import { fmt, qs, resultImageUrl, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { Empty, ErrorLine, KV, Markdown, Marker, Panel, type Tone } from "../ui";
@@ -16,6 +16,24 @@ const duration = (sec: number | null) => {
 };
 const stamp = (iso: string | null | undefined) => (iso ? iso.replace("T", " ").replace("Z", " UTC").slice(0, 20) : "—");
 
+const THICKNESS_SOURCE_LABEL: Record<string, string> = {
+  Printer: "Printer",
+  UserOverride: "User override",
+  PartScaleFallback: "Part-scale fallback"
+};
+
+function formatBuildDirection(ps: PrintSheet): string {
+  if (ps.buildDirectionLabel) return ps.buildDirectionLabel;
+  if (ps.buildDirection) return `[${ps.buildDirection.map(v => fmt(v)).join(", ")}]`;
+  return "—";
+}
+
+function formatMinThickness(ps: PrintSheet): string {
+  const src = ps.minThicknessSource ? (THICKNESS_SOURCE_LABEL[ps.minThicknessSource] ?? ps.minThicknessSource) : null;
+  if (ps.minMemberThicknessMm != null) return src ? `${fmt(ps.minMemberThicknessMm)} mm (${src})` : `${fmt(ps.minMemberThicknessMm)} mm`;
+  return src ?? "—";
+}
+
 /**
  * Results tab: the agent's summary of the project (design_summary.md first) next to the facts the files hold
  * (workflow steps and durations, evaluations, specification outcome) and the result images. Nothing is generated or
@@ -26,7 +44,7 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
   const res = useApi<ResultsSummary>(`/api/projects/${p}/results/summary${qs({ source: ctx.source === "local" ? null : ctx.source, t: String(ctx.overview?.runState ?? "") })}`);
   const [open, setOpen] = useState<ResultsImage | null>(null);
   const d = res.data;
-  const nothing = !!d && !d.summary && !d.workflow && !d.metrics.run && !d.metrics.spec && !d.metrics.summaryJson && d.images.length === 0;
+  const nothing = !!d && !d.summary && !d.workflow && !d.metrics.run && !d.metrics.spec && !d.metrics.summaryJson && !d.printSheet && d.images.length === 0;
   // 7.5.6: two columns from 1200 px on; the right column is resizable and remembered.
   const vw = useViewportWidth();
   const twoCols = vw >= 1200;
@@ -143,6 +161,36 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
                 )}
               </div>
             </Panel>
+
+            {d.printSheet && (
+              <Panel collapsible defaultOpen storageKey="ff.panel.results.printSheet" title="Print assumptions"
+                actions={<span className="mono text-xs text-fg-2">{d.printSheet.source ? `${d.printSheet.source} · ` : ""}print_sheet.json</span>}>
+                <div className="text-sm" data-testid="results-print-sheet">
+                  {d.printSheet.assumptionsSummary && (
+                    <p className="mb-2 border border-border bg-bg px-2.5 py-1.5 text-xs text-fg" data-testid="print-sheet-summary">
+                      {d.printSheet.assumptionsSummary}
+                    </p>
+                  )}
+                  <KV k="Material" v={d.printSheet.material ?? "—"} />
+                  <KV k="Infill" v={d.printSheet.infillPercent != null ? `${fmt(d.printSheet.infillPercent)} %` : "—"} />
+                  <KV k="Build direction" v={formatBuildDirection(d.printSheet)} />
+                  <KV k="Layer model" v={d.printSheet.layerModelActive == null ? "—" : d.printSheet.layerModelActive ? "Active (orthotropic)" : "Inactive"} mono={false} />
+                  <KV k="Thinnest member" v={formatMinThickness(d.printSheet)} />
+                  <KV k="Process" v={d.printSheet.process ?? "—"} />
+                  <KV k="Overhang rule" v={d.printSheet.overhangRuleDeg != null ? `${fmt(d.printSheet.overhangRuleDeg)} deg` : "—"} />
+                  <KV k="Bridge length" v={d.printSheet.bridgeLengthMm != null ? `${fmt(d.printSheet.bridgeLengthMm)} mm` : "—"} />
+                  {d.printSheet.splitPartNote && (
+                    <div className="mt-1.5 border-t border-border/60 pt-1.5 text-xs" data-testid="print-sheet-split-note">
+                      <div className="text-fg-2">Split-part note</div>
+                      <p className="mt-0.5 text-fg">{d.printSheet.splitPartNote}</p>
+                    </div>
+                  )}
+                  <p className="mono mt-1 text-xs text-fg-3">
+                    {d.printSheet.sourcePath}{d.printSheet.otherCount > 0 ? ` (+${d.printSheet.otherCount} other)` : ""}
+                  </p>
+                </div>
+              </Panel>
+            )}
           </div>
         </>
       )}

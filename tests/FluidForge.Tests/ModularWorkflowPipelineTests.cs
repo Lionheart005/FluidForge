@@ -1482,7 +1482,7 @@ namespace FluidForge.Tests
                 string topOptPath = Path.Combine(request.StepWorkingDirectory, $"{request.Candidate.CandidateId}_topopt.stl");
                 File.WriteAllText(topOptPath, "solid topopt\nendsolid topopt\n");
                 request.Candidate.Artifacts["geometry.topopt"] = topOptPath;
-                request.Candidate.Metrics["TopOptMassFraction"] = request.Step.TargetVolumeFraction;
+                request.Candidate.Metrics["TopOptMassFraction"] = request.Step.TargetVolumeFraction ?? 0.35f;
                 return request.Candidate;
             }
         }

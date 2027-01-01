@@ -1,425 +1,50 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using FluidForge.Core;
+using FluidForge.Core.ControlRoom;
 using FluidForge.Core.Workflow;
+using FluidForge.Solvers.Fem.Topology;
 
 namespace FluidForge.Solvers.Fem
 {
     /// <summary>
-    /// JSON request payload sent to <c>scripts/topology/voxel_simp_langelaar.py</c>.
-    /// </summary>
-    public sealed class VoxelSimpRequest
-    {
-        public string? DesignEnvelopeStl { get; set; }
-        public string? NonDesignStl { get; set; }
-        public string? FluidVoidStl { get; set; }
-        public string? KeepOutStl { get; set; }
-        public string? ZonesManifestPath { get; set; }
-        public VoxelSimpConfigPayload Config { get; set; } = new();
-        public VoxelSimpFemPayload Fem { get; set; } = new();
-    }
-
-    /// <summary>
-    /// SIMP and Langelaar overhang filter configuration block for the Python worker.
-    /// </summary>
-    public sealed class VoxelSimpConfigPayload
-    {
-        public double VoxelSizeMm { get; set; } = 2.0;
-        public double TargetVolumeFraction { get; set; } = 0.35;
-        public double PenaltyExponent { get; set; } = 3.0;
-        /// <summary>Physical density-filter radius in mm (minimum member size ~ 2 x radius). Null: worker default 1.5 x voxel size, with a warning.</summary>
-        public double? FilterRadiusMm { get; set; }
-        /// <summary>Deprecated: filter radius in voxels (makes the design depend on the voxel size). Converted by the worker with a warning.</summary>
-        public double? FilterRadiusVoxels { get; set; }
-        public bool EnableOverhangFilter { get; set; } = true;
-        /// <summary><c>Cross5</c> (Langelaar 2016 Eq. 1: element below + 4 face neighbours; 45 deg axial, 35.3 deg diagonal) or <c>Moore9</c> (54.7 deg diagonal).</summary>
-        public string OverhangStencil { get; set; } = "Cross5";
-        /// <summary>SIMP penalty continuation p: 1 -> PenaltyExponent in steps of 0.5.</summary>
-        public bool PenaltyContinuation { get; set; } = true;
-        public int ContinuationInterval { get; set; } = 10;
-        /// <summary><c>None</c> or <c>Heaviside</c> (tanh projection, beta doubled up to <see cref="BetaMax"/>).</summary>
-        public string Projection { get; set; } = "None";
-        public double BetaMax { get; set; } = 16.0;
-        public double MaxOverhangDeg { get; set; } = 45.0;
-        public double[] BuildDirection { get; set; } = new[] { 0.0, 0.0, 1.0 };
-        public bool SupportNonDesignOverhangs { get; set; } = true;
-        public double FdmZStiffnessRatio { get; set; } = 1.0;
-        public int MaxIterations { get; set; } = 60;
-        public double ConvergenceTol { get; set; } = 0.01;
-        public string OutputDir { get; set; } = ".";
-    }
-
-    /// <summary>
-    /// Structural material and boundary-condition block forwarded from <see cref="FemOptions"/>.
-    /// </summary>
-    public sealed class VoxelSimpFemPayload
-    {
-        public double YoungsModulusMPa { get; set; } = 2000.0;
-        public double PoissonsRatio { get; set; } = 0.3;
-        public double DensityTonMm3 { get; set; } = 1.2e-9;
-        public double[]? GravityMmS2 { get; set; }
-        public List<VoxelSimpBoundaryConditionPayload> BoundaryConditions { get; set; } = new();
-
-        /// <summary>
-        /// Load cases of a multi-load optimization (objective Σ w·c). Null or empty: one load case given by
-        /// <see cref="BoundaryConditions"/> and <see cref="GravityMmS2"/>; otherwise these two are ignored by the worker.
-        /// </summary>
-        public List<VoxelSimpLoadCasePayload>? LoadCases { get; set; }
-    }
-
-    /// <summary>
-    /// One load case of a multi-load optimization. All load cases must have identical displacement supports.
-    /// </summary>
-    public sealed class VoxelSimpLoadCasePayload
-    {
-        public string Name { get; set; } = "Default";
-        public double Weight { get; set; } = 1.0;
-        public List<VoxelSimpBoundaryConditionPayload> BoundaryConditions { get; set; } = new();
-        public double[]? GravityMmS2 { get; set; }
-    }
-
-    /// <summary>
-    /// Serialized boundary condition entry consumed by the Voxel-SIMP Python worker.
-    /// </summary>
-    public sealed class VoxelSimpBoundaryConditionPayload
-    {
-        public string Zone { get; set; } = "";
-        public string Type { get; set; } = "Fixed";
-        public double[]? ForceN { get; set; }
-        public double PressureMPa { get; set; }
-        public double[]? SlideNormal { get; set; }
-    }
-
-    /// <summary>
-    /// JSON response returned by <c>scripts/topology/voxel_simp_langelaar.py</c>.
-    /// </summary>
-    public sealed class VoxelSimpResponse
-    {
-        public bool Ok { get; set; }
-        public string? Error { get; set; }
-        public string? RawIsoSurfaceStlPath { get; set; }
-        public string? DensityFieldVtiPath { get; set; }
-        public string? DensityFieldNpzPath { get; set; }
-        public Dictionary<string, JsonElement>? Metrics { get; set; }
-
-        /// <summary>Objective Σ w·c over all load cases (N·mm); with one load case its compliance fᵀu.</summary>
-        public double? Compliance { get; set; }
-
-        /// <summary>Unweighted compliance fᵀu (N·mm) per load-case name.</summary>
-        [JsonPropertyName("load_case_compliances")]
-        public Dictionary<string, double>? LoadCaseCompliances { get; set; }
-        public List<string>? Warnings { get; set; }
-        public Dictionary<string, string>? VoxelizationPaths { get; set; }
-    }
-
-    /// <summary>
-    /// Transport abstraction for executing the Voxel-SIMP topology optimization worker
-    /// (subprocess JSON exchange in production, or in-memory test doubles in unit tests).
-    /// </summary>
-    public interface ITopologyOptimizerTransport
-    {
-        VoxelSimpResponse Run(
-            VoxelSimpRequest request,
-            ProjectContext projectContext,
-            string requestFilePath,
-            string responseFilePath,
-            int timeoutSeconds);
-
-        bool CheckAvailable(ProjectContext projectContext, out string details);
-    }
-
-    /// <summary>
-    /// Default subprocess transport invoking <c>&lt;python&gt; scripts/topology/voxel_simp_langelaar.py --request ... --response ...</c>.
-    /// </summary>
-    public sealed class ProcessTopologyOptimizerTransport : ITopologyOptimizerTransport
-    {
-        public const string DefaultWorkerRelativePath = "scripts/topology/voxel_simp_langelaar.py";
-        public const string InstallHint = "conda env create -f scripts/optimizers/environment_opt.yml";
-
-        private static readonly JsonSerializerOptions RequestJsonOptions = new()
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            WriteIndented = true,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-        };
-
-        private static readonly JsonSerializerOptions ResponseJsonOptions = new()
-        {
-            PropertyNameCaseInsensitive = true
-        };
-
-        private readonly string? _pythonExecutableOverride;
-        private readonly string? _workerScriptOverride;
-
-        public ProcessTopologyOptimizerTransport(
-            string? pythonExecutableOverride = null,
-            string? workerScriptOverride = null)
-        {
-            _pythonExecutableOverride = string.IsNullOrWhiteSpace(pythonExecutableOverride) ? null : pythonExecutableOverride.Trim();
-            _workerScriptOverride = string.IsNullOrWhiteSpace(workerScriptOverride) ? null : workerScriptOverride.Trim();
-        }
-
-        public bool CheckAvailable(ProjectContext projectContext, out string details)
-        {
-            ArgumentNullException.ThrowIfNull(projectContext);
-
-            string? python = ResolvePythonExecutable(projectContext);
-            if (string.IsNullOrWhiteSpace(python))
-            {
-                details = $"Python executable not found for VoxelSimpLangelaar. Install via: {InstallHint}";
-                return false;
-            }
-
-            string? worker = ResolveWorkerScript();
-            if (string.IsNullOrWhiteSpace(worker) || !File.Exists(worker))
-            {
-                details = $"Voxel-SIMP worker script not found (expected '{DefaultWorkerRelativePath}').";
-                return false;
-            }
-
-            try
-            {
-                var (exitCode, stdout, stderr) = RunProcess(python, $"\"{worker}\" --check", timeoutMs: 30_000);
-                if (exitCode == 0)
-                {
-                    details = string.IsNullOrWhiteSpace(stdout)
-                        ? $"{python} ({Path.GetFileName(worker)}) OK"
-                        : stdout.Trim();
-                    return true;
-                }
-
-                string errDetail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
-                details = $"Voxel-SIMP worker check failed (exit {exitCode}): {errDetail.Trim()}. Install/update via: {InstallHint}";
-                return false;
-            }
-            catch (Exception ex)
-            {
-                details = $"Failed to execute '{python} {worker} --check': {ex.Message}. Install via: {InstallHint}";
-                return false;
-            }
-        }
-
-        public VoxelSimpResponse Run(
-            VoxelSimpRequest request,
-            ProjectContext projectContext,
-            string requestFilePath,
-            string responseFilePath,
-            int timeoutSeconds)
-        {
-            ArgumentNullException.ThrowIfNull(request);
-            ArgumentNullException.ThrowIfNull(projectContext);
-
-            string? python = ResolvePythonExecutable(projectContext);
-            if (string.IsNullOrWhiteSpace(python))
-            {
-                throw new InvalidOperationException(
-                    $"Python executable not found for topology optimizer 'VoxelSimpLangelaar'. Install via: {InstallHint}");
-            }
-
-            string? worker = ResolveWorkerScript();
-            if (string.IsNullOrWhiteSpace(worker) || !File.Exists(worker))
-            {
-                throw new FileNotFoundException(
-                    "Voxel-SIMP topology optimizer worker script not found.",
-                    worker ?? DefaultWorkerRelativePath);
-            }
-
-            string? reqDir = Path.GetDirectoryName(requestFilePath);
-            if (!string.IsNullOrEmpty(reqDir)) Directory.CreateDirectory(reqDir);
-            string? respDir = Path.GetDirectoryName(responseFilePath);
-            if (!string.IsNullOrEmpty(respDir)) Directory.CreateDirectory(respDir);
-
-            string reqJson = JsonSerializer.Serialize(request, RequestJsonOptions);
-            File.WriteAllText(requestFilePath, reqJson, new UTF8Encoding(false));
-            if (File.Exists(responseFilePath)) File.Delete(responseFilePath);
-
-            int timeoutMs = Math.Max(10, timeoutSeconds) * 1000;
-            string args = $"\"{worker}\" --request \"{requestFilePath}\" --response \"{responseFilePath}\"";
-            var (exitCode, stdout, stderr) = RunProcess(python, args, timeoutMs);
-
-            if (!string.IsNullOrWhiteSpace(stderr))
-            {
-                foreach (string line in stderr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    string trimmed = line.Trim();
-                    if (trimmed.Length == 0) continue;
-                    if (trimmed.Contains("FutureWarning", StringComparison.OrdinalIgnoreCase)
-                        || trimmed.Contains("UserWarning", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                    SimulationLog.Warning($"[TOPOPT] {trimmed}");
-                }
-            }
-
-            VoxelSimpResponse? response = null;
-            if (File.Exists(responseFilePath))
-            {
-                string respJson = File.ReadAllText(responseFilePath, Encoding.UTF8);
-                response = JsonSerializer.Deserialize<VoxelSimpResponse>(respJson, ResponseJsonOptions);
-            }
-            else if (!string.IsNullOrWhiteSpace(stdout))
-            {
-                string? jsonLine = ExtractJsonPayload(stdout);
-                if (jsonLine != null)
-                    response = JsonSerializer.Deserialize<VoxelSimpResponse>(jsonLine, ResponseJsonOptions);
-            }
-
-            if (exitCode != 0)
-            {
-                string workerErr = response?.Error ?? (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
-                throw new InvalidOperationException(
-                    $"Topology optimizer 'VoxelSimpLangelaar' failed (exit code {exitCode}): {workerErr}".Trim());
-            }
-
-            if (response == null)
-            {
-                throw new InvalidOperationException(
-                    $"Topology optimizer 'VoxelSimpLangelaar' produced no valid response JSON at '{responseFilePath}'.");
-            }
-
-            if (!response.Ok || !string.IsNullOrWhiteSpace(response.Error))
-            {
-                throw new InvalidOperationException(
-                    $"Topology optimizer 'VoxelSimpLangelaar' reported an error: {response.Error ?? "unknown error"}");
-            }
-
-            return response;
-        }
-
-        public string? ResolvePythonExecutable(ProjectContext projectContext)
-        {
-            if (!string.IsNullOrWhiteSpace(_pythonExecutableOverride))
-            {
-                string expanded = ExecutableResolver.ExpandHome(_pythonExecutableOverride);
-                if ((expanded.Contains('/') || expanded.Contains('\\')) && File.Exists(expanded))
-                    return expanded;
-                return ExecutableResolver.FindInPath(expanded) ?? (File.Exists(expanded) ? expanded : null);
-            }
-
-            ExternalOptimizerConfig cfg = projectContext.Simulation.ExternalOptimizer ?? new ExternalOptimizerConfig();
-            return ProcessExternalOptimizerTransport.ResolvePythonExecutable(cfg);
-        }
-
-        public string? ResolveWorkerScript()
-        {
-            string relOrExplicit = !string.IsNullOrWhiteSpace(_workerScriptOverride)
-                ? ExecutableResolver.ExpandHome(_workerScriptOverride)
-                : DefaultWorkerRelativePath;
-
-            if (Path.IsPathRooted(relOrExplicit))
-                return File.Exists(relOrExplicit) ? relOrExplicit : null;
-
-            string normalized = relOrExplicit
-                .Replace('/', Path.DirectorySeparatorChar)
-                .Replace('\\', Path.DirectorySeparatorChar);
-
-            string?[] roots =
-            {
-                Directory.GetCurrentDirectory(),
-                ProjectPaths.ResolveRepositoryRoot(),
-                AppContext.BaseDirectory
-            };
-
-            foreach (string? root in roots)
-            {
-                if (string.IsNullOrWhiteSpace(root)) continue;
-                DirectoryInfo? dir = new DirectoryInfo(root);
-                for (int depth = 0; depth <= 6 && dir != null; depth++)
-                {
-                    string candidate = Path.Combine(dir.FullName, normalized);
-                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
-                    dir = dir.Parent;
-                }
-            }
-
-            return null;
-        }
-
-        private static string? ExtractJsonPayload(string text)
-        {
-            int start = text.IndexOf('{');
-            int end = text.LastIndexOf('}');
-            if (start >= 0 && end > start)
-                return text.Substring(start, end - start + 1);
-            return null;
-        }
-
-        private static (int ExitCode, string Stdout, string Stderr) RunProcess(string executable, string arguments, int timeoutMs)
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = executable,
-                Arguments = arguments,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            psi.Environment["PYTHONWARNINGS"] = "ignore";
-            psi.Environment["PYTHONIOENCODING"] = "utf-8";
-
-            using var process = new Process { StartInfo = psi };
-            var stdoutSb = new StringBuilder();
-            var stderrSb = new StringBuilder();
-
-            process.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data != null) stdoutSb.AppendLine(e.Data);
-            };
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data != null) stderrSb.AppendLine(e.Data);
-            };
-
-            if (!process.Start())
-                throw new InvalidOperationException($"Could not start process '{executable}'.");
-
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-
-            if (!process.WaitForExit(timeoutMs))
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                throw new TimeoutException($"Process '{executable} {arguments}' exceeded timeout of {timeoutMs / 1000}s.");
-            }
-
-            process.WaitForExit();
-            return (process.ExitCode, stdoutSb.ToString(), stderrSb.ToString());
-        }
-    }
-
-    /// <summary>
-    /// Level-2 workflow topology optimization backend bridging to the Python 3D Voxel-SIMP worker
-    /// with Langelaar (2016) AM overhang filter (<c>scripts/topology/voxel_simp_langelaar.py</c>).
+    /// Level-2 workflow topology optimization backend powered by the native multi-core C# (.NET 9) AM topology
+    /// grower (<see cref="NativeGrowerEngine"/>, WP 7.5-FEM.2).
+    /// <para>
+    /// Zero external dependencies (no Python or Conda runtime). Keeps <see cref="DefaultBackendName"/>
+    /// (<c>"VoxelSimpLangelaar"</c>) for backward-compatible workflows alongside the alias <c>"NativeAmGrower"</c>.
+    /// Produces the neutral compressed density field (<c>field.topopt.field</c>) for smooth <c>IImplicit</c>
+    /// hand-over to <c>PicoGkSimpReconstruct</c>, a ZLib-compressed binary VTK <c>.vti</c> (<c>field.topopt.density</c>),
+    /// and <c>print_sheet.json</c> (<c>report.print_sheet</c>).
+    /// </para>
     /// </summary>
     public sealed class VoxelSimpTopologyOptimizer : ITopologyOptimizer
     {
         public const string DefaultBackendName = "VoxelSimpLangelaar";
+        public const string NativeBackendAlias = "NativeAmGrower";
         public const string DesignEnvelopeArtifactKey = "geometry.design_envelope";
+        public const string DensityFieldArtifactKey = VoxelDensityField.ArtifactKey;
+        public const string DensityVtiArtifactKey = "field.topopt.density";
+        public const string PrintSheetArtifactKey = PrintSheet.ArtifactKey;
         public const string TopOptGeometryArtifactKey = "geometry.topopt";
         public const string SolidGeometryArtifactKey = "geometry.solid";
-        public const string DensityFieldArtifactKey = "field.topopt.density";
-        public const string DensityNpzArtifactKey = "field.topopt.npz";
 
-        private readonly ITopologyOptimizerTransport _transport;
+        private static readonly JsonSerializerOptions SummaryJsonOptions = new()
+        {
+            WriteIndented = true
+        };
+
         private readonly FemOptions? _femOptionsOverride;
 
-        public VoxelSimpTopologyOptimizer(
-            ITopologyOptimizerTransport? transport = null,
-            FemOptions? femOptionsOverride = null)
+        public VoxelSimpTopologyOptimizer(FemOptions? femOptionsOverride = null)
         {
-            _transport = transport ?? new ProcessTopologyOptimizerTransport();
             _femOptionsOverride = femOptionsOverride;
         }
 
@@ -429,13 +54,18 @@ namespace FluidForge.Solvers.Fem
 
         public IReadOnlyCollection<string> ProducedArtifacts => new[]
         {
-            TopOptGeometryArtifactKey,
-            SolidGeometryArtifactKey,
-            DensityFieldArtifactKey
+            DensityFieldArtifactKey,
+            DensityVtiArtifactKey,
+            PrintSheetArtifactKey
         };
 
+        /// <summary>The native C# grower has zero external dependencies and is always available.</summary>
         public bool CheckAvailable(ProjectContext projectContext, out string details)
-            => _transport.CheckAvailable(projectContext, out details);
+        {
+            ArgumentNullException.ThrowIfNull(projectContext);
+            details = $"Native C# AM topology grower (.NET {Environment.Version}, {Environment.ProcessorCount} logical cores, zero external dependencies)";
+            return true;
+        }
 
         public CandidateRecord Optimize(TopologyOptimizationRequest request)
         {
@@ -459,7 +89,6 @@ namespace FluidForge.Solvers.Fem
                 SimulationLog.Warning(warning);
             RejectUnsupportedLoads(femOptions);
             femOptions = femOptions.ResolveMetricLoads(candidate.Metrics, msg => SimulationLog.Detail(msg));
-            bool multiLoad = femOptions.LoadCases is { Count: > 0 };
             ResolvedFemMaterial material = femOptions.Material.ResolveEffective();
 
             // 2. Resolve geometry & zone artifacts from candidate
@@ -467,7 +96,7 @@ namespace FluidForge.Solvers.Fem
             string? designEnvelopeStl = TryResolveArtifact(candidate, designEnvelopeKey)
                 ?? TryResolveArtifact(candidate, OutputConventions.PrimaryGeometryArtifactKey);
 
-            if (string.IsNullOrWhiteSpace(designEnvelopeStl))
+            if (string.IsNullOrWhiteSpace(designEnvelopeStl) || !File.Exists(designEnvelopeStl))
             {
                 throw new InvalidOperationException(
                     $"{OutputConventions.ErrorTag} VoxelSimpTopologyOptimizer could not find input geometry artifact "
@@ -477,94 +106,121 @@ namespace FluidForge.Solvers.Fem
             string nonDesignKey = !string.IsNullOrWhiteSpace(step.NonDesignArtifact)
                 ? step.NonDesignArtifact.Trim()
                 : (GetStringOption(options, "NonDesignArtifact") ?? "geometry.non_design");
-            string? nonDesignStl = TryResolveArtifact(candidate, nonDesignKey);
+            string? nonDesignStl = TryResolveExistingArtifact(candidate, nonDesignKey);
 
             string fluidVoidKey = !string.IsNullOrWhiteSpace(step.FluidVoidArtifact)
                 ? step.FluidVoidArtifact.Trim()
                 : (GetStringOption(options, "FluidVoidArtifact") ?? "geometry.fluid_void");
-            string? fluidVoidStl = TryResolveArtifact(candidate, fluidVoidKey);
+            string? fluidVoidStl = TryResolveExistingArtifact(candidate, fluidVoidKey);
 
             string keepOutKey = GetStringOption(options, "KeepOutArtifact") ?? "geometry.keep_out";
-            string? keepOutStl = TryResolveArtifact(candidate, keepOutKey);
+            string? keepOutStl = TryResolveExistingArtifact(candidate, keepOutKey);
 
-            string? zonesManifestPath = TryResolveArtifact(candidate, OutputConventions.ZonesManifestArtifactKey);
+            string? zonesManifestPath = TryResolveExistingArtifact(candidate, OutputConventions.ZonesManifestArtifactKey);
+            IReadOnlyList<BoundaryZoneSpec> zones = !string.IsNullOrWhiteSpace(zonesManifestPath)
+                ? LoadZonesManifest(zonesManifestPath)
+                : Array.Empty<BoundaryZoneSpec>();
 
-            // 3. Build request payload
-            double[] buildDirection = ResolveBuildDirection(step.BuildDirection, options);
-            double targetVolumeFraction = GetDoubleOption(options, "TargetVolumeFraction")
-                ?? (step.TargetVolumeFraction > 0f ? step.TargetVolumeFraction : 0.35);
+            // 3. Parse native grower options (including WP 7.5.4 Printer fields & Plan §E derived defaults)
+            double[] buildDirection = ResolveBuildDirection(step.BuildDirection, options, material.BuildDirection);
+            bool enableOverhang = GetBoolOption(options, "EnableOverhangFilter") ?? true;
             double maxOverhangDeg = GetDoubleOption(options, "MaxOverhangDeg")
                 ?? (step.MaxOverhangDeg > 0f ? step.MaxOverhangDeg : 45.0);
-            int timeoutSeconds = GetIntOption(options, "TimeoutSeconds")
-                ?? Math.Max(600, femOptions.TimeoutSeconds);
-
-            var payload = new VoxelSimpRequest
+            if (enableOverhang && Math.Abs(maxOverhangDeg - 45.0) > 1e-6)
             {
-                DesignEnvelopeStl = designEnvelopeStl,
-                NonDesignStl = nonDesignStl,
-                FluidVoidStl = fluidVoidStl,
-                KeepOutStl = keepOutStl,
-                ZonesManifestPath = zonesManifestPath,
-                Config = new VoxelSimpConfigPayload
-                {
-                    VoxelSizeMm = GetDoubleOption(options, "VoxelSizeMm") ?? 2.0,
-                    TargetVolumeFraction = targetVolumeFraction,
-                    PenaltyExponent = GetDoubleOption(options, "PenaltyExponent") ?? 3.0,
-                    FilterRadiusMm = GetDoubleOption(options, "FilterRadiusMm"),
-                    FilterRadiusVoxels = GetDoubleOption(options, "FilterRadiusVoxels"),
-                    EnableOverhangFilter = GetBoolOption(options, "EnableOverhangFilter") ?? true,
-                    OverhangStencil = GetStringOption(options, "OverhangStencil") ?? "Cross5",
-                    PenaltyContinuation = GetBoolOption(options, "PenaltyContinuation") ?? true,
-                    ContinuationInterval = GetIntOption(options, "ContinuationInterval") ?? 10,
-                    Projection = GetStringOption(options, "Projection") ?? "None",
-                    BetaMax = GetDoubleOption(options, "BetaMax") ?? 16.0,
-                    MaxOverhangDeg = maxOverhangDeg,
-                    BuildDirection = buildDirection,
-                    SupportNonDesignOverhangs = GetBoolOption(options, "SupportNonDesignOverhangs") ?? true,
-                    FdmZStiffnessRatio = GetDoubleOption(options, "FdmZStiffnessRatio") ?? 1.0,
-                    MaxIterations = GetIntOption(options, "MaxIterations") ?? 60,
-                    ConvergenceTol = GetDoubleOption(options, "ConvergenceTol") ?? 0.01,
-                    OutputDir = workDir
-                },
-                Fem = new VoxelSimpFemPayload
-                {
-                    YoungsModulusMPa = material.YoungsModulusMPa,
-                    PoissonsRatio = material.PoissonsRatio,
-                    DensityTonMm3 = material.DensityTonnePerMm3,
-                    GravityMmS2 = multiLoad ? null : femOptions.GravityMmS2,
-                    BoundaryConditions = multiLoad ? new() : ToPayload(femOptions.BoundaryConditions),
-                    LoadCases = !multiLoad ? null : femOptions.LoadCases!
-                        .Select(loadCase => new VoxelSimpLoadCasePayload
-                        {
-                            Name = loadCase.Name,
-                            Weight = loadCase.Weight,
-                            BoundaryConditions = ToPayload(loadCase.BoundaryConditions),
-                            GravityMmS2 = loadCase.GravityMmS2
-                        })
-                        .ToList()
-                }
+                throw new InvalidOperationException(
+                    FormattableString.Invariant(
+                        $"[CONFIG] MaxOverhangDeg = {maxOverhangDeg:G4} deg is not supported by the cubic-voxel 45-degree overhang filter (expected 45 deg, or set EnableOverhangFilter = false)."));
+            }
+
+            double? targetVolumeFraction = GetDoubleOption(options, "TargetVolumeFraction")
+                ?? (step.TargetVolumeFraction is float tvf ? (double)tvf : null);
+            double? explicitVoxelSizeMm = GetDoubleOption(options, "VoxelSizeMm");
+            double? explicitFilterRadiusMm = GetDoubleOption(options, "FilterRadiusMm");
+            double? legacyFilterRadiusVoxels = GetDoubleOption(options, "FilterRadiusVoxels");
+            if (!explicitFilterRadiusMm.HasValue && legacyFilterRadiusVoxels.HasValue)
+            {
+                double refH = explicitVoxelSizeMm ?? 2.0;
+                explicitFilterRadiusMm = legacyFilterRadiusVoxels.Value * refH;
+                SimulationLog.Warning(FormattableString.Invariant(
+                    $"[TOPOPT] FilterRadiusVoxels ({legacyFilterRadiusVoxels.Value:G4}) is deprecated; converted to FilterRadiusMm = {explicitFilterRadiusMm.Value:G4} mm."));
+            }
+
+            string? process = GetStringOption(options, "Process") ?? GetStringOption(options, "PrinterProcess");
+            double lineWidthMm = GetDoubleOption(options, "LineWidthMm") ?? 0.42;
+            double? explicitMinThicknessMm = GetDoubleOption(options, "MinThicknessMm") ?? GetDoubleOption(options, "MinMemberSizeMm");
+            double? explicitBridgeLengthMm = GetDoubleOption(options, "BridgeLengthMm");
+            double? allowedDisplacementMm = GetDoubleOption(options, "AllowedDisplacementMm");
+            double complianceLimitFactor = GetDoubleOption(options, "ComplianceLimitFactor") ?? 2.5;
+            double penalty = GetDoubleOption(options, "PenaltyExponent") ?? GetDoubleOption(options, "Penalty") ?? 3.0;
+            int maxIterations = GetIntOption(options, "MaxIterations") ?? 150;
+            double convergenceTol = GetDoubleOption(options, "ConvergenceTol") ?? GetDoubleOption(options, "ConvergenceTolerance") ?? 0.02;
+            bool supportNonDesignOverhangs = GetBoolOption(options, "SupportNonDesignOverhangs") ?? true;
+            bool robustMinThickness = GetBoolOption(options, "RobustMinimumThickness") ?? true;
+            bool selfWeight = GetBoolOption(options, "SelfWeight") ?? true;
+            int maxDegreeOfParallelism = GetIntOption(options, "MaxDegreeOfParallelism") ?? -1;
+            double? maxRamGb = GetDoubleOption(options, "MaxRamGb")
+                ?? (request.ProjectContext.Simulation.MaxRamGb is float cfgRam ? (double)cfgRam : null);
+            string voxelSizeGuard = (GetStringOption(options, "VoxelSizeGuard") ?? "Error").Trim();
+            ThinWallPolicy thinWallPolicy = voxelSizeGuard.Equals("Warn", StringComparison.OrdinalIgnoreCase)
+                ? ThinWallPolicy.Warn
+                : ThinWallPolicy.Error;
+
+            var growerConfig = new GrowerConfig
+            {
+                PrinterProcess = process,
+                LineWidthMm = lineWidthMm,
+                MinMemberSizeMm = explicitMinThicknessMm,
+                FilterRadiusMm = explicitFilterRadiusMm,
+                VoxelSizeMm = explicitVoxelSizeMm,
+                BridgeLengthMm = explicitBridgeLengthMm,
+                BuildDirection = buildDirection,
+                EnableOverhangFilter = enableOverhang,
+                SupportNonDesignOverhangs = supportNonDesignOverhangs,
+                TargetVolumeFraction = targetVolumeFraction,
+                AllowedDisplacementMm = allowedDisplacementMm,
+                ComplianceLimitFactor = complianceLimitFactor,
+                SelfWeight = selfWeight,
+                RobustMinimumThickness = robustMinThickness,
+                Penalty = penalty,
+                MaxIterations = maxIterations,
+                ConvergenceTolerance = convergenceTol,
+                MaxRamGb = maxRamGb,
+                MaxDegreeOfParallelism = maxDegreeOfParallelism,
+                Log = msg => SimulationLog.Detail(msg)
             };
 
-            // Voxel-size guard (WP6.4): the voxel grid must resolve the thinnest non-design wall with >= 2 voxels
-            double voxelSizeMm = payload.Config.VoxelSizeMm;
+            // 4. Load STLs, derive settings, run thin-wall guard and execute NativeGrowerEngine
+            IReadOnlyList<StlTriangle> designTriangles = StlWriter.ReadTriangles(designEnvelopeStl);
+            IReadOnlyList<StlTriangle>? nonDesignTriangles = !string.IsNullOrWhiteSpace(nonDesignStl)
+                ? StlWriter.ReadTriangles(nonDesignStl)
+                : null;
+            IReadOnlyList<StlTriangle>? fluidVoidTriangles = !string.IsNullOrWhiteSpace(fluidVoidStl)
+                ? StlWriter.ReadTriangles(fluidVoidStl)
+                : null;
+            IReadOnlyList<StlTriangle>? keepOutTriangles = !string.IsNullOrWhiteSpace(keepOutStl)
+                ? StlWriter.ReadTriangles(keepOutStl)
+                : null;
+
             double? nonDesignMinWallMm = null;
-            if (!string.IsNullOrWhiteSpace(nonDesignStl) && File.Exists(nonDesignStl))
+            if (nonDesignTriangles is { Count: > 0 })
             {
-                IReadOnlyList<StlTriangle> ndTris = StlWriter.ReadTriangles(nonDesignStl);
-                if (ndTris.Count > 0)
-                {
-                    double tMin = WallThicknessEstimator.Analyze(ndTris).MinWallThicknessMm;
-                    if (tMin > 0 && double.IsFinite(tMin))
-                        nonDesignMinWallMm = tMin;
-                }
+                double tMin = WallThicknessEstimator.Analyze(nonDesignTriangles).MinWallThicknessMm;
+                if (tMin > 0.0 && double.IsFinite(tMin))
+                    nonDesignMinWallMm = tMin;
             }
+
+            double[,] rot = BuildFrame.ComputeRotation(buildDirection);
+            double[] boxSize = ComputeBuildBoxSize(designTriangles, nonDesignTriangles, rot);
+            GrowerDerivedSettings derived = GrowerDerivedDefaults.Derive(growerConfig, boxSize, nonDesignMinWallMm);
+
+            double voxelSizeMm = derived.VoxelSizeMm;
             bool voxelGuardViolated = nonDesignMinWallMm.HasValue && voxelSizeMm > 0.5 * nonDesignMinWallMm.Value + 1e-9;
             if (voxelGuardViolated)
             {
-                string guard = (GetStringOption(options, "VoxelSizeGuard") ?? "Error").Trim();
-                string msg = $"VoxelSizeMm = {voxelSizeMm:G4} mm cannot resolve the thinnest non-design wall "
-                             + $"(t_min = {nonDesignMinWallMm!.Value:G4} mm, inward ray casting P5): VoxelSizeMm must be <= t_min / 2 = {0.5 * nonDesignMinWallMm.Value:G4} mm.";
-                if (!guard.Equals("Warn", StringComparison.OrdinalIgnoreCase))
+                string msg = FormattableString.Invariant(
+                    $"VoxelSizeMm = {voxelSizeMm:G4} mm cannot resolve the thinnest non-design wall (t_min = {nonDesignMinWallMm!.Value:G4} mm, inward ray casting P5): VoxelSizeMm must be <= t_min / 2 = {0.5 * nonDesignMinWallMm.Value:G4} mm.");
+                if (thinWallPolicy == ThinWallPolicy.Error)
                 {
                     throw new InvalidOperationException(
                         $"{OutputConventions.ErrorTag} {msg} Reduce VoxelSizeMm, or set \"VoxelSizeGuard\": \"Warn\" for an exploration run (ResultGrade Exploration).");
@@ -572,51 +228,100 @@ namespace FluidForge.Solvers.Fem
                 SimulationLog.Warning($"[TOPOPT] [EXPLORATION] {msg}");
             }
 
-            string requestPath = Path.Combine(workDir, "simp_request.json");
-            string responsePath = Path.Combine(workDir, "simp_response.json");
+            VoxelGrid grid = VoxelGrid.FromStl(
+                designTriangles,
+                voxelSizeMm,
+                buildDirection,
+                nonDesignTriangles,
+                fluidVoidTriangles,
+                keepOutTriangles,
+                thinWallPolicy);
 
-            VoxelSimpResponse response = _transport.Run(
-                payload,
-                request.ProjectContext,
-                requestPath,
-                responsePath,
-                timeoutSeconds);
-
-            if (!response.Ok)
-            {
-                throw new InvalidOperationException(
-                    $"{OutputConventions.ErrorTag} VoxelSimpTopologyOptimizer failed for candidate '{candidate.CandidateId}': {response.Error ?? "unknown error"}");
-            }
-
-            if (string.IsNullOrWhiteSpace(response.RawIsoSurfaceStlPath))
-            {
-                throw new InvalidOperationException(
-                    $"{OutputConventions.ErrorTag} VoxelSimpTopologyOptimizer returned no 'rawIsoSurfaceStlPath' for candidate '{candidate.CandidateId}'.");
-            }
-
-            // 4. Construct updated CandidateRecord preserving all upstream artifacts & metrics
-            CandidateRecord output = candidate.Clone();
-            output.Artifacts[TopOptGeometryArtifactKey] = response.RawIsoSurfaceStlPath;
-            output.Artifacts[SolidGeometryArtifactKey] = response.RawIsoSurfaceStlPath;
-            if (!string.IsNullOrWhiteSpace(response.DensityFieldVtiPath))
-                output.Artifacts[DensityFieldArtifactKey] = response.DensityFieldVtiPath;
-            if (!string.IsNullOrWhiteSpace(response.DensityFieldNpzPath))
-                output.Artifacts[DensityNpzArtifactKey] = response.DensityFieldNpzPath;
-
-            if (response.Metrics != null)
-            {
-                foreach (var kvp in response.Metrics)
-                {
-                    if (TryConvertMetricToFloat(kvp.Value, out float metricVal))
-                        output.Metrics[kvp.Key] = metricVal;
-                }
-            }
-            foreach (string w in response.Warnings ?? new List<string>())
+            foreach (string w in grid.Warnings)
                 SimulationLog.Warning($"[TOPOPT] {w}");
-            if (multiLoad && response.LoadCaseCompliances is { Count: > 0 } compliances)
-                SimulationLog.Detail($"[TOPOPT] Compliance per load case (N·mm): {string.Join(", ", compliances.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value:G5}")))}");
-            if (response.VoxelizationPaths != null && response.VoxelizationPaths.Count > 0)
-                SimulationLog.Detail($"[TOPOPT] Voxelization: {string.Join(", ", response.VoxelizationPaths.Select(kv => $"{kv.Key}={kv.Value}"))}");
+
+            IncompatibleVoxelElement element = IncompatibleVoxelElement.ForMaterial(voxelSizeMm, material);
+            IReadOnlyList<VoxelLoadCase> loadCases = VoxelBoundaryConditions.Build(grid, femOptions, zones);
+            foreach (VoxelLoadCase lc in loadCases)
+                foreach (string w in lc.Warnings)
+                    SimulationLog.Warning($"[TOPOPT] {w}");
+
+            var engine = new NativeGrowerEngine(grid, element, loadCases, growerConfig, derived);
+            NativeGrowerResult growerResult = engine.Run();
+
+            // 5. Export neutral binary density field (field.topopt.field), ZLib-compressed .vti (field.topopt.density),
+            //    print_sheet.json (report.print_sheet) and topopt_summary.json
+            VoxelDensityField densityField = VtiDensityWriter.ToDensityField(growerResult, out byte[] nonDesignMask);
+
+            string densityFieldPath = Path.Combine(workDir, VoxelDensityField.DefaultFileName);
+            densityField.Write(densityFieldPath);
+
+            string densityVtiPath = Path.Combine(workDir, "density_field.vti");
+            VtiDensityWriter.Write(densityVtiPath, densityField, nonDesignMask);
+
+            string minThicknessSource = explicitMinThicknessMm.HasValue
+                ? PrintSheet.ThicknessSourceUserOverride
+                : (!string.IsNullOrWhiteSpace(process)
+                    ? PrintSheet.ThicknessSourcePrinter
+                    : PrintSheet.ThicknessSourcePartScaleFallback);
+
+            string? effectiveProcess = process;
+            if (string.IsNullOrWhiteSpace(effectiveProcess))
+            {
+                if (material.Model == FemMaterialModel.OrthotropicFdm || material.Condition.StartsWith("FDM", StringComparison.OrdinalIgnoreCase))
+                    effectiveProcess = PrinterProcesses.Fdm;
+                else if (material.Condition.StartsWith("LPBF", StringComparison.OrdinalIgnoreCase))
+                    effectiveProcess = PrinterProcesses.MetalLpbf;
+            }
+
+            PrintSheet printSheet = PrintSheet.Create(
+                source: PrintSheet.SourceTopologyOptimizer,
+                material: material.Name,
+                buildDirection: buildDirection,
+                layerModelActive: material.Model == FemMaterialModel.OrthotropicFdm,
+                minMemberThicknessMm: growerResult.Settings.MinMemberSizeMm,
+                minThicknessSource: minThicknessSource,
+                process: effectiveProcess,
+                overhangRuleDeg: maxOverhangDeg,
+                bridgeLengthMm: growerResult.Settings.BridgeLengthMm);
+            string printSheetPath = Path.Combine(workDir, PrintSheet.FileName);
+            printSheet.Write(printSheetPath);
+
+            var summaryPayload = new Dictionary<string, object?>
+            {
+                ["Backend"] = DefaultBackendName,
+                ["FormulationMode"] = growerResult.FormulationMode,
+                ["Status"] = growerResult.Status,
+                ["Accepted"] = growerResult.Accepted,
+                ["Converged"] = growerResult.Converged,
+                ["MinimumThicknessGoverns"] = growerResult.MinimumThicknessGoverns,
+                ["Material"] = material.Name,
+                ["MaterialModel"] = material.Model.ToString(),
+                ["VoxelSizeMm"] = voxelSizeMm,
+                ["MinMemberSizeMm"] = growerResult.Settings.MinMemberSizeMm,
+                ["MinMemberSizeSource"] = growerResult.Settings.MinMemberSizeSource,
+                ["FilterRadiusMm"] = growerResult.Settings.FilterRadiusMm,
+                ["BridgeLengthMm"] = growerResult.Settings.BridgeLengthMm,
+                ["DroppedPivots"] = growerResult.DroppedPivots,
+                ["Metrics"] = growerResult.Metrics,
+                ["Messages"] = growerResult.Messages
+            };
+            File.WriteAllText(
+                Path.Combine(workDir, "topopt_summary.json"),
+                JsonSerializer.Serialize(summaryPayload, SummaryJsonOptions),
+                new UTF8Encoding(false));
+
+            // 6. Construct updated CandidateRecord preserving all upstream artifacts & metrics
+            CandidateRecord output = candidate.Clone();
+            output.Artifacts[DensityFieldArtifactKey] = densityFieldPath;
+            output.Artifacts[DensityVtiArtifactKey] = densityVtiPath;
+            output.Artifacts[PrintSheetArtifactKey] = printSheetPath;
+
+            foreach (var kvp in growerResult.Metrics)
+            {
+                if (double.IsFinite(kvp.Value))
+                    output.Metrics[kvp.Key] = (float)kvp.Value;
+            }
             output.Metrics["TopoOpt_VoxelSizeMm"] = (float)voxelSizeMm;
             if (nonDesignMinWallMm.HasValue)
                 output.Metrics["TopoOpt_NonDesignMinWallMm"] = (float)nonDesignMinWallMm.Value;
@@ -625,26 +330,10 @@ namespace FluidForge.Solvers.Fem
             return output;
         }
 
-        private static List<VoxelSimpBoundaryConditionPayload> ToPayload(IEnumerable<FemBoundaryConditionSpec> boundaryConditions)
-            => boundaryConditions
-                .Select(bc => new VoxelSimpBoundaryConditionPayload
-                {
-                    Zone = bc.Zone,
-                    Type = bc.Type.ToString(),
-                    ForceN = bc.ForceN,
-                    PressureMPa = bc.PressureMPa,
-                    SlideNormal = bc.SlideNormal
-                })
-                .ToList();
-
         /// <summary>
         /// The voxel model has no distributing coupling and no centrifugal load. Optimizing without them would silently
         /// produce a design for other loads than the CalculiX step checks.
         /// </summary>
-        /// <remarks>
-        /// Deliberately no ad-hoc RBE3 / nodal redistribution here (ISO4401 limitation #3): the message tells the user how
-        /// to build a statically equivalent replacement load in a separate <c>LoadCaseRef</c> instead.
-        /// </remarks>
         internal static void RejectUnsupportedLoads(FemOptions femOptions)
         {
             foreach (FemLoadCaseSpec loadCase in femOptions.GetEffectiveLoadCases())
@@ -658,7 +347,7 @@ namespace FluidForge.Solvers.Fem
             }
         }
 
-        /// <summary>Actionable rejection message for a load the voxel SIMP model cannot represent.</summary>
+        /// <summary>Actionable rejection message for a load the voxel model cannot represent.</summary>
         internal static string BuildUnsupportedLoadMessage(string? loadCaseName, FemBoundaryConditionSpec? coupling, bool centrifugal)
         {
             string caseLabel = string.IsNullOrWhiteSpace(loadCaseName) ? "(default)" : loadCaseName;
@@ -689,6 +378,62 @@ namespace FluidForge.Solvers.Fem
                 + "(e.g. F = 1000 N at r = 30 mm -> M = 30000 N·mm; d = 60 mm -> ±500 N), or neglected only if r is small compared to the part size.";
         }
 
+        /// <summary>
+        /// Loads a <c>zones.manifest</c> JSON file supporting both the direct array format
+        /// (<c>[{ "Name": ..., "Origin": { "X": ... } }]</c>) and the wrapped object format
+        /// (<c>{ "boundaryZones": [{ "name": ..., "origin": [x, y, z] }] }</c>).
+        /// </summary>
+        internal static IReadOnlyList<BoundaryZoneSpec> LoadZonesManifest(string zonesManifestPath)
+        {
+            string json = File.ReadAllText(zonesManifestPath, Encoding.UTF8);
+            using JsonDocument doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            JsonElement root = doc.RootElement;
+            JsonElement array;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                array = root;
+            }
+            else if (root.ValueKind == JsonValueKind.Object && TryGetJsonPropertyIgnoreCase(root, "boundaryZones", out JsonElement bz) && bz.ValueKind == JsonValueKind.Array)
+            {
+                array = bz;
+            }
+            else
+            {
+                throw new InvalidDataException($"Unsupported zones manifest JSON structure in '{zonesManifestPath}'.");
+            }
+
+            var zones = new List<BoundaryZoneSpec>();
+            foreach (JsonElement elem in array.EnumerateArray())
+            {
+                if (elem.ValueKind != JsonValueKind.Object) continue;
+                string name = TryGetJsonString(elem, "name") ?? "";
+                BoundaryZoneRole role = ParseEnumOrDefault(elem, "role", BoundaryZoneRole.Mount);
+                BoundaryZoneShape shape = ParseEnumOrDefault(elem, "shape", BoundaryZoneShape.Box);
+                Vector3 origin = ParseVector3(elem, "origin", Vector3.Zero);
+                Vector3 axis = ParseVector3(elem, "axis", Vector3.UnitZ);
+                Vector3 secondaryAxis = ParseVector3(elem, "secondaryAxis", Vector3.Zero);
+                float radiusMm = TryGetJsonFloat(elem, "radiusMm") ?? 0f;
+                float innerRadiusMm = TryGetJsonFloat(elem, "innerRadiusMm") ?? 0f;
+                float lengthMm = TryGetJsonFloat(elem, "lengthMm") ?? 0f;
+                Vector3 sizeMm = ParseVector3(elem, "sizeMm", Vector3.Zero);
+                string? patchStlPath = TryGetJsonString(elem, "patchStlPath");
+
+                zones.Add(new BoundaryZoneSpec(
+                    name,
+                    role,
+                    shape,
+                    origin,
+                    axis,
+                    secondaryAxis,
+                    radiusMm,
+                    innerRadiusMm,
+                    lengthMm,
+                    sizeMm,
+                    patchStlPath));
+            }
+            return zones;
+        }
+
         private FemOptions LoadFemOptions(ProjectContext context, WorkflowStepConfig step)
         {
             if (_femOptionsOverride != null)
@@ -706,6 +451,39 @@ namespace FluidForge.Solvers.Fem
             return context.LoadSolverOptions<FemOptions>(normalized);
         }
 
+        private static double[] ComputeBuildBoxSize(
+            IReadOnlyList<StlTriangle> designEnvelope,
+            IReadOnlyList<StlTriangle>? nonDesign,
+            double[,] r)
+        {
+            var min = new[] { double.MaxValue, double.MaxValue, double.MaxValue };
+            var max = new[] { double.MinValue, double.MinValue, double.MinValue };
+            Span<double> p = stackalloc double[3];
+            foreach (IReadOnlyList<StlTriangle>? set in new[] { designEnvelope, nonDesign })
+            {
+                if (set == null) continue;
+                foreach (StlTriangle t in set)
+                {
+                    for (int v = 0; v < 3; v++)
+                    {
+                        Vector3 q = v == 0 ? t.A : v == 1 ? t.B : t.C;
+                        BuildFrame.ToBuild(r, q.X, q.Y, q.Z, p);
+                        for (int d = 0; d < 3; d++)
+                        {
+                            if (p[d] < min[d]) min[d] = p[d];
+                            if (p[d] > max[d]) max[d] = p[d];
+                        }
+                    }
+                }
+            }
+            return new[]
+            {
+                Math.Max(0.0, max[0] - min[0]),
+                Math.Max(0.0, max[1] - min[1]),
+                Math.Max(0.0, max[2] - min[2])
+            };
+        }
+
         private static string? TryResolveArtifact(CandidateRecord candidate, string key)
         {
             if (string.IsNullOrWhiteSpace(key)) return null;
@@ -714,7 +492,13 @@ namespace FluidForge.Solvers.Fem
                 : null;
         }
 
-        private static double[] ResolveBuildDirection(float[]? stepBuildDir, JsonObject? options)
+        private static string? TryResolveExistingArtifact(CandidateRecord candidate, string key)
+        {
+            string? path = TryResolveArtifact(candidate, key);
+            return !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null;
+        }
+
+        private static double[] ResolveBuildDirection(float[]? stepBuildDir, JsonObject? options, double[] materialBuildDir)
         {
             if (stepBuildDir != null && stepBuildDir.Length >= 3)
                 return new double[] { stepBuildDir[0], stepBuildDir[1], stepBuildDir[2] };
@@ -736,38 +520,73 @@ namespace FluidForge.Solvers.Fem
                 if (ok) return vec;
             }
 
+            if (materialBuildDir is { Length: >= 3 })
+                return new[] { materialBuildDir[0], materialBuildDir[1], materialBuildDir[2] };
+
             return new[] { 0.0, 0.0, 1.0 };
         }
 
-        private static bool TryConvertMetricToFloat(JsonElement element, out float value)
+        private static bool TryGetJsonPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
         {
-            switch (element.ValueKind)
+            foreach (JsonProperty prop in obj.EnumerateObject())
             {
-                case JsonValueKind.Number:
-                    if (element.TryGetDouble(out double d) && double.IsFinite(d))
-                    {
-                        value = (float)d;
-                        return true;
-                    }
-                    break;
-                case JsonValueKind.True:
-                    value = 1f;
+                if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = prop.Value;
                     return true;
-                case JsonValueKind.False:
-                    value = 0f;
-                    return true;
-                case JsonValueKind.String:
-                    if (float.TryParse(element.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed)
-                        && float.IsFinite(parsed))
-                    {
-                        value = parsed;
-                        return true;
-                    }
-                    break;
+                }
             }
-
-            value = 0f;
+            value = default;
             return false;
+        }
+
+        private static string? TryGetJsonString(JsonElement obj, string name)
+        {
+            if (!TryGetJsonPropertyIgnoreCase(obj, name, out JsonElement el)) return null;
+            return el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+        }
+
+        private static float? TryGetJsonFloat(JsonElement obj, string name)
+        {
+            if (!TryGetJsonPropertyIgnoreCase(obj, name, out JsonElement el)) return null;
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetSingle(out float f) && float.IsFinite(f))
+                return f;
+            return null;
+        }
+
+        private static TEnum ParseEnumOrDefault<TEnum>(JsonElement obj, string name, TEnum fallback) where TEnum : struct, Enum
+        {
+            if (!TryGetJsonPropertyIgnoreCase(obj, name, out JsonElement el)) return fallback;
+            if (el.ValueKind == JsonValueKind.String && Enum.TryParse(el.GetString(), ignoreCase: true, out TEnum parsed))
+                return parsed;
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int num) && Enum.IsDefined(typeof(TEnum), num))
+                return (TEnum)Enum.ToObject(typeof(TEnum), num);
+            return fallback;
+        }
+
+        private static Vector3 ParseVector3(JsonElement obj, string name, Vector3 fallback)
+        {
+            if (!TryGetJsonPropertyIgnoreCase(obj, name, out JsonElement el)) return fallback;
+            if (el.ValueKind == JsonValueKind.Array)
+            {
+                var vals = new float[3];
+                int idx = 0;
+                foreach (JsonElement item in el.EnumerateArray())
+                {
+                    if (idx < 3 && item.ValueKind == JsonValueKind.Number && item.TryGetSingle(out float v))
+                        vals[idx] = v;
+                    idx++;
+                }
+                return idx >= 3 ? new Vector3(vals[0], vals[1], vals[2]) : fallback;
+            }
+            if (el.ValueKind == JsonValueKind.Object)
+            {
+                float x = TryGetJsonFloat(el, "x") ?? fallback.X;
+                float y = TryGetJsonFloat(el, "y") ?? fallback.Y;
+                float z = TryGetJsonFloat(el, "z") ?? fallback.Z;
+                return new Vector3(x, y, z);
+            }
+            return fallback;
         }
 
         private static bool TryGetPropertyIgnoreCase(JsonObject? obj, string key, out JsonNode? value)
@@ -801,6 +620,7 @@ namespace FluidForge.Solvers.Fem
             if (node is JsonValue jv)
             {
                 if (jv.TryGetValue(out double d) && double.IsFinite(d)) return d;
+                if (jv.TryGetValue(out float f) && float.IsFinite(f)) return f;
                 if (jv.TryGetValue(out int i)) return i;
                 if (jv.TryGetValue(out string? s) && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) && double.IsFinite(parsed))
                     return parsed;

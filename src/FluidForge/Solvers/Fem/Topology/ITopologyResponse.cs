@@ -240,6 +240,12 @@ namespace FluidForge.Solvers.Fem.Topology
         /// <summary>Number of linear solves so far.</summary>
         public int TotalSolves { get; private set; }
 
+        /// <summary>Maximum number of singular coarse pivots dropped across all setups so far.</summary>
+        public int MaxDroppedPivots { get; private set; }
+
+        /// <summary>Number of singular coarse pivots dropped in the most recent setup.</summary>
+        public int LastDroppedPivots { get; private set; }
+
         /// <summary>
         /// Solves every load case for the physical density <paramref name="density"/>. <paramref name="warmKey"/> selects the
         /// warm-start slot (e.g. "nominal", "eroded"); null = cold start.
@@ -251,8 +257,14 @@ namespace FluidForge.Solvers.Fem.Topology
             var stiffness = new double[density.Length];
             for (int a = 0; a < density.Length; a++)
                 stiffness[a] = law.RelativeStiffness(_grid.ActiveNonDesign[a] ? 1.0 : density[a]);
+            int lastDropped = 0;
             foreach ((_, MatrixFreeMultigridSolver solver) in _solvers)
+            {
                 solver.SetElementStiffness(stiffness);
+                lastDropped = Math.Max(lastDropped, solver.DroppedPivots);
+            }
+            LastDroppedPivots = lastDropped;
+            MaxDroppedPivots = Math.Max(MaxDroppedPivots, lastDropped);
 
             double[][]? warm = null;
             if (warmKey != null && !_warm.TryGetValue(warmKey, out warm))

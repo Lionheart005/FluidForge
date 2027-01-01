@@ -254,6 +254,41 @@ namespace FluidForge.Tests
         }
 
         [Fact]
+        public void Kernels_Has_No_Dependency_On_Solvers()
+        {
+            string kernelsDir = Path.Combine(RepoRoot, "src", "FluidForge", "Kernels");
+            Assert.True(Directory.Exists(kernelsDir), $"Kernels directory not found: {kernelsDir}");
+
+            var forbiddenPatterns = new[]
+            {
+                new Regex(@"\busing\s+(?:static\s+)?FluidForge\.Solvers\b"),
+                new Regex(@"\bFluidForge\.Solvers\.")
+            };
+
+            List<string> files = EnumerateCsFiles(kernelsDir).ToList();
+            Assert.NotEmpty(files);
+
+            var violations = new List<string>();
+            foreach (string file in files)
+            {
+                string code = StripComments(File.ReadAllText(file));
+                string[] lines = code.Split('\n');
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    foreach (Regex pattern in forbiddenPatterns)
+                    {
+                        if (pattern.IsMatch(lines[i]))
+                            violations.Add($"{Path.GetRelativePath(RepoRoot, file)}:{i + 1}: {lines[i].Trim()}");
+                    }
+                }
+            }
+
+            Assert.True(violations.Count == 0,
+                "Kernels/ must not depend on Solvers/ (exchange data via Core/ models such as VoxelDensityField):\n  "
+                + string.Join("\n  ", violations));
+        }
+
+        [Fact]
         public void Solver_Backends_Are_Mutually_Decoupled()
         {
             string openFoamDir = Path.Combine(RepoRoot, "src", "FluidForge", "Solvers", "OpenFoam");

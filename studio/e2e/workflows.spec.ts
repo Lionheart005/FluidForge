@@ -365,3 +365,48 @@ test("WP 7.5.6: new unrun project lands on brief without explicit view in hash, 
     fs.rmSync(path.join(root, "src/projects/UnrunLanding"), { recursive: true, force: true });
   }
 });
+
+test("WP 7.5-FEM.2c: Results view shows Print assumptions box from print_sheet.json with zero design violations", async ({ page, request }) => {
+  const root = await repoRoot(request);
+  const caseDir = path.join(root, "results/DemoManifold/workflow/validate/FemCase_1");
+  fs.mkdirSync(caseDir, { recursive: true });
+  fs.writeFileSync(path.join(caseDir, "fem_summary.json"), "{}");
+  fs.writeFileSync(path.join(caseDir, "print_sheet.json"), JSON.stringify({
+    SchemaVersion: 1,
+    Source: "CalculiX",
+    Material: "PLA_FDM_XY",
+    InfillPercent: 100,
+    BuildDirection: [0, 0, 1],
+    BuildDirectionLabel: "+Z",
+    LayerModelActive: true,
+    MinMemberThicknessMm: 2.0,
+    MinThicknessSource: "Printer",
+    Process: "FDM",
+    OverhangRuleDeg: 45,
+    BridgeLengthMm: 5.0,
+    SplitPartNote: "Each piece verified independently; the joint itself is not verified.",
+    AssumptionsSummary: "Calculated for: PLA_FDM_XY, 100 % infill, build direction +Z, thinnest member 2.0 mm. With other print settings the strength verification no longer applies."
+  }, null, 2));
+  try {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto("/#/DemoManifold/results");
+    const box = page.getByTestId("results-print-sheet");
+    await expect(box).toBeVisible();
+    await expect(page.getByTestId("print-sheet-summary")).toContainText("Calculated for: PLA_FDM_XY, 100 % infill, build direction +Z, thinnest member 2.0 mm.");
+    await expect(box).toContainText("PLA_FDM_XY");
+    await expect(box).toContainText("100 %");
+    await expect(box).toContainText("+Z");
+    await expect(box).toContainText("Active (orthotropic)");
+    await expect(box).toContainText("2 mm (Printer)");
+    await expect(box).toContainText("FDM");
+    await expect(box).toContainText("45 deg");
+    await expect(box).toContainText("5 mm");
+    await expect(page.getByTestId("print-sheet-split-note")).toContainText("Each piece verified independently; the joint itself is not verified.");
+    expect(await designViolations(page)).toEqual([]);
+  } finally {
+    fs.rmSync(path.join(root, "results/DemoManifold/workflow/validate"), { recursive: true, force: true });
+  }
+  await page.reload();
+  await expect(page.getByTestId("results-view")).toBeVisible();
+  await expect(page.getByTestId("results-print-sheet")).toHaveCount(0);
+});

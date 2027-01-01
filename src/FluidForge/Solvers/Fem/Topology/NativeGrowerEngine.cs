@@ -79,6 +79,12 @@ namespace FluidForge.Solvers.Fem.Topology
         /// <summary>The loads are so small that the minimum member size, not the limits, decides the shape.</summary>
         public bool MinimumThicknessGoverns { get; internal init; }
 
+        /// <summary>Formulation mode used for this run (<c>"LeastMaterial"</c> or <c>"FixedVolume"</c>).</summary>
+        public string FormulationMode { get; internal init; } = "LeastMaterial";
+
+        /// <summary>Maximum number of singular coarse Cholesky pivots dropped during the run.</summary>
+        public int DroppedPivots { get; internal init; }
+
         public int Iterations { get; internal init; }
 
         public GrowerDesignCheck Check { get; internal init; } = null!;
@@ -859,9 +865,11 @@ namespace FluidForge.Solvers.Fem.Topology
             metrics["TopoOpt_MaterialVolumeMm3"] = nSolid * v;
             metrics["TopoOpt_MaterialPercent"] = 100.0 * nFreeSolid / pb.FreeIndex.Length;
             metrics["TopoOpt_ConnectedComponents"] = acc.Check.ConnectedComponents;
+            metrics["TopoOpt_DroppedPivots"] = pb.Mechanics.MaxDroppedPivots;
             metrics["TopoOpt_FreeTips"] = acc.Check.FreeTips;
             metrics["TopoOpt_OneVoxelFeaturePercent"] = acc.Check.ThinFeaturePercent;
             metrics["TopoOpt_MinimumThicknessGoverns"] = minThicknessGoverns ? 1 : 0;
+            metrics["TopoOpt_FormulationMode"] = pb.LegacyMode ? 1 : 0; // 0 = LeastMaterial, 1 = FixedVolume
             metrics["TopoOpt_FinalPenalty"] = pb.Penalty;
             metrics["TopoOpt_FinalBeta"] = pb.Beta;
             metrics["TopoOpt_RepulsionMu"] = pb.VolumeResponse.RepulsionMu;
@@ -888,6 +896,8 @@ namespace FluidForge.Solvers.Fem.Topology
                 Accepted = accepted,
                 Converged = converged && accepted,
                 MinimumThicknessGoverns = minThicknessGoverns,
+                FormulationMode = pb.LegacyMode ? "FixedVolume" : "LeastMaterial",
+                DroppedPivots = pb.Mechanics.MaxDroppedPivots,
                 Iterations = iterations,
                 Check = acc.Check,
                 Requirements = reports,

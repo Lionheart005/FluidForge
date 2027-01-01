@@ -107,7 +107,7 @@ namespace FluidForge.Projects.TwoTierRing
                     $"{OutputConventions.ErrorTag} TwoTierRingTopoOptPrep failed to export NonDesign or DesignEnvelope STLs for '{input.CandidateId}'.");
             }
 
-            // 3. Serialize BoundaryZones manifest (JSON array with IncludeFields=true, compatible with WorkflowController & voxel_simp_langelaar.py)
+            // 3. Serialize BoundaryZones manifest (JSON array with IncludeFields=true, compatible with WorkflowController & the native C# grower)
             //    plus the fluid-wetted surface (Phase 5.1 WP8): faces within 0.4 mm (= BaseVoxelResolution) of the exported
             //    fluid void carry the internal design pressure in SIMP and in the CalculiX validation.
             var zones = new List<BoundaryZoneSpec>(prepResult.BoundaryZones)

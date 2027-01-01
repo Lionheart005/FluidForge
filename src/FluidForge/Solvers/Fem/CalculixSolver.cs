@@ -140,6 +140,8 @@ namespace FluidForge.Solvers.Fem
                 ["Fem_SurfaceRemeshMaxDevMm"] = Math.Max(primary.Meta.SurfaceRemeshMaxDevMm, meta.SurfaceRemeshMaxDevMm),
                 ["ExcludedStressNodeCount"] = parsed.ExcludedStressNodeCount,
                 ["Material"] = reported.Material.Name,
+                ["MaterialModel"] = reported.Material.Model.ToString(),
+                ["Fem_LayerModelActive"] = reported.Material.Model == FemMaterialModel.OrthotropicFdm ? 1 : 0,
                 ["MaterialCondition"] = reported.Material.Condition,
                 ["MaterialSource"] = reported.Material.Source
             };
@@ -337,6 +339,12 @@ namespace FluidForge.Solvers.Fem
             record.Artifacts[FemCaseArtifactKey] = caseDir;
             if (!string.IsNullOrWhiteSpace(reported.VtuPath))
                 record.Artifacts["field.fem.vtu"] = reported.VtuPath!;
+
+            // WP 7.5-FEM.2c (§D): write print_sheet.json alongside every structural FEM result.
+            PrintSheet printSheet = BuildPrintSheet(reported, record);
+            string printSheetPath = Path.Combine(caseDir, PrintSheet.FileName);
+            printSheet.Write(printSheetPath);
+            record.Artifacts[PrintSheet.ArtifactKey] = printSheetPath;
 
             // WP 7.5-FEM.1: post-solve cleanup. Only reached after a successful parse and fem_summary.json write;
             // every failure path above throws first, so a failed solve keeps .sta/.cvg/mesh.msh for debugging.
@@ -768,7 +776,6 @@ namespace FluidForge.Solvers.Fem
             p.MaxVonMisesEvalMPa = maxEval;
             p.ExcludedStressNodeCount = p.ExplicitlyExcludedNodes.Union(singularExcluded).Count();
             p.ExcludedStressVolumeFraction = totalW > 0 ? exclW / totalW : 0.0;
-            p.MinSafetyFactor = result.Material.YieldStrengthMPa / Math.Max(maxCons, 1e-6);
 
             (double maxPrincipal, double minPrincipal, double maxBuildDir) = CalculixResultParser.ComputeEvaluatedPrincipalAndBuildDirExtremes(
                 p.NodalMaxPrincipalMPa, p.NodalMinPrincipalMPa, p.NodalBuildDirStressMPa, p.ExplicitlyExcludedNodes, singularExcluded);
@@ -776,6 +783,54 @@ namespace FluidForge.Solvers.Fem
             p.MinPrincipalStressMPa = minPrincipal;
             p.MaxBuildDirStressMPa = maxBuildDir;
             p.MinInterlayerSafetyFactor = CalculixResultParser.ComputeInterlayerSafetyFactor(result.Material.YieldStrengthZMPa, maxBuildDir);
+            double vmSafetyFactor = result.Material.YieldStrengthMPa / Math.Max(maxCons, 1e-6);
+            p.MinSafetyFactor = result.Material.Model == FemMaterialModel.OrthotropicFdm && p.MinInterlayerSafetyFactor.HasValue
+                ? Math.Min(vmSafetyFactor, p.MinInterlayerSafetyFactor.Value)
+                : vmSafetyFactor;
+        }
+
+        internal static PrintSheet BuildPrintSheet(FemCaseResult reported, ModelRecord record)
+        {
+            ResolvedFemMaterial mat = reported.Material;
+            PrintSheet? upstream = null;
+            if (record.Artifacts.TryGetValue(PrintSheet.ArtifactKey, out string? upstreamPath))
+                PrintSheet.TryRead(upstreamPath, out upstream);
+
+            bool layerModelActive = mat.Model == FemMaterialModel.OrthotropicFdm;
+            string? process = upstream?.Process;
+            if (string.IsNullOrWhiteSpace(process))
+            {
+                if (layerModelActive || mat.Condition.StartsWith("FDM", StringComparison.OrdinalIgnoreCase))
+                    process = "FDM";
+                else if (mat.Condition.StartsWith("LPBF", StringComparison.OrdinalIgnoreCase))
+                    process = "MetalLPBF";
+            }
+
+            double? minThickness = upstream?.MinMemberThicknessMm;
+            string minThicknessSource = upstream?.MinThicknessSource ?? PrintSheet.ThicknessSourcePartScaleFallback;
+            if (!minThickness.HasValue && reported.Meta.MinWallThicknessMm > 0.0 && double.IsFinite(reported.Meta.MinWallThicknessMm))
+            {
+                minThickness = reported.Meta.MinWallThicknessMm;
+                minThicknessSource = PrintSheet.ThicknessSourcePartScaleFallback;
+            }
+
+            double overhangDeg = upstream?.OverhangRuleDeg ?? 45.0;
+            double bridgeMm = upstream?.BridgeLengthMm ?? (string.Equals(process, "FDM", StringComparison.OrdinalIgnoreCase) ? 5.0 : 0.0);
+            double[] buildDir = upstream?.BuildDirection is { Length: >= 3 }
+                && mat.BuildDirection is [0.0, 0.0, 1.0]
+                ? upstream.BuildDirection
+                : mat.BuildDirection;
+
+            return PrintSheet.Create(
+                source: "CalculiX",
+                material: mat.Name,
+                buildDirection: buildDir,
+                layerModelActive: layerModelActive,
+                minMemberThicknessMm: minThickness,
+                minThicknessSource: minThicknessSource,
+                process: process,
+                overhangRuleDeg: overhangDeg,
+                bridgeLengthMm: bridgeMm);
         }
 
         public CompactionResult Compact(ModelRecord record, StorageConfig storage, bool dryRun = false)

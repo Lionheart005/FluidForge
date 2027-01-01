@@ -10,6 +10,7 @@ import { exists, listDirs, nowUtc, readJson, readText, safeJoin } from "./fsx.js
 import { headCommit } from "./git.js";
 import { adoptIntoRegister } from "./register.js";
 import { acceptResults } from "./resultWatch.js";
+import { readPrintSheet } from "./results.js";
 import { acceptOtherProjects } from "./localChanges.js";
 import { isScope, MAX_NOTE_LENGTH, setAck, trustReport } from "./trust.js";
 import { buildLogbook } from "./logbook.js";
@@ -248,7 +249,8 @@ function buildResultsSummary(cfg: StudioConfig, project: string, source: string)
   return {
     project, summary, otherSummaries, workflow, metrics: { run, spec, summaryJson },
     images: all.slice(0, MAX_RESULT_IMAGES), imagesTruncated: all.length > MAX_RESULT_IMAGES || state.scanned >= MAX_IMAGE_SCAN,
-    hasResultsDir: exists(root)
+    hasResultsDir: exists(root),
+    printSheet: readPrintSheet(root, p => toRel(cfg, p))
   };
 }
 

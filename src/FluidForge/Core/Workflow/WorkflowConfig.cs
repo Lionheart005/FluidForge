@@ -135,8 +135,11 @@ namespace FluidForge.Core.Workflow
         /// <summary>Backend name resolved via <see cref="ITopologyOptimizerRegistry"/>.</summary>
         public string? Backend { get; set; }
 
-        /// <summary>Target material volume fraction in (0, 1] for topology optimization.</summary>
-        public float TargetVolumeFraction { get; set; } = 0.35f;
+        /// <summary>
+        /// Optional legacy target material volume fraction in (0, 1] for fixed-volume compliance minimization.
+        /// When omitted (<c>null</c>, default), the native grower minimizes material subject to the structural requirements.
+        /// </summary>
+        public float? TargetVolumeFraction { get; set; }
 
         /// <summary>Maximum self-supporting overhang angle in degrees for additive manufacturing constraints.</summary>
         public float MaxOverhangDeg { get; set; } = 45.0f;

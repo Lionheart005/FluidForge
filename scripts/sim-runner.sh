@@ -666,13 +666,13 @@ cmd_doctor() {
             fi
         fi
 
-        local topo_pkg_ver topo_rc=0
-        topo_pkg_ver="$(run_probe "$opt_py" -W ignore -c 'import pyamg, skimage, trimesh; print(f"pyamg={pyamg.__version__}, skimage={skimage.__version__}, trimesh={trimesh.__version__}")' 2>&1)" || topo_rc=$?
-        if [ "$topo_rc" -eq 0 ]; then
-            ok "opt-py topology (VoxelSimpLangelaar) -> $topo_pkg_ver"
+        local mesh_pkg_ver mesh_rc=0
+        mesh_pkg_ver="$(run_probe "$opt_py" -W ignore -c 'import skimage, trimesh; print(f"skimage={skimage.__version__}, trimesh={trimesh.__version__}")' 2>&1)" || mesh_rc=$?
+        if [ "$mesh_rc" -eq 0 ]; then
+            ok "opt-py FEM resample fallback -> $mesh_pkg_ver"
         else
-            say "  [WARN]    opt-py topology packages (pyamg, skimage, trimesh) missing for VoxelSimpLangelaar"
-            say "            Fix: $HOME/miniconda/envs/opt-py/bin/pip install 'pyamg>=5.0' 'scikit-image>=0.22' 'trimesh>=4.0'"
+            say "  [WARN]    opt-py optional FEM resample packages (skimage, trimesh) missing"
+            say "            Fix: $HOME/miniconda/envs/opt-py/bin/pip install 'scikit-image>=0.22' 'trimesh>=4.0'"
         fi
     else
         if [ "$requires_opt_py" -eq 1 ]; then

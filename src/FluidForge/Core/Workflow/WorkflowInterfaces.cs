@@ -54,7 +54,7 @@ namespace FluidForge.Core.Workflow
         IReadOnlyCollection<string> RequiredInputArtifacts => Array.Empty<string>();
 
         /// <summary>Artifact keys produced by this backend.</summary>
-        IReadOnlyCollection<string> ProducedArtifacts => new[] { "geometry.topopt", "geometry.solid" };
+        IReadOnlyCollection<string> ProducedArtifacts => new[] { VoxelDensityField.ArtifactKey, "field.topopt.density", PrintSheet.ArtifactKey };
 
         /// <summary>Runs topology optimization for a single candidate and returns the updated candidate record.</summary>
         CandidateRecord Optimize(TopologyOptimizationRequest request);

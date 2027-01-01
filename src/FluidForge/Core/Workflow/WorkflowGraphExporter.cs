@@ -444,7 +444,11 @@ namespace FluidForge.Core.Workflow
                 WorkflowStepType.Transform =>
                     $"Transformer={step.Transformer ?? "(none)"}",
                 WorkflowStepType.TopologyOptimize =>
-                    $"Backend={step.Backend ?? "(none)"}, VolFrac={step.TargetVolumeFraction.ToString("0.##", CultureInfo.InvariantCulture)}, MaxOverhang={step.MaxOverhangDeg.ToString("0.#", CultureInfo.InvariantCulture)}deg",
+                    $"Backend={step.Backend ?? "(none)"}, "
+                    + (step.TargetVolumeFraction is float tvf
+                        ? $"VolFrac={tvf.ToString("0.##", CultureInfo.InvariantCulture)}"
+                        : "Mode=LeastMaterial")
+                    + $", MaxOverhang={step.MaxOverhangDeg.ToString("0.#", CultureInfo.InvariantCulture)}deg",
                 WorkflowStepType.Evaluate =>
                     $"PreserveArtifacts={step.PreserveArtifacts}, FinalRanking={step.ComputeFinalRanking}",
                 _ => string.Empty

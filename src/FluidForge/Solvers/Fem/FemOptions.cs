@@ -19,6 +19,8 @@ namespace FluidForge.Solvers.Fem
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum FemMaterialModel
     {
+        /// <summary>Automatically activates <see cref="OrthotropicFdm"/> for FDM materials with build-direction layer properties and <see cref="IsotropicLinear"/> otherwise.</summary>
+        Auto,
         IsotropicLinear,
         OrthotropicFdm,
         Plasticity
@@ -128,7 +130,7 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Optional display name for decks and reports. Effective name = <c>Name ?? Preset ?? "CustomMaterial"</c>.</summary>
         public string? Name { get; set; }
 
-        public FemMaterialModel Model { get; set; } = FemMaterialModel.IsotropicLinear;
+        public FemMaterialModel Model { get; set; } = FemMaterialModel.Auto;
         public double? YoungsModulusMPa { get; set; }
         public double? PoissonsRatio { get; set; }
         public double? DensityKgM3 { get; set; }
@@ -229,7 +231,16 @@ namespace FluidForge.Solvers.Fem
             double? nuxz = PoissonsRatioXZ ?? baseSpec?.PoissonsRatioXZ;
             double? g12 = null;
 
-            if (Model == FemMaterialModel.OrthotropicFdm)
+            FemMaterialModel effectiveModel = Model;
+            if (effectiveModel == FemMaterialModel.Auto)
+            {
+                bool hasFdmLayerData = (yieldZ.HasValue
+                        || (baseSpec != null && baseSpec.Condition.StartsWith("FDM", StringComparison.OrdinalIgnoreCase)))
+                    && ez.HasValue && gxz.HasValue && nuxz.HasValue;
+                effectiveModel = hasFdmLayerData ? FemMaterialModel.OrthotropicFdm : FemMaterialModel.IsotropicLinear;
+            }
+
+            if (effectiveModel == FemMaterialModel.OrthotropicFdm)
             {
                 var missingOrtho = new List<string>();
                 if (!ez.HasValue) missingOrtho.Add(nameof(YoungsModulusZMPa));
@@ -282,7 +293,7 @@ namespace FluidForge.Solvers.Fem
             string condition = baseSpec == null ? "Custom" : (anyOverride ? baseSpec.Condition + " (with user overrides)" : baseSpec.Condition);
             string source = baseSpec == null ? "user-defined" : (anyOverride ? baseSpec.Source + "; overridden by user values" : baseSpec.Source);
 
-            return new ResolvedFemMaterial(effectiveName, Model, e, nu, rho, yield)
+            return new ResolvedFemMaterial(effectiveName, effectiveModel, e, nu, rho, yield)
             {
                 Condition = condition,
                 Source = source,

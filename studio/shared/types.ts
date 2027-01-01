@@ -378,6 +378,37 @@ export interface ResultsSummary {
   /** More images exist than the listed maximum. */
   imagesTruncated: boolean;
   hasResultsDir: boolean;
+  /** WP 7.5-FEM.2c: print assumptions of the structural result (print_sheet.json); null/absent when none exists. */
+  printSheet?: PrintSheet | null;
+}
+
+/**
+ * WP 7.5-FEM.2c: the print settings a structural verification was calculated for (print_sheet.json next to a
+ * CalculiX case or a topology-grower candidate). Every field may be null (older runs / older schema).
+ */
+export interface PrintSheet {
+  schemaVersion: number | null;
+  /** "CalculiX" | "NativeGrower". */
+  source: string | null;
+  material: string | null;
+  infillPercent: number | null;
+  buildDirection: number[] | null;
+  buildDirectionLabel: string | null;
+  layerModelActive: boolean | null;
+  minMemberThicknessMm: number | null;
+  /** "Printer" | "UserOverride" | "PartScaleFallback". */
+  minThicknessSource: string | null;
+  /** "FDM" | "MetalLPBF" | null. */
+  process: string | null;
+  overhangRuleDeg: number | null;
+  bridgeLengthMm: number | null;
+  splitPartNote: string | null;
+  assumptionsSummary: string | null;
+  /** Repository-relative path of the file shown. */
+  sourcePath: string;
+  updatedAt: string;
+  /** Further valid print_sheet.json files found (not shown). */
+  otherCount: number;
 }
 
 /** WP 7.5.3: one individual high-resolution inspection view (path relative to the results root). */

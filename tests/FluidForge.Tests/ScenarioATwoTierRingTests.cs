@@ -234,7 +234,9 @@ namespace FluidForge.Tests
 
             // 4. topopt_am
             CandidateRecord topCand = Assert.Single(execResult.StepOutputs["topopt_am"].Candidates);
-            Assert.True(File.Exists(topCand.Artifacts["geometry.topopt"]));
+            Assert.True(File.Exists(topCand.Artifacts[VoxelDensityField.ArtifactKey]));
+            Assert.True(File.Exists(topCand.Artifacts["field.topopt.density"]));
+            Assert.True(File.Exists(topCand.Artifacts[PrintSheet.ArtifactKey]));
             float ovPct = topCand.Metrics["TopoOpt_OverhangViolationPercent"];
             float vf = topCand.Metrics["TopoOpt_VolumeFraction"];
             _output.WriteLine($"[Step 4 topopt_am] VolFrac={vf:F4}, Compliance={topCand.Metrics["TopoOpt_ComplianceNmm"]:F4} N mm, OverhangViol={ovPct:F2}%");

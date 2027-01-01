@@ -623,8 +623,8 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 #### `TopologyOptimize` Fields
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `Backend` | `string?` | `null` | Topology optimizer backend name resolved via `ITopologyOptimizerRegistry`. |
-| `TargetVolumeFraction` | `float` | `0.35` | Target material volume fraction in `(0, 1]` for topology optimization. |
+| `Backend` | `string?` | `null` | Topology optimizer backend name resolved via `ITopologyOptimizerRegistry` (`"VoxelSimpLangelaar"` or alias `"NativeAmGrower"`). |
+| `TargetVolumeFraction` | `float?` | `null` | Optional legacy target material volume fraction in `(0, 1]` for fixed-volume compliance minimization. When omitted (`null`, default), the native grower minimizes material subject to the structural requirements. |
 | `MaxOverhangDeg` | `float` | `45.0` | Maximum self-supporting overhang angle in degrees for additive manufacturing constraints. |
 | `BuildDirection` | `float[]?` | `null` | Optional build direction vector `[x, y, z]` for overhang constraints. |
 | `LoadCaseRef` | `string?` | `null` | Optional load-case reference identifier or artifact key. |
@@ -633,30 +633,29 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 
 `MaxOverhangDeg` must be 45 for the `VoxelSimpLangelaar` backend: on cubic voxels only 45° is exact, other angles are rejected instead of being silently quantized (anisotropic voxels are a later work package).
 
-##### `VoxelSimpLangelaar` `Options` (Phase 5.1 WP4/WP6)
+##### `VoxelSimpLangelaar` / `NativeAmGrower` `Options` (Native C# Grower, WP 7.5-FEM.2)
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `VoxelSizeMm` | `double` | `2.0` | Cubic voxel edge length. Must be ≤ t_min(non-design) / 2 (estimated by inward ray casting on the non-design STL). |
+| `Process` | `string?` | `null` | Optional printing process (`"FDM"` or `"MetalLPBF"`) deriving default minimum member size and bridge length (WP 7.5.4 / §E). |
+| `LineWidthMm` | `double` | `0.42` | FDM extrusion line width in mm (used to derive `MinThicknessMm = 5 * LineWidthMm` when `Process = "FDM"`). |
+| `MinThicknessMm` | `double?` | derived | Explicit minimum member size $d_{\min}$ in mm (wins over printer/part-scale defaults). |
+| `BridgeLengthMm` | `double?` | derived | Maximum self-supporting horizontal bridge span in mm (`5.0` for `FDM`, `0.0` for `MetalLPBF` / printer-independent). |
+| `VoxelSizeMm` | `double?` | derived | Cubic voxel edge length (proposal `min(d_min/3, t_min/2)`). Must be ≤ t_min(non-design) / 2 unless `VoxelSizeGuard = "Warn"`. |
 | `VoxelSizeGuard` | `string` | `"Error"` | `Error`: a too-coarse voxel grid aborts the step. `Warn`: warning + metric `TopoOpt_VoxelSizeGuardViolated = 1` (exploration only). |
-| `FilterRadiusMm` | `double?` | 1.5 × `VoxelSizeMm` (with warning) | Physical density-filter radius; the minimum member size is ≈ 2 × radius, independent of the voxel size. |
+| `FilterRadiusMm` | `double?` | `d_min` | Physical density-filter radius in mm (independent of voxel size; paired with robust eroded minimum thickness). |
 | `FilterRadiusVoxels` | `double?` | — | **Deprecated** alias (design depends on the voxel size); converted to mm with a warning. |
-| `OverhangStencil` | `string` | `"Cross5"` | `Cross5`: Langelaar (2016, Additive Manufacturing 12:60–70, Eq. 1) support region = element below + 4 face neighbours → 45° axial, 35.3° diagonal (conservative). `Moore9`: 3 × 3 region → 45° axial but 54.7° diagonal. |
-| `PenaltyExponent` | `double` | `3.0` | Final SIMP penalty p. |
-| `PenaltyContinuation` | `bool` | `true` | Raises p from 1 to `PenaltyExponent` in steps of 0.5 every `ContinuationInterval` iterations (or earlier when the stage has settled). Convergence is only declared at the final p (and β). |
-| `ContinuationInterval` | `int` | `10` | Iterations per continuation stage. |
-| `Projection` | `string` | `"None"` | `Heaviside`: tanh projection (η = 0.5) after the density filter, β doubled from 1 to `BetaMax` after p has reached its final value. |
-| `BetaMax` | `double` | `16` | Final projection sharpness. |
-| `MaxIterations` / `ConvergenceTol` | `int` / `double` | `60` / `0.01` | Iteration limit; convergence = max design change **and** relative compliance change ≤ tol at the final continuation stage. |
-| `EnableOverhangFilter`, `SupportNonDesignOverhangs`, `FdmZStiffnessRatio` | | | As before. |
-| `TimeoutSeconds` | `int` | max(600, FEM `TimeoutSeconds`) | Run budget of the worker process (not a numerical setting). Reference: 186 k active voxels need about 17 min / 11 GB for 45 iterations. |
+| `AllowedDisplacementMm` | `double?` | `null` | Optional displacement limit at loaded zones in load direction (mm); when omitted, internal compliance limits (`ComplianceLimitFactor * c_solid`) govern. |
+| `ComplianceLimitFactor` | `double` | `2.5` | Multiplier on solid-domain compliance when no explicit displacement limit is given. |
+| `PenaltyExponent` | `double` | `3.0` | Final SIMP penalty p (continued from 1 → p in steps of 0.5). |
+| `MaxIterations` / `ConvergenceTol` | `int` / `double` | `150` / `0.02` | Iteration limit and design-change convergence tolerance at the final continuation stage. |
+| `EnableOverhangFilter`, `SupportNonDesignOverhangs`, `RobustMinimumThickness`, `SelfWeight` | `bool` | `true` | 45° Langelaar printability filter, NonDesign overhang support, robust eroded-field minimum thickness, and design-dependent self-weight. |
+| `MaxDegreeOfParallelism` | `int` | `-1` | Thread count for the native multi-core matrix-free multigrid solver (`-1` = all logical cores; bit-identical results across thread counts). |
 
-Watertight domains are voxelized with an exact ray-parity inside test at the voxel centres. Point-to-surface distances for `PatchStl` zones are exact point-to-triangle distances. Neither needs `rtree` or `embree`. A non-watertight mesh falls back to the approximate fill path, and the response reports that as a warning.
+The native C# grower runs purely on .NET 9 with zero Python dependencies, uses a deterministic winding-number STL voxelizer, 8-node incompatible-mode voxel elements with build-frame orthotropic FDM elasticity, matrix-free geometric multigrid + FCG, and MMA. It writes the neutral ZLib-compressed binary density field (`field.topopt.field`), a ZLib-compressed binary VTK `ImageData` `.vti` (`field.topopt.density`), and `print_sheet.json` (`report.print_sheet`).
 
-Loads use the CalculiX semantics: a boundary face belongs to a zone when all 4 corner nodes match; `Pressure` acts with p · h² on every zone face along −n_out (a closed cavity has zero net force); `TotalForce` is area-weighted over the zone faces; `Sliding` normals must be aligned with a voxel axis in the build frame (oblique normals are rejected); `GravityMmS2` gives a design-dependent self-weight ρ g h³ ξ_e with exact sensitivity and the Bruyneel & Duysinx (2005) linear stiffness law below ξ = 0.1 (no parasitic void loading). The worker rejects a non-watertight mesh whose fill fallback fails (the bounding box is never treated as solid) and reports the voxelization path per domain.
+Reported metrics: `TopoOpt_Iterations`, `TopoOpt_ComplianceNmm` (fᵀu, N·mm), `TopoOpt_StrainEnergyJ` (½fᵀu, J), `TopoOpt_VolumeFraction`, `TopoOpt_MaterialVolumeMm3`, `TopoOpt_GraynessPercent`, `TopoOpt_OverhangViolationPercent`, `TopoOpt_FilterRadiusMm`, `TopoOpt_MinMemberSizeMm`, `TopoOpt_Converged`, `TopoOpt_ActiveVoxels`, `TopoOpt_FreeDesignVoxels`, `TopoOpt_EquilibriumError`, `TopoOpt_WallTimeSeconds`, `TopoOpt_ConnectedComponents`, `TopoOpt_DroppedPivots`, `TopoOpt_MinimumThicknessGoverns`, `TopoOpt_FormulationMode` (`0` = LeastMaterial, `1` = FixedVolume), `TopoOpt_Utilization_<Requirement>`, and per-load-case `TopoOpt_AppliedForce{X,Y,Z}N` / `TopoOpt_Reaction{X,Y,Z}N`.
 
-Reported metrics: `TopoOpt_ComplianceNmm` (fᵀu, N·mm) and `TopoOpt_StrainEnergyJ` (½fᵀu, J) — the same definitions as `Fem_ComplianceNmm` / `Fem_StrainEnergyJ` (the former `TopoOpt_FinalCompliance` was removed); `TopoOpt_AppliedForce{X,Y,Z}N`, `TopoOpt_SurfaceForce{X,Y,Z}N`, `TopoOpt_Reaction{X,Y,Z}N`, `TopoOpt_EquilibriumError`; `TopoOpt_OverhangStencilSize`, `TopoOpt_OverhangAngle{Axial,Diagonal}Deg`, `TopoOpt_FilterRadiusMm`, `TopoOpt_FinalPenalty`, `TopoOpt_FinalBeta`, `TopoOpt_VoxelSizeMm`, `TopoOpt_NonDesignMinWallMm`, `TopoOpt_VoxelSizeGuardViolated`.
-
-`PicoGkSimpReconstruct` additionally reports `Reconstructed_FloatingStartsBeforeRepair` (before any pillar repair), `Reconstructed_FloatingStartsFixed`, `Reconstructed_FloatingStarts` (after repair), and the stencil-independent facet check `Reconstructed_OverhangAreaViolationPercent` / `…Mm2` (downward facets steeper than `MaxOverhangDeg` option, default 45°, excluding the build-plate contact; % of the total surface).
+`PicoGkSimpReconstruct` evaluates `field.topopt.field` directly on PicoGK's finer voxel grid via `IImplicit` (smooth trilinear hand-over with `SmoothMm` default `0`, legacy `geometry.topopt` STL supported as fallback), adds exact `NonDesign`, subtracts exact `FluidVoid` and `KeepOut`, exports `geometry.solid` (and `geometry.topopt`), and reports `Reconstructed_FloatingStartsBeforeRepair`, `Reconstructed_FloatingStartsFixed`, `Reconstructed_FloatingStarts`, and `Reconstructed_OverhangAreaViolationPercent` / `…Mm2`.
 
 #### `Evaluate` Output Fields
 | Key | Type | Default | Description |
@@ -722,7 +721,7 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 |---|---|---|---|
 | `Preset` | `string?` | `null` | `MaterialLibrary` entry with process condition (`"PLA_FDM_XY"`, `"PLA_FDM_Z"`, `"CPE_FDM_XY"`, `"CPE_FDM_Z"`, `"PA12_SLS"`, `"AlSi10Mg_LPBF_AsBuilt"`, `"AlSi10Mg_LPBF_StressRelieved"`, `"Steel_316L_Wrought"`, `"Steel_316L_LPBF"`, `"Ti6Al4V_Wrought"`, `"Ti6Al4V_LPBF"`; sources and conditions in `docs/fem-guide.md` §3). Former names (`"PLA"`, `"AlSi10Mg"`, ...) map to the conservative entry with a warning. Explicit numeric properties override preset values. **Without a preset, all four numeric properties are required** (`[CONFIG]` error otherwise). |
 | `Name` | `string?` | `null` | Optional display name for the CalculiX deck and reports; effective name = `Name ?? Preset ?? "CustomMaterial"`. Not used for library lookup. |
-| `Model` | `FemMaterialModel` | `"IsotropicLinear"` | Constitutive model: `"IsotropicLinear"`, `"OrthotropicFdm"` (transversely isotropic in the build plane with `*ORIENTATION, NAME=ORI_BUILD` and `*ELASTIC, TYPE=ENGINEERING CONSTANTS`), or `"Plasticity"`. |
+| `Model` | `FemMaterialModel` | `"Auto"` | Constitutive model: `"Auto"` (default: activates `"OrthotropicFdm"` automatically for FDM materials carrying build-direction layer properties such as `PLA_FDM_*` / `CPE_FDM_*`, and `"IsotropicLinear"` otherwise), `"IsotropicLinear"`, `"OrthotropicFdm"` (transversely isotropic in the build plane with `*ORIENTATION, NAME=ORI_BUILD` and `*ELASTIC, TYPE=ENGINEERING CONSTANTS`; `Fem_MinInterlayerSafetyFactor` counts towards `Fem_MinSafetyFactor`), or `"Plasticity"`. |
 | `YoungsModulusMPa` | `double?` | `null` | Optional Young's modulus override in MPa (in-plane $E_1 = E_2 = E_{xy}$ for `OrthotropicFdm`). |
 | `PoissonsRatio` | `double?` | `null` | Optional Poisson's ratio override: in `[0, 0.5)` for `IsotropicLinear`; in-plane $\nu_{12} = \nu_{xy}$ with $|\nu_{12}| < 1$ for `OrthotropicFdm`. |
 | `DensityKgM3` | `double?` | `null` | Optional material density override in kg/m³ (converted internally to `tonne/mm³`). |

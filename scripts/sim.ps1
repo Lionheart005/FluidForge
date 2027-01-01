@@ -39,7 +39,7 @@
     .\scripts\sim.ps1 doctor
     Before the first run: checks SU2, OpenFOAM (ESI v2506 / openfoam2506, isolated OpenMPI),
     CalculiX (ccx), MPICH vs OpenMPI isolation, gmsh, dotnet, tmux, libpicogk.so, and
-    optional opt-py (including topology packages pyamg, scikit-image, trimesh).
+    optional opt-py (BoTorch/pymoo and optional FEM resample packages scikit-image, trimesh).
 
 .EXAMPLE
     .\scripts\sim.ps1 run

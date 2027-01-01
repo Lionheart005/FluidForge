@@ -200,22 +200,22 @@ else
 fi
 
 # ---------------------------------------------------------
-# 3.7. OPTIONAL PYTHON OPTIMIZER & TOPOLOGY ENV (opt-py)
+# 3.7. OPTIONAL PYTHON OPTIMIZER ENV (opt-py)
 # ---------------------------------------------------------
 # Keep packages aligned with scripts/optimizers/environment_opt.yml
 if [ ! -x "$HOME/miniconda/envs/opt-py/bin/python" ]; then
-    echo "Creating optional Python optimizer/topology environment (opt-py)..."
+    echo "Creating optional Python optimizer environment (opt-py)..."
     conda create -y -n opt-py --override-channels -c conda-forge \
         python=3.11 pip "numpy>=1.26" "scipy>=1.12" "pandas>=2.1" "matplotlib>=3.8"
     "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir "torch>=2.2" --index-url https://download.pytorch.org/whl/cpu
     "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir \
         "gpytorch>=1.12" "botorch>=0.12" "pymoo>=0.6" \
-        "pyamg>=5.0" "scikit-image>=0.22" "trimesh>=4.0"
+        "scikit-image>=0.22" "trimesh>=4.0"
 else
     echo "Optional Python optimizer environment (opt-py) already exists."
-    if ! "$HOME/miniconda/envs/opt-py/bin/python" -c "import pyamg, skimage, trimesh" >/dev/null 2>&1; then
-        echo "Installing Phase-5b topology packages (pyamg, scikit-image, trimesh) into existing opt-py..."
-        "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir "pyamg>=5.0" "scikit-image>=0.22" "trimesh>=4.0"
+    if ! "$HOME/miniconda/envs/opt-py/bin/python" -c "import skimage, trimesh" >/dev/null 2>&1; then
+        echo "Installing optional FEM resample fallback packages (scikit-image, trimesh) into existing opt-py..."
+        "$HOME/miniconda/envs/opt-py/bin/pip" install --no-cache-dir "scikit-image>=0.22" "trimesh>=4.0"
     fi
 fi
 

@@ -186,4 +186,84 @@ describe("results summary and image endpoints", () => {
     expect((await app.request("/api/projects/DemoManifold/results/summary?source=evil")).status).toBe(400);
     expect((await app.request("/api/projects/DemoManifold/results/image?path=results/a.png&source=evil")).status).toBe(400);
   });
+
+  it("reads print_sheet.json (WP 7.5-FEM.2c), prefers CalculiX over NativeGrower, else most recent", async () => {
+    const { put, summary } = setup();
+    // Missing by default
+    expect((await summary()).printSheet).toBeNull();
+
+    const growerOld = put("results/DemoManifold/workflow/grow/cand_1/print_sheet.json", JSON.stringify({
+      SchemaVersion: 1, Source: "NativeGrower", Material: "CPE_FDM_XY", InfillPercent: 100,
+      BuildDirection: [0, 0, 1], BuildDirectionLabel: "+Z", LayerModelActive: true,
+      MinMemberThicknessMm: 2.5, MinThicknessSource: "PartScaleFallback", Process: null,
+      OverhangRuleDeg: 45, BridgeLengthMm: 0,
+      AssumptionsSummary: "Calculated for: CPE_FDM_XY, 100 % infill."
+    }));
+    const growerNew = put("results/DemoManifold/workflow/grow/cand_2/print_sheet.json", JSON.stringify({
+      SchemaVersion: 1, Source: "NativeGrower", Material: "PLA_FDM_XY", InfillPercent: 100,
+      BuildDirection: [1, 0, 0], BuildDirectionLabel: "+X", LayerModelActive: false,
+      MinMemberThicknessMm: 2.0, MinThicknessSource: "Printer", Process: "FDM",
+      OverhangRuleDeg: 45, BridgeLengthMm: 5.0,
+      AssumptionsSummary: "Calculated for: PLA_FDM_XY, 100 % infill, build direction +X."
+    }));
+    const t0 = new Date("2026-01-01T10:00:00Z");
+    const t1 = new Date("2026-01-01T11:00:00Z");
+    const t2 = new Date("2026-01-01T12:00:00Z");
+    fs.utimesSync(growerOld, t0, t0);
+    fs.utimesSync(growerNew, t2, t2);
+
+    // Without CalculiX, the most recent NativeGrower sheet wins.
+    let r = await summary();
+    expect(r.printSheet).toMatchObject({
+      schemaVersion: 1, source: "NativeGrower", material: "PLA_FDM_XY", infillPercent: 100,
+      buildDirection: [1, 0, 0], buildDirectionLabel: "+X", layerModelActive: false,
+      minMemberThicknessMm: 2.0, minThicknessSource: "Printer", process: "FDM",
+      overhangRuleDeg: 45, bridgeLengthMm: 5.0, splitPartNote: null,
+      assumptionsSummary: "Calculated for: PLA_FDM_XY, 100 % infill, build direction +X.",
+      sourcePath: "results/DemoManifold/workflow/grow/cand_2/print_sheet.json",
+      otherCount: 1
+    });
+
+    // Adding an older CalculiX sheet next to fem_summary.json still beats the newer NativeGrower sheet.
+    put("results/DemoManifold/workflow/validate/FemCase_1/fem_summary.json", "{}");
+    const ccx = put("results/DemoManifold/workflow/validate/FemCase_1/print_sheet.json", JSON.stringify({
+      SchemaVersion: 1, Source: "CalculiX", Material: "PLA_FDM_XY", InfillPercent: 100,
+      BuildDirection: [0, 0, 1], BuildDirectionLabel: "+Z", LayerModelActive: true,
+      MinMemberThicknessMm: 2.0, MinThicknessSource: "Printer", Process: "FDM",
+      OverhangRuleDeg: 45, BridgeLengthMm: 5.0,
+      SplitPartNote: "Joint faces verified with applied loads; adhesive/fastener joint not verified.",
+      AssumptionsSummary: "Calculated for: PLA_FDM_XY, 100 % infill, build direction +Z, thinnest member 2.0 mm."
+    }));
+    fs.utimesSync(ccx, t1, t1);
+
+    r = await summary();
+    expect(r.printSheet).toMatchObject({
+      source: "CalculiX", material: "PLA_FDM_XY", buildDirectionLabel: "+Z", layerModelActive: true,
+      splitPartNote: "Joint faces verified with applied loads; adhesive/fastener joint not verified.",
+      sourcePath: "results/DemoManifold/workflow/validate/FemCase_1/print_sheet.json",
+      otherCount: 2
+    });
+  });
+
+  it("tolerates invalid, non-object and partial print_sheet.json files without failing the summary", async () => {
+    const { put, summary } = setup();
+    put("results/DemoManifold/workflow/validate/broken/print_sheet.json", "{ not valid json");
+    put("results/DemoManifold/workflow/validate/array/print_sheet.json", "[1, 2, 3]");
+    expect((await summary()).printSheet).toBeNull();
+
+    // A partial old-run file with missing fields is still accepted alongside invalid siblings.
+    put("results/DemoManifold/workflow/validate/legacy/print_sheet.json", JSON.stringify({
+      Material: "PLA", BuildDirection: [0, 1, 0]
+    }));
+    const r = await summary();
+    expect(r.printSheet).toMatchObject({
+      schemaVersion: null, source: null, material: "PLA", infillPercent: null,
+      buildDirection: [0, 1, 0], buildDirectionLabel: null, layerModelActive: null,
+      minMemberThicknessMm: null, minThicknessSource: null, process: null,
+      overhangRuleDeg: null, bridgeLengthMm: null, splitPartNote: null, assumptionsSummary: null,
+      sourcePath: "results/DemoManifold/workflow/validate/legacy/print_sheet.json",
+      otherCount: 0
+    });
+    expect(r.metrics.run.evaluations).toBe(49);
+  });
 });

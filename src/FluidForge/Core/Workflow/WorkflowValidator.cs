@@ -680,13 +680,13 @@ namespace FluidForge.Core.Workflow
                 return;
             }
 
-            if (step.TargetVolumeFraction <= 0f || step.TargetVolumeFraction > 1f)
+            if (step.TargetVolumeFraction is float tvf && (tvf <= 0f || tvf > 1f))
             {
                 result.Diagnostics.Add(new WorkflowDiagnostic(
                     WorkflowDiagnosticSeverity.Error,
                     "WF_INVALID_VOLUME_FRACTION",
                     stepId,
-                    $"TopologyOptimize step '{stepId}' TargetVolumeFraction must be in (0, 1] (got {step.TargetVolumeFraction})."));
+                    $"TopologyOptimize step '{stepId}' TargetVolumeFraction must be in (0, 1] (got {tvf})."));
             }
 
             ITopologyOptimizer? resolved = registry?.Resolve(backend, projectContext);
@@ -738,6 +738,9 @@ namespace FluidForge.Core.Workflow
             }
             else
             {
+                outgoingArtifacts.Add(VoxelDensityField.ArtifactKey);
+                outgoingArtifacts.Add("field.topopt.density");
+                outgoingArtifacts.Add(PrintSheet.ArtifactKey);
                 outgoingArtifacts.Add("geometry.topopt");
                 outgoingArtifacts.Add("geometry.solid");
             }

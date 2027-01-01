@@ -70,7 +70,8 @@ namespace FluidForge.Solvers.Fem.Topology
         double[] AppliedForceBuild,
         double[] ReactionForceBuild,
         double EquilibriumError,
-        double SolveSeconds)
+        double SolveSeconds,
+        int DroppedPivots = 0)
     {
         /// <summary>Strain energy ½ fᵀu in N·mm.</summary>
         public double StrainEnergyNmm => 0.5 * ComplianceNmm;
@@ -94,16 +95,19 @@ namespace FluidForge.Solvers.Fem.Topology
     /// <summary>Raised when the voxel solver does not converge, breaks down or fails the equilibrium gate.</summary>
     public sealed class VoxelSolverException : InvalidOperationException
     {
-        public VoxelSolverException(string message, int iterations, double relativeResidual)
+        public VoxelSolverException(string message, int iterations, double relativeResidual, int droppedPivots = 0)
             : base(message)
         {
             Iterations = iterations;
             RelativeResidual = relativeResidual;
+            DroppedPivots = droppedPivots;
         }
 
         public int Iterations { get; }
 
         public double RelativeResidual { get; }
+
+        public int DroppedPivots { get; }
     }
 
     /// <summary>
@@ -267,7 +271,20 @@ namespace FluidForge.Solvers.Fem.Topology
             int iterations = 0, restarts = 0;
             double relRes = 0.0;
             if (bNorm > 0.0)
+            {
+                (int totalIslands, int loadedIslands, int islandVoxels) = DetectFloatingIslands(_grid, fixedDofs, force);
+                if (loadedIslands > 0)
+                {
+                    string islandMsg = Inv(
+                        $"[SOLVER] Floating unsupported island detected: {loadedIslands} loaded disconnected voxel component(s) ")
+                        + Inv($"({totalIslands} unsupported component(s) total, {islandVoxels:N0} voxel(s)) have no displacement support ")
+                        + Inv($"(coarse Cholesky dropped {DroppedPivots} singular pivot(s)). ")
+                        + "Attach every loaded/active component to a Fixed/Pinned/Sliding support.";
+                    _options.Log?.Invoke("[TOPOPT] " + islandMsg);
+                    throw new VoxelSolverException(islandMsg, 0, 1.0, DroppedPivots);
+                }
                 (iterations, restarts, relRes) = Fcg(b, x, bNorm, tol);
+            }
             else
                 Array.Clear(x);
 
@@ -291,15 +308,21 @@ namespace FluidForge.Solvers.Fem.Topology
             double eqErr = absNorm == 0.0 ? 0.0
                 : Norm3(new[] { applied[0] + reaction[0], applied[1] + reaction[1], applied[2] + reaction[2] }) / scale;
             if (!double.IsFinite(eqErr) || !double.IsFinite(compliance))
-                throw new VoxelSolverException("[SOLVER] Voxel solve produced non-finite displacements (NaN/Inf).", iterations, relRes);
+                throw new VoxelSolverException("[SOLVER] Voxel solve produced non-finite displacements (NaN/Inf).", iterations, relRes, DroppedPivots);
             if (eqErr > _options.EquilibriumTolerance)
+            {
+                (int totalIslands, _, int islandVoxels) = DetectFloatingIslands(_grid, fixedDofs, force);
+                string islandHint = totalIslands > 0
+                    ? Inv($" Detected {totalIslands} floating unsupported island(s) ({islandVoxels:N0} voxel(s)) and {DroppedPivots} dropped coarse pivot(s).")
+                    : (DroppedPivots > 0 ? Inv($" Coarse Cholesky dropped {DroppedPivots} singular pivot(s) (possible under-constrained rigid-body mode).") : "");
                 throw new VoxelSolverException(
-                    Inv($"[SOLVER] Voxel solve fails the equilibrium gate: |ΣF + ΣR| / scale = {eqErr:G3} > {_options.EquilibriumTolerance:G3} (relative residual {relRes:G3} after {iterations} iterations)."),
-                    iterations, relRes);
+                    Inv($"[SOLVER] Voxel solve fails the equilibrium gate: |ΣF + ΣR| / scale = {eqErr:G3} > {_options.EquilibriumTolerance:G3} (relative residual {relRes:G3} after {iterations} iterations).{islandHint}"),
+                    iterations, relRes, DroppedPivots);
+            }
 
             sw.Stop();
-            _options.Log?.Invoke(Inv($"[TOPOPT] Voxel FCG+MG: {iterations} iterations, rel. residual {relRes:G3}, restarts {restarts}, {sw.Elapsed.TotalSeconds:F2} s, equilibrium {eqErr:G2}."));
-            return new VoxelSolveResult(x, iterations, relRes, restarts, compliance, applied, reaction, eqErr, sw.Elapsed.TotalSeconds);
+            _options.Log?.Invoke(Inv($"[TOPOPT] Voxel FCG+MG: {iterations} iterations, rel. residual {relRes:G3}, restarts {restarts}, dropped pivots {DroppedPivots}, {sw.Elapsed.TotalSeconds:F2} s, equilibrium {eqErr:G2}."));
+            return new VoxelSolveResult(x, iterations, relRes, restarts, compliance, applied, reaction, eqErr, sw.Elapsed.TotalSeconds, DroppedPivots);
         }
 
         /// <summary>y = K u (N, unmasked; includes the reaction rows of supported DOFs).</summary>
@@ -372,9 +395,15 @@ namespace FluidForge.Solvers.Fem.Topology
                     pq = Dot(p, q);
                 }
                 if (!(pq > 0.0))
+                {
+                    (int totalIslands, _, int islandVoxels) = DetectFloatingIslands(_grid, _levels[0].Fixed, null);
+                    string detail = totalIslands > 0
+                        ? Inv($" Floating unsupported island detected: {totalIslands} disconnected component(s) ({islandVoxels:N0} voxel(s)) have no displacement support (dropped pivots: {DroppedPivots}).")
+                        : Inv($" Coarse Cholesky dropped {DroppedPivots} singular pivot(s).");
                     throw new VoxelSolverException(
-                        Inv($"[SOLVER] Voxel FCG breakdown at iteration {it}: pᵀKp = {pq:G3} <= 0. The stiffness matrix is not positive definite on the free DOFs (under-constrained part, disconnected voxels or NaN densities)."),
-                        it, relRes);
+                        Inv($"[SOLVER] Voxel FCG breakdown at iteration {it}: pᵀKp = {pq:G3} <= 0. The stiffness matrix is not positive definite on the free DOFs (under-constrained part, disconnected voxels or NaN densities).{detail}"),
+                        it, relRes, DroppedPivots);
+                }
 
                 double alpha = Dot(p, r) / pq;
                 ForRange(n, (lo, hi) =>
@@ -408,10 +437,73 @@ namespace FluidForge.Solvers.Fem.Topology
                 }
             }
 
+            (int islands, _, int islandVox) = DetectFloatingIslands(_grid, _levels[0].Fixed, null);
+            string extraDiag = islands > 0
+                ? Inv($" Floating unsupported island detected: {islands} disconnected component(s) ({islandVox:N0} voxel(s)) have no support; coarse Cholesky dropped {DroppedPivots} singular pivot(s).")
+                : (DroppedPivots > 0 ? Inv($" Coarse Cholesky dropped {DroppedPivots} singular pivot(s) (check for under-constrained rigid-body modes or loose voxels).") : "");
             throw new VoxelSolverException(
                 Inv($"[SOLVER] Voxel multigrid FCG did not converge: relative residual {relRes:G3} > tolerance {tol:G3} after {_options.MaxCgIterations} iterations ")
-                + Inv($"({_grid.ActiveElementCount:N0} voxels, {_levels.Count} levels). No fallback solver is used; check supports and loose voxels, or raise MaxCgIterations."),
-                _options.MaxCgIterations, relRes);
+                + Inv($"({_grid.ActiveElementCount:N0} voxels, {_levels.Count} levels).{extraDiag} No fallback solver is used; check supports and loose voxels, or raise MaxCgIterations."),
+                _options.MaxCgIterations, relRes, DroppedPivots);
+        }
+
+        private static (int TotalIslands, int LoadedIslands, int IslandVoxels) DetectFloatingIslands(VoxelGrid grid, bool[] fixedDofs, double[]? force)
+        {
+            int nNodes = grid.NodeCount;
+            if (nNodes == 0) return (0, 0, 0);
+            var parent = new int[nNodes];
+            for (int i = 0; i < nNodes; i++) parent[i] = i;
+
+            int Find(int x)
+            {
+                while (parent[x] != x)
+                {
+                    parent[x] = parent[parent[x]];
+                    x = parent[x];
+                }
+                return x;
+            }
+
+            int[] en = grid.ElementNodes;
+            int nElem = grid.ActiveElementCount;
+            for (int e = 0; e < nElem; e++)
+            {
+                int r0 = Find(en[8 * e]);
+                for (int c = 1; c < 8; c++)
+                {
+                    int rc = Find(en[8 * e + c]);
+                    if (rc != r0) parent[rc] = r0;
+                }
+            }
+
+            var hasSupport = new bool[nNodes];
+            var hasLoad = new bool[nNodes];
+            for (int nd = 0; nd < nNodes; nd++)
+            {
+                int root = Find(nd);
+                if (fixedDofs[3 * nd] || fixedDofs[3 * nd + 1] || fixedDofs[3 * nd + 2])
+                    hasSupport[root] = true;
+                if (force != null && (force[3 * nd] != 0.0 || force[3 * nd + 1] != 0.0 || force[3 * nd + 2] != 0.0))
+                    hasLoad[root] = true;
+            }
+
+            var voxelCount = new Dictionary<int, int>();
+            for (int e = 0; e < nElem; e++)
+            {
+                int root = Find(en[8 * e]);
+                if (!hasSupport[root])
+                    voxelCount[root] = voxelCount.GetValueOrDefault(root) + 1;
+            }
+
+            int totalIslands = voxelCount.Count;
+            int loadedIslands = 0;
+            int islandVoxels = 0;
+            foreach (var kv in voxelCount)
+            {
+                islandVoxels += kv.Value;
+                if (hasLoad[kv.Key]) loadedIslands++;
+            }
+            return (totalIslands, loadedIslands, islandVoxels);
         }
 
         /// <summary>z = M⁻¹ r: one float32 V-cycle (input and output masked).</summary>
@@ -1133,13 +1225,14 @@ namespace FluidForge.Solvers.Fem.Topology
             private readonly bool[] _dropped;
             private readonly double[] _y;
 
-            private CoarseCholesky(int n, double[] l, double[] scale, bool[] dropped)
+            private CoarseCholesky(int n, double[] l, double[] scale, bool[] dropped, int singularDropped)
             {
                 _n = n; _l = l; _scale = scale; _dropped = dropped;
                 _y = new double[n];
-                Dropped = dropped.Count(d => d);
+                Dropped = singularDropped;
             }
 
+            /// <summary>Number of non-fixed coarse DOFs whose Cholesky pivot was dropped (&lt; pivotDrop or non-positive/non-finite).</summary>
             public int Dropped { get; }
 
             public static CoarseCholesky Factor(MgLevel lv, double pivotDrop, ParallelOptions parallel)
@@ -1161,11 +1254,25 @@ namespace FluidForge.Solvers.Fem.Topology
 
                 var scale = new double[n];
                 var dropped = new bool[n];
+                int singularDropped = 0;
                 for (int i = 0; i < n; i++)
                 {
                     double d = a[(long)i * n + i];
-                    if (lv.Fixed[i] || !(d > 0.0)) { scale[i] = 0.0; dropped[i] = true; }
-                    else scale[i] = 1.0 / Math.Sqrt(d);
+                    if (lv.Fixed[i])
+                    {
+                        scale[i] = 0.0;
+                        dropped[i] = true;
+                    }
+                    else if (!(d > 0.0) || !double.IsFinite(d))
+                    {
+                        scale[i] = 0.0;
+                        dropped[i] = true;
+                        singularDropped++;
+                    }
+                    else
+                    {
+                        scale[i] = 1.0 / Math.Sqrt(d);
+                    }
                 }
                 for (int i = 0; i < n; i++)
                     for (int j = 0; j < n; j++)
@@ -1181,6 +1288,7 @@ namespace FluidForge.Solvers.Fem.Topology
                         for (int k = 0; k < j; k++) d -= l[rj + k] * l[rj + k];
                     if (dropped[j] || !(d >= pivotDrop) || !double.IsFinite(d))
                     {
+                        if (!dropped[j] && !lv.Fixed[j]) singularDropped++;
                         dropped[j] = true;
                         for (int k = 0; k <= j; k++) l[rj + k] = 0.0;
                         for (int i = j + 1; i < n; i++) l[(long)i * n + j] = 0.0;
@@ -1201,7 +1309,7 @@ namespace FluidForge.Solvers.Fem.Topology
                     else
                         Parallel.For(j + 1, n, parallel, Row);
                 }
-                return new CoarseCholesky(n, l, scale, dropped);
+                return new CoarseCholesky(n, l, scale, dropped, singularDropped);
             }
 
             public void Solve(float[] b, float[] x)

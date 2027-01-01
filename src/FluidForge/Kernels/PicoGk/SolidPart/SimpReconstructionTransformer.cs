@@ -12,14 +12,34 @@ using PicoGK;
 namespace FluidForge.Kernels.PicoGk.SolidPart
 {
     /// <summary>
+    /// Wraps a neutral <see cref="VoxelDensityField"/> as a PicoGK <see cref="IImplicit"/> signed-distance-like field
+    /// so PicoGK evaluates the isosurface directly on its own finer voxel grid (WP 7.5-FEM.2c, Plan §C.11).
+    /// </summary>
+    public sealed class VoxelDensityImplicit : IImplicit
+    {
+        private readonly VoxelDensityField _field;
+
+        public VoxelDensityImplicit(VoxelDensityField field)
+        {
+            _field = field ?? throw new ArgumentNullException(nameof(field));
+        }
+
+        public float fSignedDistance(in Vector3 vecPt)
+            => _field.SampleSignedDistanceLikeWorld(vecPt.X, vecPt.Y, vecPt.Z);
+    }
+
+    /// <summary>
     /// Level-2 <see cref="IVariantTransformer"/> that reconstructs a watertight, manufacturable solid STL
-    /// from a raw Voxel-SIMP isosurface (<c>geometry.topopt</c>) inside an active PicoGK <c>Library.Go</c> scope:
-    /// optional smoothing, union with preserved <c>NonDesign</c>, guaranteed subtraction of <c>FluidVoid</c>
-    /// and <c>KeepOut</c>, optional Z-planar trims, floating-start verification, and binary STL export.
+    /// directly from a topology optimization density field (<c>field.topopt.field</c>, with legacy STL fallback
+    /// <c>geometry.topopt</c>) inside an active PicoGK <c>Library.Go</c> scope: direct <see cref="IImplicit"/>
+    /// evaluation on PicoGK's finer voxel grid, optional smoothing (default <c>0</c>), exact union with preserved
+    /// <c>NonDesign</c>, guaranteed subtraction of <c>FluidVoid</c> and <c>KeepOut</c>, optional Z-planar trims,
+    /// floating-start verification, and binary STL export.
     /// </summary>
     public sealed class SimpReconstructionTransformer : IVariantTransformer
     {
         public const string DefaultName = "PicoGkSimpReconstruct";
+        public const string DensityFieldArtifactKey = VoxelDensityField.ArtifactKey;
         public const string TopOptGeometryArtifactKey = "geometry.topopt";
         public const string SolidGeometryArtifactKey = "geometry.solid";
         public const string DefaultNonDesignArtifactKey = "geometry.non_design";
@@ -36,9 +56,9 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
 
         public string Name => DefaultName;
 
-        public IReadOnlyCollection<string> RequiredInputArtifacts => new[] { TopOptGeometryArtifactKey };
+        public IReadOnlyCollection<string> RequiredInputArtifacts => new[] { DensityFieldArtifactKey };
 
-        public IReadOnlyCollection<string> ProducedArtifacts => new[] { SolidGeometryArtifactKey };
+        public IReadOnlyCollection<string> ProducedArtifacts => new[] { SolidGeometryArtifactKey, TopOptGeometryArtifactKey };
 
         public CandidateRecord Transform(CandidateRecord input, TransformContext context)
         {
@@ -47,16 +67,18 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
 
             JsonObject? options = context.Options ?? context.Step?.Options;
 
-            if (!input.Artifacts.TryGetValue(TopOptGeometryArtifactKey, out string? topOptStlPath)
-                || string.IsNullOrWhiteSpace(topOptStlPath)
-                || !File.Exists(topOptStlPath))
+            bool hasDensityField = TryResolveExistingArtifact(input, DensityFieldArtifactKey, out string densityFieldPath);
+            bool hasLegacyStl = !hasDensityField && TryResolveExistingArtifact(input, TopOptGeometryArtifactKey, out string legacyStlPath);
+            if (!hasDensityField && !hasLegacyStl)
             {
+                input.Artifacts.TryGetValue(DensityFieldArtifactKey, out string? missingFieldPath);
                 throw new FileNotFoundException(
-                    $"{OutputConventions.ErrorTag} SimpReconstructionTransformer requires an existing '{TopOptGeometryArtifactKey}' STL on candidate '{input.CandidateId}'.",
-                    topOptStlPath ?? TopOptGeometryArtifactKey);
+                    $"{OutputConventions.ErrorTag} SimpReconstructionTransformer requires an existing '{DensityFieldArtifactKey}' density field "
+                    + $"(or legacy '{TopOptGeometryArtifactKey}' STL fallback) on candidate '{input.CandidateId}'.",
+                    missingFieldPath ?? DensityFieldArtifactKey);
             }
 
-            float smoothMm = GetFloatOption(options, "SmoothMm") ?? 0.4f;
+            float smoothMm = GetFloatOption(options, "SmoothMm") ?? 0f;
             string nonDesignKey = GetStringOption(options, "NonDesignArtifact") ?? DefaultNonDesignArtifactKey;
             string fluidVoidKey = GetStringOption(options, "FluidVoidArtifact") ?? DefaultFluidVoidArtifactKey;
             string keepOutKey = GetStringOption(options, "KeepOutArtifact") ?? DefaultKeepOutArtifactKey;
@@ -76,7 +98,29 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
             string outputStlPath = Path.Combine(outDir, "reconstructed_solid.stl");
 
             float? nonDesignMinZ = null;
-            Voxels solid = LoadVoxelsFromStl(topOptStlPath);
+            Vector3 buildDirection = Vector3.UnitZ;
+            Voxels solid;
+            if (hasDensityField)
+            {
+                VoxelDensityField field = VoxelDensityField.Read(densityFieldPath);
+                double padMm = Math.Max(2.0 * field.VoxelSizeMm, 4.0 * Library.fVoxelSizeMM);
+                (double[] minD, double[] maxD) = field.ComputeWorldBoundingBox(paddingMm: padMm, tightToNonZero: true);
+                var bbox = new BBox3(
+                    new Vector3((float)minD[0], (float)minD[1], (float)minD[2]),
+                    new Vector3((float)maxD[0], (float)maxD[1], (float)maxD[2]));
+                solid = new Voxels(new VoxelDensityImplicit(field), bbox);
+
+                // R * b_world = [0, 0, 1] => b_world = R^T * [0, 0, 1] = row 2 of R
+                double[] r = field.BuildRotation;
+                var bVec = new Vector3((float)r[6], (float)r[7], (float)r[8]);
+                if (bVec.LengthSquared() > 1e-6f)
+                    buildDirection = Vector3.Normalize(bVec);
+            }
+            else
+            {
+                input.Artifacts.TryGetValue(TopOptGeometryArtifactKey, out string? topOptStlPath);
+                solid = LoadVoxelsFromStl(topOptStlPath!);
+            }
 
             try
             {
@@ -251,7 +295,10 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
                 // 9. Preserve all upstream artifacts & metrics and attach reconstructed solid
                 CandidateRecord output = input.Clone();
                 output.Artifacts[SolidGeometryArtifactKey] = outputStlPath;
+                if (!output.Artifacts.ContainsKey(TopOptGeometryArtifactKey))
+                    output.Artifacts[TopOptGeometryArtifactKey] = outputStlPath;
                 output.Metrics["Reconstructed_VolumeMm3"] = volumeMm3;
+                output.Metrics["Reconstructed_UsedDensityField"] = hasDensityField ? 1f : 0f;
                 if (detectFloatingStarts || repairFloatingStarts)
                     output.Metrics["Reconstructed_FloatingStartsBeforeRepair"] = floatingStartsBeforeRepair;
                 if (detectFloatingStarts)
@@ -261,7 +308,7 @@ namespace FluidForge.Kernels.PicoGk.SolidPart
 
                 // WP6.2: facet-based overhang check of the exported STL, independent of the SIMP voxel stencil
                 OverhangAreaReport overhang = OverhangAreaAnalyzer.Analyze(
-                    StlWriter.ReadTriangles(outputStlPath), Vector3.UnitZ, maxOverhangDeg, bedZForReport, bedToleranceMm: 0.1);
+                    StlWriter.ReadTriangles(outputStlPath), buildDirection, maxOverhangDeg, bedZForReport, bedToleranceMm: 0.1);
                 output.Metrics["Reconstructed_OverhangAreaViolationPercent"] = (float)overhang.ViolationPercentOfSurface;
                 output.Metrics["Reconstructed_OverhangAreaViolationMm2"] = (float)overhang.ViolatingAreaMm2;
 
