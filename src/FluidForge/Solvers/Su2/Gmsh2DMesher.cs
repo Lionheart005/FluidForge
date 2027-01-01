@@ -72,7 +72,8 @@ namespace FluidForge.Solvers.Su2
                     $"\"{geoScriptPath}\" -2 -nt {request.Config.GmshCores} -format su2 -v 0 -o \"{outputMeshPath}\"",
                     request.WorkingDirectory,
                     geoScriptPath,
-                    captureOutput: false);
+                    captureOutput: false,
+                    timeoutSeconds: _options.TimeoutSeconds);
 
                 if (run.ExitCode == 0 && File.Exists(outputMeshPath)) break;
 

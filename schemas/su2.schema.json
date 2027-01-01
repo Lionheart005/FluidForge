@@ -220,6 +220,11 @@
       "additionalProperties": false,
       "description": "SU2: current_config.cfg (SU2) \u2192 TIME_DOMAIN; current_config.cfg (SU2) \u2192 TIME_STEP; current_config.cfg (SU2) \u2192 TIME_ITER; current_config.cfg (SU2) \u2192 INNER_ITER (value computed by FluidForge). Unsteady run: time step from TimeStep or the Strouhal estimate."
     },
+    "TimeoutSeconds": {
+      "type": "integer",
+      "default": 0,
+      "description": "FluidForge only (no SU2 keyword). Run time limit in seconds for one SU2 process call; 0 = no timeout. Excluded from the config fingerprint."
+    },
     "TreatUnconvergedAsFailed": {
       "type": "boolean",
       "default": true,

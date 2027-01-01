@@ -49,6 +49,7 @@ Approved deviations from the presets (anything else is shown to the engineer as 
 
 - **Baseline (run 0):** {{Baseline}}
 - **Budget:** {{Budget}}
+- **Time, RAM and disk are your responsibility:** plan stage/solver budgets, iteration counts, core counts, solver `TimeoutSeconds` and optional `Storage` compaction so the whole run fits the total time, RAM and disk limits above. Whether `ArtifactJanitor` / compaction runs is your choice; nothing enables it for you. When a limit is exceeded, FluidForge stops hard but resumably (`WallTimeLimitExceeded`, `RamLimitExceeded`, `DiskLimitExceeded`).
 - **Specification change policy:** `{{SpecChangePolicy}}` — every change of objectives, constraints, load cases, presets, gates, workflow or evaluator code is versioned automatically (`SpecVersion`) and needs a `SpecChange` logbook entry with your reason.
 - **Champion only under the current specification:** after a specification change the previous best variant is no longer the champion until it is re-evaluated under the new version. Do not start that re-evaluation yourself (it costs server hours); propose it in a `Question` logbook entry.
 

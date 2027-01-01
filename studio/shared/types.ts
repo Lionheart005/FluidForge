@@ -119,7 +119,14 @@ export interface ProjectBrief {
   AllowedDeviations: AllowedDeviation[];
   Objectives: BriefObjective[];
   Constraints: BriefConstraint[];
-  Budget: { MaxIterations: number; VariantsPerIteration: number; ServerTarget?: string | null };
+  /**
+   * WP 7.5.5: MaxWallTimeHours / MaxRamGb / MaxDiskUsageGb are optional hard limits (absent = unlimited). The agent plans
+   * within them; FluidForge stops hard and resumably when one is exceeded. simulation.json values win when set.
+   */
+  Budget: {
+    MaxIterations: number; VariantsPerIteration: number; ServerTarget?: string | null;
+    MaxWallTimeHours?: number | null; MaxRamGb?: number | null; MaxDiskUsageGb?: number | null;
+  };
   Baseline: BaselineSpec;
   SpecChangePolicy: "Autonomous" | "ApprovalRequired";
   Notes?: string | null;
@@ -234,6 +241,17 @@ export interface RunData {
   pareto: Record<string, unknown> | null;
   specPause: { State: string; SpecVersion: string; Fingerprint: string; SinceUtc: string } | null;
   resultGrade: string | null;
+  /** WP 7.5.5: hard resource stop (run-info.json / workflow-state.json / diagnose.json), or null. */
+  stop?: RunStop | null;
+}
+
+/** WP 7.5.5: why a run stopped early and resumably (WallTimeLimitExceeded, DiskLimitExceeded, RamLimitExceeded). */
+export interface RunStop {
+  reason: string;
+  message: string | null;
+  elapsedWallTimeSeconds: number | null;
+  /** File the stop was read from. */
+  source: "run-info.json" | "workflow-state.json" | "diagnose.json";
 }
 
 export interface LogbookEntryView {

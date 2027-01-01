@@ -111,7 +111,8 @@ namespace FluidForge.Solvers.Su2
                     request.Config,
                     $"\"{geoScriptPath}\" -3 -nt {request.Config.GmshCores} -format su2 -v 2 -o \"{outputMeshPath}\"",
                     request.WorkingDirectory,
-                    geoScriptPath);
+                    geoScriptPath,
+                    timeoutSeconds: _options.TimeoutSeconds);
                 if (thresholdRun.ExitCode != 0 || !File.Exists(outputMeshPath))
                 {
                     GmshProcessRunner.CopyGeoToErrorLogs(geoScriptPath, request.WorkingDirectory, "3D-Threshold");
@@ -159,7 +160,8 @@ namespace FluidForge.Solvers.Su2
                     request.Config,
                     $"\"{wallScript}\" -2 -nt {request.Config.GmshCores} -format mesh -v 2 -o \"{wallMesh}\"",
                     request.WorkingDirectory,
-                    wallScript);
+                    wallScript,
+                    timeoutSeconds: _options.TimeoutSeconds);
 
                 if (wallRun.ExitCode == 0 && File.Exists(wallMesh))
                 {
@@ -219,7 +221,8 @@ namespace FluidForge.Solvers.Su2
                     request.Config,
                     $"\"{geoScriptPath}\" -3 -nt {request.Config.GmshCores} -format su2 -v 2 -o \"{outputMeshPath}\"",
                     request.WorkingDirectory,
-                    geoScriptPath);
+                    geoScriptPath,
+                    timeoutSeconds: _options.TimeoutSeconds);
                 if (run.ExitCode == 0 && File.Exists(outputMeshPath))
                 {
                     field = candidate;

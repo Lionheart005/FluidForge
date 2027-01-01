@@ -98,6 +98,11 @@ export function semanticProblems(b: ProjectBrief): string[] {
     if (!d.Reason?.trim()) p.push(`AllowedDeviations.${d.Key}: give a reason`);
   }
   if (!(b.Budget.MaxIterations >= 1) || !(b.Budget.VariantsPerIteration >= 1)) p.push("Budget: MaxIterations and VariantsPerIteration must be >= 1");
+  // WP 7.5.5: optional hard limits; when set they must be finite numbers > 0 (absent / null = unlimited).
+  for (const key of BUDGET_LIMIT_KEYS) {
+    const v = b.Budget[key];
+    if (v != null && !(typeof v === "number" && Number.isFinite(v) && v > 0)) p.push(`Budget.${key}: must be a number > 0 (leave empty for unlimited)`);
+  }
   if (b.Baseline.MinSignificantImprovement != null && !(b.Baseline.MinSignificantImprovement >= 0 && b.Baseline.MinSignificantImprovement < 1))
     p.push("Baseline.MinSignificantImprovement: relative value between 0 and 1 (e.g. 0.03 = 3 %)");
   if (b.DesignFreedom != null && !(Number.isInteger(b.DesignFreedom) && b.DesignFreedom >= 1 && b.DesignFreedom <= 5))
@@ -112,6 +117,24 @@ export function renderDesignFreedom(value: number | null | undefined): string {
 }
 
 const md = (s: string | null | undefined, fallback = "—") => (s && s.trim() ? s.trim() : fallback);
+
+/** WP 7.5.5: optional hard resource limits of the brief budget. */
+export const BUDGET_LIMIT_KEYS = ["MaxWallTimeHours", "MaxRamGb", "MaxDiskUsageGb"] as const;
+
+/** `{{Budget}}` text: iterations, target and (when set) the hard time / RAM / disk limits with the agent's responsibility. */
+export function renderBudget(budget: ProjectBrief["Budget"]): string {
+  const base = `${budget.MaxIterations} iterations × ${budget.VariantsPerIteration} variants, target ${md(budget.ServerTarget, "local")}`;
+  const set = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+  const limits = [
+    set(budget.MaxWallTimeHours) ? `total time ${budget.MaxWallTimeHours} h (\`MaxWallTimeHours\`, cumulative across \`--resume\`)` : null,
+    set(budget.MaxRamGb) ? `RAM ${budget.MaxRamGb} GB (\`MaxRamGb\`)` : null,
+    set(budget.MaxDiskUsageGb) ? `disk ${budget.MaxDiskUsageGb} GB (\`MaxDiskUsageGb\`)` : null
+  ].filter((x): x is string => x != null);
+  if (limits.length === 0) return base; // unchanged text for briefs without limits
+  return `${base}. Hard limits: ${limits.join(", ")}. You plan stage/solver budgets, iterations, core counts, solver \`TimeoutSeconds\` `
+    + "and optional `StorageConfig` compaction within these limits; `ArtifactJanitor` is not enforced. When a limit is exceeded, "
+    + "the FluidForge core stops hard and resumably (`WallTimeLimitExceeded` / `RamLimitExceeded` / `DiskLimitExceeded`).";
+}
 
 /** Renders docs/templates/AGENT_BRIEF.template.md (single template shared with the documentation). */
 export function renderAgentBrief(cfg: StudioConfig, b: ProjectBrief): string {
@@ -141,7 +164,7 @@ export function renderAgentBrief(cfg: StudioConfig, b: ProjectBrief): string {
     Baseline: b.Baseline.Mode === "None" ? "none (no baseline run)"
       : b.Baseline.Mode === "Nominal" ? "nominal parameter set (`BaseParameters` of `project.json`) as run 0"
       : `reference design ${Object.entries(b.Baseline.Parameters).map(([k, v]) => `${k} = ${v}`).join(", ")} as run 0`,
-    Budget: `${b.Budget.MaxIterations} iterations × ${b.Budget.VariantsPerIteration} variants, target ${md(b.Budget.ServerTarget, "local")}`,
+    Budget: renderBudget(b.Budget),
     SpecChangePolicy: b.SpecChangePolicy,
     Attachments: renderAttachments(b.ProjectName, b.Attachments ?? []),
     Notes: md(b.Notes, "None."),

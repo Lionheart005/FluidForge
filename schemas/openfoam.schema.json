@@ -828,6 +828,11 @@
       "additionalProperties": false,
       "description": "OpenFOAM: system/controlDict \u2192 application; constant/thermophysicalProperties \u2192 thermoType / mixture (value computed by FluidForge). Sub-object (see the solvers/openfoam.json (Thermal) section); Enabled switches the case to buoyantSimpleFoam with an energy equation."
     },
+    "TimeoutSeconds": {
+      "type": "integer",
+      "default": 0,
+      "description": "FluidForge only (no OpenFOAM keyword). Run time limit in seconds for one OpenFOAM command; 0 = no timeout. Excluded from the config fingerprint."
+    },
     "TrailingWindowFraction": {
       "type": "number",
       "default": 0,

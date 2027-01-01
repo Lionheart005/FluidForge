@@ -27,7 +27,8 @@ namespace FluidForge.Solvers.Su2
             string arguments,
             string workingDirectory,
             string scriptForErrorLog,
-            bool captureOutput = true)
+            bool captureOutput = true,
+            int timeoutSeconds = 0)
         {
             using Process mesher = new Process();
             mesher.StartInfo.FileName = ExecutableResolver.Resolve(config.GmshPath, "gmsh");
@@ -61,14 +62,6 @@ namespace FluidForge.Solvers.Su2
                     mesher.BeginOutputReadLine();
                     mesher.BeginErrorReadLine();
                 }
-
-                mesher.WaitForExit();
-                if (!captureOutput)
-                    return new GmshRunResult(mesher.ExitCode, null);
-
-                string[] lines;
-                lock (errorLines) lines = errorLines.ToArray();
-                return new GmshRunResult(mesher.ExitCode, GmshErrorParser.ExtractGmshError(lines));
             }
             catch (Exception ex)
             {
@@ -77,6 +70,24 @@ namespace FluidForge.Solvers.Su2
                 string prefix = missing != null ? missing + ". " : string.Empty;
                 throw new Exception($"{prefix}Failed to start Gmsh: {ex.Message}. .geo script copied to {OutputConventions.ErrorLogsDirectory}.", ex);
             }
+
+            // WP 7.5.5: per-call TimeoutSeconds plus the run's RAM / wall-time watchdog (kills only the Gmsh tree).
+            ProcessGuardResult guarded = ProcessExecutionGuard.WaitForExitWithGuards(
+                mesher, timeoutSeconds, ResourceGuardScope.Current, SimulationLog.Warning);
+            guarded.ThrowIfBreach();
+            if (guarded.TimedOut)
+            {
+                CopyGeoToErrorLogs(scriptForErrorLog, workingDirectory, "Timeout");
+                return new GmshRunResult(ProcessExecutionGuard.TimeoutExitCode,
+                    $"Gmsh exceeded TimeoutSeconds = {timeoutSeconds} s and was terminated");
+            }
+
+            if (!captureOutput)
+                return new GmshRunResult(mesher.ExitCode, null);
+
+            string[] lines;
+            lock (errorLines) lines = errorLines.ToArray();
+            return new GmshRunResult(mesher.ExitCode, GmshErrorParser.ExtractGmshError(lines));
         }
 
         /// <summary>

@@ -292,14 +292,14 @@ namespace FluidForge.Core
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
-            if (!process.WaitForExit(timeoutMs))
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
+            // WP 7.5.5: worker timeout plus the run's RAM / wall-time watchdog; a breach kills only the worker tree.
+            ProcessGuardResult guarded = ProcessExecutionGuard.WaitForExitWithGuards(
+                process, (int)Math.Ceiling(timeoutMs / 1000.0), ResourceGuardScope.Current, SimulationLog.Warning);
+            guarded.ThrowIfBreach();
+            if (guarded.TimedOut)
                 throw new TimeoutException($"Process '{executable} {arguments}' exceeded timeout of {timeoutMs / 1000}s.");
-            }
 
-            // Ensure async stdout/stderr callbacks have drained after WaitForExit(timeoutMs).
-            process.WaitForExit();
+            // WaitForExitWithGuards drained the async stdout/stderr callbacks on a normal exit.
             return (process.ExitCode, stdoutSb.ToString(), stderrSb.ToString());
         }
     }
@@ -576,7 +576,7 @@ namespace FluidForge.Core
                 LogResponseDiagnostics(response, request, context);
                 return true;
             }
-            catch (Exception ex) when (cfg.FallbackToBuiltInBayes)
+            catch (Exception ex) when (cfg.FallbackToBuiltInBayes && ex is not ResourceLimitException) // WP 7.5.5: a hard stop never falls back
             {
                 ActivateFallback(context, $"External optimizer '{_algorithm}' Ask failed at iteration {iteration}: {ex.Message}");
                 return false;

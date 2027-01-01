@@ -93,6 +93,11 @@
       "default": 1,
       "description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].Size (value computed by FluidForge). First layer height from y\u002B."
     },
+    "TimeoutSeconds": {
+      "type": "integer",
+      "default": 0,
+      "description": "FluidForge only (no Gmsh (CFD 2D) keyword). Run time limit in seconds for one Gmsh call; 0 = no timeout. Excluded from the config fingerprint."
+    },
     "WakeCellSizeFactor": {
       "type": "number",
       "default": 0.04,

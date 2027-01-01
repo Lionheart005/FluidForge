@@ -26,6 +26,15 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `MaxIterations` | `int` | `10` | Maximum optimization rounds (`MaxIterations * VariantsPerIteration` = max evaluations). On `--resume`, increasing `MaxIterations` (when no other setting changed) is allowed to extend a run; decreasing it or changing any other key is rejected. |
 | `VariantsPerIteration` | `int` | `10` | Candidate geometries evaluated per optimization round. |
 | `AutoStop` | `AutoStopConfig` | `{}` | Automatic early stopping settings (see section 1.1). |
+| `MaxWallTimeHours` | `float?` | `null` | Hard wall-time budget of the whole run (Level-1 loop or whole Level-2 workflow) in hours, **cumulative across `--resume`**. Checked before every iteration, step and real evaluation and, while a solver runs, by the watchdog (the solver process tree is terminated). Stops cleanly and resumably with `WallTimeLimitExceeded`. `null` = fallback to the brief (see *Resource budgets* below), else unlimited. |
+| `MaxRamGb` | `float?` | `null` | Hard RAM ceiling in GB for the resident memory of the FluidForge process tree (host + solver/mesher children incl. MPI ranks; Linux `/proc` `VmRSS`, elsewhere `WorkingSet64`). Checked before every evaluation and every ~0.75 s while a child process runs. On a breach only the child process tree is terminated, never FluidForge itself; the run stops resumably with `RamLimitExceeded`. `null` = fallback to the brief, else unlimited. |
+
+> **Resource budgets (WP 7.5.5) — precedence, resume and guards.**
+> - **Precedence per field:** `simulation.json` (`MaxWallTimeHours`, `MaxRamGb`, `Storage.MaxDiskUsageGb`, `Storage.MinFreeDiskSpaceGb`) **wins** when set (`> 0`). When a field is unset (`null`), the value from `.control-room/project_brief.json` → `Budget` (`MaxWallTimeHours`, `MaxRamGb`, `MaxDiskUsageGb`) is used. Without either the limit is unlimited. `MinFreeDiskSpaceGb` exists only in `simulation.json`.
+> - **Cumulative wall time:** the elapsed time is persisted as `ElapsedWallTimeSeconds` in `run-info.json` (Level 1) or `workflow-state.json` (Level 2); on `--resume` the larger of that value and the sum of the journal `DurationSeconds` is carried over. If the budget is already used up, the resume stops immediately and asks you to raise `MaxWallTimeHours`.
+> - **Clean, resumable stop:** on `WallTimeLimitExceeded`, `DiskLimitExceeded` or `RamLimitExceeded` the journal is **not** marked completed, `results.csv` is saved, an evaluation cut short by a guard is not journaled (it is re-run on resume), and `StopReason` / `StopMessage` / `ElapsedWallTimeSeconds` are written to `run-info.json`, `diagnose.json` and (workflows) `workflow-state.json`; the Control Room shows the stop reason in the Run view.
+> - **Fingerprint:** `MaxWallTimeHours`, `MaxRamGb`, `Storage.MaxDiskUsageGb`, `Storage.MinFreeDiskSpaceGb` and every solver `TimeoutSeconds` are excluded from the configuration fingerprint (like `RandomSeed`), so raising or setting them after a guard stop or a timeout never blocks `--resume`. Unset values are not serialized, so existing fingerprints are unchanged.
+> - **Agent responsibility:** the agent plans stage/solver budgets, iteration counts, core counts, `TimeoutSeconds` and optional `Storage` compaction within these limits. The guards never enable or change `JanitorSchedule` / `CompactionMode`.
 
 #### 1.1 `AutoStop` (`AutoStopConfig`)
 | Key | Type | Default | Description |
@@ -124,6 +133,8 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 | `JanitorSchedule` | `string` | `"Off"` | Automatic lifecycle janitor trigger: `"Off"`, `"EachIteration"`, or `"PostWorkflow"`. Standalone CLI: `--compact [dir] [--dry-run]`, `--prune [dir] [--dry-run]`. |
 | `VerifyArchiveBeforeDelete` | `bool` | `true` | Verifies `.archive.zip` readability and non-empty entry count before deleting raw solver data. |
 | `ExportDatasetManifest` | `bool` | `false` | Opt-in: writes a verified ML-ready `dataset_manifest.jsonl` in the run root indexing only gate-passed `StandardFine` (`ResultGrade == Final`) variants with lightweight `geometry.*`, `field.*`, and `zones.*` artifacts. |
+| `MaxDiskUsageGb` | `float?` | `null` | Hard disk ceiling in GB for the project's results directory (`results/<Project>/`). Measured before every evaluation (full directory walk throttled to once per 30 s) and unthrottled after every heavy evaluation. Exceeding it stops the run resumably with `DiskLimitExceeded`. Never enables or changes `JanitorSchedule` / `CompactionMode`. `null` = fallback to the brief's `Budget.MaxDiskUsageGb`, else unlimited. Excluded from the fingerprint. |
+| `MinFreeDiskSpaceGb` | `float?` | `null` | Minimum free space in GB that must remain on the drive holding the results directory (`DriveInfo.AvailableFreeSpace`); falling below it stops the run resumably with `DiskLimitExceeded`. `null` = no check. Excluded from the fingerprint. |
 | `CoarseMaxIterations` | `int` | `0` | Maximum solver iterations for Stage 1 coarse evaluations (`0` = uncapped). |
 | `PromoteTopK` | `int` | `2` | Minimum number of top coarse candidates promoted to full fidelity per iteration. |
 | `PromoteTopFraction` | `float` | `0.25` | Fraction of eligible coarse candidates promoted per iteration (combined via `max` with `PromoteTopK`). |
@@ -265,6 +276,7 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `TargetYPlus` | `float` | `1.5` | Target $y^+$ (keep synchronized with `solvers/gmsh.json`). |
 | `YPlusWarnFactor` | `float` | `3.0` | Hard calibration limit & warning multiplier: `YPlus_P95 <= TargetYPlus * YPlusWarnFactor`. |
 | `TimeDomain` | `Su2TimeDomainOptions` | `{}` | Time-accurate URANS settings (see section 3.1). |
+| `TimeoutSeconds` | `int` | `0` | Run time limit in seconds for one SU2 process call (one restart block); `0` = no timeout. A timed-out call is terminated with its whole process tree (incl. `mpirun` ranks) and fails the variant (exit code `124`). Excluded from the fingerprint; omitted when `0`. |
 
 #### 3.1 `TimeDomain` (`Su2TimeDomainOptions`)
 | Key | Type | Default | Description |
@@ -334,6 +346,7 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `SurfaceCellSize` | `float` | `0.0` | Wall surface cell size in mm at factor 1.0 (`0` uses `BoundaryLayerSizeMin`). |
 | `ClassifyAngleDeg` | `float` | `40.0` | Angle threshold (degrees) for `ClassifySurfaces` when remeshing STL surfaces. |
 | `SymmetryPlane` | `string` | `"None"` | Half-model symmetry plane: `"None"`, `"Y0"` ($Y \ge 0$), or `"Z0"` ($Z \ge 0$). Clips the STL, aligns prism extrusion onto the plane, emits `Symmetry` marker, and synchronizes with `solvers/su2.json`. |
+| `TimeoutSeconds` | `int` | `0` | Run time limit in seconds for one Gmsh call (3D and 2D mesher); `0` = no timeout. A timed-out call is terminated and fails the mesh. Excluded from the fingerprint; omitted when `0`. |
 
 ---
 
@@ -364,6 +377,7 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `DetailBoxCellSizeFactor` | `float` | `0.01` | Detail box cell size as fraction of $L$ at factor 1.0. |
 | `EdgeRefinementFactor` | `float` | `0.25` | Factor on wall cell size at detected leading/trailing-edge corners (`1.0` = off). |
 | `EdgeRefinementDistanceFactor` | `float` | `0.1` | Fade-out distance around detected corners as multiple of $L$. |
+| `TimeoutSeconds` | `int` | `0` | Run time limit in seconds for one 2D Gmsh call; `0` = no timeout (same semantics as the 3D mesher). |
 
 ---
 
@@ -473,6 +487,7 @@ Every run fingerprints its **specification** — declared `Objectives`/`Constrai
 | `MixedPrecision` | `bool` | `false` | Runs OpenFOAM in mixed precision (`SPDP`: single-precision fields, double-precision linear-solver sums) when an `SPDP` build is installed, sourcing `etc/bashrc WM_PRECISION_OPTION=SPDP`; otherwise falls back cleanly to `DP` (logged once). Affects only the flow solvers (`simpleFoam`/`buoyantSimpleFoam`/`potentialFoam`/`chtMultiRegionSimpleFoam`/`foamRun`); meshing, `checkMesh`, `decomposePar`/`reconstructPar` and other utilities always run in `DP`. The result metric `OpenFoam_UsedSpdp` records the precision actually used (`1` = `SPDP`, `0` = `DP`, also after fallback). `StandardFine` fingerprints are unchanged. `true` in the `FastAndDirty`/`Medium` presets of `External3D:Turbulent`, `Internal3D:Turbulent`, `Thermal:Convection`; `StandardFine` and CHT stay `DP`. Omitted from `effective-config.json` when `false`. |
 | `OpenFoamSpdpBashrcPath` | `string` | `""` | Optional path to an `SPDP`-compiled OpenFOAM `etc/bashrc` (used when `MixedPrecision` is `true`; must contain a `platforms/*SPDP*/bin` build and match the DP `WM_PROJECT_VERSION`). `""` auto-detects an `SPDP` platform under the `OpenFoamBashrcPath` root, then `~/software/openfoam-spdp/OpenFOAM-*/etc/bashrc`. |
 | `MpiRunPath` | `string` | `"/usr/bin/mpirun"` | MPI launcher used for OpenFOAM parallel runs (isolated from Conda/MPICH). |
+| `TimeoutSeconds` | `int` | `0` | Run time limit in seconds for one OpenFOAM command (mesher, utility or solver call); `0` = no timeout. A timed-out command is terminated with its whole process tree (incl. MPI ranks, orphan re-check via `/proc`) and fails the variant (exit code `124`). Excluded from the fingerprint; omitted when `0`. |
 | `CustomTemplateDirectory` | `string` | `""` | Optional directory of custom OpenFOAM template files overriding generated dictionaries. |
 | `CustomDictionaryOverrides` | `Dictionary<string, Dictionary<string, string>>` | `{}` | Per-dictionary key overrides (e.g. `{"system/fvSolution": {"nNonOrthogonalCorrectors": "2"}}`). |
 | `ResultMetrics` | `Dictionary<string, string>` | `{"PressureDrop": "PressureDrop"}` | Maps output metric names in `PassiveParameters` to post-processed keys (e.g. `PressureDrop` or `Drag`/`Lift`). A layer that sets it **replaces** the default entirely (no merge). In `External3D`, `PressureDrop` never takes part in convergence/drift checks. |
@@ -692,7 +707,7 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `RigidBodyDisplacementMultiplier` | `double` | `10.0` | Last-resort sanity bound only (`FemRigidBody`). Mechanisms, solver failures and lost loads are caught by the physics gates: equilibrium of support reactions vs. all applied loads (`Fem_EquilibriumError` < 1e-3, `FemEquilibrium`), Clapeyron energy balance ½fᵀu = U (`Fem_EnergyError` < 1 %, `FemEnergy`), and the CalculiX log scan (`*ERROR`, singular/zero pivot, non-positive Jacobian → `FemSolverError`). |
 | `ExportVtu` | `bool` | `true` | Exports native VTK XML `job.vtu` (`Displacement_mm`, `VonMises_MPa`, `MaxPrincipal_MPa`, `BuildDirStress_MPa`, `StressExcluded`: 0 evaluated / 1 explicit exclusion / 2 detected singularity). |
 | `Threads` | `int` | `4` | OpenMP thread count for Gmsh and CalculiX assembly/stress recovery (`OMP_NUM_THREADS`, `CCX_NPROC_STIFFNESS`). The CalculiX SPOOLES equation solver always runs single-threaded: multithreaded SPOOLES (ccx 2.21) returned wrong displacement fields in 2–3 of 16 identical runs. |
-| `TimeoutSeconds` | `int` | `600` | Process timeout in seconds for each Gmsh / CalculiX invocation. |
+| `TimeoutSeconds` | `int` | `600` | Process timeout in seconds for each Gmsh / CalculiX invocation (the run's RAM / wall-time watchdog applies as well). Excluded from the config fingerprint (WP 7.5.5), so raising it never blocks `--resume`. |
 | `EquationSolver` | `enum` | `Auto` | CalculiX linear solver: `Auto` (priority: PaStiX if the ccx binary is linked against it or `ccx_pastix` is in `PATH` with default `CalculixPath`, then PARDISO, then iterative Cholesky above `IterativeSolverMinEquations`, else SPOOLES; an unconverged iterative solve is rejected by the convergence flag / energy / equilibrium gate and retried with SPOOLES), `Spooles` (direct, single solver thread because multithreaded SPOOLES in ccx 2.21 is non-deterministic), `IterativeCholesky` (PCG, low memory), `Pastix` / `Pardiso` (parallel direct, all configured threads, double precision; fail fast with `FemSolverUnavailable` if the binary lacks support; the solver used is reported as `EquationSolverUsed` in `fem_summary.json`). Measured on the Lamé cylinder: 803k equations SPOOLES > 600 s / > 12 GB vs. iterative 59 s / 1 GB; nodal von Mises within 0.16 % of SPOOLES. |
 | `IterativeSolverMinEquations` | `int` | `300000` | Equation count (3 × nodes) above which `EquationSolver: Auto` uses the iterative solver. |
 | `KeepRawFrd` | `bool` | `false` | When `false` (default) and `ExportVtu = true`, prunes heavy `.frd`/`.cvg`/`.sta`/`.12d` files after parsing and VTU export. |

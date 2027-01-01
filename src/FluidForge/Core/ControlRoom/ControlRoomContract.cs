@@ -144,6 +144,22 @@ namespace FluidForge.Core.ControlRoom
 
         /// <summary>Free text: <c>local</c> or a server name from <c>scripts/sim.ps1</c>.</summary>
         public string? ServerTarget { get; set; }
+
+        /// <summary>
+        /// WP 7.5.5: total wall time available for the whole optimization in hours (cumulative across <c>--resume</c>).
+        /// The agent splits it across stages, iterations and solver <c>TimeoutSeconds</c>; FluidForge stops hard and
+        /// resumably when it is exceeded. <c>null</c> = unlimited. <c>simulation.json</c> <c>MaxWallTimeHours</c> wins when set.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public float? MaxWallTimeHours { get; set; }
+
+        /// <summary>WP 7.5.5: RAM ceiling in GB for the FluidForge process tree (host + solver children). <c>null</c> = unlimited.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public float? MaxRamGb { get; set; }
+
+        /// <summary>WP 7.5.5: disk ceiling in GB for the project's results directory. <c>null</c> = unlimited.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public float? MaxDiskUsageGb { get; set; }
     }
 
     /// <summary>Baseline (run 0) of the brief.</summary>

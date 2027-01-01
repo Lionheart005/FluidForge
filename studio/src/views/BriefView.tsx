@@ -11,6 +11,13 @@ interface BriefResponse { brief: ProjectBrief; saved: boolean; lock: Constraints
 interface Catalog { simulationPresets: string[]; femPresets: string[]; materials: string[]; optimizers: string[]; physicsIntents: string[] }
 
 const label = "flex flex-col gap-1 text-xs text-fg-2";
+
+/** WP 7.5.5: optional hard resource limits of the brief budget (empty = unlimited). */
+const BUDGET_LIMITS: { key: "MaxWallTimeHours" | "MaxRamGb" | "MaxDiskUsageGb"; label: string; step: number; help: string }[] = [
+  { key: "MaxWallTimeHours", label: "Total time [h]", step: 0.5, help: "Total wall time available for the whole optimization (cumulative across resumes). Empty = unlimited." },
+  { key: "MaxRamGb", label: "Max RAM [GB]", step: 1, help: "RAM ceiling for FluidForge and its solver processes. Empty = unlimited." },
+  { key: "MaxDiskUsageGb", label: "Max disk [GB]", step: 1, help: "Disk ceiling for the project's results directory. Empty = unlimited." }
+];
 const field = "w-full";
 
 /** 6B.2: structured Project Setup Form, sign-off and 1-click agent handover. Writes only .control-room/ files. */
@@ -192,6 +199,18 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             <label className={label}>Max iterations<input className="num" type="number" min={1} value={brief.Budget.MaxIterations} onChange={e => set({ Budget: { ...brief.Budget, MaxIterations: Number(e.target.value) } })} /></label>
             <label className={label}>Variants per iteration<input className="num" type="number" min={1} value={brief.Budget.VariantsPerIteration} onChange={e => set({ Budget: { ...brief.Budget, VariantsPerIteration: Number(e.target.value) } })} /></label>
             <label className={label}>Server target<input className="mono" value={brief.Budget.ServerTarget ?? ""} onChange={e => set({ Budget: { ...brief.Budget, ServerTarget: e.target.value || null } })} /></label>
+            {/* WP 7.5.5: optional hard limits; empty = unlimited (key removed). The agent plans within them; FluidForge stops hard and resumably. */}
+            {BUDGET_LIMITS.map(l => (
+              <label key={l.key} className={label} title={l.help}>{l.label}
+                <input className="num" type="number" min={0} step={l.step} placeholder="unlimited" aria-label={l.label} data-testid={`brief-budget-${l.key}`}
+                  value={brief.Budget[l.key] ?? ""}
+                  onChange={e => {
+                    const next = { ...brief.Budget };
+                    if (e.target.value === "") delete next[l.key]; else next[l.key] = Number(e.target.value);
+                    set({ Budget: next });
+                  }} />
+              </label>
+            ))}
             <label className={label}>Baseline (run 0)
               <select value={brief.Baseline.Mode} onChange={e => set({ Baseline: { ...brief.Baseline, Mode: e.target.value as ProjectBrief["Baseline"]["Mode"] } })}>
                 <option value="Nominal">Nominal parameter set</option><option value="Parameters">Reference design (parameters)</option><option value="None">None</option>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createColumnHelper, flexRender, getCoreRowModel, getSortedRowModel, useReactTable, type SortingState } from "@tanstack/react-table";
-import type { NativeValuesRecord, RunData, SyncStatus, VariantRow } from "../../shared/types";
+import type { NativeValuesRecord, RunData, RunStop, SyncStatus, VariantRow } from "../../shared/types";
 import { WrittenValues } from "../components/NativeKeys";
 import { api, fileUrl, fmt, pct, qs, useApi } from "../api";
 import type { AppCtx } from "../App";
@@ -54,6 +54,7 @@ export function RunView({ ctx }: { ctx: AppCtx }) {
         </div>
       </div>
       <ErrorLine error={run.error} />
+      {data?.stop && <StopBanner stop={data.stop} />}
       {data && data.rows.length > 0 && (
         <>
           <Kpis data={data} />
@@ -133,6 +134,29 @@ function SyncAndControls({ ctx, live, setLive, onSynced }: { ctx: AppCtx; live: 
       {msg && <Marker tone={msg.tone} label={msg.text} strong />}
       <ConfirmDialog open={confirmStop} title="Stop the active run?" confirmLabel="Stop run" onCancel={() => setConfirmStop(false)} onConfirm={stop}
         body={<>FluidForge receives an interrupt and stops after writing its journal; the run can be resumed later with <span className="mono">--resume</span>. Only the run started from this Control Room is stopped.</>} />
+    </div>
+  );
+}
+
+const STOP_LABEL: Record<string, string> = {
+  WallTimeLimitExceeded: "Total time budget used up",
+  DiskLimitExceeded: "Disk limit exceeded",
+  RamLimitExceeded: "RAM limit exceeded"
+};
+
+/** WP 7.5.5: the run was stopped hard but resumably by a resource guard (wall time, disk, RAM). */
+function StopBanner({ stop }: { stop: RunStop }) {
+  const hours = stop.elapsedWallTimeSeconds != null ? stop.elapsedWallTimeSeconds / 3600 : null;
+  return (
+    <div className="flex flex-col gap-1 border-l-2 border-bad bg-panel px-3 py-2 text-sm" role="status" data-testid="run-stop-banner">
+      <div className="flex flex-wrap items-center gap-3">
+        <Marker tone="bad" strong label={<span>Stopped: {STOP_LABEL[stop.reason] ?? stop.reason}</span>} />
+        <span className="mono text-xs text-fg-2">StopReason {stop.reason}</span>
+        {hours != null && <span className="text-xs text-fg-2">elapsed {fmt(hours)} h (cumulative)</span>}
+        <span className="text-xs text-fg-2">from {stop.source}</span>
+      </div>
+      {stop.message && <div className="mono whitespace-pre-wrap text-xs text-fg">{stop.message}</div>}
+      <div className="text-xs text-fg-2">Results so far are kept. Raise the limit (simulation.json or the brief budget) or free resources, then press Resume.</div>
     </div>
   );
 }

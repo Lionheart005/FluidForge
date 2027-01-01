@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { NativeValuesRecord, RunData, RunDirInfo, VariantRow } from "../../shared/types.js";
+import type { NativeValuesRecord, RunData, RunDirInfo, RunStop, VariantRow } from "../../shared/types.js";
 import type { StudioConfig } from "./config.js";
 import { exists, listDirs, readJson, readText, safeJoin } from "./fsx.js";
 import { HttpError, projectDir, resultsRoot } from "./projects.js";
@@ -119,6 +119,22 @@ export function runDirPath(root: string, id: string): string {
   return p;
 }
 
+/**
+ * WP 7.5.5: hard resource stop of a result directory. run-info.json (single loop) wins, then the workflow-state.json of
+ * the results root (Level-2 workflows), then diagnose.json. Only reported while the file still carries a StopReason
+ * (a resumed run clears it).
+ */
+export function readRunStop(root: string, dirPath: string): RunStop | null {
+  type StopFile = { StopReason?: string | null; StopMessage?: string | null; ElapsedWallTimeSeconds?: number | null };
+  const pick = (file: StopFile | null, source: RunStop["source"]): RunStop | null =>
+    file?.StopReason && typeof file.StopReason === "string"
+      ? { reason: file.StopReason, message: file.StopMessage ?? null, elapsedWallTimeSeconds: typeof file.ElapsedWallTimeSeconds === "number" ? file.ElapsedWallTimeSeconds : null, source }
+      : null;
+  return pick(readJson<StopFile>(path.join(dirPath, "run-info.json")), "run-info.json")
+    ?? pick(readJson<StopFile>(path.join(root, "workflow-state.json")), "workflow-state.json")
+    ?? pick(readJson<StopFile>(path.join(dirPath, "diagnose.json")), "diagnose.json");
+}
+
 /** Everything the Run, Config and Pipeline views need from one result directory. Pure file reads. */
 export function loadRunData(cfg: StudioConfig, project: string, source: string, dirId: string): RunData {
   const root = resultsRoot(cfg, project, source);
@@ -146,7 +162,8 @@ export function loadRunData(cfg: StudioConfig, project: string, source: string, 
     specHistory: readJson(path.join(p, "spec-history.json")),
     pareto: readJson(path.join(p, "pareto_front.json")),
     specPause: readJson(path.join(p, "spec-pause.json")),
-    resultGrade: (effectiveConfig?.ResultGrade as string | undefined) ?? null
+    resultGrade: (effectiveConfig?.ResultGrade as string | undefined) ?? null,
+    stop: readRunStop(root, p)
   };
 }
 

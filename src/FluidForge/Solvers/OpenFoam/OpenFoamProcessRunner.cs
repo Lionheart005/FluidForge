@@ -462,7 +462,19 @@ namespace FluidForge.Solvers.OpenFoam
             process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            process.WaitForExit();
+
+            // WP 7.5.5: per-call TimeoutSeconds plus the run's RAM / wall-time watchdog; only the bash/mpirun tree is killed.
+            ProcessGuardResult guarded = ProcessExecutionGuard.WaitForExitWithGuards(
+                process, options.TimeoutSeconds, ResourceGuardScope.Current, SimulationLog.Warning);
+            guarded.ThrowIfBreach();
+            if (guarded.TimedOut)
+            {
+                string note = string.Format(CultureInfo.InvariantCulture,
+                    "{0} OpenFOAM command exceeded TimeoutSeconds = {1} s and was terminated: {2}",
+                    OutputConventions.ResourceTag, options.TimeoutSeconds, command.Length > 200 ? command.Substring(0, 200) + "..." : command);
+                lock (sync) { stderr.AppendLine(note); }
+                return new OpenFoamCommandResult(ProcessExecutionGuard.TimeoutExitCode, stdout.ToString(), stderr.ToString());
+            }
 
             return new OpenFoamCommandResult(process.ExitCode, stdout.ToString(), stderr.ToString());
         }

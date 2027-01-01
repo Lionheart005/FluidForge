@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace FluidForge.Core
 {
@@ -35,6 +36,24 @@ namespace FluidForge.Core
         public string ConfigHash { get; set; } = "";
 
         public List<RunInfoResume> Resumes { get; set; } = new();
+
+        /// <summary>
+        /// WP 7.5.5: why the run stopped early and resumably (<c>WallTimeLimitExceeded</c>, <c>DiskLimitExceeded</c>,
+        /// <c>RamLimitExceeded</c>); <c>null</c> otherwise. Cleared when the run is resumed.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public string? StopReason { get; set; }
+
+        /// <summary>WP 7.5.5: human readable detail of <see cref="StopReason"/> (measured value, limit, how to continue).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public string? StopMessage { get; set; }
+
+        /// <summary>
+        /// WP 7.5.5: cumulative wall time of the run in seconds across every session (<c>--resume</c>); checked against
+        /// <c>MaxWallTimeHours</c>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public double? ElapsedWallTimeSeconds { get; set; }
     }
 
     public sealed class RunInfoMachine

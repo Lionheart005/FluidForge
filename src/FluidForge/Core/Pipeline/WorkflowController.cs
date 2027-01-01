@@ -130,7 +130,64 @@ namespace FluidForge.Core
             _geometryConstraints = geometryConstraints;
         }
 
+        /// <summary>
+        /// WP 7.5.5: hard wall-time / disk / RAM guard of this run. <c>null</c> = use the ambient
+        /// <see cref="ResourceGuardScope.Current"/> (e.g. the whole-workflow guard), or no guard at all.
+        /// </summary>
+        public ResourceGuardMonitor? ResourceGuard { get; set; }
+
+        /// <summary>The guard in effect: <see cref="ResourceGuard"/> or the ambient one.</summary>
+        private ResourceGuardMonitor? Guard => ResourceGuard ?? ResourceGuardScope.Current;
+
+        private ResourceLimitException? _recordedStop;
+
+        /// <summary>
+        /// Runs the optimization loop. WP 7.5.5: a <see cref="ResourceLimitException"/> (wall time, disk, RAM) stops the loop
+        /// cleanly: results CSV and <c>diagnose.json</c> (with <c>StopReason</c>) are written, the journal is left open for
+        /// <c>--resume</c>, and the exception propagates to the caller, which records the stop in <c>run-info.json</c> /
+        /// <c>workflow-state.json</c>.
+        /// </summary>
         public void RunOptimization()
+        {
+            using IDisposable? scope = ResourceGuard != null && !ReferenceEquals(ResourceGuardScope.Current, ResourceGuard)
+                ? ResourceGuardScope.Activate(ResourceGuard)
+                : null;
+            try
+            {
+                Guard?.EnsureWallTimeAvailableAtStart();
+                RunOptimizationCore();
+            }
+            catch (ResourceLimitException stop)
+            {
+                RecordResourceStop(stop);
+                throw;
+            }
+            finally
+            {
+                Guard?.Checkpoint();
+            }
+        }
+
+        /// <summary>
+        /// WP 7.5.5: saves everything evaluated so far (results CSV, <c>diagnose.json</c> with <c>StopReason</c>) and prints
+        /// the stop banner. The journal is deliberately not marked completed, so <c>--resume</c> continues the run.
+        /// </summary>
+        public void RecordResourceStop(ResourceLimitException stop)
+        {
+            ArgumentNullException.ThrowIfNull(stop);
+            if (ReferenceEquals(_recordedStop, stop)) return; // idempotent: callers up the stack may record it again
+            _recordedStop = stop;
+            try { _context.ExportToCsv(); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                SimulationLog.Warning($"Could not save results after the resource stop: {ex.Message}");
+            }
+            DiagnoseWriter.TryWrite(_context, OutcomeProvider?.Invoke(_context), SpecVersion, stop, Guard?.ElapsedSeconds);
+            SimulationLog.PrintBanner($"RUN STOPPED: {stop.StopReason}", "Hard resource guard (WP 7.5.5); the run can be continued with --resume.");
+            Console.WriteLine(stop.Message);
+        }
+
+        private void RunOptimizationCore()
         {
             Console.WriteLine($"{OutputConventions.SystemTag} Using optimization algorithm: {_optimizer.Name}");
             Console.WriteLine($"{OutputConventions.SystemTag} Project: {_context.Project.ProjectName}");
@@ -204,6 +261,7 @@ namespace FluidForge.Core
                     break;
                 }
 
+                Guard?.ThrowIfAnyExceeded(); // WP 7.5.5: wall time, disk, RAM before every iteration
                 SimulationLog.PrintIterationBanner(iter, _context.Config.MaxIterations);
 
                 List<ModelRecord> evaluationPool;
@@ -649,9 +707,11 @@ namespace FluidForge.Core
                 LastCallDurationSeconds = null;
                 if (_journal == null)
                 {
+                    Guard?.ThrowIfAnyExceeded(); // WP 7.5.5: before every real evaluation
                     var directStopwatch = Stopwatch.StartNew();
                     ModelRecord directRecord = RunPipelineCore(parameters, iteration, variant, seedArtifacts, seedMetrics);
                     directStopwatch.Stop();
+                    AfterEvaluationGuards();
                     double directElapsed = directStopwatch.Elapsed.TotalSeconds;
                     LastCallDurationSeconds = directElapsed;
                     directRecord.WallTimeSeconds = double.IsFinite(directElapsed) && directElapsed >= 0.0
@@ -680,6 +740,8 @@ namespace FluidForge.Core
                     return replayed;
                 }
 
+                // WP 7.5.5: guards only before real evaluations; replayed ones cost no time, RAM or disk.
+                Guard?.ThrowIfAnyExceeded();
                 var sw = Stopwatch.StartNew();
                 ModelRecord record = RunPipelineCore(parameters, iteration, variant, seedArtifacts, seedMetrics);
                 sw.Stop();
@@ -689,8 +751,13 @@ namespace FluidForge.Core
                     ? elapsedSeconds
                     : null;
 
+                // WP 7.5.5: an evaluation cut short by a guard (solver killed for RAM / wall time) is not a real result:
+                // it is NOT journaled, so --resume evaluates it again.
+                Guard?.ThrowIfTripped();
+
                 // Record immediately upon return before callers mutate the record.
                 _journal.Append(iteration, variant, factor, tag, parameters, record, elapsedSeconds, fidelityLevel);
+                AfterEvaluationGuards();
                 return record;
             }
             finally
@@ -700,6 +767,19 @@ namespace FluidForge.Core
                 _context.CurrentFidelityLevel = oldFidelity;
                 _context.CurrentMaxSolverIterations = oldMaxIterations;
             }
+        }
+
+        /// <summary>
+        /// WP 7.5.5: after a real (heavy) evaluation: persist the cumulative wall time, re-raise a breach recorded while the
+        /// solver ran, and run a forced (unthrottled) disk check before anything else is written.
+        /// </summary>
+        private void AfterEvaluationGuards()
+        {
+            ResourceGuardMonitor? guard = Guard;
+            if (guard == null) return;
+            guard.Checkpoint();
+            guard.ThrowIfTripped();
+            guard.ThrowIfDiskExceeded(force: true);
         }
 
         private ModelRecord RunPipelineCore(
@@ -1080,6 +1160,10 @@ namespace FluidForge.Core
                         }
                     }
                 }
+            }
+            catch (ResourceLimitException)
+            {
+                throw; // WP 7.5.5: a hard resource stop is never a failed variant
             }
             catch (Exception ex)
             {

@@ -156,5 +156,14 @@ namespace FluidForge.Solvers.Su2
         [Setting(SettingKind.Derived, "Relative to the chord.")]
         [NativeKey("Meshing_*.geo (Gmsh)", "edge Distance/Threshold fields")]
         public float EdgeRefinementDistanceFactor { get; set; } = 0.1f;
+
+        /// <summary>
+        /// WP 7.5.5: run time limit in seconds for one Gmsh call; <c>0</c> (default) = no timeout. A timed-out call is
+        /// terminated with its process tree and fails the mesh. Omitted from serialized configs when <c>0</c> and excluded
+        /// from the config fingerprint.
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Run time limit in seconds for one Gmsh call; 0 = no timeout. Excluded from the config fingerprint.")]
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public int TimeoutSeconds { get; set; } = 0;
     }
 }

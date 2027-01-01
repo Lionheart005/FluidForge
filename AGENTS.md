@@ -52,6 +52,8 @@ Design freedom levels (details in `AGENT_BRIEF.md`):
 - Every specification change needs a `SpecChange` logbook entry with the spec version and your reason.
 - A well-documented negative result is a valid deliverable. Do not change the goal to manufacture an improvement.
 - Never start, stop or delete server runs yourself; propose it in the logbook.
+- **Time, RAM and disk budget:** fit the whole run into the brief's `Budget` (total time, RAM, disk): choose stage/solver budgets, iteration and core counts, solver `TimeoutSeconds` and optional `Storage` compaction accordingly.
+  Enabling `ArtifactJanitor` / compaction stays your free choice. FluidForge's hard guards stop the run resumably when a limit is exceeded (`WallTimeLimitExceeded`, `RamLimitExceeded`, `DiskLimitExceeded`).
 
 ## Verify before hand-over
 

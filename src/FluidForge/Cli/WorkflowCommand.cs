@@ -471,7 +471,8 @@ namespace FluidForge.Cli
                         stepContext.Simulation.RandomSeed,
                         source,
                         stepContext.Simulation.MaxIterations,
-                        simHashNoMaxIter);
+                        simHashNoMaxIter,
+                        ConfigFingerprint.LegacySections(stepContext));
                     if (!plan.AlreadyCompleted && plan.Journal != null)
                     {
                         Console.WriteLine(

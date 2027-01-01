@@ -380,7 +380,8 @@ namespace FluidForge.Solvers.Su2
 
                 while (true)
                 {
-                    var (exitCode, su2Output) = Su2ProcessRunner.ExecuteSu2Process(workingDirectory, blockConfig, RunSu2Override);
+                    var (exitCode, su2Output) = Su2ProcessRunner.ExecuteSu2Process(
+                        workingDirectory, blockConfig, RunSu2Override, _options.TimeoutSeconds); // WP 7.5.5
 
                     if (!_versionReported)
                     {

@@ -300,6 +300,15 @@ namespace FluidForge.Solvers.Su2
         public Su2TimeDomainOptions TimeDomain { get; set; } = new();
 
         /// <summary>
+        /// WP 7.5.5: run time limit in seconds for one SU2 process call (one restart block); <c>0</c> (default) = no timeout.
+        /// A timed-out call is terminated with its whole process tree (including MPI ranks) and fails the variant. Omitted
+        /// from serialized configs when <c>0</c> and excluded from the config fingerprint.
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Run time limit in seconds for one SU2 process call; 0 = no timeout. Excluded from the config fingerprint.")]
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public int TimeoutSeconds { get; set; } = 0;
+
+        /// <summary>
         /// Creates a deep copy of the options (especially for temporary overrides such as angle of attack).
         /// </summary>
         public Su2SolverOptions Clone()

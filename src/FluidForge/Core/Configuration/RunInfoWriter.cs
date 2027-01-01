@@ -97,12 +97,31 @@ namespace FluidForge.Core
 
         /// <summary>Sets <c>Status</c> and <c>FinishedAt</c> at the end of a run. Never throws.</summary>
         public static void Finish(string workingDirectory, string status)
+            => Finish(workingDirectory, status, stopReason: null, stopMessage: null, elapsedWallTimeSeconds: null);
+
+        /// <summary>
+        /// WP 7.5.5: sets <c>Status</c>, <c>FinishedAt</c>, the optional stop reason of a resource guard and the cumulative
+        /// elapsed wall time. Never throws.
+        /// </summary>
+        public static void Finish(string workingDirectory, string status, string? stopReason, string? stopMessage, double? elapsedWallTimeSeconds)
         {
             Update(workingDirectory, info =>
             {
                 info.Status = status;
                 info.FinishedAt = Now();
+                info.StopReason = stopReason;
+                info.StopMessage = stopMessage;
+                if (elapsedWallTimeSeconds is double elapsed && double.IsFinite(elapsed) && elapsed >= 0)
+                    info.ElapsedWallTimeSeconds = Math.Round(elapsed, 1);
             });
+        }
+
+        /// <summary>WP 7.5.5: persists the cumulative elapsed wall time during the run. Never throws; silent when the file is missing.</summary>
+        public static void UpdateElapsed(string workingDirectory, double elapsedWallTimeSeconds)
+        {
+            if (!double.IsFinite(elapsedWallTimeSeconds) || elapsedWallTimeSeconds < 0) return;
+            if (!File.Exists(PathIn(workingDirectory))) return;
+            Update(workingDirectory, info => info.ElapsedWallTimeSeconds = Math.Round(elapsedWallTimeSeconds, 1));
         }
 
         /// <summary>
@@ -142,6 +161,8 @@ namespace FluidForge.Core
                 info.Resumes.Add(new RunInfoResume { Timestamp = Now(), AdoptedEvaluations = storedSimulations });
                 info.Status = RunInfo.StatusRunning;
                 info.FinishedAt = null;
+                info.StopReason = null;   // WP 7.5.5: a resumed run is no longer stopped
+                info.StopMessage = null;  // (ElapsedWallTimeSeconds is kept: wall time is cumulative)
             });
         }
 

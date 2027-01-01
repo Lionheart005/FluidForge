@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using FluidForge.Core;
 
 namespace FluidForge.Solvers.Fem
 {
@@ -79,15 +80,16 @@ namespace FluidForge.Solvers.Fem
             Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
             Task<string> stderrTask = process.StandardError.ReadToEndAsync();
 
-            int timeoutMs = timeoutSeconds <= 0 ? int.MaxValue : (int)Math.Min((long)timeoutSeconds * 1000L, int.MaxValue);
-            bool exited = process.WaitForExit(timeoutMs);
-            bool timedOut = false;
-
-            if (!exited)
+            // WP 7.5.5: TimeoutSeconds plus the run's RAM / wall-time watchdog (ResourceGuardScope); a guard breach kills
+            // only the ccx/gmsh tree and surfaces as ResourceLimitException after the streams are drained.
+            ProcessGuardResult guarded = ProcessExecutionGuard.WaitForExitWithGuards(
+                process, timeoutSeconds, ResourceGuardScope.Current, SimulationLog.Warning);
+            bool timedOut = guarded.TimedOut;
+            if (guarded.Breach != null)
             {
-                timedOut = true;
-                try { process.Kill(entireProcessTree: true); } catch { }
-                try { process.WaitForExit(5000); } catch { }
+                stdoutTask.Wait(TimeSpan.FromSeconds(5));
+                stderrTask.Wait(TimeSpan.FromSeconds(5));
+                throw guarded.Breach;
             }
 
             string stdout = stdoutTask.Wait(TimeSpan.FromSeconds(5)) ? stdoutTask.Result : string.Empty;

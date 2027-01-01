@@ -54,6 +54,8 @@ namespace FluidForge.Core
         public const string VerificationTag = "[VERIFICATION]";
         public const string AutoStopTag = "[AUTOSTOP]";
         public const string RecheckTag = "[RECHECK]";
+        /// <summary>WP 7.5.5: wall-time / disk / RAM guard messages.</summary>
+        public const string ResourceTag = "[BUDGET]";
         public const string ChampionBanner = "OVERALL CHAMPION";
     }
 }

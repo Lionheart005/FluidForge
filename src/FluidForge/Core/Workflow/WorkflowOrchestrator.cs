@@ -107,7 +107,27 @@ namespace FluidForge.Core.Workflow
 
             WorkflowState state = LoadOrCreateState(statePath, workflow, baseContext, validation.TopologicalOrder, resume);
             state.OverallStatus = WorkflowStepStatus.Running;
+            state.StopReason = null;  // WP 7.5.5: a resumed workflow is no longer stopped
+            state.StopMessage = null;
             state.Save(statePath);
+
+            // WP 7.5.5: one hard wall-time / disk / RAM guard for the whole workflow (ambient for every step and solver).
+            ResourceGuardMonitor guard = ResourceGuard ?? CreateGuard(baseContext, resultsRoot, workflowDir, state, resume);
+            guard.PersistElapsed ??= seconds =>
+            {
+                state.ElapsedWallTimeSeconds = Math.Round(seconds, 1);
+                state.Save(statePath);
+            };
+            using IDisposable guardScope = ResourceGuardScope.Activate(guard);
+            try
+            {
+                guard.EnsureWallTimeAvailableAtStart();
+            }
+            catch (ResourceLimitException stop)
+            {
+                RecordWorkflowStop(state, statePath, guard, stop, stepState: null);
+                throw;
+            }
 
             IArtifactPinRegistry activePins = pinRegistry ?? new ArtifactPinRegistry();
 
@@ -131,7 +151,7 @@ namespace FluidForge.Core.Workflow
 
                 if (resume
                     && stepState.Status == WorkflowStepStatus.Completed
-                    && string.Equals(stepState.ConfigHash, configHash, StringComparison.Ordinal)
+                    && StepHashMatches(stepState.ConfigHash, step, baseContext)
                     && File.Exists(candidatesPath))
                 {
                     CandidateCollection cached = CandidateCollection.Load(candidatesPath);
@@ -156,6 +176,8 @@ namespace FluidForge.Core.Workflow
 
                 try
                 {
+                    guard.ThrowIfAnyExceeded(); // WP 7.5.5: wall time, disk, RAM before every step
+
                     CandidateCollection output;
                     switch (step.Type)
                     {
@@ -175,6 +197,7 @@ namespace FluidForge.Core.Workflow
                                 stepState.OutputCandidateCount = output.Candidates.Count;
                                 stepState.CandidatesFile = candidatesPath;
                                 state.OverallStatus = WorkflowStepStatus.PausedForApproval;
+                                state.ElapsedWallTimeSeconds = Math.Round(guard.ElapsedSeconds, 1);
                                 state.Save(statePath);
 
                                 result.StepOutputs[stepId] = output;
@@ -217,11 +240,17 @@ namespace FluidForge.Core.Workflow
                         : GetInputCandidates(step, result.StepOutputs).Count;
                     stepState.OutputCandidateCount = output.Candidates.Count;
                     stepState.CandidatesFile = candidatesPath;
+                    state.ElapsedWallTimeSeconds = Math.Round(guard.ElapsedSeconds, 1);
                     state.Save(statePath);
 
                     Console.WriteLine(
                         $"{OutputConventions.SystemTag} Workflow step '{stepId}' ({step.Type}) completed "
                         + $"with {output.Candidates.Count} candidate(s).");
+                }
+                catch (ResourceLimitException stop)
+                {
+                    RecordWorkflowStop(state, statePath, guard, stop, stepState);
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -229,14 +258,66 @@ namespace FluidForge.Core.Workflow
                     stepState.FinishedUtc = DateTime.UtcNow;
                     stepState.ErrorMessage = ex.Message;
                     state.OverallStatus = WorkflowStepStatus.Failed;
+                    state.ElapsedWallTimeSeconds = Math.Round(guard.ElapsedSeconds, 1);
                     state.Save(statePath);
                     throw;
                 }
             }
 
             state.OverallStatus = WorkflowStepStatus.Completed;
+            state.ElapsedWallTimeSeconds = Math.Round(guard.ElapsedSeconds, 1);
             state.Save(statePath);
             return result;
+        }
+
+        /// <summary>
+        /// WP 7.5.5: optional externally supplied guard (tests, embedding hosts). <c>null</c> = resolved from
+        /// <c>simulation.json</c> and <c>.control-room/project_brief.json</c> (<see cref="ResourceBudgetResolver"/>).
+        /// </summary>
+        public ResourceGuardMonitor? ResourceGuard { get; set; }
+
+        private static ResourceGuardMonitor CreateGuard(
+            ProjectContext baseContext, string resultsRoot, string workflowDir, WorkflowState state, bool resume)
+        {
+            ResourceBudget budget = ResourceBudgetResolver.Resolve(baseContext.Simulation, baseContext.ProjectDirectory);
+            double prior = 0;
+            if (resume)
+            {
+                IEnumerable<string> stepDirs = Directory.Exists(workflowDir)
+                    ? Directory.EnumerateDirectories(workflowDir).OrderBy(d => d, StringComparer.Ordinal)
+                    : Enumerable.Empty<string>();
+                prior = ResourceGuardMonitor.LoadPriorElapsedSeconds(state.ElapsedWallTimeSeconds, stepDirs);
+            }
+            if (budget.HasAnyLimit)
+            {
+                Console.WriteLine($"{OutputConventions.ResourceTag} Hard limits: {budget.Describe()}.");
+                if (prior > 0)
+                    Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "{0} Wall time of earlier sessions: {1:0.##} h (cumulative across --resume).", OutputConventions.ResourceTag, prior / 3600.0));
+            }
+            return new ResourceGuardMonitor(budget, resultsRoot, prior);
+        }
+
+        /// <summary>
+        /// WP 7.5.5: records a resource stop in <c>workflow-state.json</c>: the running step becomes <c>Failed</c> (so
+        /// <c>--resume</c> re-enters it; its journal is not completed), <c>StopReason</c> / <c>StopMessage</c> and the
+        /// cumulative <c>ElapsedWallTimeSeconds</c> are stored. Completed steps and their candidates are untouched.
+        /// </summary>
+        private static void RecordWorkflowStop(
+            WorkflowState state, string statePath, ResourceGuardMonitor guard, ResourceLimitException stop, WorkflowStepState? stepState)
+        {
+            if (stepState != null)
+            {
+                stepState.Status = WorkflowStepStatus.Failed;
+                stepState.FinishedUtc = DateTime.UtcNow;
+                stepState.ErrorMessage = stop.Message;
+            }
+            state.OverallStatus = WorkflowStepStatus.Failed;
+            state.StopReason = stop.StopReason;
+            state.StopMessage = stop.Message;
+            state.ElapsedWallTimeSeconds = Math.Round(guard.ElapsedSeconds, 1);
+            state.Save(statePath);
+            Console.WriteLine($"{OutputConventions.ResourceTag} Workflow stopped ({stop.StopReason}); state saved to {JsonConfigLoader.Label(statePath)}. Continue with --resume.");
         }
 
         /// <summary>Metadata key carrying each candidate's result grade (Phase 5.1 WP10).</summary>
@@ -812,15 +893,75 @@ namespace FluidForge.Core.Workflow
         /// Without such inputs the result equals the plain step hash (existing <c>workflow-state.json</c> files stay valid).
         /// </summary>
         public static string ComputeStepConfigHash(WorkflowStepConfig step, ProjectContext? context)
+            => ComputeStepConfigHash(step, context, legacy: false);
+
+        /// <summary>
+        /// WP 7.5.5: the step hash as computed before run budgets were excluded. A completed step whose stored hash matches
+        /// this legacy form is still skipped by <c>--resume</c>, so upgrading never re-runs finished steps.
+        /// </summary>
+        public static string ComputeLegacyStepConfigHash(WorkflowStepConfig step, ProjectContext? context)
+            => ComputeStepConfigHash(step, context, legacy: true);
+
+        /// <summary>True when <paramref name="storedHash"/> matches the current or the pre-WP 7.5.5 step hash.</summary>
+        public static bool StepHashMatches(string? storedHash, WorkflowStepConfig step, ProjectContext? context)
+            => !string.IsNullOrEmpty(storedHash)
+               && (string.Equals(storedHash, ComputeStepConfigHash(step, context), StringComparison.Ordinal)
+                   || string.Equals(storedHash, ComputeLegacyStepConfigHash(step, context), StringComparison.Ordinal));
+
+        /// <summary>
+        /// WP 7.5.5: run budgets (<c>MaxWallTimeHours</c>, <c>MaxRamGb</c>, <c>Storage.MaxDiskUsageGb</c>,
+        /// <c>Storage.MinFreeDiskSpaceGb</c>) and solver <c>TimeoutSeconds</c> never decide whether a step must re-run.
+        /// Keys are only removed when present, so hashes without them are unchanged.
+        /// </summary>
+        private static void StripBudgetKeys(JsonNode? node, bool isSimulation)
         {
-            string serialized = SerializeStepForHash(step);
+            if (node is not JsonObject obj) return;
+            if (isSimulation)
+            {
+                obj.Remove(nameof(SimulationConfig.MaxWallTimeHours));
+                obj.Remove(nameof(SimulationConfig.MaxRamGb));
+                if (obj[nameof(SimulationConfig.Storage)] is JsonObject storage)
+                {
+                    storage.Remove(nameof(StorageConfig.MaxDiskUsageGb));
+                    storage.Remove(nameof(StorageConfig.MinFreeDiskSpaceGb));
+                }
+                if (obj[nameof(SimulationConfig.Stages)] is JsonArray nestedStages) StripStageTimeouts(nestedStages);
+            }
+            else
+            {
+                foreach (string key in ConfigFingerprint.ExcludedSolverKeys) obj.Remove(key);
+            }
+        }
+
+        private static void StripStageTimeouts(JsonArray stages)
+        {
+            foreach (JsonNode? stage in stages)
+            {
+                if (stage is not JsonObject stageObj) continue;
+                foreach (string key in ConfigFingerprint.ExcludedSolverKeys) stageObj.Remove(key);
+                if (stageObj[nameof(StageConfigDto.SolverOverrides)] is JsonObject overrides)
+                    foreach (string key in ConfigFingerprint.ExcludedSolverKeys) overrides.Remove(key);
+            }
+        }
+
+        private static string ComputeStepConfigHash(WorkflowStepConfig step, ProjectContext? context, bool legacy)
+        {
+            string serialized = SerializeStepForHash(step, legacy);
 
             if (context != null)
             {
                 var extra = new StringBuilder();
 
                 if (step.Stages == null && context.Simulation.Stages is { Count: > 0 } inheritedStages)
-                    extra.Append("\n#stages:").Append(JsonSerializer.Serialize(inheritedStages, HashJsonOptions));
+                {
+                    string stagesJson = JsonSerializer.Serialize(inheritedStages, HashJsonOptions);
+                    if (!legacy && JsonSerializer.SerializeToNode(inheritedStages, HashJsonOptions) is JsonArray stagesNode)
+                    {
+                        StripStageTimeouts(stagesNode);
+                        stagesJson = stagesNode.ToJsonString(HashJsonOptions);
+                    }
+                    extra.Append("\n#stages:").Append(stagesJson);
+                }
 
                 string? solversDir = string.IsNullOrWhiteSpace(context.ProjectDirectory)
                     ? null
@@ -832,7 +973,7 @@ namespace FluidForge.Core.Workflow
                                  .OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal))
                     {
                         extra.Append("\n#solvers/").Append(Path.GetFileName(file).ToLowerInvariant())
-                            .Append(':').Append(CanonicalizeJsonFile(file));
+                            .Append(':').Append(CanonicalizeJsonFile(file, stripBudgets: !legacy));
                     }
                 }
 
@@ -849,7 +990,7 @@ namespace FluidForge.Core.Workflow
         /// (<c>InputSteps</c>, <c>ParameterBounds</c>, <c>BaseParameters</c>, <c>DiversityWeight</c>, <c>DiversityFeaturePrefix</c>)
         /// are omitted while they hold their defaults, so hashes in existing <c>workflow-state.json</c> files stay valid.
         /// </summary>
-        private static string SerializeStepForHash(WorkflowStepConfig step)
+        private static string SerializeStepForHash(WorkflowStepConfig step, bool legacy)
         {
             JsonNode? node = JsonSerializer.SerializeToNode(step, HashJsonOptions);
             if (node is not JsonObject obj)
@@ -863,10 +1004,16 @@ namespace FluidForge.Core.Workflow
             if (string.Equals(step.DiversityFeaturePrefix, defaults.DiversityFeaturePrefix, StringComparison.Ordinal))
                 obj.Remove(nameof(WorkflowStepConfig.DiversityFeaturePrefix));
 
+            if (!legacy)
+            {
+                if (obj[nameof(WorkflowStepConfig.Stages)] is JsonArray stepStages) StripStageTimeouts(stepStages);
+                StripBudgetKeys(obj[nameof(WorkflowStepConfig.SimulationOverrides)], isSimulation: true);
+            }
+
             return obj.ToJsonString(HashJsonOptions);
         }
 
-        private static string CanonicalizeJsonFile(string path)
+        private static string CanonicalizeJsonFile(string path, bool stripBudgets)
         {
             string text;
             try { text = File.ReadAllText(path); }
@@ -877,6 +1024,7 @@ namespace FluidForge.Core.Workflow
                 JsonNode? node = JsonNode.Parse(
                     text,
                     documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                if (stripBudgets) StripBudgetKeys(node, isSimulation: false);
                 return CanonicalJson(node);
             }
             catch (JsonException)

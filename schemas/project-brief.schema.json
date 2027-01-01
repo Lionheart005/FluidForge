@@ -92,9 +92,18 @@
     "Budget": {
       "type": "object",
       "properties": {
+        "MaxDiskUsageGb": {
+          "type": "number"
+        },
         "MaxIterations": {
           "type": "integer",
           "default": 0
+        },
+        "MaxRamGb": {
+          "type": "number"
+        },
+        "MaxWallTimeHours": {
+          "type": "number"
         },
         "ServerTarget": {
           "type": "string"

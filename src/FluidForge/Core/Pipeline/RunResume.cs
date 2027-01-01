@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace FluidForge.Core
 {
@@ -65,7 +66,8 @@ namespace FluidForge.Core
             int configuredSeed,
             RunInfoSource source,
             int? currentMaxIterations = null,
-            string? currentSimulationHashWithoutMaxIterations = null)
+            string? currentSimulationHashWithoutMaxIterations = null,
+            SortedDictionary<string, string>? legacyConfigurationSections = null)
         {
             string path = RunJournal.PathFor(workingDirectory);
             RunJournalContent? content = RunJournal.Read(path);
@@ -82,6 +84,28 @@ namespace FluidForge.Core
             // F27: changed physics or run configuration mid-run must never happen silently.
             // Exception: strictly increasing MaxIterations while every other setting stays identical.
             IReadOnlyList<string> changed = ConfigFingerprint.Differences(header.KonfigurationsAbschnitte, configurationSections);
+            bool headerUpgraded = false;
+
+            // WP 7.5.5: journals written before run budgets were excluded from the fingerprint (e.g. FEM sections, where
+            // TimeoutSeconds was always hashed) are matched section by section against the legacy fingerprint: a section
+            // is unchanged when either form matches. The header is then rewritten with the current fingerprint.
+            if (changed.Count > 0 && legacyConfigurationSections != null)
+            {
+                var stillChanged = changed
+                    .Where(key => !(header.KonfigurationsAbschnitte.TryGetValue(key, out string? stored)
+                                    && legacyConfigurationSections.TryGetValue(key, out string? legacy)
+                                    && string.Equals(stored, legacy, StringComparison.Ordinal)))
+                    .ToList();
+                if (stillChanged.Count < changed.Count)
+                {
+                    foreach (string key in changed.Except(stillChanged))
+                        header.KonfigurationsAbschnitte[key] = configurationSections[key];
+                    header.KonfigurationsHash = ConfigFingerprint.Combine(header.KonfigurationsAbschnitte);
+                    headerUpgraded = true;
+                }
+                changed = stillChanged;
+            }
+
             if (changed.Count > 0)
             {
                 bool onlySimChanged = changed.Count == 1 && changed[0] == "simulation.json";
@@ -130,7 +154,7 @@ namespace FluidForge.Core
 
             foreach (string warning in warnings) Console.WriteLine(warning);
 
-            RunJournal journal = RunJournal.Resume(workingDirectory, content, rewriteHeader: maxIterationsExtended);
+            RunJournal journal = RunJournal.Resume(workingDirectory, content, rewriteHeader: maxIterationsExtended || headerUpgraded);
 
             return new ResumePlan
             {

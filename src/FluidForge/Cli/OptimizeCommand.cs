@@ -136,10 +136,17 @@ namespace FluidForge.Cli
 
             float effectiveVoxelResolution = VoxelResolutionAdvisor.Resolve(context.Simulation, context.Project, stages);
 
+            // WP 7.5.5: hard wall-time / disk / RAM guard (simulation.json wins, fallback: brief Budget). Wall time is
+            // cumulative across --resume (run-info.json ElapsedWallTimeSeconds, fallback: journal durations).
+            ResourceGuardMonitor guard = CreateResourceGuard(context, workingDirectory, resume);
+            controller.ResourceGuard = guard;
+
             kernel.RunHosted(effectiveVoxelResolution, () =>
             {
+                using IDisposable guardScope = ResourceGuardScope.Activate(guard); // covers calibration and verification too
                 try
                 {
+                    guard.EnsureWallTimeAvailableAtStart();
                     WorkflowController calibrationController = controller;
                     if (stages.Length > 1)
                     {
@@ -148,7 +155,8 @@ namespace FluidForge.Cli
                         calibrationController = new WorkflowController(
                             geometry, calStages, validator, optimizer, simulationContext, fitness.GetRequiredMetrics(calStageIds), journal, geometryConstraints)
                         {
-                            MeshDimensions = controller.MeshDimensions
+                            MeshDimensions = controller.MeshDimensions,
+                            ResourceGuard = guard
                         };
                     }
 
@@ -165,14 +173,45 @@ namespace FluidForge.Cli
 
                     controller.RunOptimization();
                     journal.MarkCompleted();
-                    RunInfoWriter.Finish(workingDirectory, RunInfo.StatusCompleted);
+                    RunInfoWriter.Finish(workingDirectory, RunInfo.StatusCompleted, null, null, guard.ElapsedSeconds);
+                }
+                catch (ResourceLimitException stop)
+                {
+                    // WP 7.5.5: clean, resumable stop. The journal stays open (not completed) so --resume continues.
+                    RunInfoWriter.Finish(workingDirectory, RunInfo.StatusAborted, stop.StopReason, stop.Message, guard.ElapsedSeconds);
+                    controller.RecordResourceStop(stop); // no-op when the loop already recorded it (e.g. stop during calibration)
+                    throw;
                 }
                 catch (Exception)
                 {
-                    RunInfoWriter.Finish(workingDirectory, RunInfo.StatusAborted);
+                    RunInfoWriter.Finish(workingDirectory, RunInfo.StatusAborted, null, null, guard.ElapsedSeconds);
                     throw;
                 }
             });
+        }
+
+        /// <summary>
+        /// WP 7.5.5: builds the run's <see cref="ResourceGuardMonitor"/> from <see cref="ResourceBudgetResolver"/> and, on
+        /// <c>--resume</c>, the wall time already spent (<c>run-info.json</c> <c>ElapsedWallTimeSeconds</c>, fallback: sum of
+        /// the journal durations). Elapsed time is persisted to <c>run-info.json</c> after every evaluation.
+        /// </summary>
+        internal static ResourceGuardMonitor CreateResourceGuard(ProjectContext context, string workingDirectory, bool resume)
+        {
+            ResourceBudget budget = ResourceBudgetResolver.Resolve(context.Simulation, context.ProjectDirectory);
+            double prior = resume
+                ? ResourceGuardMonitor.LoadPriorElapsedSeconds(RunInfoWriter.Read(workingDirectory)?.ElapsedWallTimeSeconds, new[] { workingDirectory })
+                : 0;
+            if (budget.HasAnyLimit)
+            {
+                Console.WriteLine($"{OutputConventions.ResourceTag} Hard limits: {budget.Describe()}.");
+                if (prior > 0)
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "{0} Wall time of earlier sessions: {1:0.##} h (cumulative across --resume).", OutputConventions.ResourceTag, prior / 3600.0));
+            }
+            return new ResourceGuardMonitor(budget, workingDirectory, prior)
+            {
+                PersistElapsed = seconds => RunInfoWriter.UpdateElapsed(workingDirectory, seconds)
+            };
         }
 
         private static bool TryPrepareJournal(
@@ -192,7 +231,8 @@ namespace FluidForge.Cli
                     context.Simulation.RandomSeed,
                     source,
                     context.Simulation.MaxIterations,
-                    simHashNoMaxIter);
+                    simHashNoMaxIter,
+                    ConfigFingerprint.LegacySections(context));
                 if (plan.AlreadyCompleted || plan.Journal == null) { seed = 0; journal = null; return false; }
 
                 seed = plan.Seed;
@@ -328,6 +368,13 @@ namespace FluidForge.Cli
             if (exception == null) return;
 
             Console.WriteLine();
+
+            // WP 7.5.5: a hard resource stop is an expected, resumable outcome, not a crash.
+            if (TryFindException<ResourceLimitException>(exception, out var resourceStop) && resourceStop != null)
+            {
+                Console.WriteLine(resourceStop.Message);
+                return;
+            }
 
             if (exception is InvalidOperationException
                 && exception.Message.StartsWith("[", StringComparison.Ordinal))

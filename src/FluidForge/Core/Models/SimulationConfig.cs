@@ -30,6 +30,23 @@ namespace FluidForge.Core
         public int VariantsPerIteration { get; set; } = 10;
 
         /// <summary>
+        /// WP 7.5.5: hard wall-time budget of the whole run in hours, cumulative across <c>--resume</c>. When exceeded,
+        /// FluidForge terminates the running solver and stops cleanly and resumably (<c>WallTimeLimitExceeded</c>).
+        /// <c>null</c> = fall back to <c>.control-room/project_brief.json</c> <c>Budget.MaxWallTimeHours</c>, else unlimited.
+        /// Excluded from the config fingerprint, so raising it never blocks <c>--resume</c>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public float? MaxWallTimeHours { get; set; }
+
+        /// <summary>
+        /// WP 7.5.5: RAM ceiling in GB for the FluidForge process tree (host + solver children). When exceeded, only the
+        /// running child process tree is terminated and the run stops resumably (<c>RamLimitExceeded</c>).
+        /// <c>null</c> = fall back to the brief's <c>Budget.MaxRamGb</c>, else unlimited. Excluded from the config fingerprint.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public float? MaxRamGb { get; set; }
+
+        /// <summary>
         /// Automatic early stopping: ends the run early when the best fitness barely improves
         /// anymore. <see cref="MaxIterations"/> × <see cref="VariantsPerIteration"/> remains the upper bound.
         /// </summary>
@@ -303,6 +320,22 @@ namespace FluidForge.Core
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool ExportDatasetManifest { get; set; } = false;
+
+        /// <summary>
+        /// WP 7.5.5: hard disk ceiling in GB for the project's results directory. Checked before each evaluation and after
+        /// heavy writes; exceeding it stops the run resumably (<c>DiskLimitExceeded</c>). Never enables or changes the
+        /// janitor or compaction. <c>null</c> = fall back to the brief's <c>Budget.MaxDiskUsageGb</c>, else unlimited.
+        /// Excluded from the config fingerprint.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public float? MaxDiskUsageGb { get; set; }
+
+        /// <summary>
+        /// WP 7.5.5: minimum free space in GB that must remain on the drive holding the results directory; falling below it
+        /// stops the run resumably (<c>DiskLimitExceeded</c>). <c>null</c> = no check. Excluded from the config fingerprint.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public float? MinFreeDiskSpaceGb { get; set; }
     }
 
     /// <summary>

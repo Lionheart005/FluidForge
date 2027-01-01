@@ -206,6 +206,12 @@
       "type": "integer",
       "default": 10
     },
+    "MaxRamGb": {
+      "type": "number"
+    },
+    "MaxWallTimeHours": {
+      "type": "number"
+    },
     "MeshCalibration": {
       "type": "object",
       "properties": {
@@ -451,6 +457,12 @@
         "KeepTopK": {
           "type": "integer",
           "default": 5
+        },
+        "MaxDiskUsageGb": {
+          "type": "number"
+        },
+        "MinFreeDiskSpaceGb": {
+          "type": "number"
         },
         "VerifyArchiveBeforeDelete": {
           "type": "boolean",

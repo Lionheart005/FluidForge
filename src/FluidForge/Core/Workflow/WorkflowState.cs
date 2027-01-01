@@ -71,6 +71,21 @@ namespace FluidForge.Core.Workflow
 
         public List<WorkflowStepState> Steps { get; set; } = new();
 
+        /// <summary>
+        /// WP 7.5.5: resource guard that stopped the workflow resumably (<c>WallTimeLimitExceeded</c>,
+        /// <c>DiskLimitExceeded</c>, <c>RamLimitExceeded</c>); cleared when the workflow is resumed.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public string? StopReason { get; set; }
+
+        /// <summary>WP 7.5.5: detail of <see cref="StopReason"/>.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public string? StopMessage { get; set; }
+
+        /// <summary>WP 7.5.5: cumulative wall time of the workflow in seconds across every session (<c>--resume</c>).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public double? ElapsedWallTimeSeconds { get; set; }
+
         public WorkflowStepState? FindStep(string stepId)
             => Steps.FirstOrDefault(s => string.Equals(s.StepId, stepId, StringComparison.OrdinalIgnoreCase));
 

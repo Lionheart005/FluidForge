@@ -113,6 +113,11 @@
       "default": 1.5,
       "description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). First layer height of the extruded layers from y\u002B (Prism/Hexa modes)."
     },
+    "TimeoutSeconds": {
+      "type": "integer",
+      "default": 0,
+      "description": "FluidForge only (no Gmsh (CFD 3D) keyword). Run time limit in seconds for one Gmsh call; 0 = no timeout. Excluded from the config fingerprint."
+    },
     "TunnelCenterX": {
       "type": "number",
       "default": 200,

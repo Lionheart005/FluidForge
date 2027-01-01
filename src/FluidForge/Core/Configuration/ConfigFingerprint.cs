@@ -16,10 +16,38 @@ namespace FluidForge.Core
     /// <c>RandomSeed</c> is intentionally excluded: on resume the seed comes from the
     /// journal, and filling in an explicit seed afterward should not mark the config as "changed".
     /// </para>
+    ///
+    /// <para>
+    /// WP 7.5.5: resource budgets are excluded as well (<see cref="ExcludedSimulationKeys"/>,
+    /// <see cref="ExcludedStorageKeys"/>, <see cref="ExcludedSolverKeys"/>): they never change the physics, and after a
+    /// guard stop (<c>WallTimeLimitExceeded</c>, <c>DiskLimitExceeded</c>, <c>RamLimitExceeded</c>) or a solver timeout the
+    /// user must be able to raise or set them and continue with <c>--resume</c>.
+    /// </para>
     /// </summary>
     public static class ConfigFingerprint
     {
         private const string Prefix = "sha256:";
+
+        /// <summary>Top-level <c>simulation.json</c> keys that never enter the fingerprint.</summary>
+        public static readonly IReadOnlyList<string> ExcludedSimulationKeys = new[]
+        {
+            nameof(SimulationConfig.RandomSeed),
+            nameof(SimulationConfig.MaxWallTimeHours),
+            nameof(SimulationConfig.MaxRamGb)
+        };
+
+        /// <summary><c>simulation.json</c> → <c>Storage</c> keys that never enter the fingerprint.</summary>
+        public static readonly IReadOnlyList<string> ExcludedStorageKeys = new[]
+        {
+            nameof(StorageConfig.MaxDiskUsageGb),
+            nameof(StorageConfig.MinFreeDiskSpaceGb)
+        };
+
+        /// <summary>
+        /// Keys removed from every solver section (<c>solvers/*.json</c>, also per-stage <c>stages/&lt;Id&gt;/solvers/*.json</c>)
+        /// and from <c>simulation.json</c> → <c>Stages[*]</c> / <c>Stages[*].SolverOverrides</c>.
+        /// </summary>
+        public static readonly IReadOnlyList<string> ExcludedSolverKeys = new[] { "TimeoutSeconds" };
 
         /// <summary>One hash per section (<c>simulation.json</c>, <c>project.json</c>, <c>solvers/su2.json</c>, ...).</summary>
         public static SortedDictionary<string, string> Sections(ProjectContext context)
@@ -32,10 +60,7 @@ namespace FluidForge.Core
             foreach (var section in sections)
             {
                 JsonNode? values = (section.Value as JsonObject)?["Values"]?.DeepClone();
-
-                if (section.Key == "simulation.json" && values is JsonObject simulation)
-                    simulation.Remove(nameof(SimulationConfig.RandomSeed));
-
+                StripRunBudgets(section.Key, values);
                 result[section.Key] = Hash(values?.ToJsonString() ?? "null");
             }
 
@@ -54,13 +79,69 @@ namespace FluidForge.Core
             if (sections["simulation.json"] is not JsonObject simSection) return Hash("null");
 
             JsonNode? values = simSection["Values"]?.DeepClone();
+            StripRunBudgets("simulation.json", values);
             if (values is JsonObject simulation)
-            {
-                simulation.Remove(nameof(SimulationConfig.RandomSeed));
                 simulation.Remove(nameof(SimulationConfig.MaxIterations));
-            }
 
             return Hash(values?.ToJsonString() ?? "null");
+        }
+
+        /// <summary>
+        /// Fingerprint as computed before WP 7.5.5 (only <c>RandomSeed</c> excluded). Used by <see cref="RunResume"/> to keep
+        /// journals written by older versions resumable (e.g. FEM sections, whose <c>TimeoutSeconds</c> was always hashed).
+        /// </summary>
+        public static SortedDictionary<string, string> LegacySections(ProjectContext context)
+        {
+            var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            JsonObject built = EffectiveConfigWriter.Build(context);
+            if (built["Sections"] is not JsonObject sections) return result;
+
+            foreach (var section in sections)
+            {
+                JsonNode? values = (section.Value as JsonObject)?["Values"]?.DeepClone();
+                if (section.Key == "simulation.json" && values is JsonObject simulation)
+                    simulation.Remove(nameof(SimulationConfig.RandomSeed));
+                result[section.Key] = Hash(values?.ToJsonString() ?? "null");
+            }
+            return result;
+        }
+
+        /// <summary>True for solver sections: <c>solvers/su2.json</c>, <c>stages/CfdForward/solvers/openfoam.json</c>, ...</summary>
+        public static bool IsSolverSection(string sectionName)
+        {
+            string normalized = sectionName.Replace('\\', '/');
+            return (normalized.StartsWith("solvers/", StringComparison.OrdinalIgnoreCase)
+                    || normalized.Contains("/solvers/", StringComparison.OrdinalIgnoreCase))
+                && normalized.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Removes <c>RandomSeed</c> and every WP 7.5.5 run budget / timeout from one section's values (in place).</summary>
+        internal static void StripRunBudgets(string sectionName, JsonNode? values)
+        {
+            if (values is not JsonObject obj) return;
+
+            if (string.Equals(sectionName, "simulation.json", StringComparison.Ordinal))
+            {
+                foreach (string key in ExcludedSimulationKeys) obj.Remove(key);
+
+                if (obj[nameof(SimulationConfig.Storage)] is JsonObject storage)
+                    foreach (string key in ExcludedStorageKeys) storage.Remove(key);
+
+                if (obj[nameof(SimulationConfig.Stages)] is JsonArray stages)
+                {
+                    foreach (JsonNode? stage in stages)
+                    {
+                        if (stage is not JsonObject stageObj) continue;
+                        foreach (string key in ExcludedSolverKeys) stageObj.Remove(key);
+                        if (stageObj[nameof(StageConfigDto.SolverOverrides)] is JsonObject overrides)
+                            foreach (string key in ExcludedSolverKeys) overrides.Remove(key);
+                    }
+                }
+                return;
+            }
+
+            if (IsSolverSection(sectionName))
+                foreach (string key in ExcludedSolverKeys) obj.Remove(key);
         }
 
         /// <summary>Combined hash over all sections.</summary>

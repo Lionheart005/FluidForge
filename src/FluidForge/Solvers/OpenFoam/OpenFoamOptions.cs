@@ -497,6 +497,16 @@ namespace FluidForge.Solvers.OpenFoam
         [Setting(SettingKind.Machine, "MPI launcher.")]
         public string MpiRunPath { get; set; } = "/usr/bin/mpirun";
 
+        /// <summary>
+        /// WP 7.5.5: run time limit in seconds for one OpenFOAM command (mesher, utility or solver call); <c>0</c> (default) =
+        /// no timeout. A timed-out call is terminated with its whole process tree (including MPI ranks) and fails the variant.
+        /// Omitted from serialized configs when <c>0</c> and excluded from the config fingerprint, so raising it never blocks
+        /// <c>--resume</c>.
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Run time limit in seconds for one OpenFOAM command; 0 = no timeout. Excluded from the config fingerprint.")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int TimeoutSeconds { get; set; } = 0;
+
         /// <summary>Optional directory of custom OpenFOAM template files overriding generated dictionaries.</summary>
         [Setting(SettingKind.Native, "Directory of complete dictionaries that replace the generated ones.")]
         [NativeKey("system/* | constant/* | 0/*", "whole file")]

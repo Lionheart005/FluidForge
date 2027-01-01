@@ -114,4 +114,67 @@ describe("project brief, AGENT_BRIEF.md and sign-off (6B.2, 6B.1 lock verificati
       expect(checkLock(t.cfg, "DemoManifold", null, null).briefChangedSinceSignOff).toBe(false);
     });
   });
+
+  describe("Budget time / RAM / disk limits (WP 7.5.5)", () => {
+    const base = () => ({ ...emptyBrief("NewPart"), ProblemStatement: "Duct" });
+
+    it("accepts absent or positive finite limits and rejects zero, negative and non-finite values", () => {
+      expect(semanticProblems(base())).toEqual([]);
+      for (const key of ["MaxWallTimeHours", "MaxRamGb", "MaxDiskUsageGb"] as const) {
+        for (const ok of [0.5, 1, 48, null, undefined]) {
+          const b = base();
+          expect(semanticProblems({ ...b, Budget: { ...b.Budget, [key]: ok } })).toEqual([]);
+        }
+        for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "12" as unknown as number]) {
+          const b = base();
+          expect(semanticProblems({ ...b, Budget: { ...b.Budget, [key]: bad } })).toEqual([expect.stringMatching(new RegExp(`^Budget\\.${key}: must be a number > 0`))]);
+        }
+      }
+    });
+
+    it("renders the limits with the agent's planning responsibility and writes them schema-valid", () => {
+      const t = makeTestRepo(); cleanup = t.cleanup;
+      const schemas = new SchemaRegistry(t.cfg.schemasDir);
+      const brief = readBrief(t.cfg, "DemoManifold")!;
+      const res = writeBrief(t.cfg, schemas, "DemoManifold", {
+        ...brief, Budget: { ...brief.Budget, MaxWallTimeHours: 36, MaxRamGb: 48, MaxDiskUsageGb: 200 }
+      });
+      expect(res.problems).toEqual([]);
+      const md = fs.readFileSync(path.join(t.root, "src/projects/DemoManifold/.control-room/AGENT_BRIEF.md"), "utf8");
+      expect(md).toContain("total time 36 h (`MaxWallTimeHours`, cumulative across `--resume`)");
+      expect(md).toContain("RAM 48 GB (`MaxRamGb`)");
+      expect(md).toContain("disk 200 GB (`MaxDiskUsageGb`)");
+      expect(md).toContain("`TimeoutSeconds`");
+      expect(md).toContain("`ArtifactJanitor` is not enforced");
+      expect(md).toContain("`WallTimeLimitExceeded` / `RamLimitExceeded` / `DiskLimitExceeded`");
+      expect(md).not.toMatch(/\{\{/);
+      const saved = readBrief(t.cfg, "DemoManifold")!;
+      expect(saved.Budget).toMatchObject({ MaxWallTimeHours: 36, MaxRamGb: 48, MaxDiskUsageGb: 200 });
+      expect(schemas.validate("project-brief.schema.json", JSON.parse(fs.readFileSync(path.join(t.root, "src/projects/DemoManifold/.control-room/project_brief.json"), "utf8")))).toEqual([]);
+    });
+
+    it("keeps the budget line unchanged for briefs without limits and refuses to write an invalid limit", () => {
+      const t = makeTestRepo(); cleanup = t.cleanup;
+      const schemas = new SchemaRegistry(t.cfg.schemasDir);
+      const brief = readBrief(t.cfg, "DemoManifold")!;
+      expect(renderAgentBrief(t.cfg, brief)).not.toContain("Hard limits:");
+      const briefPath = path.join(t.root, "src/projects/DemoManifold/.control-room/project_brief.json");
+      const before = fs.readFileSync(briefPath, "utf8");
+      const res = writeBrief(t.cfg, schemas, "DemoManifold", { ...brief, Budget: { ...brief.Budget, MaxRamGb: 0 } });
+      expect(res.problems).toEqual(expect.arrayContaining([expect.stringMatching(/^Budget\.MaxRamGb:/)]));
+      expect(fs.readFileSync(briefPath, "utf8")).toBe(before);
+    });
+
+    it("surfaces a resource StopReason of a run (run-info.json) in the run data for the Control Room", () => {
+      const t = makeTestRepo(); cleanup = t.cleanup;
+      const dir = path.join(t.root, "results/DemoManifold/workflow/opt");
+      fs.writeFileSync(path.join(dir, "run-info.json"), JSON.stringify({
+        Status: "aborted", StopReason: "WallTimeLimitExceeded", StopMessage: "[BUDGET] WallTimeLimitExceeded: 2 h measured, limit 2 h.", ElapsedWallTimeSeconds: 7200
+      }));
+      const run = loadRunData(t.cfg, "DemoManifold", "local", "workflow/opt");
+      expect(run.stop).toEqual({ reason: "WallTimeLimitExceeded", message: "[BUDGET] WallTimeLimitExceeded: 2 h measured, limit 2 h.", elapsedWallTimeSeconds: 7200, source: "run-info.json" });
+      fs.writeFileSync(path.join(dir, "run-info.json"), JSON.stringify({ Status: "running" }));
+      expect(loadRunData(t.cfg, "DemoManifold", "local", "workflow/opt").stop ?? null).toBeNull();
+    });
+  });
 });

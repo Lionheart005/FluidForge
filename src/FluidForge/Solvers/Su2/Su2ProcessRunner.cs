@@ -75,10 +75,17 @@ namespace FluidForge.Solvers.Su2
             return startInfo;
         }
 
+        /// <summary>
+        /// Runs SU2 and waits for it. WP 7.5.5: <paramref name="timeoutSeconds"/> (<see cref="Su2SolverOptions.TimeoutSeconds"/>,
+        /// <c>0</c> = none) and the run's <see cref="ResourceGuardScope.Current"/> RAM / wall-time watchdog are enforced; a
+        /// timed-out process tree (including MPI ranks) is terminated and reported with exit code
+        /// <see cref="ProcessExecutionGuard.TimeoutExitCode"/>; a guard breach throws <see cref="ResourceLimitException"/>.
+        /// </summary>
         internal static (int ExitCode, string CombinedOutput) ExecuteSu2Process(
             string workingDirectory,
             SimulationConfig config,
-            Func<string, int, (int ExitCode, string StdOut, string StdErr)>? runSu2Override = null)
+            Func<string, int, (int ExitCode, string StdOut, string StdErr)>? runSu2Override = null,
+            int timeoutSeconds = 0)
         {
             if (runSu2Override != null)
             {
@@ -120,7 +127,17 @@ namespace FluidForge.Solvers.Su2
             }
             su2Process.BeginOutputReadLine();
             su2Process.BeginErrorReadLine();
-            su2Process.WaitForExit();
+
+            ProcessGuardResult guarded = ProcessExecutionGuard.WaitForExitWithGuards(
+                su2Process, timeoutSeconds, ResourceGuardScope.Current, SimulationLog.Warning);
+            guarded.ThrowIfBreach();
+            if (guarded.TimedOut)
+            {
+                string note = string.Format(CultureInfo.InvariantCulture,
+                    "{0} SU2 exceeded TimeoutSeconds = {1} s and was terminated.", OutputConventions.ResourceTag, timeoutSeconds);
+                lock (outputLock) { su2Output.AppendLine(note); }
+                return (ProcessExecutionGuard.TimeoutExitCode, su2Output.ToString());
+            }
 
             return (su2Process.ExitCode, su2Output.ToString());
         }

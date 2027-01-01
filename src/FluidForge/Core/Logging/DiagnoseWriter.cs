@@ -57,10 +57,27 @@ namespace FluidForge.Core
 
             /// <summary>Optional extra JSON (e.g. the 6A.5 outcome) merged in under <c>Outcome</c>.</summary>
             public JsonObject? Outcome { get; init; }
+
+            /// <summary>WP 7.5.5: resource guard that stopped the run (<c>WallTimeLimitExceeded</c>, ...), or <c>null</c>.</summary>
+            public string? StopReason { get; init; }
+
+            /// <summary>WP 7.5.5: detail of <see cref="StopReason"/>.</summary>
+            public string? StopMessage { get; init; }
+
+            /// <summary>WP 7.5.5: cumulative wall time of the run in seconds at the stop.</summary>
+            public double? ElapsedWallTimeSeconds { get; init; }
         }
 
         /// <summary>Writes <c>diagnose.json</c> for a live run; never throws on I/O problems.</summary>
         public static string? TryWrite(SimulationContext context, JsonObject? outcome = null, string? currentSpecVersion = null)
+            => TryWrite(context, outcome, currentSpecVersion, stop: null, elapsedWallTimeSeconds: null);
+
+        /// <summary>
+        /// WP 7.5.5: writes <c>diagnose.json</c> including the resource guard stop (<c>StopReason</c> / <c>StopMessage</c>).
+        /// Never throws on I/O problems.
+        /// </summary>
+        public static string? TryWrite(
+            SimulationContext context, JsonObject? outcome, string? currentSpecVersion, ResourceLimitException? stop, double? elapsedWallTimeSeconds)
         {
             try
             {
@@ -75,7 +92,10 @@ namespace FluidForge.Core
                         (string?)ResultGrading.ForResult(context.ConfigResultGrade, r.PassiveParameters, !r.SimulationFailed, r.Feasible, r.FidelityLevel).Grade).ToList(),
                     SpecVersions = context.History.Select(r => r.SpecVersion).ToList(),
                     CurrentSpecVersion = currentSpecVersion,
-                    Outcome = outcome
+                    Outcome = outcome,
+                    StopReason = stop?.StopReason,
+                    StopMessage = stop?.Message,
+                    ElapsedWallTimeSeconds = stop != null ? elapsedWallTimeSeconds : null
                 };
                 return Write(context.WorkingDirectory, input);
             }
@@ -136,7 +156,7 @@ namespace FluidForge.Core
                 formerJson["Note"] = $"Best valid variant of {SpecOf(formerIndex) ?? "an earlier specification"}; not a champion under {currentSpec} until it is re-evaluated with the current specification.";
             }
 
-            return new JsonObject
+            var result = new JsonObject
             {
                 ["SchemaVersion"] = 1,
                 ["Project"] = input.Project,
@@ -171,6 +191,16 @@ namespace FluidForge.Core
                 ["SpecVersions"] = BuildSpecVersionCounts(input.SpecVersions),
                 ["Outcome"] = input.Outcome?.DeepClone()
             };
+
+            // WP 7.5.5: only present when a resource guard stopped the run, so existing files stay byte-identical.
+            if (!string.IsNullOrWhiteSpace(input.StopReason))
+            {
+                result["StopReason"] = input.StopReason;
+                result["StopMessage"] = input.StopMessage;
+                if (input.ElapsedWallTimeSeconds is double elapsed && double.IsFinite(elapsed))
+                    result["ElapsedWallTimeSeconds"] = Math.Round(elapsed, 1);
+            }
+            return result;
         }
 
         /// <summary>Latest <c>vN</c> among the stamped versions (by number), or null when none is stamped.</summary>

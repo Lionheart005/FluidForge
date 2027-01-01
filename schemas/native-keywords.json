@@ -829,6 +829,13 @@
         "FormerNames": [],
         "Description": "OpenFOAM: system/controlDict \u2192 application; constant/thermophysicalProperties \u2192 thermoType / mixture (value computed by FluidForge). Sub-object (see the solvers/openfoam.json (Thermal) section); Enabled switches the case to buoyantSimpleFoam with an energy equation."
       },
+      "TimeoutSeconds": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Run time limit in seconds for one OpenFOAM command; 0 = no timeout. Excluded from the config fingerprint.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no OpenFOAM keyword). Run time limit in seconds for one OpenFOAM command; 0 = no timeout. Excluded from the config fingerprint."
+      },
       "TrailingWindowFraction": {
         "Kind": "FluidForgeOnly",
         "Native": [],
@@ -1921,6 +1928,13 @@
         "FormerNames": [],
         "Description": "SU2: current_config.cfg (SU2) \u2192 TIME_DOMAIN; current_config.cfg (SU2) \u2192 TIME_STEP; current_config.cfg (SU2) \u2192 TIME_ITER; current_config.cfg (SU2) \u2192 INNER_ITER (value computed by FluidForge). Unsteady run: time step from TimeStep or the Strouhal estimate."
       },
+      "TimeoutSeconds": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Run time limit in seconds for one SU2 process call; 0 = no timeout. Excluded from the config fingerprint.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no SU2 keyword). Run time limit in seconds for one SU2 process call; 0 = no timeout. Excluded from the config fingerprint."
+      },
       "TreatUnconvergedAsFailed": {
         "Kind": "FluidForgeOnly",
         "Native": [],
@@ -2286,6 +2300,13 @@
         "Note": "First layer height of the extruded layers from y\u002B (Prism/Hexa modes).",
         "FormerNames": [],
         "Description": "Gmsh (CFD 3D): Meshing_*.geo (Gmsh) \u2192 Extrude ... Layers{...} (value computed by FluidForge). First layer height of the extruded layers from y\u002B (Prism/Hexa modes)."
+      },
+      "TimeoutSeconds": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Run time limit in seconds for one Gmsh call; 0 = no timeout. Excluded from the config fingerprint.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 3D) keyword). Run time limit in seconds for one Gmsh call; 0 = no timeout. Excluded from the config fingerprint."
       },
       "TunnelCenterX": {
         "Kind": "FluidForgeOnly",
@@ -2654,6 +2675,13 @@
         "Note": "First layer height from y\u002B.",
         "FormerNames": [],
         "Description": "Gmsh (CFD 2D): Meshing_*.geo (Gmsh) \u2192 Field[1].Size (value computed by FluidForge). First layer height from y\u002B."
+      },
+      "TimeoutSeconds": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Run time limit in seconds for one Gmsh call; 0 = no timeout. Excluded from the config fingerprint.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no Gmsh (CFD 2D) keyword). Run time limit in seconds for one Gmsh call; 0 = no timeout. Excluded from the config fingerprint."
       },
       "WakeCellSizeFactor": {
         "Kind": "Derived",
