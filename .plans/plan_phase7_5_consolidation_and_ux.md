@@ -178,11 +178,11 @@ Real-world project testing (including starting new projects with external AI cod
 
 ## 4. Verification Checklist
 
-- [x] Unified core (`phase7` + `seal-nose` core fixes) builds cleanly and passes all unit, architecture, schema, handbook, and Studio (Vitest + Playwright) tests. *(Verified on `feat/phase7-5-consolidation`: `dotnet test` 2072/2072 non-integration + PicoGK, `Vitest` 104/104, `Playwright` 27/27.)*
-- [ ] `AGENTS.md` and `CLAUDE.md` exist in the repository root; `AGENT_BRIEF.md` and handover prompts reflect `DesignFreedom` (`1–5`), anti-self-design/anti-shadow-solver rules, and user-defined time/RAM/disk budgets.
-- [ ] `--preflight` / `--smoke-test --render` exports individual high-res views and variation metrics; `PreFlightView` renders crisp HTML metadata + zoom/pan lightbox.
-- [ ] Every Brief setting and preset in `BriefView` has a working, accessible clickable `i` info popover; `_TemplateFem` creates and passes `--check` cleanly.
-- [ ] The optional Brief printer section works with presets and saved own printers; briefs without it stay valid and printer-independent; a part larger than the build volume only triggers a Pre-Flight notice.
-- [ ] OpenFOAM, SU2, and CFD-Gmsh process runners obey configured `TimeoutSeconds`; `MaxWallTimeHours`, `MaxDiskUsageGb`, and `MaxRamGb` trigger clean hard stops when breached without forcing a hardcoded janitor mode.
-- [ ] All Studio split views support drag-resizing and collapsible `Panel`s; navigation reflects clear workflow status and defaults new projects to `Brief`.
-- [ ] All schemas + `docs/config-reference.md` pass `HandbookCoverageTests` and `PresetAndSchemaTests`.
+- [x] Unified core (`phase7` + `seal-nose` core fixes) builds cleanly and passes all unit, architecture, schema, handbook, and Studio (Vitest + Playwright) tests. *(Verified on `feat/phase7-5-consolidation`: `dotnet test` 2129/2129 non-integration + PicoGK, `Vitest` 124/124, `Playwright` 33/33.)*
+- [x] `AGENTS.md` and `CLAUDE.md` exist in the repository root; `AGENT_BRIEF.md` and handover prompts reflect `DesignFreedom` (`1–5`), anti-self-design/anti-shadow-solver rules, and user-defined time/RAM/disk budgets. *(`c3ae44b`, `062cb1e`)*
+- [x] `--preflight` / `--smoke-test --render` exports individual high-res views and variation metrics; `PreFlightView` renders crisp HTML metadata + zoom/pan lightbox. *(`c3ae44b`, `7d50c0b`, `7b7bd7d` — Live-PyVista verified 1200×900 / 1650×500)*
+- [x] Every Brief setting and preset in `BriefView` has a working, accessible clickable `i` info popover; `_TemplateFem` creates and passes `--check` cleanly. *(`5575422`)*
+- [x] The optional Brief printer section works with presets and saved own printers; briefs without it stay valid and printer-independent; a part larger than the build volume only triggers a Pre-Flight notice. *(`5575422`, `7b7bd7d`)*
+- [x] OpenFOAM, SU2, and CFD-Gmsh process runners obey configured `TimeoutSeconds`; `MaxWallTimeHours`, `MaxDiskUsageGb`, and `MaxRamGb` trigger clean hard stops when breached without forcing a hardcoded janitor mode. *(`062cb1e`, `30e2ee6` — Linux `Pss` via `smaps_rollup` + `VmRSS` fallback, resume-safe `ConfigFingerprint`)*
+- [x] All Studio split views support drag-resizing and collapsible `Panel`s; navigation reflects clear workflow status and defaults new projects to `Brief`. *(`95ae6cd`, `b8366c5` — 1200px breakpoint across all 5 split views)*
+- [x] All schemas + `docs/config-reference.md` pass `HandbookCoverageTests` and `PresetAndSchemaTests`. *(Verified in full 2129/2129 `.NET` suite)*
