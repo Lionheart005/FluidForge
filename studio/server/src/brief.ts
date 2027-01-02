@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AllowedDeviation, ConstraintsLock, LockCheck, PresetDiffEntry, ProjectBrief } from "../../shared/types.js";
 import { templateFor } from "../../shared/templates.js";
+import { samePreset } from "../../shared/presets.js";
 import { designFreedomLevel, DEFAULT_DESIGN_FREEDOM } from "../../shared/designFreedom.js";
 import { DEFAULT_BUILD_DIRECTION, isEmptyPrinter, materialProcessWarning, PRINTER_PROCESSES } from "../../shared/printers.js";
 import { printerProblems } from "./printers.js";
@@ -294,7 +295,8 @@ export function checkLock(cfg: StudioConfig, project: string, effectiveConfig: R
     if (!preset) continue;
     const domain = preset.split(":")[0].toLowerCase();
     const actual = active.filter(p => p.split(":")[0].toLowerCase() === domain);
-    result.presetChecks.push({ role, brief: preset, actual, ok: actual.length > 0 && actual.every(a => a.toLowerCase() === preset.toLowerCase()) });
+    // WP 7.5-FEM.3C: aliases and former names count as the same preset (Fem:StaticLinear:* = Fem:Structural:*)
+    result.presetChecks.push({ role, brief: preset, actual, ok: actual.length > 0 && actual.every(a => samePreset(a, preset)) });
   }
 
   for (const e of presetDiff?.Entries ?? []) {

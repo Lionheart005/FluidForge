@@ -516,7 +516,7 @@ namespace FluidForge.Cli
                     string relPath = step.SimulationConfig.Trim();
                     string? presetName = JsonConfigLoader.PeekProjectStringKey("Preset", relPath, baseContext.ProjectDirectory)
                                          ?? baseContext.Simulation.Preset;
-                    PresetDefinition? preset = SimulationPresets.Resolve(presetName);
+                    PresetDefinition? preset = SimulationPresets.ResolveSimulationPreset(presetName);
                     ConfigLoadResult<SimulationConfig> loaded = JsonConfigLoader.LoadForProjectWithOverlay(
                         SimulationConfig.CreateDefault(),
                         relPath,

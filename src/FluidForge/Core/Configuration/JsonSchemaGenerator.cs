@@ -136,11 +136,27 @@ namespace FluidForge.Core
                         JsonValue.Create("Internal3D"),
                         JsonValue.Create("Fem")
                     };
-                    foreach (PresetDefinition preset in SimulationPresets.All)
+                    // WP 7.5-FEM.3C: step presets (TopoOpt:*) belong on a TopologyOptimize step; former names of renamed
+                    // presets (Fem:StaticLinear:*) stay valid so existing projects keep validating.
+                    foreach (PresetDefinition preset in SimulationPresets.All.Where(p => !p.IsStepPreset))
                         enumValues.Add(JsonValue.Create(preset.Name));
+                    foreach (PresetDefinition preset in SimulationPresets.All.Where(p => !p.IsStepPreset && p.FormerName != null))
+                        enumValues.Add(JsonValue.Create(preset.FormerName));
 
                     strSchema["enum"] = enumValues;
-                    strSchema["description"] = "Physics & workflow preset (Layer 1.5), Domain:FlowRegime:Tier with tier FastAndDirty, Medium or StandardFine (production), e.g. 'External3D:Turbulent:StandardFine', or 'Custom'/empty for none. Former tier names (VerificationFine, StandardRans, Standard, FastConcept) still load.";
+                    strSchema["description"] = "Physics & workflow preset (Layer 1.5), Domain:FlowRegime:Tier with tier FastAndDirty, Medium or StandardFine (production), e.g. 'External3D:Turbulent:StandardFine' or 'Fem:Structural:StandardFine', or 'Custom'/empty for none. Former names (tiers VerificationFine, StandardRans, Standard, FastConcept; 'Fem:StaticLinear:*' = 'Fem:Structural:*') still load.";
+                }
+                else if (declaringType == typeof(FluidForge.Core.Workflow.WorkflowStepConfig)
+                         && string.Equals(propertyName, nameof(FluidForge.Core.Workflow.WorkflowStepConfig.Preset), StringComparison.Ordinal))
+                {
+                    var enumValues = new JsonArray { JsonValue.Create("TopoOpt") };
+                    foreach (PresetDefinition preset in SimulationPresets.All.Where(p => p.IsStepPreset))
+                    {
+                        enumValues.Add(JsonValue.Create(preset.Name));
+                        enumValues.Add(JsonValue.Create(preset.LegacyName));
+                    }
+                    strSchema["enum"] = enumValues;
+                    strSchema["description"] = "WP 7.5-FEM.3C: native grower accuracy preset of a TopologyOptimize step: 'TopoOpt:FastAndDirty', 'TopoOpt:Medium' or 'TopoOpt:StandardFine' (production; shorthand 'TopoOpt', canonical 'TopoOpt:Native:*'). Sets VoxelsPerMinMember, SolverTolerance, FinalSolverTolerance and MaxIterations; explicit Options win.";
                 }
                 return strSchema;
             }

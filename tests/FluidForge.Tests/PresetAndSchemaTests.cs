@@ -27,9 +27,12 @@ namespace FluidForge.Tests
         [InlineData("Internal3D:Turbulent:VerificationFine", "Internal3D:Turbulent:StandardFine")]
         [InlineData("External3D:Turbulent:StandardRans", "External3D:Turbulent:Medium")]
         [InlineData("External2D:Turbulent:FastConcept", "External2D:Turbulent:FastAndDirty")]
-        [InlineData("Fem:StaticLinear:VerificationFine", "Fem:StaticLinear:StandardFine")]
-        [InlineData("Fem:StaticLinear:Standard", "Fem:StaticLinear:Medium")]
-        [InlineData("Fem:StaticLinear:FastConcept", "Fem:StaticLinear:FastAndDirty")]
+        [InlineData("Fem:StaticLinear:VerificationFine", "Fem:Structural:StandardFine")]
+        [InlineData("Fem:StaticLinear:Standard", "Fem:Structural:Medium")]
+        [InlineData("Fem:StaticLinear:FastConcept", "Fem:Structural:FastAndDirty")]
+        [InlineData("Fem:StaticLinear:StandardFine", "Fem:Structural:StandardFine")]
+        [InlineData("Fem:StaticLinear:Medium", "Fem:Structural:Medium")]
+        [InlineData("Fem:StaticLinear:FastAndDirty", "Fem:Structural:FastAndDirty")]
         [InlineData("External3D:StandardRans", "External3D:Turbulent:Medium")]
         public void Former_Tier_Names_Resolve_To_The_Renamed_Presets(string former, string current)
         {
@@ -86,7 +89,7 @@ namespace FluidForge.Tests
         [Fact]
         public void Preset_Matrix_Is_Complete_And_Validates_Against_Real_Types()
         {
-            Assert.Equal(21, SimulationPresets.All.Count);
+            Assert.Equal(24, SimulationPresets.All.Count); // 21 simulation presets + 3 TopoOpt:Native:* step presets (WP 7.5-FEM.3C)
             foreach (string accuracy in new[] { "FastAndDirty", "Medium", "StandardFine" })
             {
                 Assert.True(SimulationPresets.TryGet($"Thermal:CHTLaminar:{accuracy}", out PresetDefinition? laminar), $"Missing preset Thermal:CHTLaminar:{accuracy}");
@@ -154,11 +157,12 @@ namespace FluidForge.Tests
 
             foreach (string accuracy in new[] { "FastAndDirty", "Medium", "StandardFine" })
             {
-                string name = $"Fem:StaticLinear:{accuracy}";
+                string name = $"Fem:Structural:{accuracy}";
                 Assert.True(SimulationPresets.TryGet(name, out PresetDefinition? preset), $"Missing preset {name}");
                 Assert.NotNull(preset);
                 Assert.Equal("Fem", preset!.Domain);
-                Assert.Equal("StaticLinear", preset.FlowRegime);
+                Assert.Equal("Structural", preset.FlowRegime);
+                Assert.Equal($"Fem:StaticLinear:{accuracy}", preset.FormerName);
                 Assert.Equal(accuracy, preset.Accuracy);
                 Assert.False(preset.IsPlaceholder);
 
@@ -285,7 +289,9 @@ namespace FluidForge.Tests
         [InlineData("External2D", "External2D:Turbulent:StandardFine")]
         [InlineData("External3D", "External3D:Turbulent:StandardFine")]
         [InlineData("Internal3D", "Internal3D:Turbulent:StandardFine")]
-        [InlineData("Fem", "Fem:StaticLinear:StandardFine")]
+        [InlineData("Fem", "Fem:Structural:StandardFine")]
+        [InlineData("TopoOpt", "TopoOpt:Native:StandardFine")]
+        [InlineData("TopoOpt:Medium", "TopoOpt:Native:Medium")]
         [InlineData("external3d:turbulent:fastconcept", "External3D:Turbulent:FastAndDirty")]
         [InlineData("External3D:FastAndDirty", "External3D:Turbulent:FastAndDirty")]
         public void Shorthands_And_CaseInsensitive_Names_Resolve_Correctly(string input, string expectedCanonical)
@@ -374,7 +380,10 @@ namespace FluidForge.Tests
 
             foreach (PresetDefinition preset in SimulationPresets.All)
                 Assert.Equal(Print(preset.LegacyName), Print(preset.Name));
-            Assert.Equal(15, SimulationPresets.All.Select(p => Print(p.Name)).Distinct().Count());
+            // 15 simulation fingerprints + 3 TopoOpt step presets; Fem:Structural:* keeps the Fem:<tier> key of Fem:StaticLinear:*
+            Assert.Equal(18, SimulationPresets.All.Select(p => Print(p.Name)).Distinct().Count());
+            foreach (PresetDefinition preset in SimulationPresets.All.Where(p => p.FormerName != null))
+                Assert.Equal(Print(preset.FormerName!), Print(preset.Name));
         }
 
         [Theory]
@@ -763,7 +772,12 @@ namespace FluidForge.Tests
             Assert.Contains("", presetEnum);
             Assert.Contains("Custom", presetEnum);
             foreach (PresetDefinition p in SimulationPresets.All)
-                Assert.Contains(p.Name, presetEnum);
+            {
+                // WP 7.5-FEM.3C: TopoOpt:* presets belong on a TopologyOptimize step; former names (Fem:StaticLinear:*) stay valid
+                if (p.IsStepPreset) Assert.DoesNotContain(p.Name, presetEnum);
+                else Assert.Contains(p.Name, presetEnum);
+                if (p.FormerName != null) Assert.Contains(p.FormerName, presetEnum);
+            }
 
             // Also verify --export-schemas writes cleanly to a temp directory
             string tempSchemas = Path.Combine(_tempRoot, "exported-schemas");

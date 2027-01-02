@@ -5,7 +5,7 @@
  * the practical trade-off, and how FluidForge or the agent uses it.
  */
 import { DESIGN_FREEDOM_LEVELS, designFreedomLevel } from "./designFreedom";
-import { canonicalTier } from "./presets";
+import { canonicalPreset, canonicalTier } from "./presets";
 
 export interface HelpEntry { title: string; text: string }
 
@@ -150,7 +150,8 @@ export const PRESET_FAMILY_HELP: Record<string, string> = {
   "External2D:Turbulent": "2D external flow around a profile (Gmsh 2D mesh, SU2 RANS). Very fast; results describe a section per unit span.",
   "External3D:Turbulent": "3D external flow around a body in a virtual tunnel (Gmsh 3D mesh with boundary layers, SU2 RANS).",
   "Internal3D:Turbulent": "3D internal flow through the part (snappyHexMesh, OpenFOAM RANS): pressure drop, flow split, velocities.",
-  "Fem:StaticLinear": "Linear static structural analysis (Gmsh tetrahedra, CalculiX): stresses, displacements, mass and compliance under fixed loads.",
+  "Fem:Structural": "Structural analysis (Gmsh tetrahedra, CalculiX): linear static, buckling or natural frequencies; stresses, displacements, mass and compliance. Former name Fem:StaticLinear still loads.",
+  "TopoOpt:Native": "Native C# topology grower (TopologyOptimize step): accuracy only (voxels per minimum member, solver tolerances, iteration cap); member size and bridges come from the printer.",
   "Thermal:Convection": "Fluid flow with heat transport (buoyant OpenFOAM): heat removal by natural or forced convection.",
   "Thermal:CHT": "Conjugate heat transfer: turbulent fluid and solid conduction solved together (OpenFOAM multi-region).",
   "Thermal:CHTLaminar": "Conjugate heat transfer for laminar flow: fluid and solid conduction solved together (OpenFOAM multi-region)."
@@ -190,7 +191,7 @@ export function presetHelp(role: "Simulation" | "Fem" | "Material" | "Optimizer"
   if (!value) return null;
   if (role === "Material") return { title: value, text: MATERIAL_HELP[value] ?? "Material from the FEM material library (src/FluidForge/Solvers/Fem/MaterialLibrary.cs)." };
   if (role === "Optimizer") return { title: value, text: OPTIMIZER_HELP[value] ?? "Optimization algorithm known to FluidForge." };
-  const parts = value.split(":");
+  const parts = canonicalPreset(value).split(":"); // Fem:StaticLinear:* and TopoOpt:* short names resolve to the current family
   const family = PRESET_FAMILY_HELP[parts.slice(0, 2).join(":")];
   const tier = TIER_HELP[canonicalTier(parts[parts.length - 1] ?? "")];
   if (!family && !tier) return { title: value, text: "Tested preset from schemas/simulation.schema.json." };

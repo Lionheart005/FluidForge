@@ -136,6 +136,14 @@ namespace FluidForge.Core.Workflow
         public string? Backend { get; set; }
 
         /// <summary>
+        /// WP 7.5-FEM.3C: optional native grower accuracy preset of a <see cref="WorkflowStepType.TopologyOptimize"/> step:
+        /// <c>TopoOpt:FastAndDirty</c>, <c>TopoOpt:Medium</c> or <c>TopoOpt:StandardFine</c> (canonical <c>TopoOpt:Native:*</c>,
+        /// shorthand <c>TopoOpt</c>). Supplies <c>VoxelsPerMinMember</c>, <c>SolverTolerance</c>, <c>FinalSolverTolerance</c> and
+        /// <c>MaxIterations</c> as base values; explicit <see cref="Options"/> win. <c>Options.Preset</c> is accepted as well.
+        /// </summary>
+        public string? Preset { get; set; }
+
+        /// <summary>
         /// Optional legacy target material volume fraction in (0, 1] for fixed-volume compliance minimization.
         /// When omitted (<c>null</c>, default), the native grower minimizes material subject to the structural requirements.
         /// </summary>

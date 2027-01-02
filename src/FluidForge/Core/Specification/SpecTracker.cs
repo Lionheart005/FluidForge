@@ -417,7 +417,8 @@ namespace FluidForge.Core.Specification
         public static double? DocumentedRelativeAccuracy(string? preset)
         {
             if (string.IsNullOrWhiteSpace(preset) || !preset.Trim().StartsWith("Fem", StringComparison.OrdinalIgnoreCase)) return null;
-            string p = SimulationPresets.CanonicalName(preset.Trim());
+            // resolves shorthand 'Fem' and former names (Fem:StaticLinear:*) to the canonical Fem:Structural:* preset
+            string p = SimulationPresets.TryGet(preset, out PresetDefinition? resolved) ? resolved!.Name : SimulationPresets.CanonicalName(preset.Trim());
             if (p.EndsWith("StandardFine", StringComparison.OrdinalIgnoreCase)) return 0.02;
             if (p.EndsWith("Medium", StringComparison.OrdinalIgnoreCase)) return 0.05;
             return 0.15;

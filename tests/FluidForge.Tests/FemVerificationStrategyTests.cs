@@ -47,7 +47,9 @@ namespace FluidForge.Tests
         [Fact]
         public void StandardFine_Fem_Preset_Verifies_The_Top3_Champions()
         {
-            PresetDefinition preset = SimulationPresets.All.Single(p => p.Name == StandardFine);
+            // WP 7.5-FEM.3C: the former name resolves to the canonical Fem:Structural:StandardFine preset
+            PresetDefinition preset = SimulationPresets.All.Single(p => p.FormerName == StandardFine);
+            Assert.Same(preset, SimulationPresets.Resolve(StandardFine));
             JsonObject verification = preset.SimulationOverrides!["ChampionVerification"]!.AsObject();
             Assert.Equal("FinalTopN", verification["Mode"]!.GetValue<string>());
             Assert.Equal(3, verification["TopN"]!.GetValue<int>());

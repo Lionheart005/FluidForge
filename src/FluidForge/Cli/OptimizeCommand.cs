@@ -32,7 +32,7 @@ namespace FluidForge.Cli
             Console.WriteLine($"{OutputConventions.ConfigTag} Project directory: {JsonConfigLoader.Label(projectDirectory)}");
 
             string? requestedPreset = presetOverride ?? JsonConfigLoader.PeekProjectStringKey("Preset", "simulation.json", projectDirectory);
-            PresetDefinition? preset = SimulationPresets.Resolve(requestedPreset);
+            PresetDefinition? preset = SimulationPresets.ResolveSimulationPreset(requestedPreset);
             if (preset != null)
             {
                 Console.WriteLine($"{OutputConventions.ConfigTag} Active preset (Layer 1.5): {preset.Name}");

@@ -122,7 +122,7 @@ namespace FluidForge.Cli
                     Console.WriteLine($"  {item.Name,-38} {item.Domain,-12} {item.Accuracy,-18} {status,-20} {item.Description}");
                 }
                 Console.WriteLine();
-                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardFine'; 'Fem' -> 'Fem:StaticLinear:StandardFine'; 'Thermal' -> 'Thermal:Convection:StandardFine'. CHT presets: 'Thermal:CHT:Medium', 'Thermal:CHT:StandardFine'; laminar CHT (Re < 2000): 'Thermal:CHTLaminar:FastAndDirty|Medium|StandardFine'.");
+                Console.WriteLine("Shorthands: 'External2D', 'External3D', 'Internal3D' -> ':Turbulent:StandardFine'; 'Fem' -> 'Fem:Structural:StandardFine' (former 'Fem:StaticLinear:*' still accepted); 'TopoOpt' -> 'TopoOpt:Native:StandardFine' (also 'TopoOpt:FastAndDirty|Medium|StandardFine', TopologyOptimize step only); 'Thermal' -> 'Thermal:Convection:StandardFine'. CHT presets: 'Thermal:CHT:Medium', 'Thermal:CHT:StandardFine'; laminar CHT (Re < 2000): 'Thermal:CHTLaminar:FastAndDirty|Medium|StandardFine'.");
                 Console.WriteLine("Dump full JSONs: --dump-preset <PresetName> [--out <Directory>]");
                 return;
             }
@@ -135,6 +135,14 @@ namespace FluidForge.Cli
             }
 
             var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (preset.IsStepPreset)
+            {
+                // WP 7.5-FEM.3C: TopoOpt presets set TopologyOptimize step options, not simulation.json / solvers/*.json.
+                files["topology-step-options.json"] = preset.StepOptions!.ToJsonString(PrettyJsonOptions) + Environment.NewLine;
+                WriteDump(preset, files, outDirectory);
+                return;
+            }
 
             var simDefaults = SimulationConfig.CreateDefault();
             simDefaults.Preset = preset.Name;
@@ -181,6 +189,11 @@ namespace FluidForge.Cli
                 files["solvers/fem.json"] = JsonSerializer.Serialize(fem, PrettyJsonOptions) + Environment.NewLine;
             }
 
+            WriteDump(preset, files, outDirectory);
+        }
+
+        private static void WriteDump(PresetDefinition preset, Dictionary<string, string> files, string? outDirectory)
+        {
             if (!string.IsNullOrWhiteSpace(outDirectory))
             {
                 string targetRoot = Path.GetFullPath(outDirectory);

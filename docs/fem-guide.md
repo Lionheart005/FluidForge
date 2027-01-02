@@ -36,11 +36,13 @@ $$h = \min\left(\frac{L_{ref}}{N_L},\ \frac{t_{min}}{n_t}\right),\qquad h_{min} 
 
 | Preset | $N_L$ | $n_t$ | $N_c$ | Convergence check | Documented accuracy (§6) | Use |
 |---|---:|---:|---:|---|---|---|
-| `Fem:StaticLinear:FastAndDirty` | 12 | 1 | 12 | – | ≤ 15 % | smoke tests, exploration |
-| `Fem:StaticLinear:Medium` | 25 | 2 | 24 | – (Top-K Champions re-checked with `StandardFine`) | ≤ 5 % | screening, exploration |
-| `Fem:StaticLinear:StandardFine` | 50 | 3 | 48 | $h$ vs. $h/1.5$ (standalone & Top-K Champions; single mesh inside optimization loops) | ≤ 2 % | **production default** |
+| `Fem:Structural:FastAndDirty` | 12 | 1 | 12 | – | ≤ 15 % | smoke tests, exploration |
+| `Fem:Structural:Medium` | 25 | 2 | 24 | – (Top-K Champions re-checked with `StandardFine`) | ≤ 5 % | screening, exploration |
+| `Fem:Structural:StandardFine` | 50 | 3 | 48 | $h$ vs. $h/1.5$ (standalone & Top-K Champions; single mesh inside optimization loops) | ≤ 2 % | **production default** |
 
-The shorthand `"Fem"` maps to `Fem:StaticLinear:StandardFine`. Per-stage presets are set on `StageConfigDto` entries (`"Preset": "Fem:StaticLinear:StandardFine"`). Project `fem.json` files should only define material, supports and loads; overriding a preset-owned numerical key is reported as `[PRESET-OVERRIDE]` and makes the result `Exploration` (see [physics presets §0](physics-presets.md#0-preset-policy--standardfine-is-the-production-default-phase-51)). `TargetElementSizeMm` / `MinElementSizeMm` remain as expert overrides (`Fem_AbsoluteSizingOverride = 1`); `MaxElementSizeMm` and `ClampExclusionMultiplier` are deprecated.
+The structural presets apply to `StaticLinear`, `Buckling` and `Frequency` alike (WP 7.5-FEM.3C). The former names `Fem:StaticLinear:*` stay full aliases with a one-time notice and identical fingerprints, so existing projects run unchanged. The shorthand `"Fem"` maps to `Fem:Structural:StandardFine`. Per-stage presets are set on `StageConfigDto` entries (`"Preset": "Fem:Structural:StandardFine"`).
+
+**Native grower presets.** A `TopologyOptimize` step accepts `"Preset": "TopoOpt:FastAndDirty" | "TopoOpt:Medium" | "TopoOpt:StandardFine"` (canonical `TopoOpt:Native:*`, shorthand `"TopoOpt"` = `StandardFine`). They set only accuracy: `VoxelsPerMinMember` 2 / 3 / 3, `SolverTolerance` `1e-4` / `1e-4` / `1e-5`, `FinalSolverTolerance` `1e-5` / `1e-6` / `1e-6`, `MaxIterations` 80 / 120 / 200. Explicit step `Options` win; $d_{min}$, $R$, $L_{br}$ and RAM are still derived from printer / design space. Project `fem.json` files should only define material, supports and loads; overriding a preset-owned numerical key is reported as `[PRESET-OVERRIDE]` and makes the result `Exploration` (see [physics presets §0](physics-presets.md#0-preset-policy--standardfine-is-the-production-default-phase-51)). `TargetElementSizeMm` / `MinElementSizeMm` remain as expert overrides (`Fem_AbsoluteSizingOverride = 1`); `MaxElementSizeMm` and `ClampExclusionMultiplier` are deprecated.
 
 **Element budget (`ElementBudgetPolicy`).** Physics presets do not hardcode hardware limits: the effective element budget is derived deterministically from `Simulation.MaxRamGb` (~125 k C3D10 elements per GB, clamped to `[100 k, 20 M]`, default `2 M` when `MaxRamGb` is unset). Legacy `MaxElements` in `fem.json` remains accepted as an explicit upper bound with a deprecation warning (never a preset override). The budget limits each mesh (primary and $h/1.5$) separately.
 
@@ -135,7 +137,7 @@ When `ExportVtu = true` (default), `CalculixVtuWriter` writes `job.vtu` (`VTK_QU
 The suite (`Solvers/Fem/Verification/FemBenchmarkSuite.cs`) runs real Gmsh + CalculiX with each preset's own settings — no per-case numerical overrides, no lowered gates. Reproduce with
 
 ```bash
-dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:StandardFine] [--case Cantilever] [--out DIR]
+dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:Structural:StandardFine] [--case Cantilever] [--out DIR]
 ```
 
 which writes `verification-report.json`. The same cases run as `FemAnalyticalVerificationTests` (`Category=FemIntegration`). Every case additionally checks the equilibrium and energy gates with the production tolerances (equilibrium ≤ 1e-3 with the direct solver, ≤ 1e-2 with the PCG solver used above 300 k equations; measured ≤ 1.5e-3 with PCG, ≤ 1e-8 direct; energy ≤ 4e-7) and, in `StandardFine`, mesh convergence $h \to h/1.5$.

@@ -33,15 +33,16 @@ namespace FluidForge.Solvers.Fem.Verification
     /// Phase 5.1 WP9 FEM verification benchmark suite (real Gmsh + CalculiX). Every case is run with the preset's
     /// own settings (no per-case numerical overrides; only geometry, material, loads and supports are defined by the
     /// case). Results go to a machine-readable <c>verification-report.json</c>.
-    /// Reproduce with: <c>dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:StaticLinear:StandardFine] [--case Name] [--out dir]</c>.
+    /// Reproduce with: <c>dotnet run --project src/FluidForge -- --verify-fem [--preset Fem:Structural:StandardFine] [--case Name] [--out dir]</c>
+    /// (former names <c>Fem:StaticLinear:*</c> are accepted as aliases).
     /// </summary>
     public static class FemBenchmarkSuite
     {
         public static readonly string[] Presets =
         {
-            "Fem:StaticLinear:StandardFine",
-            "Fem:StaticLinear:Medium",
-            "Fem:StaticLinear:FastAndDirty"
+            "Fem:Structural:StandardFine",
+            "Fem:Structural:Medium",
+            "Fem:Structural:FastAndDirty"
         };
 
         /// <summary>Documented accuracy per preset (relative error on deflection/compliance and stress at the reference point).</summary>

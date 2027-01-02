@@ -14,6 +14,7 @@ namespace FluidForge.Core
     {
         private readonly JsonObject _simulationOverrides;
         private readonly Dictionary<string, JsonObject> _solverOverrides;
+        private readonly JsonObject? _stepOptions;
 
         public PresetDefinition(
             string name,
@@ -23,8 +24,12 @@ namespace FluidForge.Core
             string description,
             bool isPlaceholder,
             JsonObject simulationOverrides,
-            IReadOnlyDictionary<string, JsonObject>? solverOverrides = null)
+            IReadOnlyDictionary<string, JsonObject>? solverOverrides = null,
+            string? formerName = null,
+            JsonObject? stepOptions = null)
         {
+            FormerName = formerName;
+            _stepOptions = stepOptions == null ? null : (JsonObject)stepOptions.DeepClone();
             Name = name;
             Domain = domain;
             FlowRegime = flowRegime;
@@ -55,6 +60,31 @@ namespace FluidForge.Core
 
         /// <summary>Name used before the flow regime became part of it, e.g. <c>"External3D:Medium"</c>; still accepted as an alias.</summary>
         public string LegacyName => $"{Domain}:{Accuracy}";
+
+        /// <summary>
+        /// WP 7.5-FEM.3C: full three-part name the preset had before its flow regime was renamed (e.g.
+        /// <c>"Fem:StaticLinear:StandardFine"</c> for <c>"Fem:Structural:StandardFine"</c>); still accepted as an alias.
+        /// <c>null</c> for presets that were never renamed.
+        /// </summary>
+        public string? FormerName { get; }
+
+        /// <summary>
+        /// Name that enters configuration fingerprints: the former name of a renamed preset, so the rename changes no
+        /// fingerprint and existing projects, journals and calibrations continue unchanged.
+        /// </summary>
+        public string FingerprintName => FormerName ?? Name;
+
+        /// <summary>
+        /// WP 7.5-FEM.3C: true for presets that configure a workflow step (<c>TopoOpt:*</c> on a <c>TopologyOptimize</c> step)
+        /// instead of <c>simulation.json</c> / <c>solvers/*.json</c>.
+        /// </summary>
+        public bool IsStepPreset => _stepOptions != null;
+
+        /// <summary>
+        /// Deep clone of the step option base values (<c>TopoOpt:*</c>: <c>VoxelsPerMinMember</c>, <c>SolverTolerance</c>,
+        /// <c>FinalSolverTolerance</c>, <c>MaxIterations</c>); explicit step <c>Options</c> win. <c>null</c> for simulation presets.
+        /// </summary>
+        public JsonObject? StepOptions => _stepOptions == null ? null : (JsonObject)_stepOptions.DeepClone();
 
         /// <summary>Accuracy/budget tier: <c>"FastAndDirty"</c>, <c>"Medium"</c>, or <c>"StandardFine"</c>.</summary>
         public string Accuracy { get; }
@@ -114,7 +144,12 @@ namespace FluidForge.Core
             ["External2D"] = "External2D:Turbulent:StandardFine",
             ["External3D"] = "External3D:Turbulent:StandardFine",
             ["Internal3D"] = "Internal3D:Turbulent:StandardFine",
-            ["Fem"] = "Fem:StaticLinear:StandardFine",
+            ["Fem"] = "Fem:Structural:StandardFine",
+            // WP 7.5-FEM.3C: native grower step presets; the two-part names are the documented short forms (no notice).
+            ["TopoOpt"] = "TopoOpt:Native:StandardFine",
+            ["TopoOpt:FastAndDirty"] = "TopoOpt:Native:FastAndDirty",
+            ["TopoOpt:Medium"] = "TopoOpt:Native:Medium",
+            ["TopoOpt:StandardFine"] = "TopoOpt:Native:StandardFine",
             ["Thermal"] = "Thermal:Convection:StandardFine"
         };
 
@@ -138,13 +173,50 @@ namespace FluidForge.Core
         public static string CanonicalAccuracy(string accuracy)
             => FormerAccuracyNames.TryGetValue(accuracy.Trim(), out string? current) ? current : accuracy.Trim();
 
-        /// <summary>The preset name with a former accuracy tier replaced by the current one (<c>Fem:StaticLinear:Standard</c> → <c>Fem:StaticLinear:Medium</c>).</summary>
+        /// <summary>
+        /// WP 7.5-FEM.3C: former <c>Domain:FlowRegime</c> prefixes mapped to the current ones. The structural FEM presets cover
+        /// <c>StaticLinear</c>, <c>Buckling</c> and <c>Frequency</c> (the analysis type comes from <c>solvers/fem.json</c>), so
+        /// <c>Fem:StaticLinear:*</c> became <c>Fem:Structural:*</c>; the old names keep working and print a notice once.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> FormerRegimeNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Fem:StaticLinear"] = "Fem:Structural"
+        };
+
+        /// <summary>
+        /// The preset name with a former accuracy tier and a former flow regime replaced by the current ones
+        /// (<c>Fem:StaticLinear:Standard</c> → <c>Fem:Structural:Medium</c>).
+        /// </summary>
         public static string CanonicalName(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return name;
             string[] parts = name.Trim().Split(':');
             parts[^1] = CanonicalAccuracy(parts[^1]);
+            if (parts.Length == 3 && FormerRegimeNames.TryGetValue($"{parts[0]}:{parts[1]}", out string? regime))
+            {
+                string[] current = regime.Split(':');
+                parts[0] = current[0];
+                parts[1] = current[1];
+            }
             return string.Join(":", parts);
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.3C: the name a preset reference contributes to configuration fingerprints. A name that resolves to a
+        /// renamed preset through its canonical or former three-part name maps to the former name
+        /// (<c>Fem:Structural:StandardFine</c> and <c>Fem:StaticLinear:StandardFine</c> → <c>Fem:StaticLinear:StandardFine</c>),
+        /// so old and new names hash identically and existing projects keep their fingerprints. Every other value
+        /// (shorthands, two-part names, other presets, unknown names, <c>Custom</c>) is returned unchanged.
+        /// </summary>
+        public static string? FingerprintName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return name;
+            string trimmed = name.Trim();
+            if (TryGet(trimmed, out PresetDefinition? preset) && preset!.FormerName != null
+                && (trimmed.Equals(preset.Name, StringComparison.OrdinalIgnoreCase)
+                    || trimmed.Equals(preset.FormerName, StringComparison.OrdinalIgnoreCase)))
+                return preset.FormerName;
+            return name;
         }
 
         /// <summary>Rank of a (current or former) tier: 0 = FastAndDirty, 1 = Medium, 2 = StandardFine, -1 unknown.</summary>
@@ -219,7 +291,48 @@ namespace FluidForge.Core
             throw new InvalidOperationException(
                 $"{OutputConventions.ConfigTag} Unknown Preset '{name}'. "
                 + $"Valid presets are: {validList} "
-                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:StandardFine' and 'Fem' maps to 'Fem:StaticLinear:StandardFine').");
+                + "(or 'Custom' / empty for none; shorthands 'External2D', 'External3D', 'Internal3D' map to ':Turbulent:StandardFine', "
+                + "'Fem' maps to 'Fem:Structural:StandardFine' (former names 'Fem:StaticLinear:*' still work) and 'TopoOpt' maps to "
+                + "'TopoOpt:Native:StandardFine' (also 'TopoOpt:FastAndDirty|Medium|StandardFine')).");
+        }
+
+        /// <summary>
+        /// <see cref="Resolve"/> for <c>simulation.json</c> / stage <c>Preset</c> values: step presets (<c>TopoOpt:*</c>) are
+        /// rejected with a clear <c>[CONFIG]</c> error because they belong on a <c>TopologyOptimize</c> workflow step.
+        /// </summary>
+        public static PresetDefinition? ResolveSimulationPreset(string? name)
+        {
+            PresetDefinition? preset = Resolve(name);
+            if (preset != null && preset.IsStepPreset)
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ConfigTag} Preset '{name?.Trim()}' ({preset.Name}) configures the native grower and belongs on a "
+                    + "TopologyOptimize workflow step (\"Preset\" or Options.Preset), not in simulation.json or a stage.");
+            return preset;
+        }
+
+        /// <summary>
+        /// <see cref="Resolve"/> for a <c>TopologyOptimize</c> step: only <c>TopoOpt:*</c> presets are accepted.
+        /// </summary>
+        public static PresetDefinition? ResolveStepPreset(string? name)
+        {
+            PresetDefinition? preset = Resolve(name);
+            if (preset != null && !preset.IsStepPreset)
+                throw new InvalidOperationException(
+                    $"{OutputConventions.ConfigTag} Preset '{name?.Trim()}' ({preset.Name}) is a simulation preset; a TopologyOptimize step accepts "
+                    + "only 'TopoOpt:FastAndDirty', 'TopoOpt:Medium', 'TopoOpt:StandardFine' (or 'TopoOpt:Native:*', shorthand 'TopoOpt').");
+            return preset;
+        }
+
+        /// <summary>
+        /// Preset name of a <c>TopologyOptimize</c> step: the step property <c>Preset</c>, else <c>Options.Preset</c>
+        /// (<c>null</c> when neither is set).
+        /// </summary>
+        public static string? StepPresetName(string? stepPreset, JsonObject? options)
+        {
+            if (!string.IsNullOrWhiteSpace(stepPreset)) return stepPreset.Trim();
+            if (options?["Preset"] is JsonValue v && v.TryGetValue(out string? fromOptions) && !string.IsNullOrWhiteSpace(fromOptions))
+                return fromOptions.Trim();
+            return null;
         }
 
         private static Dictionary<string, PresetDefinition> BuildLookup(IReadOnlyList<PresetDefinition> items)
@@ -727,11 +840,12 @@ namespace FluidForge.Core
 
             // --- Fem (CalculiX + Gmsh structural FEM) ---
             new(
-                name: "Fem:StaticLinear:FastAndDirty",
+                name: "Fem:Structural:FastAndDirty",
                 domain: "Fem",
-                flowRegime: "StaticLinear",
+                flowRegime: "Structural",
                 accuracy: "FastAndDirty",
-                description: ExplorationNote + "Fast 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/12, t_min/1), curvature 12 per circle, no convergence check (element budget is a hardware limit derived from MaxRamGb, not part of the preset). Documented accuracy (WP9 suite): <= 15 % on deflection and reference-point stress.",
+                formerName: "Fem:StaticLinear:FastAndDirty",
+                description: ExplorationNote + "Fast 3D structural FEM (StaticLinear, Buckling, Frequency): quadratic C3D10, relative sizing h = min(L/12, t_min/1), curvature 12 per circle, no convergence check (element budget is a hardware limit derived from MaxRamGb, not part of the preset). Documented accuracy (WP9 suite): <= 15 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -762,11 +876,12 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "Fem:StaticLinear:Medium",
+                name: "Fem:Structural:Medium",
                 domain: "Fem",
-                flowRegime: "StaticLinear",
+                flowRegime: "Structural",
                 accuracy: "Medium",
-                description: ExplorationNote + "Balanced 3D linear static FEM: quadratic C3D10, relative sizing h = min(L/25, t_min/2), curvature 24 per circle, no convergence check (element budget is a hardware limit derived from MaxRamGb, not part of the preset). Documented accuracy (WP9 suite): <= 5 % on deflection and reference-point stress.",
+                formerName: "Fem:StaticLinear:Medium",
+                description: ExplorationNote + "Balanced 3D structural FEM (StaticLinear, Buckling, Frequency): quadratic C3D10, relative sizing h = min(L/25, t_min/2), curvature 24 per circle, no convergence check (element budget is a hardware limit derived from MaxRamGb, not part of the preset). Documented accuracy (WP9 suite): <= 5 % on deflection and reference-point stress.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -799,11 +914,12 @@ namespace FluidForge.Core
                 }),
 
             new(
-                name: "Fem:StaticLinear:StandardFine",
+                name: "Fem:Structural:StandardFine",
                 domain: "Fem",
-                flowRegime: "StaticLinear",
+                flowRegime: "Structural",
                 accuracy: "StandardFine",
-                description: ProductionNote + "3D linear static FEM: quadratic C3D10, relative sizing h = min(L/50, t_min/3), curvature 48 per circle, mesh-convergence check at h/1.5 with stress-singularity detection, equilibrium/energy gates. Standalone runs check every part at h and h/1.5; optimization loops run the single production mesh h per candidate and verify the Top-3 champions with h + h/1.5 (ChampionVerification FinalTopN), which alone reach ResultGrade Final. Element budget is a hardware limit derived from MaxRamGb, not part of the preset. Verified (WP9 suite): <= 2 % on every benchmark incl. thin-walled and x0.1/x10 scaled parts.",
+                formerName: "Fem:StaticLinear:StandardFine",
+                description: ProductionNote + "3D structural FEM (StaticLinear, Buckling, Frequency): quadratic C3D10, relative sizing h = min(L/50, t_min/3), curvature 48 per circle, mesh-convergence check at h/1.5 with stress-singularity detection, equilibrium/energy gates. Standalone runs check every part at h and h/1.5; optimization loops run the single production mesh h per candidate and verify the Top-3 champions with h + h/1.5 (ChampionVerification FinalTopN), which alone reach ResultGrade Final. Element budget is a hardware limit derived from MaxRamGb, not part of the preset. Verified (WP9 suite): <= 2 % on every benchmark incl. thin-walled and x0.1/x10 scaled parts.",
                 isPlaceholder: false,
                 simulationOverrides: new JsonObject
                 {
@@ -835,6 +951,16 @@ namespace FluidForge.Core
                         ["OptimizeNetgen"] = true
                     }
                 }),
+
+            // --- TopoOpt (native C# grower step presets, WP 7.5-FEM.3C) ---
+            // Accuracy only: voxels per minimum member, solver tolerances and the iteration cap. d_min, R, L_br and the RAM
+            // budget are still derived from printer / design space per WP 7.5-FEM.2 section E; no hardware limit here.
+            TopoOptPreset("FastAndDirty", ExplorationNote + "Native C# grower (TopologyOptimize step) for quick layout exploration: 2 voxels per minimum member size (h = d_min/2), loop FCG tolerance 1e-4, final 0/1 evaluation 1e-5, at most 80 iterations. d_min, R, L_br and memory are derived from printer / design space.",
+                voxelsPerMinMember: 2.0, solverTolerance: 1e-4, finalSolverTolerance: 1e-5, maxIterations: 80),
+            TopoOptPreset("Medium", ExplorationNote + "Native C# grower (TopologyOptimize step), balanced: 3 voxels per minimum member size (h = d_min/3, plan default), loop FCG tolerance 1e-4, final 0/1 evaluation 1e-6, at most 120 iterations. d_min, R, L_br and memory are derived from printer / design space.",
+                voxelsPerMinMember: 3.0, solverTolerance: 1e-4, finalSolverTolerance: 1e-6, maxIterations: 120),
+            TopoOptPreset("StandardFine", ProductionNote + "Native C# grower (TopologyOptimize step): 3 voxels per minimum member size (h = d_min/3, RAM-safe plan default), tighter loop FCG tolerance 1e-5, final 0/1 evaluation 1e-6, at most 200 iterations. d_min, R, L_br and memory are derived from printer / design space.",
+                voxelsPerMinMember: 3.0, solverTolerance: 1e-5, finalSolverTolerance: 1e-6, maxIterations: 200),
 
             // --- Thermal (OpenFOAM buoyantSimpleFoam single-region convective heat transfer) ---
             new(
@@ -1203,6 +1329,27 @@ namespace FluidForge.Core
             ChtLaminarPreset("StandardFine", ProductionNote + "High-accuracy laminar multi-region CHT (chtMultiRegionSimpleFoam, Re < 2000): fine 1.0x conformal mesh, surface level 2/2, up to 4000 outer iterations, coupled energy balance gate (<= 2%); Re > 2000 downgrades to Exploration.",
                 meshRefinementFactor: 1.0f, surfMin: 2, surfMax: 2, outerIterations: 4000, residualTarget: 5e-5f)
         };
+
+        /// <summary>Domain of the native grower step presets (<c>TopoOpt:Native:*</c>).</summary>
+        public const string TopoOptDomain = "TopoOpt";
+
+        private static PresetDefinition TopoOptPreset(
+            string accuracy, string description, double voxelsPerMinMember, double solverTolerance, double finalSolverTolerance, int maxIterations)
+            => new(
+                name: $"{TopoOptDomain}:Native:{accuracy}",
+                domain: TopoOptDomain,
+                flowRegime: "Native",
+                accuracy: accuracy,
+                description: description,
+                isPlaceholder: false,
+                simulationOverrides: new JsonObject(),
+                stepOptions: new JsonObject
+                {
+                    ["VoxelsPerMinMember"] = voxelsPerMinMember,
+                    ["SolverTolerance"] = solverTolerance,
+                    ["FinalSolverTolerance"] = finalSolverTolerance,
+                    ["MaxIterations"] = maxIterations
+                });
 
         private static PresetDefinition ChtLaminarPreset(
             string accuracy, string description, float meshRefinementFactor, int surfMin, int surfMax, int outerIterations, float residualTarget)

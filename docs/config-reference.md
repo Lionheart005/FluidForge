@@ -15,7 +15,7 @@ Every JSON configuration key is validated at startup by `ConfigSchema`. Any typo
 ### Preset & Tool Paths
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `Preset` | `string` | `""` | Curated Layer 1.5 preset (e.g. `"External3D:Turbulent:Medium"`, `"External2D:Turbulent:Medium"`, or `"Custom"` / `""` for none). The former two-part names (`"External3D:Medium"`) still work as aliases. |
+| `Preset` | `string` | `""` | Curated Layer 1.5 preset (e.g. `"External3D:Turbulent:Medium"`, `"External2D:Turbulent:Medium"`, or `"Custom"` / `""` for none). The former two-part names (`"External3D:Medium"`) still work as aliases. Structural FEM: `"Fem:Structural:FastAndDirty|Medium|StandardFine"` (shorthand `"Fem"`); the former `"Fem:StaticLinear:*"` names stay aliases with identical fingerprints. `TopoOpt:*` presets are rejected here (they belong on a `TopologyOptimize` step). |
 | `MpiRunPath` | `string` | `"mpirun"` | MPI launcher path or executable name (on server, bare `mpirun`/`mpiexec` auto-prefers MPICH). |
 | `Su2Path` | `string` | `"SU2_CFD"` | SU2 solver executable path or name. |
 | `GmshPath` | `string` | `"gmsh"` | Gmsh mesher executable path or name. |
@@ -624,6 +624,7 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `Backend` | `string?` | `null` | Topology optimizer backend name resolved via `ITopologyOptimizerRegistry` (`"VoxelSimpLangelaar"` or alias `"NativeAmGrower"`). |
+| `Preset` | `string?` | `null` | WP 7.5-FEM.3C: native grower accuracy preset `"TopoOpt:FastAndDirty"`, `"TopoOpt:Medium"` or `"TopoOpt:StandardFine"` (canonical `"TopoOpt:Native:*"`, shorthand `"TopoOpt"`; also accepted as `Options.Preset`). Supplies `VoxelsPerMinMember`, `SolverTolerance`, `FinalSolverTolerance`, `MaxIterations` as base values; explicit `Options` win. Simulation presets are rejected (`WF_INVALID_TOPOPT_PRESET`). |
 | `TargetVolumeFraction` | `float?` | `null` | Optional legacy target material volume fraction in `(0, 1]` for fixed-volume compliance minimization. When omitted (`null`, default), the native grower minimizes material subject to the structural requirements. |
 | `MaxOverhangDeg` | `float` | `45.0` | Maximum self-supporting overhang angle in degrees for additive manufacturing constraints. |
 | `BuildDirection` | `float[]?` | `null` | Optional build direction vector `[x, y, z]` for overhang constraints. |
@@ -641,6 +642,9 @@ Root configuration for declarative Level-2 cross-loop workflows (`--workflow <fi
 | `MinThicknessMm` | `double?` | derived | Explicit minimum member size $d_{\min}$ in mm (wins over printer/part-scale defaults). |
 | `BridgeLengthMm` | `double?` | derived | Maximum self-supporting horizontal bridge span in mm (`5.0` for `FDM`, `0.0` for `MetalLPBF` / printer-independent). |
 | `VoxelSizeMm` | `double?` | derived | Cubic voxel edge length (proposal `min(d_min/3, t_min/2)`). Must be ≤ t_min(non-design) / 2 unless `VoxelSizeGuard = "Warn"`. |
+| `VoxelsPerMinMember` | `double` | `3.0` | Voxels across $d_{\min}$ for the derived voxel size $h = \min(d_{\min}/n,\ t_{\min}/2)$ (`TopoOpt:FastAndDirty` = 2). Ignored when `VoxelSizeMm` is set. |
+| `SolverTolerance` | `double` | `1e-4` | Relative FCG tolerance of the multigrid solver inside the grower loop. |
+| `FinalSolverTolerance` | `double` | `1e-6` | Relative FCG tolerance of the final 0/1 evaluation. |
 | `VoxelSizeGuard` | `string` | `"Error"` | `Error`: a too-coarse voxel grid aborts the step. `Warn`: warning + metric `TopoOpt_VoxelSizeGuardViolated = 1` (exploration only). |
 | `FilterRadiusMm` | `double?` | `d_min` | Physical density-filter radius in mm (independent of voxel size; paired with robust eroded minimum thickness). |
 | `FilterRadiusVoxels` | `double?` | — | **Deprecated** alias (design depends on the voxel size); converted to mm with a warning. |

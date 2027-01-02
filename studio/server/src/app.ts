@@ -21,6 +21,7 @@ import { initialBuildPrompt, refinementPrompt } from "./prompts.js";
 import { createProject } from "./newProject.js";
 import { allPrinters, deleteOwnPrinter, printerNotices, saveOwnPrinter } from "./printers.js";
 import { PROJECT_TEMPLATES, TEMPLATE_FOR_INTENT } from "../../shared/templates.js";
+import { isFormerPresetName, TOPOOPT_PRESETS } from "../../shared/presets.js";
 import { listRunDirs, loadNativeValues, loadPipeline, loadRunData, runDirPath } from "./runs.js";
 import { runStatus, startRun, stopRun } from "./runControl.js";
 import { SchemaRegistry } from "./schemas.js";
@@ -296,12 +297,15 @@ export function createApp(cfg: StudioConfig) {
 
   app.get("/api/catalog", c => {
     const sim = readJson<{ properties?: { Preset?: { enum?: string[] } } }>(path.join(cfg.schemasDir, "simulation.schema.json"));
-    const presets = (sim?.properties?.Preset?.enum ?? []).filter(p => p.split(":").length === 3);
+    // WP 7.5-FEM.3C: former names (Fem:StaticLinear:*) stay in the schema for old projects but are not offered again
+    const presets = (sim?.properties?.Preset?.enum ?? []).filter(p => p.split(":").length === 3 && !isFormerPresetName(p));
     const lib = readText(path.join(cfg.repoRoot, "src", "FluidForge", "Solvers", "Fem", "MaterialLibrary.cs")) ?? "";
     const materials = [...new Set([...lib.matchAll(/new\("([A-Za-z0-9_]+)",\s*[0-9]/g)].map(m => m[1]))];
     return c.json({
       simulationPresets: presets.filter(p => !p.startsWith("Fem:")),
       femPresets: presets.filter(p => p.startsWith("Fem:")),
+      // native grower accuracy presets of a TopologyOptimize step (workflow.json "Preset")
+      topoOptPresets: [...TOPOOPT_PRESETS],
       materials,
       optimizers: ["Bayes", "BoTorch", "Pymoo", "IdwBaseline", "Rsm", "ExternalPython"],
       physicsIntents: PHYSICS_INTENTS,

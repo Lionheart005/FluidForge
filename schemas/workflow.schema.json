@@ -185,6 +185,19 @@
             "type": "boolean",
             "default": true
           },
+          "Preset": {
+            "type": "string",
+            "enum": [
+              "TopoOpt",
+              "TopoOpt:Native:FastAndDirty",
+              "TopoOpt:FastAndDirty",
+              "TopoOpt:Native:Medium",
+              "TopoOpt:Medium",
+              "TopoOpt:Native:StandardFine",
+              "TopoOpt:StandardFine"
+            ],
+            "description": "WP 7.5-FEM.3C: native grower accuracy preset of a TopologyOptimize step: \u0027TopoOpt:FastAndDirty\u0027, \u0027TopoOpt:Medium\u0027 or \u0027TopoOpt:StandardFine\u0027 (production; shorthand \u0027TopoOpt\u0027, canonical \u0027TopoOpt:Native:*\u0027). Sets VoxelsPerMinMember, SolverTolerance, FinalSolverTolerance and MaxIterations; explicit Options win."
+          },
           "SeedFromStep": {
             "type": "string"
           },

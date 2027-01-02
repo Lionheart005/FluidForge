@@ -126,7 +126,7 @@ namespace FluidForge.Core.ControlRoom
         /// <summary>CFD / simulation preset, e.g. <c>Internal3D:Turbulent:StandardFine</c>.</summary>
         public string? Simulation { get; set; }
 
-        /// <summary>FEM preset, e.g. <c>Fem:StaticLinear:StandardFine</c>.</summary>
+        /// <summary>FEM preset, e.g. <c>Fem:Structural:StandardFine</c> (former name <c>Fem:StaticLinear:StandardFine</c> still accepted).</summary>
         public string? Fem { get; set; }
 
         /// <summary>Material preset, e.g. <c>AlSi10Mg</c>.</summary>

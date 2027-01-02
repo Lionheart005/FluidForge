@@ -47,8 +47,17 @@ namespace FluidForge.Solvers.Fem.Topology
         /// <summary>Explicit filter radius in mm (default d_min).</summary>
         public double? FilterRadiusMm { get; init; }
 
-        /// <summary>Explicit grower voxel size in mm (default: proposal min(d_min/3, t_min,NonDesign/2)).</summary>
+        /// <summary>Explicit grower voxel size in mm (default: proposal min(d_min/n, t_min,NonDesign/2), n = <see cref="VoxelsPerMinMember"/>).</summary>
         public double? VoxelSizeMm { get; init; }
+
+        /// <summary>
+        /// WP 7.5-FEM.3C: voxels across the minimum member size d_min for the derived voxel size h = d_min / n (default 3, the
+        /// plan standard; <c>TopoOpt:FastAndDirty</c> uses 2). Ignored when <see cref="VoxelSizeMm"/> is set.
+        /// </summary>
+        public double VoxelsPerMinMember { get; init; } = DefaultVoxelsPerMinMember;
+
+        /// <summary>Default voxels per minimum member size (h = d_min / 3).</summary>
+        public const double DefaultVoxelsPerMinMember = 3.0;
 
         /// <summary>Explicit bridge length in mm (default FDM 5 mm, LPBF / no printer 0).</summary>
         public double? BridgeLengthMm { get; init; }
@@ -254,9 +263,10 @@ namespace FluidForge.Solvers.Fem.Topology
             double bridge = config.BridgeLengthMm ?? (fdm ? FdmBridgeLengthMm : 0.0);
             if (!double.IsFinite(bridge) || bridge < 0.0) throw new InvalidOperationException("[CONFIG] BridgeLengthMm must be finite and >= 0.");
 
-            double proposed = Propose(dMin, minNonDesignWallMm);
+            double n = Positive(config.VoxelsPerMinMember, "VoxelsPerMinMember");
+            double proposed = Propose(dMin, minNonDesignWallMm, n);
             double h = config.VoxelSizeMm.HasValue ? Positive(config.VoxelSizeMm.Value, "VoxelSizeMm") : proposed;
-            string hSource = config.VoxelSizeMm.HasValue ? "explicit VoxelSizeMm" : "proposal min(d_min/3, t_min,NonDesign/2)";
+            string hSource = config.VoxelSizeMm.HasValue ? "explicit VoxelSizeMm" : Inv($"proposal min(d_min/{n:G4}, t_min,NonDesign/2)");
             double mem = PredictMemoryGb(boxSizeMm, h);
 
             if (config.MaxRamGb is double budget && mem > budget)
@@ -272,7 +282,7 @@ namespace FluidForge.Solvers.Fem.Topology
                 for (int i = 0; i < 200 && mem > budget; i++)
                 {
                     d *= 1.05;
-                    double hp = d / 3.0;
+                    double hp = d / n;
                     if (hp > ndCap)
                         throw new InvalidOperationException(Inv(
                             $"[CONFIG] The thinnest NonDesign wall (t_min = {minNonDesignWallMm:G4} mm) needs VoxelSizeMm <= {ndCap:G4} mm, which needs about {PredictMemoryGb(boxSizeMm, ndCap):F1} GB (> MaxRamGb = {budget:G4} GB). Raise MaxRamGb."));
@@ -292,10 +302,10 @@ namespace FluidForge.Solvers.Fem.Topology
             return new GrowerDerivedSettings(dMin, dSource, r, h, proposed, hSource, bridge, mem, notes);
         }
 
-        /// <summary>Proposed voxel size min(d_min / 3, t_min / 2).</summary>
-        public static double Propose(double minMemberSizeMm, double? minNonDesignWallMm)
+        /// <summary>Proposed voxel size min(d_min / n, t_min / 2) with n = <paramref name="voxelsPerMinMember"/> (default 3).</summary>
+        public static double Propose(double minMemberSizeMm, double? minNonDesignWallMm, double voxelsPerMinMember = GrowerConfig.DefaultVoxelsPerMinMember)
         {
-            double h = minMemberSizeMm / 3.0;
+            double h = minMemberSizeMm / voxelsPerMinMember;
             if (minNonDesignWallMm is double t && t > 0.0 && double.IsFinite(t)) h = Math.Min(h, t / 2.0);
             return h;
         }

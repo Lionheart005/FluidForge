@@ -737,6 +737,24 @@ namespace FluidForge.Core.Workflow
                     $"TopologyOptimize step '{stepId}' TargetVolumeFraction must be in (0, 1] (got {tvf})."));
             }
 
+            // WP 7.5-FEM.3C: optional grower accuracy preset (step "Preset" or Options.Preset), TopoOpt:* only
+            string? stepPreset = SimulationPresets.StepPresetName(step.Preset, step.Options);
+            if (!string.IsNullOrWhiteSpace(stepPreset))
+            {
+                try
+                {
+                    SimulationPresets.ResolveStepPreset(stepPreset);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    result.Diagnostics.Add(new WorkflowDiagnostic(
+                        WorkflowDiagnosticSeverity.Error,
+                        "WF_INVALID_TOPOPT_PRESET",
+                        stepId,
+                        $"TopologyOptimize step '{stepId}': {ex.Message}"));
+                }
+            }
+
             ITopologyOptimizer? resolved = registry?.Resolve(backend, projectContext);
             if (resolved == null && registry != null)
             {

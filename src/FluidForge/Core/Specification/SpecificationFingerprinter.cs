@@ -56,7 +56,7 @@ namespace FluidForge.Core.Specification
             }
 
             foreach (var (stageId, preset) in ResultGrading.ActivePresets(context.Simulation, context.Simulation.Stages))
-                snapshot.Presets[stageId] = preset ?? "Custom";
+                snapshot.Presets[stageId] = SimulationPresets.FingerprintName(preset) ?? "Custom"; // WP 7.5-FEM.3C: renamed presets keep their spec hash
 
             // Preset-owned keys per section (from the preset overlay) are not part of the setup hash: they are covered by
             // preset tier, gate thresholds and preset overrides.

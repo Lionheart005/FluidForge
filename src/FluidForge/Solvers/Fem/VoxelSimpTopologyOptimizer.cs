@@ -68,6 +68,39 @@ namespace FluidForge.Solvers.Fem
             return true;
         }
 
+        /// <summary>Grower option keys a <c>TopoOpt:*</c> preset may set (accuracy only, no hardware limits).</summary>
+        public static readonly IReadOnlyList<string> PresetOptionKeys = new[] { "VoxelsPerMinMember", "SolverTolerance", "FinalSolverTolerance", "MaxIterations" };
+
+        /// <summary>
+        /// WP 7.5-FEM.3C: effective step options. The step preset (<c>Preset</c> or <c>Options.Preset</c>, e.g.
+        /// <c>TopoOpt:StandardFine</c>) supplies <see cref="PresetOptionKeys"/> as base values; explicit <c>Options</c> win.
+        /// Returns <c>step.Options</c> unchanged when no preset is set.
+        /// </summary>
+        public static JsonObject? ApplyStepPreset(WorkflowStepConfig step)
+        {
+            ArgumentNullException.ThrowIfNull(step);
+            string? presetName = SimulationPresets.StepPresetName(step.Preset, step.Options);
+            PresetDefinition? preset = SimulationPresets.ResolveStepPreset(presetName);
+            if (preset == null) return step.Options;
+
+            JsonObject merged = preset.StepOptions!;
+            if (step.Options != null)
+            {
+                foreach (KeyValuePair<string, JsonNode?> entry in step.Options)
+                {
+                    // options are read case-insensitively: an explicit key replaces the preset key in any spelling
+                    foreach (string presetKey in merged.Select(m => m.Key).Where(k => k.Equals(entry.Key, StringComparison.OrdinalIgnoreCase)).ToList())
+                        merged.Remove(presetKey);
+                    merged[entry.Key] = entry.Value?.DeepClone();
+                }
+            }
+            foreach (string key in merged.Select(m => m.Key).Where(k => k.Equals("Preset", StringComparison.OrdinalIgnoreCase)).ToList())
+                merged.Remove(key);
+            SimulationLog.Detail(FormattableString.Invariant(
+                $"[TOPOPT] Grower preset {preset.Name}: VoxelsPerMinMember = {merged["VoxelsPerMinMember"]}, SolverTolerance = {merged["SolverTolerance"]}, FinalSolverTolerance = {merged["FinalSolverTolerance"]}, MaxIterations = {merged["MaxIterations"]} (explicit Options win)."));
+            return merged;
+        }
+
         public CandidateRecord Optimize(TopologyOptimizationRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
@@ -77,7 +110,7 @@ namespace FluidForge.Solvers.Fem
 
             CandidateRecord candidate = request.Candidate;
             WorkflowStepConfig step = request.Step;
-            JsonObject? options = step.Options;
+            JsonObject? options = ApplyStepPreset(step);
 
             string candidateDirName = SanitizePathSegment(
                 string.IsNullOrWhiteSpace(candidate.CandidateId) ? "candidate" : candidate.CandidateId);
@@ -155,6 +188,9 @@ namespace FluidForge.Solvers.Fem
             double complianceLimitFactor = GetDoubleOption(options, "ComplianceLimitFactor") ?? 2.5;
             double penalty = GetDoubleOption(options, "PenaltyExponent") ?? GetDoubleOption(options, "Penalty") ?? 3.0;
             int maxIterations = GetIntOption(options, "MaxIterations") ?? 150;
+            double voxelsPerMinMember = GetDoubleOption(options, "VoxelsPerMinMember") ?? GrowerConfig.DefaultVoxelsPerMinMember;
+            double solverTolerance = GetDoubleOption(options, "SolverTolerance") ?? MultigridSolverOptions.LoopTolerance;
+            double finalSolverTolerance = GetDoubleOption(options, "FinalSolverTolerance") ?? MultigridSolverOptions.FinalTolerance;
             double convergenceTol = GetDoubleOption(options, "ConvergenceTol") ?? GetDoubleOption(options, "ConvergenceTolerance") ?? 0.02;
             bool supportNonDesignOverhangs = GetBoolOption(options, "SupportNonDesignOverhangs") ?? true;
             bool robustMinThickness = GetBoolOption(options, "RobustMinimumThickness") ?? true;
@@ -184,6 +220,9 @@ namespace FluidForge.Solvers.Fem
                 MinMemberSizeMm = explicitMinThicknessMm,
                 FilterRadiusMm = explicitFilterRadiusMm,
                 VoxelSizeMm = explicitVoxelSizeMm,
+                VoxelsPerMinMember = voxelsPerMinMember,
+                SolverTolerance = solverTolerance,
+                FinalSolverTolerance = finalSolverTolerance,
                 BridgeLengthMm = explicitBridgeLengthMm,
                 BuildDirection = buildDirection,
                 EnableOverhangFilter = enableOverhang,

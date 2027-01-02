@@ -79,7 +79,7 @@ namespace FluidForge.Core
             string relativeName = $"solvers/{name}.json";
             string recordName = string.IsNullOrWhiteSpace(sectionNameOverride) ? relativeName : sectionNameOverride;
             string? effectivePresetName = !string.IsNullOrWhiteSpace(presetOverride) ? presetOverride : Simulation.Preset;
-            PresetDefinition? preset = SimulationPresets.Resolve(effectivePresetName);
+            PresetDefinition? preset = SimulationPresets.ResolveSimulationPreset(effectivePresetName);
             JsonObject? presetOverlay = preset?.GetSolverOverrides(relativeName);
 
             if (string.IsNullOrWhiteSpace(ProjectDirectory))

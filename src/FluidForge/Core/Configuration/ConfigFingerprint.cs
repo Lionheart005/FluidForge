@@ -187,7 +187,10 @@ namespace FluidForge.Core
             {
                 JsonNode? values = (section.Value as JsonObject)?["Values"]?.DeepClone();
                 if (section.Key == "simulation.json" && values is JsonObject simulation)
+                {
                     simulation.Remove(nameof(SimulationConfig.RandomSeed));
+                    NormalizePresetNames(simulation);
+                }
                 result[section.Key] = Hash(values?.ToJsonString() ?? "null");
             }
             // the salt applies to the legacy fallback too, so an old journal can never match via this path
@@ -212,6 +215,7 @@ namespace FluidForge.Core
             if (string.Equals(sectionName, "simulation.json", StringComparison.Ordinal))
             {
                 foreach (string key in ExcludedSimulationKeys) obj.Remove(key);
+                NormalizePresetNames(obj);
 
                 if (obj[nameof(SimulationConfig.Storage)] is JsonObject storage)
                     foreach (string key in ExcludedStorageKeys) storage.Remove(key);
@@ -231,6 +235,28 @@ namespace FluidForge.Core
 
             if (IsSolverSection(sectionName))
                 foreach (string key in ExcludedSolverKeys) obj.Remove(key);
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.3C: replaces <c>Preset</c> and <c>Stages[*].Preset</c> by <see cref="SimulationPresets.FingerprintName"/>
+        /// (in place), so a renamed preset (<c>Fem:Structural:*</c>) hashes exactly like its former name (<c>Fem:StaticLinear:*</c>)
+        /// and existing journals stay resumable.
+        /// </summary>
+        internal static void NormalizePresetNames(JsonObject simulation)
+        {
+            NormalizePreset(simulation);
+            if (simulation[nameof(SimulationConfig.Stages)] is JsonArray stages)
+                foreach (JsonNode? stage in stages)
+                    if (stage is JsonObject stageObj) NormalizePreset(stageObj);
+
+            static void NormalizePreset(JsonObject obj)
+            {
+                if (obj[nameof(SimulationConfig.Preset)] is JsonValue value && value.TryGetValue(out string? name))
+                {
+                    string? stable = SimulationPresets.FingerprintName(name);
+                    if (!string.Equals(stable, name, StringComparison.Ordinal)) obj[nameof(SimulationConfig.Preset)] = stable;
+                }
+            }
         }
 
         /// <summary>Combined hash over all sections.</summary>
