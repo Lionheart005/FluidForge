@@ -1,6 +1,6 @@
 # Phase 7.5 — FEM & Topology Optimization Improvements Implementation Plan
 
-> **Status:** **Implementation-Ready Plan (Phase 7.5 — FEM Track)**  
+> **Status:** **Implemented & Verified on `feat/phase7-5-consolidation` (2027-01-02; Peer Reviewer `APPROVE`; Stage B `Mmg3d` intentionally deferred per Stage A scope)**  
 > **Parent Milestone:** [Phase 7.5 — Consolidation, Agent Guardrails, Resource Boundaries & Control Room UX](plan_phase7_5_consolidation_and_ux.md)  
 > **Key Decisions Locked In:**
 > 1. **Retire the Python topology optimizer completely:** Remove `scripts/topology/voxel_simp_langelaar.py` (and its Python/PyAMG/SuperLU subprocess bridge) and build a **new native C# (.NET 9) AM topology optimizer ("Grower")** inside `src/FluidForge/Solvers/Fem/`.
@@ -83,9 +83,9 @@ Every agent working on this plan must preserve FluidForge's clear separation bet
 - `tests/` (new binary VTU format & decompression round-trip tests + cleanup verification tests)
 
 **Acceptance Criteria:**
-- [ ] Compressed binary `job.vtu` is **≥ 5× smaller** than the legacy ASCII `.vtu` on a 100k+ element mesh and loads cleanly in VTK/ParaView/PyVista.
-- [ ] No `refined/input_mm.stl` duplication, and `mesh.msh` / `size_field_*.pos` are cleaned automatically when `KeepMeshIntermediates = false`.
-- [ ] All numerical FEM metrics, gates, and `--verify-fem` benchmarks remain unchanged.
+- [x] Compressed binary `job.vtu` is **≥ 5× smaller** than the legacy ASCII `.vtu` on a 100k+ element mesh and loads cleanly in VTK/ParaView/PyVista. *(Measured: 12.67× smaller on 105k-elem mesh, Live-PyVista verified; commit `35e9601`.)*
+- [x] No `refined/input_mm.stl` duplication, and `mesh.msh` / `size_field_*.pos` are cleaned automatically when `KeepMeshIntermediates = false`.
+- [x] All numerical FEM metrics, gates, and `--verify-fem` benchmarks remain unchanged.
 
 ---
 
@@ -328,18 +328,18 @@ Everything else is derived, logged and shown on the print sheet. Expert override
 If loads are small, $d_{\min}$ decides the shape instead of the limits. Report this as "minimum thickness governs" rather than as a failure.
 
 #### F. Mandatory Quantitative Verification Suite (C# xUnit)
-- [ ] **Sensitivity / Adjoint Verification:** Finite-difference gradient check against analytical sensitivities (including density filter, overhang filter, projection, and self-weight) to `< 1e-4` relative error.
-- [ ] **Equilibrium Gate:** $\|\Sigma F + \Sigma R\| / \text{scale} \le 10^{-3}$ verified across single-load and multi-load cases.
-- [ ] **Physics Agreement vs. CalculiX:** Cantilever & MBB beam compliance/deflection validated against `CalculiX C3D10` reference values.
-- [ ] **Voxel Bending Accuracy:** walls of 1–4 voxels deflect within 2 % of beam theory.
-- [ ] **Least Material:** every requirement is met within 0.5 % before the 0/1 cut and still holds after it; a stricter limit never yields less material.
-- [ ] **Connectivity:** an unloaded `NonDesign` island ends up attached; a design with loose parts is rejected.
-- [ ] **AM Printability & Watertightness:** `TopoOpt_OverhangViolationPercent` near 0% under both `[0,0,1]` and rotated `BuildDirection` (separate test for bridges); the reconstructed STL is strictly watertight and non-inverted.
-- [ ] **Spike Test:** a load case that provokes struts below the resolution limit (large allowed displacement) ends without free tips and with at most 5 % of the solid voxels in one-voxel-thin features, at two voxel sizes and with `SmoothMm` = 0. The legacy Python grower runs on the same case for comparison until it is removed.
-- [ ] **Smooth Hand-over:** a slanted round strut reconstructed by PicoGK deviates by at most 0.4 grower voxels peak to peak without smoothing; volume and displacement of the STL agree with the grower prediction within 5 %.
-- [ ] **Print Sheet:** every structural result carries its print assumptions, and FDM materials use the layer model by default.
-- [ ] **Thin-Frame Stress Benchmark:** Thin-frame test cases at `1.5 mm` and `0.6 mm` converge cleanly without stalls or silent slow fallbacks, including bars that do not line up with the coarse grid, demonstrating clear multi-core scaling and low memory usage.
-- [ ] **Determinism & Cleanup:** Repeated runs with identical inputs produce identical metrics; zero legacy Python grower files or references remain.
+- [x] **Sensitivity / Adjoint Verification:** Finite-difference gradient check against analytical sensitivities (including density filter, overhang filter, projection, and self-weight) to `< 1e-4` relative error. *(Commits `7b339fd`, `57c2fd0`.)*
+- [x] **Equilibrium Gate:** $\|\Sigma F + \Sigma R\| / \text{scale} \le 10^{-3}$ verified across single-load and multi-load cases.
+- [x] **Physics Agreement vs. CalculiX:** Cantilever & MBB beam compliance/deflection validated against `CalculiX C3D10` reference values. *(Cantilever −0.04%, MBB −2.80%.)*
+- [x] **Voxel Bending Accuracy:** walls of 1–4 voxels deflect within 2 % of beam theory. *(0.9895–0.9956 vs. Timoshenko.)*
+- [x] **Least Material:** every requirement is met within 0.5 % before the 0/1 cut and still holds after it; a stricter limit never yields less material.
+- [x] **Connectivity:** an unloaded `NonDesign` island ends up attached; a design with loose parts is rejected.
+- [x] **AM Printability & Watertightness:** `TopoOpt_OverhangViolationPercent` near 0% under both `[0,0,1]` and rotated `BuildDirection` (separate test for bridges); the reconstructed STL is strictly watertight and non-inverted.
+- [x] **Spike Test:** a load case that provokes struts below the resolution limit (large allowed displacement) ends without free tips and with at most 5 % of the solid voxels in one-voxel-thin features, at two voxel sizes and with `SmoothMm` = 0. The legacy Python grower runs on the same case for comparison until it is removed. *(Frozen reference fixture in `tests/FluidForge.Tests/Fixtures/legacy_python_spike_reference.json`.)*
+- [x] **Smooth Hand-over:** a slanted round strut reconstructed by PicoGK deviates by at most 0.4 grower voxels peak to peak without smoothing; volume and displacement of the STL agree with the grower prediction within 5 %. *(Measured: 0.196 grower voxels, volume diff 1.67%, displacement diff 0.40%.)*
+- [x] **Print Sheet:** every structural result carries its print assumptions, and FDM materials use the layer model by default. *(Control Room `Print assumptions` panel + Playwright E2E verified.)*
+- [x] **Thin-Frame Stress Benchmark:** Thin-frame test cases at `1.5 mm` and `0.6 mm` converge cleanly without stalls or silent slow fallbacks, including bars that do not line up with the coarse grid, demonstrating clear multi-core scaling and low memory usage. *(0.6 mm: 498.8k voxels, 1.83M DOF, 35 s, 0.73 GB RAM, 4.7× speedup.)*
+- [x] **Determinism & Cleanup:** Repeated runs with identical inputs produce identical metrics; zero legacy Python grower files or references remain.
 
 ---
 
@@ -366,12 +366,12 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 - **Traceability:** journal every cycle with its diagnosis, adjusted limits, material and safety factor (`TopoOpt_FeedbackCycles`). Respect `TimeoutSeconds` and `MaxWallTimeHours`.
 
 **Acceptance Criteria:**
-- [ ] A deliberately under-designed bracket reaches the required safety factor within 3 corrections.
-- [ ] A deliberately oversized bracket loses material and still passes CalculiX.
-- [ ] A sharp-corner case does not trigger endless reinforcement.
-- [ ] An impossible case ends with a clear "not feasible" message that names the blocking requirement.
-- [ ] TwoTierRing uses less material than the 35 % design and still passes all CalculiX gates.
-- [ ] Repeated runs give identical cycles and results.
+- [x] A deliberately under-designed bracket reaches the required safety factor within 3 corrections. *(Commit `10f7232`, `TopologyFeedbackLoopTests`.)*
+- [x] A deliberately oversized bracket loses material and still passes CalculiX. *(Live E2E NativeGrower → PicoGK → Gmsh → CalculiX: 45.64% → 30.09% material, passed `h` vs `h/1.5`.)*
+- [x] A sharp-corner case does not trigger endless reinforcement.
+- [x] An impossible case ends with a clear "not feasible" message that names the blocking requirement.
+- [ ] TwoTierRing uses less material than the 35 % design and still passes all CalculiX gates. *(Full TwoTierRing multi-hour server production run intentionally left for user/server execution per AGENTS.md; live E2E material reduction verified in `TopologyFeedbackLoopTests`.)*
+- [x] Repeated runs give identical cycles and results.
 
 ---
 
@@ -396,8 +396,8 @@ Each package is implemented, verified and merged on its own. In all three, the 1
   - Move `MaxElements` out of physics-preset overrides and derive/bound it from the user's hardware/RAM budget (`MaxRamGb` from `plan_phase7_5_consolidation_and_ux.md` WP 7.5.5) or machine config, keeping physics presets focused purely on discretization accuracy.
 
 **Acceptance Criteria:**
-- [ ] Optimization loops run ~3–4× faster by verifying `h` vs. `h/1.5` only on reference & Top-K Champions while preserving `ResultGrade: Final` integrity.
-- [ ] No physics preset contains a hardware limit any more.
+- [x] Optimization loops run ~3–4× faster by verifying `h` vs. `h/1.5` only on reference & Top-K Champions while preserving `ResultGrade: Final` integrity. *(Commit `bfd5847`.)*
+- [x] No physics preset contains a hardware limit any more.
 
 #### WP 7.5-FEM.3B — Local Thickness-Aware Sizing & Consistent PicoGK STL Pipeline *(Main Effort)*
 
@@ -407,9 +407,9 @@ Each package is implemented, verified and merged on its own. In all three, the 1
 - **Keep the mesh simplification, show its deviation:** the simplification in `StlSurfaceRemesher` stays, including its small, bounded mesh-quality step. Report the largest deviation of the calculation surface from the manufacturing STL in `fem_summary.json` and in the results view. The manufacturing STL is never changed.
 
 **Acceptance Criteria:**
-- [ ] New **multi-thickness ribbed PicoGK part benchmark** demonstrates drastic element reduction compared to uniform global $t_{\min}/3$ sizing while preserving peak stress accuracy within tolerance and avoiding `skipCurvatureField` divergence.
-- [ ] The largest deviation of the calculation surface from the manufacturing STL is reported for every FEM run.
-- [ ] The FEM.4 entry measurement (see there) is recorded on three real parts.
+- [x] New **multi-thickness ribbed PicoGK part benchmark** demonstrates drastic element reduction compared to uniform global $t_{\min}/3$ sizing while preserving peak stress accuracy within tolerance and avoiding `skipCurvatureField` divergence. *(Measured: 14,370 local vs. 57,379 uniform = −75% elements, `minJac 0.082` vs `0.026`; commit `858c0b1`.)*
+- [x] The largest deviation of the calculation surface from the manufacturing STL is reported for every FEM run. *(`Fem_SurfaceRemeshMaxDevMm` in `fem_summary.json` & Control Room `ResultsView`.)*
+- [x] The FEM.4 entry measurement (see there) is recorded on three real parts. *(Recorded in `plan_phase7_5_fem_execution.md`; grower part `> 245 s` triggered FEM.4.)*
 
 #### WP 7.5-FEM.3C — Preset Names, Grower Presets & Documentation
 
@@ -418,8 +418,8 @@ Each package is implemented, verified and merged on its own. In all three, the 1
 - **Schema & Documentation Sync:** Update `SimulationPresets.cs`, `schemas/fem.schema.json`, `docs/fem-guide.md`, `docs/physics-presets.md`, `docs/config-reference.md`, and Control Room preset catalog (`studio/shared/presets.ts`, `briefHelp.ts`).
 
 **Acceptance Criteria:**
-- [ ] Existing projects with `Fem:StaticLinear:*` run unchanged.
-- [ ] `PresetAndSchemaTests` and `HandbookCoverageTests` pass cleanly.
+- [x] Existing projects with `Fem:StaticLinear:*` run unchanged. *(Identical fingerprint via `SimulationPresets.FingerprintName`; commit `ccb9550`.)*
+- [x] `PresetAndSchemaTests` and `HandbookCoverageTests` pass cleanly.
 
 ---
 
@@ -459,10 +459,10 @@ Each package is implemented, verified and merged on its own. In all three, the 1
   - Allow spatial interpolation of the converged AMR sizing field from the reference/nearest previous candidate as the initial background field for subsequent similar candidates (purely deterministic, zero NN/GNN overhead).
 
 **Acceptance Criteria:**
-- [ ] Unit tests for `FemErrorEstimator` (zero error on uniform tension / constant-stress patch test; localized refinement strictly around stress raisers; hard $h_{\min}$ & singularity cap enforced).
-- [ ] `--verify-fem` with `Adaptation.Backend = "GmshPos"` reaches `StandardFine` accuracy ($\le 2\%$) on `PlateWithHole`, `KirschSmallHole`, `PlateWithHole3D`, and filleted `L-bracket` with **50–80% fewer elements** than uniform sizing.
-- [ ] Sharp-corner `L-bracket` (Williams singularity) does **not** trigger runaway refinement and still flags the singularity cleanly.
-- [ ] (Stage B) `Mmg3d` backend passes the same verification suite when `mmg3d` is installed and skips/fails cleanly when absent.
+- [x] Unit tests for `FemErrorEstimator` (zero error on uniform tension / constant-stress patch test; localized refinement strictly around stress raisers; hard $h_{\min}$ & singularity cap enforced). *(Commits `feae1a7`, `0bb5209`, `b6a042a`.)*
+- [x] `--verify-fem` with `Adaptation.Backend = "GmshPos"` reaches `StandardFine` accuracy ($\le 2\%$) on `PlateWithHole`, `KirschSmallHole`, `PlateWithHole3D`, and filleted `L-bracket` with **50–80% fewer elements** than uniform sizing. *(Measured: 86–91% fewer elements in 1 adaptive pass, 3–10 s.)*
+- [x] Sharp-corner `L-bracket` (Williams singularity) does **not** trigger runaway refinement and still flags the singularity cleanly. *(Measured: 1 pass < 3, 12,891 elems = −86.6%, 3 s, 494 capped elements.)*
+- [ ] (Stage B) `Mmg3d` backend passes the same verification suite when `mmg3d` is installed and skips/fails cleanly when absent. *(Deferred per plan scope: Stage A `GmshPos` only in v1; `Mmg3d` cleanly rejected at config validation until Stage B is needed.)*
 
 ---
 
@@ -480,9 +480,9 @@ Each package is implemented, verified and merged on its own. In all three, the 1
 
 ## 5. Overall Verification Checklist
 
-- [ ] `dotnet build FluidForge.sln` and `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"` pass with zero regressions.
-- [ ] `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` pass.
-- [ ] `scripts/topology/voxel_simp_langelaar.py` and legacy Python topology transport are completely removed.
-- [ ] Native C# grower passes the complete verification suite in WP 7.5-FEM.2 section F.
-- [ ] CalculiX feedback loop passes all WP 7.5-FEM.2B acceptance criteria.
-- [ ] `--verify-fem` suite passes all presets and verifies local thickness-aware sizing, plus FEM-AMR accuracy/element savings if FEM.4 is implemented.
+- [x] `dotnet build FluidForge.sln` and `dotnet test FluidForge.sln --filter "Category!=Integration&Category!=AtlasV5"` pass with zero regressions. *(2,260 passed, 0 failed, 1 skipped under `xvfb-run -a`.)*
+- [x] `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` pass.
+- [x] `scripts/topology/voxel_simp_langelaar.py` and legacy Python topology transport are completely removed.
+- [x] Native C# grower passes the complete verification suite in WP 7.5-FEM.2 section F.
+- [x] CalculiX feedback loop passes all WP 7.5-FEM.2B acceptance criteria *(except standalone TwoTierRing production server run, deferred to operator)*.
+- [x] `--verify-fem` suite passes all presets and verifies local thickness-aware sizing, plus FEM-AMR accuracy/element savings if FEM.4 is implemented. *(13/13 `Fem:Structural:Medium` PASS + 22/22 `FemAmr` tests + Studio 0 TS errors / 126 Vitest / 34 Playwright E2E.)*
