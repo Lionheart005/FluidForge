@@ -41,7 +41,24 @@ namespace FluidForge.Solvers.Fem
         double MinWallThicknessMm,
         string Mode,
         string GovernedBy,
-        long EstimatedElements);
+        long EstimatedElements)
+    {
+        /// <summary>
+        /// WP 7.5-FEM.3B: h_global / <see cref="TargetMm"/> (1 = uniform sizing). With local thickness sizing,
+        /// <see cref="TargetMm"/> is the thin-wall size t_min / n_t and h_global = L_ref / N_L is the upper bound of the field.
+        /// The ratio stays constant under every scaling (refinement, h/1.5, budget, retry ladder).
+        /// </summary>
+        public double GlobalCapRatio { get; init; } = 1.0;
+
+        /// <summary>True when the local wall-thickness size field is active (<see cref="FemOptions.LocalThicknessSizing"/>).</summary>
+        public bool LocalThickness { get; init; }
+
+        /// <summary>Unscaled <see cref="TargetMm"/> at refinement 1; the thickness field scales with TargetMm / this value.</summary>
+        public double ReferenceTargetMm { get; init; }
+
+        /// <summary>h_global: largest element size (Gmsh <c>CharacteristicLengthMax</c>).</summary>
+        public double GlobalMm => TargetMm * GlobalCapRatio;
+    }
 
     /// <summary>Element sizes after applying the element budget (<see cref="ElementBudgetPolicy.ScaleToFit"/>).</summary>
     /// <param name="Primary">Sizing of the primary mesh (h).</param>
@@ -58,8 +75,17 @@ namespace FluidForge.Solvers.Fem
         double OptimizeThreshold,
         int Smoothing)
     {
-        /// <summary>File name of the curvature size field (Gmsh list-based view) in the case directory, or null.</summary>
+        /// <summary>File name of the combined surface size field (Gmsh list-based view) in the case directory, or null.</summary>
         public string? SizeFieldPos { get; init; }
+
+        /// <summary>WP 7.5-FEM.3B: file name of the volumetric size grid (Gmsh <c>Structured</c> field), or null.</summary>
+        public string? SizeGridFile { get; init; }
+
+        /// <summary>WP 7.5-FEM.3B: largest element size h_global (<c>CharacteristicLengthMax</c>); 0 = <see cref="TargetMm"/>.</summary>
+        public double MaxMm { get; init; }
+
+        /// <summary>Effective <c>CharacteristicLengthMax</c>.</summary>
+        public double EffectiveMaxMm => MaxMm > 0 ? MaxMm : TargetMm;
     }
 
     /// <summary>Element-quality distribution of a tetrahedral mesh (Phase 5.1 WP2).</summary>
@@ -114,17 +140,26 @@ namespace FluidForge.Solvers.Fem
         /// <summary>True when <see cref="StlSurfaceRemesher"/> decimated the surface STL before Gmsh.</summary>
         public bool UsedSurfaceRemesh { get; set; }
 
-        /// <summary>Maximum surface deviation (mm) measured by <see cref="StlSurfaceRemesher"/> (0 when not used).</summary>
+        /// <summary>
+        /// Largest deviation (mm) of the calculation surface from the manufacturing STL measured by
+        /// <see cref="StlSurfaceRemesher"/> (0 when the STL was meshed unchanged). The manufacturing STL is never changed.
+        /// </summary>
         public double SurfaceRemeshMaxDevMm { get; set; }
 
-        /// <summary>Elements per full circle actually used for the curvature size field (0 = field not computed).</summary>
+        /// <summary>Elements per full circle of the curvature part of the size field (always the configured value; 0 = off).</summary>
         public int CurvatureElementsPerCircleUsed { get; set; }
 
-        /// <summary>
-        /// True when <see cref="FemOptions.CurvatureElementsPerCircle"/> was lowered because the curvature refinement
-        /// would have exceeded <see cref="FemOptions.MaxElements"/> (<see cref="ElementBudgetPolicy.ScaleToFit"/>).
-        /// </summary>
-        public bool CurvatureElementsPerCircleThrottled { get; set; }
+        /// <summary>WP 7.5-FEM.3B: true when the local wall-thickness size field was active.</summary>
+        public bool LocalThicknessSizing { get; set; }
+
+        /// <summary>WP 7.5-FEM.3B: h_global = largest element size (mm).</summary>
+        public double GlobalElementSizeMm { get; set; }
+
+        /// <summary>WP 7.5-FEM.3B: smallest value of the combined size field (mm).</summary>
+        public double LocalMinElementSizeMm { get; set; }
+
+        /// <summary>WP 7.5-FEM.3B: element estimate from the local field before Gmsh ran.</summary>
+        public long EstimatedElements { get; set; }
 
         public int SupportNodeCount { get; set; }
 

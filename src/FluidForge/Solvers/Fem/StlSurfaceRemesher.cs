@@ -98,7 +98,54 @@ namespace FluidForge.Solvers.Fem
         {
             ArgumentNullException.ThrowIfNull(triangles);
             ArgumentException.ThrowIfNullOrWhiteSpace(outputStlPath);
+            if (!(targetEdgeMm > 0.0) || !double.IsFinite(targetEdgeMm))
+            {
+                return new SurfaceRemeshResult(
+                    outputStlPath, triangles.Count, 0, 0, 0, double.PositiveInfinity, 0, false, false,
+                    $"Invalid target edge length: {targetEdgeMm}.");
+            }
 
+            double effectiveMaxErr = maxErrorMm is double me && me > 0.0 && double.IsFinite(me)
+                ? me
+                : 0.25 * targetEdgeMm;
+            return RemeshCore(triangles, outputStlPath, null, targetEdgeMm, effectiveMaxErr / targetEdgeMm,
+                taubinIterations, maxVolumeRelError, weldToleranceMm);
+        }
+
+        /// <summary>
+        /// WP 7.5-FEM.3B: locally adaptive decimation. Every welded input vertex gets its own target edge length
+        /// <paramref name="targetEdgeAt"/>(x) (the FEM mesher passes 0.8 · h(x) of the combined local size field) and its own
+        /// error bound <paramref name="maxErrorRatio"/> · targetEdge(x). An edge uses the smaller target of its two end
+        /// points; a collapsed vertex keeps the smaller one. Massive regions are decimated strongly while thin ribs and
+        /// small fillets keep fine edges. All hard gates (watertight 2-manifold, volume, measured deviation) are unchanged.
+        /// </summary>
+        public static SurfaceRemeshResult RemeshAdaptive(
+            IReadOnlyList<StlTriangle> triangles,
+            string outputStlPath,
+            Func<Vector3, double> targetEdgeAt,
+            double maxErrorRatio = 0.25,
+            int taubinIterations = 2,
+            double maxVolumeRelError = DefaultMaxVolumeRelError,
+            double weldToleranceMm = DefaultWeldToleranceMm)
+        {
+            ArgumentNullException.ThrowIfNull(triangles);
+            ArgumentNullException.ThrowIfNull(targetEdgeAt);
+            ArgumentException.ThrowIfNullOrWhiteSpace(outputStlPath);
+            if (!(maxErrorRatio > 0.0) || !double.IsFinite(maxErrorRatio))
+                maxErrorRatio = 0.25;
+            return RemeshCore(triangles, outputStlPath, targetEdgeAt, 0.0, maxErrorRatio, taubinIterations, maxVolumeRelError, weldToleranceMm);
+        }
+
+        private static SurfaceRemeshResult RemeshCore(
+            IReadOnlyList<StlTriangle> triangles,
+            string outputStlPath,
+            Func<Vector3, double>? targetEdgeAt,
+            double uniformTargetEdgeMm,
+            double errRatio,
+            int taubinIterations,
+            double maxVolumeRelError,
+            double weldToleranceMm)
+        {
             int origFacets = triangles.Count;
             if (origFacets < 4)
             {
@@ -107,16 +154,6 @@ namespace FluidForge.Solvers.Fem
                     $"Input STL has too few facets ({origFacets}).");
             }
 
-            if (!(targetEdgeMm > 0.0) || !double.IsFinite(targetEdgeMm))
-            {
-                return new SurfaceRemeshResult(
-                    outputStlPath, origFacets, 0, 0, 0, double.PositiveInfinity, 0, false, false,
-                    $"Invalid target edge length: {targetEdgeMm}.");
-            }
-
-            double effectiveMaxErr = maxErrorMm is double me && me > 0.0 && double.IsFinite(me)
-                ? me
-                : 0.25 * targetEdgeMm;
             // 1. Deterministic vertex welding & face array construction (adaptive: a finer tolerance is used when the
             //    requested one collapses valid micro edges into non-manifold edges, see ISO4401 bug #10)
             MeshState mesh = BuildMeshAdaptive(triangles, weldToleranceMm, out _);
@@ -125,6 +162,23 @@ namespace FluidForge.Solvers.Fem
                 return new SurfaceRemeshResult(
                     outputStlPath, origFacets, 0, 0, 0, double.PositiveInfinity, 0, false, false,
                     "Input STL collapsed to fewer than 4 valid facets after vertex welding.");
+            }
+
+            // Per-vertex target edge length (uniform or from the local size field)
+            double targetEdgeMm = 0.0;
+            for (int v = 0; v < mesh.VertCount; v++)
+            {
+                double t = uniformTargetEdgeMm;
+                if (targetEdgeAt != null)
+                    t = targetEdgeAt(new Vector3((float)mesh.Vx[v], (float)mesh.Vy[v], (float)mesh.Vz[v]));
+                if (!(t > 0.0) || !double.IsFinite(t))
+                {
+                    return new SurfaceRemeshResult(
+                        outputStlPath, origFacets, 0, 0, 0, double.PositiveInfinity, 0, false, false,
+                        $"Invalid target edge length: {t}.");
+                }
+                mesh.VTarget[v] = t;
+                if (t > targetEdgeMm) targetEdgeMm = t;
             }
 
             double origSignedVol = mesh.ComputeSignedVolume();
@@ -153,14 +207,14 @@ namespace FluidForge.Solvers.Fem
             mesh.InitializeQuadrics();
 
             // 3. QEM Edge Collapse loop
-            RunQemCollapse(mesh, targetEdgeMm, effectiveMaxErr);
+            RunQemCollapse(mesh, errRatio);
 
-            // 3b. Collapse residual short edges (< 20% of targetEdgeMm, e.g. 0.02-0.45 mm PicoGK voxel wrinkles)
+            // 3b. Collapse residual short edges (< 20% of the local target edge, e.g. 0.02-0.45 mm PicoGK voxel wrinkles)
             //     and eliminate obtuse/needle slivers via Delaunay edge flips so Gmsh Direct Surface Loop
             //     never has to attach a target-sized 3D tet to a tiny surface edge.
-            CollapseMicroEdges(mesh, 0.20 * targetEdgeMm, targetEdgeMm, effectiveMaxErr);
+            CollapseMicroEdges(mesh, 0.20, errRatio);
             RunDelaunayEdgeFlips(mesh, passes: 3);
-            CollapseSevereSlivers(mesh, targetEdgeMm, 2.0 * effectiveMaxErr);
+            CollapseSevereSlivers(mesh, 2.0 * errRatio);
             RunDelaunayEdgeFlips(mesh, passes: 2);
 
             // 4. Optional volume-preserving Taubin smoothing (with rollback if volume gate would be violated)
@@ -170,7 +224,7 @@ namespace FluidForge.Solvers.Fem
                 double[] backupY = (double[])mesh.Vy.Clone();
                 double[] backupZ = (double[])mesh.Vz.Clone();
 
-                RunTaubinSmoothing(mesh, taubinIterations, Math.Min(effectiveMaxErr, 0.2 * targetEdgeMm));
+                RunTaubinSmoothing(mesh, taubinIterations, Math.Min(errRatio, 0.2));
 
                 double postTaubinVol = Math.Abs(mesh.ComputeSignedVolume());
                 double postTaubinRelErr = Math.Abs(postTaubinVol - origVol) / origVol;
@@ -380,6 +434,9 @@ namespace FluidForge.Solvers.Fem
             public bool[] VertAlive;
             public bool[] VertLocked;
             public int[] VertVersion;
+
+            /// <summary>Local target edge length per vertex (mm); an edge uses the smaller value of its end points.</summary>
+            public double[] VTarget;
             public Quadric[] Quadrics;
             public double[] QWeight;
             public int VertCount;
@@ -408,6 +465,7 @@ namespace FluidForge.Solvers.Fem
                 VertAlive = new bool[vCount];
                 VertLocked = new bool[vCount];
                 VertVersion = new int[vCount];
+                VTarget = new double[vCount];
                 Quadrics = new Quadric[vCount];
                 QWeight = new double[vCount];
 
@@ -858,22 +916,20 @@ namespace FluidForge.Solvers.Fem
 
         // ---------------- QEM Edge Collapse Engine ----------------
 
-        private static void RunQemCollapse(MeshState mesh, double targetEdgeMm, double maxErrorMm)
-        {
-            double targetEdgeSq = targetEdgeMm * targetEdgeMm;
-            double maxResultEdgeMm = 1.8 * targetEdgeMm;
-            double maxResultEdgeSq = maxResultEdgeMm * maxResultEdgeMm;
+        private static double EdgeTarget(MeshState mesh, int u, int v) => Math.Min(mesh.VTarget[u], mesh.VTarget[v]);
 
+        private static void RunQemCollapse(MeshState mesh, double errRatio)
+        {
             var pq = new PriorityQueue<EdgeItem, EdgePriority>(mesh.AliveFaceCount);
 
-            // Enqueue every unique undirected edge (u < v) shorter than targetEdgeMm
+            // Enqueue every unique undirected edge (u < v) shorter than its local target edge length
             for (int f = 0; f < mesh.FaceCount; f++)
             {
                 if (!mesh.FaceAlive[f]) continue;
                 int a = mesh.F0[f], b = mesh.F1[f], c = mesh.F2[f];
-                if (a < b) TryEnqueueEdge(mesh, pq, a, b, targetEdgeSq, maxErrorMm);
-                if (b < c) TryEnqueueEdge(mesh, pq, b, c, targetEdgeSq, maxErrorMm);
-                if (c < a) TryEnqueueEdge(mesh, pq, c, a, targetEdgeSq, maxErrorMm);
+                if (a < b) TryEnqueueEdge(mesh, pq, a, b, errRatio);
+                if (b < c) TryEnqueueEdge(mesh, pq, b, c, errRatio);
+                if (c < a) TryEnqueueEdge(mesh, pq, c, a, errRatio);
             }
 
             // Reusable scratch buffers (zero inner-loop allocations)
@@ -895,7 +951,10 @@ namespace FluidForge.Solvers.Fem
                 double dy = mesh.Vy[v] - mesh.Vy[u];
                 double dz = mesh.Vz[v] - mesh.Vz[u];
                 double edgeLenSq = dx * dx + dy * dy + dz * dz;
-                if (edgeLenSq >= targetEdgeSq) continue;
+                double localTarget = EdgeTarget(mesh, u, v);
+                if (edgeLenSq >= localTarget * localTarget) continue;
+                double maxErrorMm = errRatio * localTarget;
+                double maxResultEdgeSq = 1.8 * 1.8 * localTarget * localTarget;
 
                 // Gather incident alive faces of u and v (also pruning dead linked-list nodes)
                 int nFacesU = CollectIncidentFaces(mesh, u, ref facesU);
@@ -983,6 +1042,7 @@ namespace FluidForge.Solvers.Fem
                 mesh.Vz[u] = optZ;
                 mesh.Quadrics[u] = Quadric.Add(mesh.Quadrics[u], mesh.Quadrics[v]);
                 mesh.QWeight[u] += mesh.QWeight[v];
+                mesh.VTarget[u] = localTarget;
                 mesh.VertVersion[u]++;
                 mesh.VertVersion[v]++;
 
@@ -1021,7 +1081,7 @@ namespace FluidForge.Solvers.Fem
                     if (w == u || w == v || !mesh.VertAlive[w] || mesh.VertLocked[w]) continue;
                     int a = u < w ? u : w;
                     int b = u < w ? w : u;
-                    TryEnqueueEdge(mesh, pq, a, b, targetEdgeSq, maxErrorMm);
+                    TryEnqueueEdge(mesh, pq, a, b, errRatio);
                 }
             }
         }
@@ -1031,8 +1091,7 @@ namespace FluidForge.Solvers.Fem
             PriorityQueue<EdgeItem, EdgePriority> pq,
             int u,
             int v,
-            double targetEdgeSq,
-            double maxErrorMm)
+            double errRatio)
         {
             if (mesh.VertLocked[u] || mesh.VertLocked[v]) return;
 
@@ -1040,10 +1099,11 @@ namespace FluidForge.Solvers.Fem
             double dy = mesh.Vy[v] - mesh.Vy[u];
             double dz = mesh.Vz[v] - mesh.Vz[u];
             double lenSq = dx * dx + dy * dy + dz * dz;
-            if (lenSq >= targetEdgeSq) return;
+            double localTarget = EdgeTarget(mesh, u, v);
+            if (lenSq >= localTarget * localTarget) return;
 
             double costMm = EvaluateCollapse(mesh, u, v, lenSq, out _, out _, out _);
-            if (costMm > maxErrorMm) return;
+            if (costMm > errRatio * localTarget) return;
 
             pq.Enqueue(
                 new EdgeItem(u, v, mesh.VertVersion[u], mesh.VertVersion[v]),
@@ -1336,10 +1396,8 @@ namespace FluidForge.Solvers.Fem
             arr[count++] = value;
         }
 
-        private static void CollapseMicroEdges(MeshState mesh, double microEdgeMm, double targetEdgeMm, double maxErrMm)
+        private static void CollapseMicroEdges(MeshState mesh, double microFraction, double errRatio)
         {
-            double microEdgeSq = microEdgeMm * microEdgeMm;
-            double maxEdgeSq = 4.0 * targetEdgeMm * targetEdgeMm;
             const double microMinNormalDot = 0.25881904510252074; // cos(75 deg): no inversion, preserves 90 deg corners while absorbing voxel wrinkles
 
             int[] facesU = new int[64];
@@ -1364,7 +1422,11 @@ namespace FluidForge.Solvers.Fem
                     else if (dBC <= dCA) { u = b; v = c; edgeSq = dBC; }
                     else { u = c; v = a; edgeSq = dCA; }
 
-                    if (edgeSq >= microEdgeSq) continue;
+                    double localTarget = EdgeTarget(mesh, u, v);
+                    double microEdge = microFraction * localTarget;
+                    if (edgeSq >= microEdge * microEdge) continue;
+                    double maxEdgeSq = 4.0 * localTarget * localTarget;
+                    double maxErrMm = errRatio * localTarget;
                     if (u > v) (u, v) = (v, u);
                     if (!mesh.VertAlive[u] || !mesh.VertAlive[v] || mesh.VertLocked[u] || mesh.VertLocked[v])
                         continue;
@@ -1438,6 +1500,7 @@ namespace FluidForge.Solvers.Fem
                     mesh.Vx[u] = optX; mesh.Vy[u] = optY; mesh.Vz[u] = optZ;
                     mesh.Quadrics[u] = Quadric.Add(mesh.Quadrics[u], mesh.Quadrics[v]);
                     mesh.QWeight[u] += mesh.QWeight[v];
+                    mesh.VTarget[u] = localTarget;
                     mesh.VertVersion[u]++; mesh.VertVersion[v]++;
                     mesh.FaceAlive[shared0] = false;
                     mesh.FaceAlive[shared1] = false;
@@ -1740,12 +1803,11 @@ namespace FluidForge.Solvers.Fem
             return true;
         }
 
-        private static void CollapseSevereSlivers(MeshState mesh, double targetEdgeMm, double maxSliverErrMm)
+        private static void CollapseSevereSlivers(MeshState mesh, double sliverErrRatio)
         {
             // Any surface triangle with sin(minAngle) < 0.05 (< 2.9 deg) forces adjacent 3D tets to have
             // scaled Jacobian < 0.01 in Gmsh Direct Surface Loop. Collapse its shortest edge safely.
             const double severeSliverSin = 0.05;
-            double maxEdgeSq = 4.0 * targetEdgeMm * targetEdgeMm;
 
             int[] facesU = new int[64];
             int[] facesV = new int[64];
@@ -1836,15 +1898,17 @@ namespace FluidForge.Solvers.Fem
                     if (!linkOk || commonCount != 2) continue;
 
                     double costMm = EvaluateCollapse(mesh, u, v, edgeSq, out double optX, out double optY, out double optZ);
-                    if (costMm > maxSliverErrMm) continue;
+                    double localTarget = EdgeTarget(mesh, u, v);
+                    if (costMm > sliverErrRatio * localTarget) continue;
 
-                    if (!CheckCollapseGeometry(mesh, u, v, shared0, shared1, facesU, nFacesU, facesV, nFacesV, optX, optY, optZ, maxEdgeSq))
+                    if (!CheckCollapseGeometry(mesh, u, v, shared0, shared1, facesU, nFacesU, facesV, nFacesV, optX, optY, optZ, 4.0 * localTarget * localTarget))
                         continue;
 
                     mesh.VertAlive[v] = false;
                     mesh.Vx[u] = optX; mesh.Vy[u] = optY; mesh.Vz[u] = optZ;
                     mesh.Quadrics[u] = Quadric.Add(mesh.Quadrics[u], mesh.Quadrics[v]);
                     mesh.QWeight[u] += mesh.QWeight[v];
+                    mesh.VTarget[u] = localTarget;
                     mesh.VertVersion[u]++; mesh.VertVersion[v]++;
                     mesh.FaceAlive[shared0] = false;
                     mesh.FaceAlive[shared1] = false;
@@ -1882,7 +1946,7 @@ namespace FluidForge.Solvers.Fem
 
         // ---------------- Volume-Preserving Taubin Smoothing ----------------
 
-        private static void RunTaubinSmoothing(MeshState mesh, int iterations, double maxDispMm)
+        private static void RunTaubinSmoothing(MeshState mesh, int iterations, double maxDispRatio)
         {
             int vCount = mesh.VertCount;
             bool[] isSharp = new bool[vCount];
@@ -1915,12 +1979,10 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
-            double maxDispSq = maxDispMm * maxDispMm;
-
             for (int iter = 0; iter < iterations; iter++)
             {
-                TaubinStep(mesh, isSharp, TaubinLambda, maxDispSq, ref faces, ref nbrs);
-                TaubinStep(mesh, isSharp, TaubinMu, maxDispSq, ref faces, ref nbrs);
+                TaubinStep(mesh, isSharp, TaubinLambda, maxDispRatio, ref faces, ref nbrs);
+                TaubinStep(mesh, isSharp, TaubinMu, maxDispRatio, ref faces, ref nbrs);
             }
         }
 
@@ -1928,7 +1990,7 @@ namespace FluidForge.Solvers.Fem
             MeshState mesh,
             bool[] isSharp,
             double factor,
-            double maxDispSq,
+            double maxDispRatio,
             ref int[] faces,
             ref int[] nbrs)
         {
@@ -1966,7 +2028,8 @@ namespace FluidForge.Solvers.Fem
                 double dx = (sx * invN - mesh.Vx[v]) * factor;
                 double dy = (sy * invN - mesh.Vy[v]) * factor;
                 double dz = (sz * invN - mesh.Vz[v]) * factor;
-                if (dx * dx + dy * dy + dz * dz > maxDispSq) continue;
+                double maxDisp = maxDispRatio * mesh.VTarget[v];
+                if (dx * dx + dy * dy + dz * dz > maxDisp * maxDisp) continue;
 
                 double candX = mesh.Vx[v] + dx;
                 double candY = mesh.Vy[v] + dy;

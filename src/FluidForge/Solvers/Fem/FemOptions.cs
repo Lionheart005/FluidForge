@@ -543,6 +543,19 @@ namespace FluidForge.Solvers.Fem
         public double? MinElementSizeMm { get; set; }
 
         /// <summary>
+        /// WP 7.5-FEM.3B: local thickness-aware sizing. When t_min / n_t is finer than L_ref / N_L, the thin size is applied
+        /// only where the wall is locally thin (per-vertex wall thickness t(x), graded with <see cref="SizeFieldGradation"/>),
+        /// and massive regions stay at h_global = L_ref / N_L. Off: the legacy uniform h = min(L_ref / N_L, t_min / n_t).
+        /// Ignored with <see cref="TargetElementSizeMm"/> or an explicit <see cref="MinWallThicknessMm"/> (both uniform).
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Local wall-thickness size field h(x) = clamp(min(L_ref/N_L, t(x)/n_t, 2πr(x)/N_c), h_min, L_ref/N_L) written as Gmsh background field (.pos surface view + Structured volume grid); false = legacy uniform h = min(L_ref/N_L, t_min/n_t).")]
+        public bool LocalThicknessSizing { get; set; } = true;
+
+        /// <summary>WP 7.5-FEM.3B: Lipschitz gradation g of the local size field (h grows by at most g mm per mm).</summary>
+        [Setting(SettingKind.FluidForgeOnly, "Gradation g of the local size field: h_v <= h_u + g |p_v - p_u| (default 0.35).")]
+        public double SizeFieldGradation { get; set; } = CurvatureSizeField.DefaultGradation;
+
+        /// <summary>
         /// Deprecated and ignored: the target size is already the largest element size Gmsh produces
         /// (<c>Mesh.CharacteristicLengthMax</c>), so a separate maximum never had an effect. Setting it prints a warning.
         /// </summary>
@@ -776,6 +789,12 @@ namespace FluidForge.Solvers.Fem
             if (ElementsPerCharacteristicLength <= 0.0 || ElementsThroughThickness <= 0.0)
             {
                 throw new InvalidOperationException("[CONFIG] FEM ElementsPerCharacteristicLength and ElementsThroughThickness must be > 0.");
+            }
+
+            if (!double.IsFinite(SizeFieldGradation) || SizeFieldGradation <= 0.0 || SizeFieldGradation > 2.0)
+            {
+                throw new InvalidOperationException(
+                    FormattableString.Invariant($"[CONFIG] FEM SizeFieldGradation must be in (0, 2] (got {SizeFieldGradation})."));
             }
 
             if (ElementOrder == 1)

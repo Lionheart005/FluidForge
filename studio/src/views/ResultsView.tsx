@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { clampSize, ResizeHandle, useStoredSize, useViewportWidth } from "../components/ResizeHandle";
-import type { PrintSheet, ResultsImage, ResultsSummary } from "../../shared/types";
+import type { FemSummary, PrintSheet, ResultsImage, ResultsSummary } from "../../shared/types";
 import { fmt, qs, resultImageUrl, useApi } from "../api";
 import type { AppCtx } from "../App";
 import { Empty, ErrorLine, KV, Markdown, Marker, Panel, type Tone } from "../ui";
@@ -34,6 +34,13 @@ function formatMinThickness(ps: PrintSheet): string {
   return src ?? "—";
 }
 
+/** WP 7.5-FEM.3B: largest deviation of the calculation surface from the manufacturing STL. */
+export function formatSurfaceDeviation(s: FemSummary): string {
+  if (s.surfaceRemeshMaxDevMm == null) return "—";
+  if (s.surfaceRemeshMaxDevMm === 0 && s.usedSurfaceRemesh !== true) return "0 mm (STL meshed unchanged)";
+  return `${fmt(s.surfaceRemeshMaxDevMm)} mm (simplified copy)`;
+}
+
 /**
  * Results tab: the agent's summary of the project (design_summary.md first) next to the facts the files hold
  * (workflow steps and durations, evaluations, specification outcome) and the result images. Nothing is generated or
@@ -44,7 +51,7 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
   const res = useApi<ResultsSummary>(`/api/projects/${p}/results/summary${qs({ source: ctx.source === "local" ? null : ctx.source, t: String(ctx.overview?.runState ?? "") })}`);
   const [open, setOpen] = useState<ResultsImage | null>(null);
   const d = res.data;
-  const nothing = !!d && !d.summary && !d.workflow && !d.metrics.run && !d.metrics.spec && !d.metrics.summaryJson && !d.printSheet && d.images.length === 0;
+  const nothing = !!d && !d.summary && !d.workflow && !d.metrics.run && !d.metrics.spec && !d.metrics.summaryJson && !d.printSheet && !d.femSummary && d.images.length === 0;
   // 7.5.6: two columns from 1200 px on; the right column is resizable and remembered.
   const vw = useViewportWidth();
   const twoCols = vw >= 1200;
@@ -187,6 +194,24 @@ export function ResultsView({ ctx }: { ctx: AppCtx }) {
                   )}
                   <p className="mono mt-1 text-xs text-fg-3">
                     {d.printSheet.sourcePath}{d.printSheet.otherCount > 0 ? ` (+${d.printSheet.otherCount} other)` : ""}
+                  </p>
+                </div>
+              </Panel>
+            )}
+
+            {d.femSummary && (
+              <Panel collapsible defaultOpen storageKey="ff.panel.results.femMesh" title="Calculation mesh"
+                actions={<span className="mono text-xs text-fg-2">CalculiX · fem_summary.json</span>}>
+                <div className="text-sm" data-testid="results-fem-summary">
+                  <KV k="Surface deviation" v={<span data-testid="fem-surface-deviation">{formatSurfaceDeviation(d.femSummary)}</span>} />
+                  <KV k="Elements" v={d.femSummary.elements != null ? fmt(d.femSummary.elements) : "—"} />
+                  <KV k="Thin-wall size" v={d.femSummary.targetElementSizeMm != null ? `${fmt(d.femSummary.targetElementSizeMm)} mm` : "—"} />
+                  <KV k="Thinnest wall" v={d.femSummary.minWallThicknessMm != null ? `${fmt(d.femSummary.minWallThicknessMm)} mm` : "—"} />
+                  <KV k="Max. von Mises" v={d.femSummary.maxVonMisesMPa != null ? `${fmt(d.femSummary.maxVonMisesMPa)} MPa` : "—"} />
+                  <KV k="Min. safety factor" v={d.femSummary.minSafetyFactor != null ? fmt(d.femSummary.minSafetyFactor) : "—"} />
+                  <p className="mt-1 text-xs text-fg-2">Deviation of the calculation surface from the manufacturing STL; the manufacturing STL is never changed.</p>
+                  <p className="mono mt-0.5 text-xs text-fg-3">
+                    {d.femSummary.sourcePath}{d.femSummary.otherCount > 0 ? ` (+${d.femSummary.otherCount} other)` : ""}
                   </p>
                 </div>
               </Panel>

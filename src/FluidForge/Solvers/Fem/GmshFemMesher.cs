@@ -98,13 +98,69 @@ namespace FluidForge.Solvers.Fem
             bool absolute = _options.TargetElementSizeMm is double abs && abs > 0;
             double h = absolute ? _options.TargetElementSizeMm!.Value : Math.Min(hLength, hThickness);
             string governedBy = absolute ? "TargetElementSizeMm (expert override)" : (hThickness < hLength ? "wall thickness" : "characteristic length");
+            // WP 7.5-FEM.3B: local thickness sizing. h (TargetMm) stays the thin-wall size t_min / n_t (budget floor, h/1.5
+            // check, Fem_TargetElementSizeMm), but it is applied only where the wall is locally thin; the field's upper
+            // bound is h_global = L_ref / N_L = GlobalCapRatio · h.
+            bool local = !absolute
+                         && _options.LocalThicknessSizing
+                         && !(_options.MinWallThicknessMm is double tExplicit && tExplicit > 0)
+                         && stats.MinWallThicknessMm > 0
+                         && hThickness < hLength;
+            double reference = h;
             double r = refinement > 0 && double.IsFinite(refinement) ? refinement : 1.0;
             h *= r;
             double hMin = _options.MinElementSizeMm is double m && m > 0 ? m * r : h / 4.0;
             hMin = Math.Min(hMin, h);
             return new FemSizing(h, hMin, lRef, tMin, absolute ? "Absolute" : "Relative", governedBy,
-                EstimateElementCount(stats.VolumeMm3, h));
+                EstimateElementCount(stats.VolumeMm3, h))
+            {
+                LocalThickness = local,
+                GlobalCapRatio = local ? hLength / hThickness : 1.0,
+                ReferenceTargetMm = reference
+            };
         }
+
+        /// <summary>
+        /// WP 7.5-FEM.3B: options of the combined local size field for one mesh attempt with target (thin-wall) size
+        /// <paramref name="targetMm"/> and lower bound <paramref name="minMm"/>.
+        /// </summary>
+        internal LocalSizeFieldOptions LocalFieldOptions(FemSizing sizing, double targetMm, double minMm, double volumeMm3, bool buildVolumeGrid)
+        {
+            double reference = sizing.ReferenceTargetMm > 0 ? sizing.ReferenceTargetMm : sizing.TargetMm;
+            return new LocalSizeFieldOptions
+            {
+                GlobalMm = targetMm * sizing.GlobalCapRatio,
+                MinMm = Math.Min(minMm, targetMm),
+                ElementsPerCircle = Math.Max(0, _options.CurvatureElementsPerCircle),
+                ThicknessElements = _options.ElementsThroughThickness,
+                ThicknessScale = targetMm / reference,
+                Gradation = _options.SizeFieldGradation,
+                BuildVolumeGrid = buildVolumeGrid && sizing.LocalThickness,
+                VolumeMm3 = volumeMm3
+            };
+        }
+
+        /// <summary>Ratio t_90 / t_min up to which a part counts as uniformly thick.</summary>
+        public const double UniformThicknessRatio = 1.25;
+
+        /// <summary>Local / uniform element-estimate ratio from which local sizing brings no relevant saving.</summary>
+        public const double UniformEstimateFraction = 0.85;
+
+        /// <summary>
+        /// WP 7.5-FEM.3B: a part is essentially uniformly thick when t_90 ≤ 1.25 · t_min (area-weighted 90th percentile of
+        /// the local thickness) or the local-field estimate is ≥ 0.85 × the uniform t_min/n_t estimate. Such parts use the
+        /// uniform h = min(L_ref/N_L, t_min/n_t) with the curvature field; only real multi-thickness parts get the local field.
+        /// </summary>
+        public static bool IsEssentiallyUniformThickness(LocalThicknessField thickness, double tMin, long localEstimate, long uniformEstimate)
+        {
+            ArgumentNullException.ThrowIfNull(thickness);
+            bool thin90 = tMin > 0 && double.IsFinite(thickness.P90ThicknessMm) && thickness.P90ThicknessMm <= UniformThicknessRatio * tMin;
+            bool noSaving = uniformEstimate > 0 && localEstimate >= UniformEstimateFraction * uniformEstimate;
+            return thin90 || noSaving;
+        }
+
+        /// <summary>Local wall-thickness field of the current <see cref="GenerateMesh"/> call (null = uniform sizing).</summary>
+        private LocalThicknessField? _thickness;
 
         public string GenerateMesh(MeshRequest request)
         {
@@ -125,12 +181,41 @@ namespace FluidForge.Solvers.Fem
             // 1. Prepare physical-mm STL and geometry statistics (L_ref, t_min, V)
             string scaledStlPath = Path.Combine(caseDir, "input_mm.stl");
             PreparePhysicalMmStl(request, scaledStlPath);
-            SurfaceGeometryStats stats = WallThicknessEstimator.Analyze(ReadStlTriangles(scaledStlPath));
+            IReadOnlyList<StlTriangle> inputSurface = ReadStlTriangles(scaledStlPath);
+            SurfaceGeometryStats stats = WallThicknessEstimator.Analyze(inputSurface);
 
             // 2. Relative, thickness-aware sizing + element budget
             (_maxElements, string budgetSource) = FemOptions.ResolveMaxElements(_options.MaxElements, request.Config?.MaxRamGb);
             EffectiveMaxElementsSource = budgetSource;
             FemSizing presetSizing = ResolveSizing(stats, refinement);
+
+            // WP 7.5-FEM.3B: local wall thickness t(x) and element estimate from the combined local field (instead of V / h³)
+            _thickness = presetSizing.LocalThickness ? WallThicknessEstimator.ComputeLocalThickness(inputSurface, stats) : null;
+            LocalSizeField presetField = CurvatureSizeField.ComputeLocal(inputSurface, _thickness,
+                LocalFieldOptions(presetSizing, presetSizing.TargetMm, presetSizing.MinMm, stats.VolumeMm3, buildVolumeGrid: false));
+            long uniformEstimate = EstimateElementCount(stats.VolumeMm3, presetSizing.TargetMm);
+            if (presetSizing.LocalThickness
+                && IsEssentiallyUniformThickness(_thickness!, presetSizing.MinWallThicknessMm, presetField.EstimatedElements, uniformEstimate))
+            {
+                // Uniformly thick part: the proven uniform h = min(L/N_L, t_min/n_t) plus the curvature .pos field, no volume grid.
+                SimulationLog.Detail(FormattableString.Invariant(
+                    $"{OutputConventions.MeshTag} Local thickness sizing not needed (t_90 = {_thickness!.P90ThicknessMm:G4} mm, t_min = {presetSizing.MinWallThicknessMm:G4} mm, ")
+                    + FormattableString.Invariant($"local ~{presetField.EstimatedElements:N0} vs uniform ~{uniformEstimate:N0} elements): uniform h = {presetSizing.TargetMm:G4} mm."));
+                presetSizing = presetSizing with { LocalThickness = false, GlobalCapRatio = 1.0 };
+                _thickness = null;
+                presetField = CurvatureSizeField.ComputeLocal(inputSurface, null,
+                    LocalFieldOptions(presetSizing, presetSizing.TargetMm, presetSizing.MinMm, stats.VolumeMm3, buildVolumeGrid: false));
+            }
+            presetSizing = presetSizing with { EstimatedElements = presetField.EstimatedElements };
+            if (presetSizing.LocalThickness)
+            {
+                SimulationLog.Detail(FormattableString.Invariant(
+                    $"{OutputConventions.MeshTag} Local thickness sizing: t(x) in [{_thickness!.MinThicknessMm:G4}, {_thickness.MaxThicknessMm:G4}] mm, ")
+                    + FormattableString.Invariant(
+                    $"h(x) in [{presetField.MinSizeMm:G4}, {presetField.GlobalMm:G4}] mm (g = {_options.SizeFieldGradation:G3}), ")
+                    + FormattableString.Invariant(
+                    $"~{presetField.EstimatedElements:N0} elements (uniform t_min/n_t: ~{EstimateElementCount(stats.VolumeMm3, presetSizing.TargetMm):N0})."));
+            }
             FemBudgetSizing plan = PlanElementBudget(presetSizing, stats);
 
             // WP 7.5-FEM.3A: optimization-loop evaluation -> single calibrated production mesh h. The budget is planned as if
@@ -223,6 +308,10 @@ namespace FluidForge.Solvers.Fem
             _lastMeshMetrics["Fem_UsedResampleFallback"] = usedResample ? 1f : 0f;
             _lastMeshMetrics["Fem_UsedSurfaceRemesh"] = meta.UsedSurfaceRemesh ? 1f : 0f;
             _lastMeshMetrics["Fem_SurfaceRemeshMaxDevMm"] = (float)meta.SurfaceRemeshMaxDevMm;
+            _lastMeshMetrics["Fem_LocalThicknessSizing"] = meta.LocalThicknessSizing ? 1f : 0f;
+            _lastMeshMetrics["Fem_GlobalElementSizeMm"] = (float)meta.GlobalElementSizeMm;
+            _lastMeshMetrics["Fem_LocalMinElementSizeMm"] = (float)meta.LocalMinElementSizeMm;
+            _lastMeshMetrics["Fem_EstimatedElements"] = meta.EstimatedElements;
             _lastMeshMetrics["Fem_AbsoluteSizingOverride"] = sizing.Mode == "Absolute" ? 1f : 0f;
             _lastMeshMetrics["Fem_BudgetCapped"] = meta.BudgetCapped ? 1f : 0f;
             _lastMeshMetrics["Fem_BudgetScaleFactor"] = (float)meta.BudgetScaleFactor;
@@ -236,7 +325,8 @@ namespace FluidForge.Solvers.Fem
 
             SimulationLog.Detail(
                 $"{OutputConventions.MeshTag} FEM sizing ({sizing.Mode}): L_ref={sizing.CharacteristicLengthMm:G4} mm, t_min={sizing.MinWallThicknessMm:G4} mm, "
-                + $"h={sizing.TargetMm:G4} mm (governed by {sizing.GovernedBy}), elements={meta.ElementCount}, minJac={quality.MinScaledJacobian:F3}, "
+                + $"h={sizing.TargetMm:G4} mm (governed by {sizing.GovernedBy}{(sizing.LocalThickness ? FormattableString.Invariant($", local field up to h_global={meta.GlobalElementSizeMm:G4} mm") : "")}), "
+                + $"elements={meta.ElementCount} (estimate {meta.EstimatedElements}), maxDev={meta.SurfaceRemeshMaxDevMm:G3} mm, minJac={quality.MinScaledJacobian:F3}, "
                 + $"P01={quality.JacobianP01:F3}, slivers={quality.SliverFraction * 100.0:F3}%, attempts={meta.MeshAttempts}.");
 
             return Path.Combine(caseDir, "mesh.inp");
@@ -252,7 +342,9 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Applies <see cref="FemOptions.ElementBudgetPolicy"/> to the estimated element counts before Gmsh runs.</summary>
         private FemBudgetSizing PlanElementBudget(FemSizing sizing, SurfaceGeometryStats stats)
         {
-            FemSizing fine = ConvergenceSizing(sizing, EstimateElementCount(stats.VolumeMm3, sizing.TargetMm / ConvergenceRefinementRatio));
+            // Every size of the (local) field scales with h, so the h/1.5 mesh has 1.5³ times the estimated elements.
+            double fineEstimate = sizing.EstimatedElements * Math.Pow(ConvergenceRefinementRatio, 3);
+            FemSizing fine = ConvergenceSizing(sizing, fineEstimate >= long.MaxValue ? long.MaxValue : (long)Math.Ceiling(fineEstimate));
             if (_options.ElementBudgetPolicy == ElementBudgetPolicy.Fail)
             {
                 EnsureElementBudget(sizing, stats, "primary");
@@ -414,86 +506,6 @@ namespace FluidForge.Solvers.Fem
                && targetElementSizeMm > 0.0
                && facetCount > 4.0 * surfaceAreaMm2 / (0.433 * targetElementSizeMm * targetElementSizeMm);
 
-        /// <summary>Lowest <see cref="FemOptions.CurvatureElementsPerCircle"/> the element-budget throttle goes down to.</summary>
-        public const int MinThrottledCurvatureElementsPerCircle = 12;
-
-        /// <summary>
-        /// Pre-Gmsh estimate of the element count with a curvature size field: the bulk estimate
-        /// <see cref="EstimateElementCount"/> plus, per refined facet of area A with field size s &lt; h, the extra elements of
-        /// a graded layer from s up to h, ∫ A dd / s(d)³ with s(d) = s + d ≈ C · A · (1/s² − 1/h²) / 2.
-        /// </summary>
-        internal static long EstimateCurvatureRefinedElementCount(
-            IReadOnlyList<StlTriangle> surface, CurvatureSizeField.Result field, double volumeMm3, double hTargetMm)
-        {
-            long bulk = EstimateElementCount(volumeMm3, hTargetMm);
-            if (field.RefinedVertexCount == 0 || bulk == long.MaxValue) return bulk;
-
-            double invH2 = 1.0 / (hTargetMm * hTargetMm);
-            double extra = 0.0;
-            for (int i = 0; i < surface.Count; i++)
-            {
-                float[] s = field.VertexSizes[i];
-                double sMean = (s[0] + s[1] + s[2]) / 3.0;
-                if (!(sMean > 0) || sMean >= 0.999 * hTargetMm) continue;
-                StlTriangle t = surface[i];
-                double area = 0.5 * Vector3.Cross(t.B - t.A, t.C - t.A).Length();
-                extra += 0.5 * ElementCountConstant * area * (1.0 / (sMean * sMean) - invH2);
-            }
-            double total = bulk + extra;
-            return total >= long.MaxValue ? long.MaxValue : (long)Math.Ceiling(total);
-        }
-
-        /// <summary>
-        /// ISO4401 bug #15: on large blocks with many bores, 48 elements per circle can push the mesh far above
-        /// <see cref="FemOptions.MaxElements"/>, and budget scaling then coarsens the whole part. With
-        /// <see cref="ElementBudgetPolicy.ScaleToFit"/>, the curvature resolution is lowered step-wise (to at least
-        /// <see cref="MinThrottledCurvatureElementsPerCircle"/>) until the estimate fits; small parts keep the preset value.
-        /// </summary>
-        internal int ResolveCurvatureElementsPerCircle(IReadOnlyList<StlTriangle> surface, double volumeMm3, double hTargetMm, double hMinMm)
-        {
-            int configured = _options.CurvatureElementsPerCircle;
-            if (configured <= MinThrottledCurvatureElementsPerCircle
-                || _options.ElementBudgetPolicy != ElementBudgetPolicy.ScaleToFit
-                || _maxElements <= 0
-                || surface.Count == 0
-                || !(hMinMm > 0) || !(hTargetMm > 0))
-                return configured;
-
-            // Cheap upper bound first (whole surface at h_min): small parts never pay for the extra field evaluation.
-            double areaMm2 = 0.0;
-            foreach (StlTriangle t in surface)
-                areaMm2 += 0.5 * Vector3.Cross(t.B - t.A, t.C - t.A).Length();
-            double upperBound = EstimateElementCount(volumeMm3, hTargetMm)
-                + 0.5 * ElementCountConstant * areaMm2 * (1.0 / (hMinMm * hMinMm) - 1.0 / (hTargetMm * hTargetMm));
-            if (upperBound <= _maxElements)
-                return configured;
-
-            long estimate = EstimateCurvatureRefinedElementCount(
-                surface, CurvatureSizeField.Compute(surface, hTargetMm, hMinMm, configured), volumeMm3, hTargetMm);
-            if (estimate <= _maxElements)
-                return configured;
-
-            long budget = (long)(BudgetFillFraction * _maxElements);
-            int chosen = configured;
-            long chosenEstimate = estimate;
-            foreach (double fraction in new[] { 0.75, 0.5, 1.0 / 3.0, 0.0 })
-            {
-                int candidate = Math.Max(MinThrottledCurvatureElementsPerCircle, (int)Math.Round(configured * fraction));
-                if (candidate >= chosen) continue;
-                chosen = candidate;
-                chosenEstimate = EstimateCurvatureRefinedElementCount(
-                    surface, CurvatureSizeField.Compute(surface, hTargetMm, hMinMm, candidate), volumeMm3, hTargetMm);
-                if (chosenEstimate <= budget) break;
-            }
-
-            SimulationLog.Warning(
-                FormattableString.Invariant($"{OutputConventions.MeshTag} Curvature refinement with CurvatureElementsPerCircle = {configured} would give ~{estimate:N0} elements ")
-                + FormattableString.Invariant($"(MaxElements = {_maxElements:N0}); throttled to {chosen} per circle (~{chosenEstimate:N0} elements, ")
-                + FormattableString.Invariant($"floor {MinThrottledCurvatureElementsPerCircle}). Recorded as CurvatureElementsPerCircleUsed/Throttled in mesh_meta.json; ")
-                + "raise MaxElements to keep the preset curvature resolution.");
-            return chosen;
-        }
-
         /// <summary>Per-process cache: Gmsh executable path -> whether it was built with Netgen (ISO4401 bug #14).</summary>
         private static readonly ConcurrentDictionary<string, bool> NetgenSupportCache = new(StringComparer.Ordinal);
 
@@ -576,21 +588,27 @@ namespace FluidForge.Solvers.Fem
                 new("a", sizing.TargetMm, sizing.MinMm, SwapAlgorithm: false, OptimizeThreshold: 0.5, Smoothing: 0),
                 new("b", sizing.TargetMm, sizing.MinMm, SwapAlgorithm: true, OptimizeThreshold: 0.3, Smoothing: 5),
             };
+            // (c) 0.7 h only when its estimate (every size of the local field scales with h) still fits the budget
             double refinedH = 0.7 * sizing.TargetMm;
-            if (EstimateElementCount(stats.VolumeMm3, refinedH) <= _maxElements)
+            if (sizing.EstimatedElements / (0.7 * 0.7 * 0.7) <= _maxElements)
                 attempts.Add(new("c", refinedH, Math.Min(sizing.MinMm, refinedH), SwapAlgorithm: true, OptimizeThreshold: 0.3, Smoothing: 5));
 
-            // Pre-Gmsh deterministic surface remeshing for heavily over-tessellated STLs (e.g., PicoGK Marching Cubes)
+            // WP 7.5-FEM.3B: combined local size field on the manufacturing STL (thickness + curvature + gradation); it sets
+            // the adaptive target edge 0.8 h(x) of the calculation surface.
             IReadOnlyList<StlTriangle> surface = ReadStlTriangles(scaledStlPath);
+            LocalSizeField inputField = CurvatureSizeField.ComputeLocal(surface, _thickness,
+                LocalFieldOptions(sizing, sizing.TargetMm, sizing.MinMm, stats.VolumeMm3, buildVolumeGrid: false));
+            Func<Vector3, double> edgeTargetAt = p => 0.8 * inputField.SizeAt(p);
+
+            // Pre-Gmsh deterministic, locally adaptive surface remeshing for heavily over-tessellated STLs (e.g. PicoGK
+            // marching cubes). Only the calculation copy is simplified; the manufacturing STL is never changed.
             string activeStlPath = scaledStlPath;
             bool preRemeshed = false;
             double preRemeshMaxDevMm = 0.0;
-            if (ShouldPreRemeshSurface(surface.Count, stats.SurfaceAreaMm2, sizing.TargetMm))
+            if (ShouldPreRemeshSurface(surface.Count, stats.SurfaceAreaMm2, inputField.EffectiveSurfaceSizeMm))
             {
                 string remeshedPath = Path.Combine(caseDir, "surface_remeshed.stl");
-                double targetEdgeMm = 0.8 * sizing.TargetMm;
-                double maxErrMm = 0.25 * sizing.TargetMm;
-                SurfaceRemeshResult remesh = StlSurfaceRemesher.Remesh(surface, remeshedPath, targetEdgeMm, maxErrMm);
+                SurfaceRemeshResult remesh = StlSurfaceRemesher.RemeshAdaptive(surface, remeshedPath, edgeTargetAt, maxErrorRatio: 0.25);
                 if (remesh.Succeeded)
                 {
                     activeStlPath = remesh.OutputStlPath;
@@ -600,8 +618,9 @@ namespace FluidForge.Solvers.Fem
                     SimulationLog.Detail(
                         string.Create(
                             CultureInfo.InvariantCulture,
-                            $"{OutputConventions.MeshTag} Pre-Gmsh surface remesh: {remesh.OriginalFacets:N0} -> {remesh.RemeshedFacets:N0} facets "
-                            + $"(targetEdge={targetEdgeMm:G4} mm, volErr={remesh.VolumeRelError * 100.0:F3}%, maxDev={remesh.MaxDeviationMm:F3} mm)."));
+                            $"{OutputConventions.MeshTag} Pre-Gmsh adaptive surface remesh: {remesh.OriginalFacets:N0} -> {remesh.RemeshedFacets:N0} facets "
+                            + $"(targetEdge={0.8 * inputField.MinSizeMm:G4}..{0.8 * inputField.GlobalMm:G4} mm, volErr={remesh.VolumeRelError * 100.0:F3}%, "
+                            + $"maxDev={remesh.MaxDeviationMm:F3} mm = Fem_SurfaceRemeshMaxDevMm)."));
                 }
                 else
                 {
@@ -610,22 +629,26 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
-            // Curvature size field from the STL (Gmsh's discrete-curvature sizing is unreliable on STL input).
-            // Skip for large pre-remeshed Direct Surface Loop STLs (> 5k facets): Gmsh keeps those surface triangles
-            // fixed, so an h_min = h/4 interior background field would only create flat pancake tets behind fixed facets.
-            bool skipCurvatureField = preRemeshed && surface.Count > 5_000;
-            int curvatureElementsPerCircle = _options.CurvatureElementsPerCircle;
-            if (!skipCurvatureField)
+            // Combined local size field on the active surface (Gmsh's discrete-curvature sizing is unreliable on STL input).
+            // Active on every STL, remeshed or not: the adaptive remesh already sized the surface facets to h(x), so the
+            // background field and the fixed Direct Surface Loop facets agree.
+            var attemptFieldMin = new double[attempts.Count];
+            for (int i = 0; i < attempts.Count; i++)
             {
-                curvatureElementsPerCircle = ResolveCurvatureElementsPerCircle(surface, stats.VolumeMm3, attempts[0].TargetMm, attempts[0].MinMm);
-                for (int i = 0; i < attempts.Count; i++)
+                LocalSizeField field = CurvatureSizeField.ComputeLocal(surface, _thickness,
+                    LocalFieldOptions(sizing, attempts[i].TargetMm, attempts[i].MinMm, stats.VolumeMm3, buildVolumeGrid: true));
+                attempts[i] = attempts[i] with { MaxMm = field.GlobalMm };
+                attemptFieldMin[i] = field.MinSizeMm;
+                if (!field.IsRefined) continue;
+                string posName = $"size_field_{attempts[i].Label}.pos";
+                CurvatureSizeField.WritePos(Path.Combine(caseDir, posName), surface, field.Surface);
+                string? gridName = null;
+                if (field.Volume is { HasRefinement: true } grid)
                 {
-                    CurvatureSizeField.Result field = CurvatureSizeField.Compute(surface, attempts[i].TargetMm, attempts[i].MinMm, curvatureElementsPerCircle);
-                    if (field.RefinedVertexCount == 0) continue;
-                    string posName = $"size_field_{attempts[i].Label}.pos";
-                    CurvatureSizeField.WritePos(Path.Combine(caseDir, posName), surface, field);
-                    attempts[i] = attempts[i] with { SizeFieldPos = posName };
+                    gridName = $"size_grid_{attempts[i].Label}.dat";
+                    grid.WriteStructured(Path.Combine(caseDir, gridName));
                 }
+                attempts[i] = attempts[i] with { SizeFieldPos = posName, SizeGridFile = gridName };
             }
 
             string mshPath = Path.Combine(caseDir, "mesh.msh");
@@ -639,7 +662,8 @@ namespace FluidForge.Solvers.Fem
                 try
                 {
                     (usedResample, fallbackRemeshed, fallbackRemeshMaxDevMm) = RunGmshVolumeMeshing(
-                        request, caseDir, activeStlPath, mshPath, order, attempt, surface.Count, preRemeshed);
+                        request, caseDir, activeStlPath, mshPath, order, attempt, surface.Count, preRemeshed,
+                        attempt.TargetMm == sizing.TargetMm ? edgeTargetAt : p => 0.8 * attempt.TargetMm / sizing.TargetMm * inputField.SizeAt(p));
                 }
                 catch (MeshGenerationException ex) when (i < attempts.Count - 1 && ex.ReasonCode != "FemGmshTimeout")
                 {
@@ -675,8 +699,11 @@ namespace FluidForge.Solvers.Fem
                 meta.MeshAttempts = i + 1;
                 meta.UsedSurfaceRemesh = preRemeshed || fallbackRemeshed;
                 meta.SurfaceRemeshMaxDevMm = fallbackRemeshed ? fallbackRemeshMaxDevMm : preRemeshMaxDevMm;
-                meta.CurvatureElementsPerCircleUsed = skipCurvatureField ? 0 : Math.Max(0, curvatureElementsPerCircle);
-                meta.CurvatureElementsPerCircleThrottled = !skipCurvatureField && curvatureElementsPerCircle < _options.CurvatureElementsPerCircle;
+                meta.CurvatureElementsPerCircleUsed = Math.Max(0, _options.CurvatureElementsPerCircle);
+                meta.LocalThicknessSizing = sizing.LocalThickness;
+                meta.GlobalElementSizeMm = attempt.EffectiveMaxMm;
+                meta.LocalMinElementSizeMm = attemptFieldMin[i];
+                meta.EstimatedElements = (long)Math.Ceiling(sizing.EstimatedElements * Math.Pow(sizing.TargetMm / attempt.TargetMm, 3));
                 return (meta, quality, usedResample);
             }
 
@@ -1039,7 +1066,8 @@ namespace FluidForge.Solvers.Fem
             int order,
             GmshAttempt attempt,
             int facetCount,
-            bool alreadyRemeshed)
+            bool alreadyRemeshed,
+            Func<Vector3, double>? edgeTargetAt = null)
         {
             string gmshExe = !string.IsNullOrWhiteSpace(_options.GmshPath)
                 ? _options.GmshPath
@@ -1104,15 +1132,17 @@ namespace FluidForge.Solvers.Fem
                 string remeshedFileName = "surface_remeshed.stl";
                 string remeshedPath = Path.Combine(caseDir, remeshedFileName);
                 double targetEdgeMm = 0.8 * attempt.TargetMm;
-                double maxErrMm = 0.25 * attempt.TargetMm;
-                SurfaceRemeshResult remesh = StlSurfaceRemesher.Remesh(stlPath, remeshedPath, targetEdgeMm, maxErrMm);
+                SurfaceRemeshResult remesh = edgeTargetAt != null
+                    ? StlSurfaceRemesher.RemeshAdaptive(ReadStlTriangles(stlPath), remeshedPath, edgeTargetAt, maxErrorRatio: 0.25)
+                    : StlSurfaceRemesher.Remesh(stlPath, remeshedPath, targetEdgeMm, 0.25 * attempt.TargetMm);
                 if (remesh.Succeeded)
                 {
                     SimulationLog.Detail(
                         string.Create(
                             CultureInfo.InvariantCulture,
-                            $"{OutputConventions.MeshTag} Gmsh fallback surface remesh: {remesh.OriginalFacets:N0} -> {remesh.RemeshedFacets:N0} facets "
-                            + $"(targetEdge={targetEdgeMm:G4} mm, volErr={remesh.VolumeRelError * 100.0:F3}%, maxDev={remesh.MaxDeviationMm:F3} mm)."));
+                            $"{OutputConventions.MeshTag} Gmsh fallback surface remesh ({(edgeTargetAt != null ? "adaptive 0.8 h(x)" : $"targetEdge={targetEdgeMm:G4} mm")}): "
+                            + $"{remesh.OriginalFacets:N0} -> {remesh.RemeshedFacets:N0} facets "
+                            + $"(volErr={remesh.VolumeRelError * 100.0:F3}%, maxDev={remesh.MaxDeviationMm:F3} mm)."));
                     lastRes = TryRunGmsh(gmshExe, caseDir, remeshedFileName, mshFileName, mshPath, order, attempt, threads, env, classifySurfaces: false, useNetgen: false, logName: "gmsh_remeshed_fallback.log");
                     if (IsGmshSuccess(lastRes, mshPath))
                         return (false, true, remesh.MaxDeviationMm);
@@ -1408,7 +1438,8 @@ rm.export(out_stl)
             // The target size is the largest element size: Gmsh uses CharacteristicLengthMax wherever no finer
             // constraint (curvature) applies. CharacteristicLengthMin bounds curvature refinement at h/4.
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMin = {0:G9};", attempt.MinMm));
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMax = {0:G9};", attempt.TargetMm));
+            // WP 7.5-FEM.3B: with local thickness sizing the largest size is h_global; the local field refines below it.
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Mesh.CharacteristicLengthMax = {0:G9};", attempt.EffectiveMaxMm));
             // Gmsh's own curvature sizing is disabled: on discrete STL geometry it refines even flat faces to h_min.
             // Curvature refinement comes from CurvatureSizeField (CurvatureElementsPerCircle elements per full circle).
             sb.AppendLine("Mesh.MeshSizeFromCurvature = 0;");
@@ -1458,7 +1489,22 @@ rm.export(out_stl)
                 sb.AppendLine($"Merge \"{attempt.SizeFieldPos}\";");
                 sb.AppendLine("Field[1] = PostView;");
                 sb.AppendLine("Field[1].ViewIndex = 0;");
-                sb.AppendLine("Background Field = 1;");
+                if (!string.IsNullOrWhiteSpace(attempt.SizeGridFile))
+                {
+                    // WP 7.5-FEM.3B: volumetric extension (thin walls keep t/n_t through their thickness, graded towards h_global)
+                    sb.AppendLine("Field[2] = Structured;");
+                    sb.AppendLine($"Field[2].FileName = \"{attempt.SizeGridFile}\";");
+                    sb.AppendLine("Field[2].TextFormat = 1;");
+                    sb.AppendLine("Field[2].SetOutsideValue = 1;");
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "Field[2].OutsideValue = {0:G9};", attempt.EffectiveMaxMm));
+                    sb.AppendLine("Field[3] = Min;");
+                    sb.AppendLine("Field[3].FieldsList = {1, 2};");
+                    sb.AppendLine("Background Field = 3;");
+                }
+                else
+                {
+                    sb.AppendLine("Background Field = 1;");
+                }
             }
 
             return sb.ToString();

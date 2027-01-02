@@ -266,4 +266,35 @@ describe("results summary and image endpoints", () => {
     });
     expect(r.metrics.run.evaluations).toBe(49);
   });
+
+  it("reads Fem_SurfaceRemeshMaxDevMm from the newest fem_summary.json (WP 7.5-FEM.3B)", async () => {
+    const { put, summary } = setup();
+    expect((await summary()).femSummary).toBeNull();
+
+    const unchanged = put("results/DemoManifold/workflow/validate/FemCase_1/fem_summary.json", JSON.stringify({
+      Fem_SurfaceRemeshMaxDevMm: 0, Fem_UsedSurfaceRemesh: 0, Fem_Elements: 12000, Fem_TargetElementSizeMm: 0.667,
+      Fem_MinWallThicknessMm: 2.0, Fem_MaxVonMisesMPa: 85.5, Fem_MinSafetyFactor: 3.2
+    }));
+    const remeshed = put("results/DemoManifold/workflow/validate/FemCase_2/fem_summary.json", JSON.stringify({
+      Fem_SurfaceRemeshMaxDevMm: 0.042, Fem_UsedSurfaceRemesh: 1, Fem_Elements: 48000
+    }));
+    put("results/DemoManifold/workflow/validate/broken/fem_summary.json", "{ not valid json");
+    fs.utimesSync(unchanged, new Date("2026-01-01T10:00:00Z"), new Date("2026-01-01T10:00:00Z"));
+    fs.utimesSync(remeshed, new Date("2026-01-01T12:00:00Z"), new Date("2026-01-01T12:00:00Z"));
+
+    let r = await summary();
+    expect(r.femSummary).toMatchObject({
+      surfaceRemeshMaxDevMm: 0.042, usedSurfaceRemesh: true, elements: 48000, targetElementSizeMm: null,
+      minWallThicknessMm: null, maxVonMisesMPa: null, minSafetyFactor: null,
+      sourcePath: "results/DemoManifold/workflow/validate/FemCase_2/fem_summary.json", otherCount: 1
+    });
+
+    fs.utimesSync(unchanged, new Date("2026-01-02T10:00:00Z"), new Date("2026-01-02T10:00:00Z"));
+    r = await summary();
+    expect(r.femSummary).toMatchObject({
+      surfaceRemeshMaxDevMm: 0, usedSurfaceRemesh: false, elements: 12000, targetElementSizeMm: 0.667,
+      minWallThicknessMm: 2.0, maxVonMisesMPa: 85.5, minSafetyFactor: 3.2,
+      sourcePath: "results/DemoManifold/workflow/validate/FemCase_1/fem_summary.json"
+    });
+  });
 });

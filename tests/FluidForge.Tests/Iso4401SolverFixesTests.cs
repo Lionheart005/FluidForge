@@ -318,39 +318,32 @@ namespace FluidForge.Tests
             return (tris, Math.PI * r * r * length);
         }
 
+        /// <summary>
+        /// WP 7.5-FEM.3B: the silent 48 -> 12 curvature throttle is gone. The local-field estimate includes the curvature
+        /// refinement transparently (more elements per circle -> higher estimate, never below the bulk estimate); budget
+        /// limits are handled only by ElementBudgetPolicy on that estimate.
+        /// </summary>
         [Fact]
-        public void CurvatureThrottle_Keeps_48_When_The_Budget_Is_Ample()
-        {
-            (List<StlTriangle> surface, double volume) = CurvedPart();
-            var mesher = new GmshFemMesher(new FemOptions { CurvatureElementsPerCircle = 48, MaxElements = 1_000_000 });
-            Assert.Equal(48, mesher.ResolveCurvatureElementsPerCircle(surface, volume, 2.0, 0.5));
-        }
-
-        [Fact]
-        public void CurvatureThrottle_Lowers_Elements_Per_Circle_When_Estimate_Exceeds_MaxElements()
+        public void LocalField_Estimate_Includes_Curvature_Refinement_Without_Throttling()
         {
             (List<StlTriangle> surface, double volume) = CurvedPart();
             long bulk = GmshFemMesher.EstimateElementCount(volume, 2.0);
-            CurvatureSizeField.Result field48 = CurvatureSizeField.Compute(surface, 2.0, 0.5, 48);
-            CurvatureSizeField.Result field12 = CurvatureSizeField.Compute(surface, 2.0, 0.5, 12);
-            long est48 = GmshFemMesher.EstimateCurvatureRefinedElementCount(surface, field48, volume, 2.0);
-            long est12 = GmshFemMesher.EstimateCurvatureRefinedElementCount(surface, field12, volume, 2.0);
-            Assert.True(field48.RefinedVertexCount > 0);
-            Assert.True(est48 > est12, $"est48={est48}, est12={est12}");
-            Assert.True(est12 >= bulk);
-
-            int maxElements = (int)((est48 + bulk) / 2);
-            var mesher = new GmshFemMesher(new FemOptions { CurvatureElementsPerCircle = 48, MaxElements = maxElements });
-            int chosen = mesher.ResolveCurvatureElementsPerCircle(surface, volume, 2.0, 0.5);
-            Assert.InRange(chosen, GmshFemMesher.MinThrottledCurvatureElementsPerCircle, 47);
-
-            var failPolicy = new GmshFemMesher(new FemOptions
+            LocalSizeField Field(int n) => CurvatureSizeField.ComputeLocal(surface, null, new LocalSizeFieldOptions
             {
-                CurvatureElementsPerCircle = 48,
-                MaxElements = maxElements,
-                ElementBudgetPolicy = ElementBudgetPolicy.Fail
+                GlobalMm = 2.0, MinMm = 0.5, ElementsPerCircle = n, VolumeMm3 = volume, BuildVolumeGrid = false
             });
-            Assert.Equal(48, failPolicy.ResolveCurvatureElementsPerCircle(surface, volume, 2.0, 0.5));
+            LocalSizeField f48 = Field(48), f12 = Field(12);
+            Assert.True(f48.CurvatureRefinedVertexCount > 0);
+            Assert.Equal(0, f12.CurvatureRefinedVertexCount);        // 2πr/12 = 2.6 mm > h
+            Assert.True(f48.EstimatedElements > f12.EstimatedElements, $"est48={f48.EstimatedElements}, est12={f12.EstimatedElements}");
+            Assert.InRange(f12.EstimatedElements, bulk - 1, bulk + 1);
+            Assert.True(f48.MinSizeMm < 0.7);                        // 2πr/48 = 0.65 mm kept, not throttled
+
+            // Fail policy rejects transparently on the local estimate instead of lowering the curvature resolution.
+            var options = new FemOptions { CurvatureElementsPerCircle = 48, ElementBudgetPolicy = ElementBudgetPolicy.Fail };
+            Assert.Equal(48, options.CurvatureElementsPerCircle);
+            Assert.DoesNotContain(typeof(GmshFemMesher).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public),
+                m => m.Name == "ResolveCurvatureElementsPerCircle");
         }
 
         // ------------------------------------------------------------------ #5 smallest port area per component

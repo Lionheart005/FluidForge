@@ -1407,6 +1407,13 @@
         "FormerNames": [],
         "Description": "CalculiX \u002B Gmsh: job.inp (CalculiX) \u2192 *STEP ... *END STEP (written 1:1). One *STEP per load case on one mesh; peaks are the worst case."
       },
+      "LocalThicknessSizing": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Local wall-thickness size field h(x) = clamp(min(L_ref/N_L, t(x)/n_t, 2\u03C0r(x)/N_c), h_min, L_ref/N_L) written as Gmsh background field (.pos surface view \u002B Structured volume grid); false = legacy uniform h = min(L_ref/N_L, t_min/n_t).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Local wall-thickness size field h(x) = clamp(min(L_ref/N_L, t(x)/n_t, 2\u03C0r(x)/N_c), h_min, L_ref/N_L) written as Gmsh background field (.pos surface view \u002B Structured volume grid); false = legacy uniform h = min(L_ref/N_L, t_min/n_t)."
+      },
       "Material": {
         "Kind": "Native",
         "Native": [
@@ -1527,6 +1534,13 @@
         "Note": "Stress growth between h and h/1.5 above which a node is flagged as a singularity.",
         "FormerNames": [],
         "Description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Stress growth between h and h/1.5 above which a node is flagged as a singularity."
+      },
+      "SizeFieldGradation": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Gradation g of the local size field: h_v \u003C= h_u \u002B g |p_v - p_u| (default 0.35).",
+        "FormerNames": [],
+        "Description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Gradation g of the local size field: h_v \u003C= h_u \u002B g |p_v - p_u| (default 0.35)."
       },
       "StressPNormExponent": {
         "Kind": "FluidForgeOnly",

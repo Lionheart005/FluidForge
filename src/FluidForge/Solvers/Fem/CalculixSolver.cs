@@ -432,8 +432,11 @@ namespace FluidForge.Solvers.Fem
             if (isRawCcx) return true;
             if (string.Equals(fileName, "mesh.msh", StringComparison.OrdinalIgnoreCase)) return true;
             if (string.Equals(ext, ".geo", StringComparison.OrdinalIgnoreCase)) return true;
-            return fileName.StartsWith("size_field_", StringComparison.OrdinalIgnoreCase)
-                   && string.Equals(ext, ".pos", StringComparison.OrdinalIgnoreCase);
+            // WP 7.5-FEM.3B: size_grid_*.dat is the volumetric part of the same size field
+            return (fileName.StartsWith("size_field_", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(ext, ".pos", StringComparison.OrdinalIgnoreCase))
+                   || (fileName.StartsWith("size_grid_", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(ext, ".dat", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>

@@ -380,6 +380,28 @@ export interface ResultsSummary {
   hasResultsDir: boolean;
   /** WP 7.5-FEM.2c: print assumptions of the structural result (print_sheet.json); null/absent when none exists. */
   printSheet?: PrintSheet | null;
+  /** WP 7.5-FEM.3B: mesh facts of the newest CalculiX result (fem_summary.json); null/absent when none exists. */
+  femSummary?: FemSummary | null;
+}
+
+/**
+ * WP 7.5-FEM.3B: calculation-mesh facts of a CalculiX result (fem_summary.json). The calculation surface may be a
+ * simplified copy of the manufacturing STL; `surfaceRemeshMaxDevMm` is its largest deviation (0 = STL meshed unchanged).
+ * The manufacturing STL is never changed. Every field may be null (older runs).
+ */
+export interface FemSummary {
+  surfaceRemeshMaxDevMm: number | null;
+  usedSurfaceRemesh: boolean | null;
+  elements: number | null;
+  targetElementSizeMm: number | null;
+  minWallThicknessMm: number | null;
+  maxVonMisesMPa: number | null;
+  minSafetyFactor: number | null;
+  /** Repository-relative path of the file shown. */
+  sourcePath: string;
+  updatedAt: string;
+  /** Further fem_summary.json files found (not shown). */
+  otherCount: number;
 }
 
 /**
