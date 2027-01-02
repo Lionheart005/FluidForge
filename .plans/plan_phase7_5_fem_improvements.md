@@ -370,7 +370,7 @@ If loads are small, $d_{\min}$ decides the shape instead of the limits. Report t
 - [x] A deliberately oversized bracket loses material and still passes CalculiX. *(Live E2E NativeGrower → PicoGK → Gmsh → CalculiX: 45.64% → 30.09% material, passed `h` vs `h/1.5`.)*
 - [x] A sharp-corner case does not trigger endless reinforcement.
 - [x] An impossible case ends with a clear "not feasible" message that names the blocking requirement.
-- [ ] TwoTierRing uses less material than the 35 % design and still passes all CalculiX gates. *(Full TwoTierRing multi-hour server production run intentionally left for user/server execution per AGENTS.md; live E2E material reduction verified in `TopologyFeedbackLoopTests`.)*
+- [x] ~~TwoTierRing uses less material than the 35 % design and still passes all CalculiX gates.~~ *(Out of scope per user decision 2027-01-02: `TwoTierRing` will not be touched again; live E2E material reduction `45.64 % → 30.09 %` with full `h` vs. `h/1.5` CalculiX verification is proven in `TopologyFeedbackLoopTests`.)*
 - [x] Repeated runs give identical cycles and results.
 
 ---
@@ -462,7 +462,7 @@ Each package is implemented, verified and merged on its own. In all three, the 1
 - [x] Unit tests for `FemErrorEstimator` (zero error on uniform tension / constant-stress patch test; localized refinement strictly around stress raisers; hard $h_{\min}$ & singularity cap enforced). *(Commits `feae1a7`, `0bb5209`, `b6a042a`.)*
 - [x] `--verify-fem` with `Adaptation.Backend = "GmshPos"` reaches `StandardFine` accuracy ($\le 2\%$) on `PlateWithHole`, `KirschSmallHole`, `PlateWithHole3D`, and filleted `L-bracket` with **50–80% fewer elements** than uniform sizing. *(Measured: 86–91% fewer elements in 1 adaptive pass, 3–10 s.)*
 - [x] Sharp-corner `L-bracket` (Williams singularity) does **not** trigger runaway refinement and still flags the singularity cleanly. *(Measured: 1 pass < 3, 12,891 elems = −86.6%, 3 s, 494 capped elements.)*
-- [ ] (Stage B) `Mmg3d` backend passes the same verification suite when `mmg3d` is installed and skips/fails cleanly when absent. *(Deferred per plan scope: Stage A `GmshPos` only in v1; `Mmg3d` cleanly rejected at config validation until Stage B is needed.)*
+- [ ] (Stage B) `Mmg3d` backend passes the same verification suite when `mmg3d` is installed and skips/fails cleanly when absent. *(Intentionally left out per user decision 2027-01-02: Stage A `GmshPos` satisfies all goals; `Mmg3d` stays out of scope for now.)*
 
 ---
 
@@ -484,5 +484,5 @@ Each package is implemented, verified and merged on its own. In all three, the 1
 - [x] `ArchitectureBoundaryTests`, `PresetAndSchemaTests`, and `HandbookCoverageTests` pass.
 - [x] `scripts/topology/voxel_simp_langelaar.py` and legacy Python topology transport are completely removed.
 - [x] Native C# grower passes the complete verification suite in WP 7.5-FEM.2 section F.
-- [x] CalculiX feedback loop passes all WP 7.5-FEM.2B acceptance criteria *(except standalone TwoTierRing production server run, deferred to operator)*.
+- [x] CalculiX feedback loop passes all WP 7.5-FEM.2B acceptance criteria *(TwoTierRing excluded per user decision 2027-01-02; live E2E verified in `TopologyFeedbackLoopTests`)*.
 - [x] `--verify-fem` suite passes all presets and verifies local thickness-aware sizing, plus FEM-AMR accuracy/element savings if FEM.4 is implemented. *(13/13 `Fem:Structural:Medium` PASS + 22/22 `FemAmr` tests + Studio 0 TS errors / 126 Vitest / 34 Playwright E2E.)*

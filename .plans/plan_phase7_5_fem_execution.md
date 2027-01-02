@@ -59,9 +59,9 @@
   1. *AMR Pass 1 ohne BC-Singularitätsliste:* Punktlast-/Lager-Singularitäten an konvexen Kanten werden erst nach Pass 1 per `FemSingularityDetector` erkannt (kann einen zusätzlichen Pass kosten, bei `LBracketFillet` genügte trotzdem 1 Pass).
   2. *`ConfigFingerprint` & `MaxRamGb`/`MaxElements`:* Gemäß WP 7.5-FEM.3A aus dem Fingerprint ausgenommen; `Fem_BudgetCapped` stuft nicht konvergierte budget-skalierte Läufe bereits auf `Exploration` ab und `Fem_TargetElementSizeMm` steht pro Kandidat im Ergebnis.
   3. *Feedback-Loop-Verbesserungen (optional):* Projektion eines `NonDesign`-Peaks auf den nächsten freien Design-Voxel sowie `√f`-Bisektion nach zu starkem `RelaxLimits`.
-  4. *Stage B `Mmg3d` (FEM.4):* Planmäßig zurückgestellt, solange Stage A (`GmshPos`) alle Ziele erfüllt.
-  5. *`TwoTierRing`-Vollproduktionstest (FEM.2B):* Mehrstündiger Projektlauf bleibt dem Operator/Server vorbehalten (`AGENTS.md`); Live-E2E-Materialreduktion ist in `TopologyFeedbackLoopTests` nachgewiesen.
+  4. *Stage B `Mmg3d` (FEM.4):* Bewusst weggelassen (Nutzerentscheidung 2027-01-02), da Stage A (`GmshPos`) alle Genauigkeits- und Einsparziele erfüllt.
+  5. *`TwoTierRing` (FEM.2B):* Wird gemäß Nutzerentscheidung (2027-01-02) nicht erneut angefasst; der Live-E2E-Materialabbau ist über `TopologyFeedbackLoopTests` nachgewiesen.
 
 ## 5. Nächste Schritte (Handover)
-1. Alle Commits liegen lokal und atomar auf Branch `feat/phase7-5-consolidation` (`35e9601` bis `.plans/`-Abschluss-Commit; **kein `git push`** ausgeführt).
-2. Optionaler nächster Schritt für den Nutzer: PR/Merge von `feat/phase7-5-consolidation` nach `main` sowie produktiver `TwoTierRing`-Lauf mit nativem Grower + Feedback-Loop auf dem Rechenserver.
+1. Alle Commits liegen lokal und atomar auf Branch `feat/phase7-5-consolidation` (`35e9601` bis Abschluss-Commit; **kein `git push`** ausgeführt).
+2. Nächste Meilensteine: **Phase 7.6** (neues FEM-/Grower-Showcase-Projekt) sowie **Phase 7.7** (PR/Merge nach `main`, README-Schärfung & `.plans/`-Aufräumen).
