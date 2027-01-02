@@ -8,6 +8,40 @@
       "type": "string",
       "description": "Optional JSON Schema reference for editor validation and autocomplete."
     },
+    "Adaptation": {
+      "type": "object",
+      "properties": {
+        "Backend": {
+          "type": "string",
+          "default": "GmshPos"
+        },
+        "CoarseScaleFactor": {
+          "type": "number",
+          "default": 1.5
+        },
+        "Enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "MaxPasses": {
+          "type": "integer",
+          "default": 1
+        },
+        "MaxRefinementRatioPerPass": {
+          "type": "number",
+          "default": 2.5
+        },
+        "MinElementSizeMm": {
+          "type": "number"
+        },
+        "TargetRelativeError": {
+          "type": "number",
+          "default": 0.02
+        }
+      },
+      "additionalProperties": false,
+      "description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Error-driven FEM-AMR (opt-in): coarse Pass 1 at CoarseScaleFactor x h, Zienkiewicz-Zhu energy-norm estimate, Gmsh remesh with adapt_size_field.pos and adapt_size_grid.dat (never coarser than the preset field at h); the adapted mesh replaces the uniform h/1.5 convergence mesh."
+    },
     "AnalysisType": {
       "type": "string",
       "enum": [

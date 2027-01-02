@@ -16,8 +16,13 @@ namespace FluidForge.Solvers.Fem
     /// performs Gmsh->CalculiX node reordering, orientation/Jacobian validation &amp; repair,
     /// boundary-zone node/surface matching, and emits <c>mesh.inp</c> + <c>mesh_meta.json</c>.
     /// </summary>
-    public sealed class GmshFemMesher : IMeshGenerator, IMeshMetricsSource, IMeshResolutionTarget
+    public sealed class GmshFemMesher : IMeshGenerator, IMeshMetricsSource, IMeshResolutionTarget, IFemAdaptiveRemesher
     {
+        /// <summary>WP 7.5-FEM.4: everything the adaptive remesh of a case needs from its <see cref="GenerateMesh"/> call.</summary>
+        private sealed record AdaptContext(MeshRequest Request, SurfaceGeometryStats Stats, FemSizing Reference, LocalThicknessField? Thickness, int Order, int MaxElements);
+
+        private readonly Dictionary<string, AdaptContext> _adaptContexts = new(StringComparer.Ordinal);
+
         private static readonly JsonSerializerOptions MetaJsonOptions = new()
         {
             WriteIndented = true
@@ -233,6 +238,23 @@ namespace FluidForge.Solvers.Fem
                 }
             }
 
+            // WP 7.5-FEM.4: error-driven AMR replaces the uniform h/1.5 mesh; Pass 1 is the coarse mesh CoarseScaleFactor x h.
+            // Optimization-loop evaluations (deferred check) keep the single production mesh h.
+            bool adapt = _options.Adaptation is { Enabled: true } && order == 2 && !request.DeferMeshConvergenceCheck
+                         && _options.AnalysisType != FemAnalysisType.Frequency;
+            FemSizing amrReference = plan.Primary;
+            long amrUniformEstimate = 0;
+            if (adapt)
+            {
+                double f = _options.Adaptation.CoarseScaleFactor;
+                amrUniformEstimate = plan.Convergence?.EstimatedElements ?? plan.Primary.EstimatedElements;
+                plan = plan with { Primary = CoarseSizing(plan.Primary, f), Convergence = null };
+                SimulationLog.Detail(FormattableString.Invariant(
+                    $"{OutputConventions.MeshTag} FEM-AMR (Stage A, GmshPos): coarse Pass 1 at h_coarse = {plan.Primary.TargetMm:G4} mm ({f:G3} x h = {amrReference.TargetMm:G4} mm), ")
+                    + FormattableString.Invariant($"uniform reference ~{amrUniformEstimate:N0} elements."));
+            }
+            FemSizing plannedPass1 = plan.Primary;
+
             // 3./4. Primary mesh and WP2.5 convergence mesh (h / 1.5, sub-folder "refined"), each with the retry ladder inside
             string fineDir = Path.Combine(caseDir, "refined");
             (FemMeshMeta Meta, FemMeshQuality Quality, bool UsedResample)? primary = null;
@@ -290,6 +312,20 @@ namespace FluidForge.Solvers.Fem
                 meta.ConvergenceMeshInp = Path.Combine("refined", "mesh.inp");
             }
 
+            if (adapt)
+            {
+                double budgetRatio = sizing.TargetMm / plannedPass1.TargetMm; // 1 unless the retry loop coarsened Pass 1
+                FemSizing reference = amrReference with { TargetMm = amrReference.TargetMm * budgetRatio, MinMm = amrReference.MinMm * budgetRatio };
+                meta.AdaptationEnabled = true;
+                meta.AmrPass = 0;
+                meta.AmrCoarseScaleFactor = _options.Adaptation.CoarseScaleFactor;
+                meta.AmrReferenceTargetMm = reference.TargetMm;
+                meta.AmrUniformReferenceEstimatedElements = amrUniformEstimate;
+                meta.BudgetScaleFactor = reference.TargetMm / presetSizing.TargetMm;
+                meta.BudgetCapped = plan.ConvergenceSkipped || Math.Abs(meta.BudgetScaleFactor - 1.0) > 1e-9;
+                _adaptContexts[Path.GetFullPath(caseDir)] = new AdaptContext(request, stats, reference, _thickness, order, _maxElements);
+            }
+
             File.WriteAllText(Path.Combine(caseDir, "mesh_meta.json"), JsonSerializer.Serialize(meta, MetaJsonOptions));
 
             // 5. Publish mesh metrics
@@ -330,6 +366,103 @@ namespace FluidForge.Solvers.Fem
                 + $"P01={quality.JacobianP01:F3}, slivers={quality.SliverFraction * 100.0:F3}%, attempts={meta.MeshAttempts}.");
 
             return Path.Combine(caseDir, "mesh.inp");
+        }
+
+        private static FemSizing CoarseSizing(FemSizing reference, double factor) => reference with
+        {
+            TargetMm = reference.TargetMm * factor,
+            MinMm = reference.MinMm * factor,
+            EstimatedElements = (long)Math.Ceiling(reference.EstimatedElements / Math.Pow(factor, 3))
+        };
+
+        /// <inheritdoc />
+        public Func<Vector3, double> GeometrySizeAt(string primaryCaseDir, double globalScale = 1.0)
+        {
+            AdaptContext ctx = GetAdaptContext(primaryCaseDir);
+            IReadOnlyList<StlTriangle> surface = ReadStlTriangles(Path.Combine(Path.GetFullPath(primaryCaseDir), "input_mm.stl"));
+            LocalSizeFieldOptions o = LocalFieldOptions(ctx.Reference, ctx.Reference.TargetMm, ctx.Reference.MinMm, ctx.Stats.VolumeMm3, buildVolumeGrid: false);
+            // WP 7.5-FEM.4: only h_global is raised (flat far field at h_coarse); curvature (N_c per circle, h_min) and
+            // thickness sizes stay at the preset so holes and fillets are not coarsened.
+            LocalSizeField geom = CurvatureSizeField.ComputeLocal(surface, ctx.Thickness,
+                o with { GlobalMm = o.GlobalMm * Math.Max(1.0, globalScale) });
+            return geom.SizeAt;
+        }
+
+        /// <inheritdoc />
+        public double ReferenceMinSizeMm(string primaryCaseDir) => GetAdaptContext(primaryCaseDir).Reference.MinMm;
+
+        /// <inheritdoc />
+        public double ReferenceGlobalSizeMm(string primaryCaseDir) => GetAdaptContext(primaryCaseDir).Reference.GlobalMm;
+
+        private AdaptContext GetAdaptContext(string primaryCaseDir)
+            => _adaptContexts.TryGetValue(Path.GetFullPath(primaryCaseDir), out AdaptContext? ctx)
+                ? ctx
+                : throw new MeshGenerationException(
+                    $"FEM adaptation: no Pass 1 mesh context for '{primaryCaseDir}' (GenerateMesh with Adaptation.Enabled must run first).",
+                    "FemAdaptationNoContext");
+
+        /// <inheritdoc />
+        public string GenerateAdaptedMesh(string primaryCaseDir, int pass, AdaptedSizeField field)
+        {
+            ArgumentNullException.ThrowIfNull(field);
+            AdaptContext ctx = GetAdaptContext(primaryCaseDir);
+            string caseDir = Path.GetFullPath(primaryCaseDir);
+            string dir = Path.Combine(caseDir, FormattableString.Invariant($"amr{pass}"));
+            Directory.CreateDirectory(dir);
+            string staleCopy = Path.Combine(dir, "input_mm.stl");
+            if (File.Exists(staleCopy)) File.Delete(staleCopy);
+            _maxElements = ctx.MaxElements;
+
+            // Element budget: scale the whole adapted field up until its estimate fits (ScaleToFit) or reject (Fail).
+            double limit = BudgetFillFraction * ctx.MaxElements;
+            bool capped = false;
+            if (field.EstimatedElements > limit)
+            {
+                if (_options.ElementBudgetPolicy == ElementBudgetPolicy.Fail)
+                {
+                    throw new MeshGenerationException(FormattableString.Invariant(
+                        $"FEM-AMR pass {pass}: adapted field needs ~{field.EstimatedElements:N0} elements, above MaxElements={ctx.MaxElements:N0} (ElementBudgetPolicy Fail)."),
+                        "FemTooManyElements");
+                }
+                field = field.Scaled(Math.Cbrt(field.EstimatedElements / limit));
+                capped = true;
+            }
+
+            string scaledStl = Path.Combine(caseDir, "input_mm.stl");
+            for (int retries = 0; ; retries++)
+            {
+                FemSizing sizing = ctx.Reference with
+                {
+                    TargetMm = ctx.Reference.TargetMm * field.Scale,
+                    MinMm = field.MinMm,
+                    EstimatedElements = field.EstimatedElements
+                };
+                try
+                {
+                    (FemMeshMeta meta, FemMeshQuality quality, _) = BuildCase(ctx.Request, dir, scaledStl, ctx.Order, sizing, ctx.Stats, field);
+                    meta.AdaptationEnabled = true;
+                    meta.AmrPass = pass;
+                    meta.AmrCoarseScaleFactor = _options.Adaptation.CoarseScaleFactor;
+                    meta.AmrReferenceTargetMm = ctx.Reference.TargetMm;
+                    meta.LocalMinElementSizeMm = field.MinMm;
+                    meta.BudgetScaleFactor = field.Scale;
+                    meta.BudgetCapped = capped;
+                    meta.MaxElements = ctx.MaxElements;
+                    meta.MaxElementsSource = EffectiveMaxElementsSource;
+                    File.WriteAllText(Path.Combine(dir, "mesh_meta.json"), JsonSerializer.Serialize(meta, MetaJsonOptions));
+                    SimulationLog.Detail(FormattableString.Invariant(
+                        $"{OutputConventions.MeshTag} FEM-AMR pass {pass}: adapted mesh {meta.ElementCount:N0} elements (estimate {field.EstimatedElements:N0}), ")
+                        + FormattableString.Invariant($"h in [{field.MinMm:G4}, {field.MaxMm:G4}] mm, minJac={quality.MinScaledJacobian:F3}."));
+                    return Path.Combine(dir, "mesh.inp");
+                }
+                catch (ElementBudgetOverflowException overflow)
+                {
+                    if (_options.ElementBudgetPolicy == ElementBudgetPolicy.Fail || retries >= MaxBudgetRetries)
+                        throw new MeshGenerationException(overflow.Message, "FemTooManyElements");
+                    field = field.Scaled(Math.Cbrt(overflow.ElementCount / limit));
+                    capped = true;
+                }
+            }
         }
 
         private static FemSizing ConvergenceSizing(FemSizing primary, long estimatedElements) => primary with
@@ -581,7 +714,8 @@ namespace FluidForge.Solvers.Fem
         /// trigger a retry; slivers above the bound are reported as distribution metrics.
         /// </summary>
         private (FemMeshMeta Meta, FemMeshQuality Quality, bool UsedResample) BuildCase(
-            MeshRequest request, string caseDir, string scaledStlPath, int order, FemSizing sizing, SurfaceGeometryStats stats)
+            MeshRequest request, string caseDir, string scaledStlPath, int order, FemSizing sizing, SurfaceGeometryStats stats,
+            AdaptedSizeField? adapted = null)
         {
             var attempts = new List<GmshAttempt>
             {
@@ -598,7 +732,7 @@ namespace FluidForge.Solvers.Fem
             IReadOnlyList<StlTriangle> surface = ReadStlTriangles(scaledStlPath);
             LocalSizeField inputField = CurvatureSizeField.ComputeLocal(surface, _thickness,
                 LocalFieldOptions(sizing, sizing.TargetMm, sizing.MinMm, stats.VolumeMm3, buildVolumeGrid: false));
-            Func<Vector3, double> edgeTargetAt = p => 0.8 * inputField.SizeAt(p);
+            Func<Vector3, double> edgeTargetAt = adapted != null ? p => 0.8 * adapted.SizeAt(p) : p => 0.8 * inputField.SizeAt(p);
 
             // Pre-Gmsh deterministic, locally adaptive surface remeshing for heavily over-tessellated STLs (e.g. PicoGK
             // marching cubes). Only the calculation copy is simplified; the manufacturing STL is never changed.
@@ -633,7 +767,19 @@ namespace FluidForge.Solvers.Fem
             // Active on every STL, remeshed or not: the adaptive remesh already sized the surface facets to h(x), so the
             // background field and the fixed Direct Surface Loop facets agree.
             var attemptFieldMin = new double[attempts.Count];
-            for (int i = 0; i < attempts.Count; i++)
+            for (int i = 0; i < attempts.Count && adapted != null; i++)
+            {
+                // WP 7.5-FEM.4 Stage A: adapted ZZ field (surface view + volume grid, combined by a Gmsh Min field)
+                double ratio = attempts[i].TargetMm / sizing.TargetMm;
+                AdaptedSizeField af = ratio == 1.0 ? adapted : adapted.Scaled(ratio);
+                // 3D SS(...) view over the Pass-1 tetrahedra: exact in volume and on the surface, no Structured grid
+                string posName = $"adapt_size_field_{attempts[i].Label}.pos";
+                af.Write(Path.Combine(caseDir, posName), null, surface);
+                // CharacteristicLengthMin/Max = field bounds (h_min .. h_global at h_coarse)
+                attempts[i] = attempts[i] with { MinMm = af.MinMm, MaxMm = af.MaxMm, SizeFieldPos = posName, SizeGridFile = null };
+                attemptFieldMin[i] = af.MinMm;
+            }
+            for (int i = 0; i < attempts.Count && adapted == null; i++)
             {
                 LocalSizeField field = CurvatureSizeField.ComputeLocal(surface, _thickness,
                     LocalFieldOptions(sizing, attempts[i].TargetMm, attempts[i].MinMm, stats.VolumeMm3, buildVolumeGrid: true));
@@ -663,7 +809,7 @@ namespace FluidForge.Solvers.Fem
                 {
                     (usedResample, fallbackRemeshed, fallbackRemeshMaxDevMm) = RunGmshVolumeMeshing(
                         request, caseDir, activeStlPath, mshPath, order, attempt, surface.Count, preRemeshed,
-                        attempt.TargetMm == sizing.TargetMm ? edgeTargetAt : p => 0.8 * attempt.TargetMm / sizing.TargetMm * inputField.SizeAt(p));
+                        attempt.TargetMm == sizing.TargetMm ? edgeTargetAt : p => attempt.TargetMm / sizing.TargetMm * edgeTargetAt(p));
                 }
                 catch (MeshGenerationException ex) when (i < attempts.Count - 1 && ex.ReasonCode != "FemGmshTimeout")
                 {

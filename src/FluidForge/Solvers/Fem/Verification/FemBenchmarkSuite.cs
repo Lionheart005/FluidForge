@@ -180,6 +180,26 @@ namespace FluidForge.Solvers.Fem.Verification
             IReadOnlyDictionary<string, float> MeshMetrics,
             FemOptions Options);
 
+        private static readonly System.Threading.AsyncLocal<Action<FemOptions>?> OptionsOverride = new();
+
+        /// <summary>
+        /// WP 7.5-FEM.4: applies <paramref name="configure"/> to the preset options of every case solved in the current async
+        /// flow until the returned scope is disposed (e.g. <c>Adaptation.Enabled = true</c> for the AMR benchmarks).
+        /// </summary>
+        public static IDisposable WithOptions(Action<FemOptions> configure)
+        {
+            Action<FemOptions>? previous = OptionsOverride.Value;
+            OptionsOverride.Value = configure;
+            return new Scope(() => OptionsOverride.Value = previous);
+        }
+
+        private sealed class Scope : IDisposable
+        {
+            private readonly Action _dispose;
+            public Scope(Action dispose) => _dispose = dispose;
+            public void Dispose() => _dispose();
+        }
+
         public static FemOptions LoadPresetOptions(string preset)
         {
             PresetDefinition def = SimulationPresets.Resolve(preset)
@@ -207,6 +227,7 @@ namespace FluidForge.Solvers.Fem.Verification
             options.KeepMeshIntermediates = false;
             options.OutputIntegrationPointStress = outputIntegrationPointStress;
             options.BoundaryConditions = bcs.ToList();
+            OptionsOverride.Value?.Invoke(options);
             options.Validate();
 
             string stlPath = Path.Combine(dir, "geometry.stl");
@@ -215,7 +236,7 @@ namespace FluidForge.Solvers.Fem.Verification
             geo.BoundaryZones.AddRange(zones);
 
             var mesher = new GmshFemMesher(options);
-            var solver = new CalculixSolver(options);
+            var solver = new CalculixSolver(options) { AdaptiveRemesher = mesher };
             var sim = SimulationConfig.CreateDefault();
             string meshInp = mesher.GenerateMesh(new MeshRequest(stlPath, 1, 1, sim, 1.0f, dir, Geometry: geo));
             var record = new ModelRecord { Iteration = 1, Variant = 1 };

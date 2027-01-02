@@ -1170,6 +1170,13 @@
   "solvers/fem.json": {
     "Tool": "CalculiX \u002B Gmsh",
     "Keys": {
+      "Adaptation": {
+        "Kind": "FluidForgeOnly",
+        "Native": [],
+        "Note": "Error-driven FEM-AMR (opt-in): coarse Pass 1 at CoarseScaleFactor x h, Zienkiewicz-Zhu energy-norm estimate, Gmsh remesh with adapt_size_field.pos and adapt_size_grid.dat (never coarser than the preset field at h); the adapted mesh replaces the uniform h/1.5 convergence mesh.",
+        "FormerNames": [],
+        "Description": "FluidForge only (no CalculiX \u002B Gmsh keyword). Error-driven FEM-AMR (opt-in): coarse Pass 1 at CoarseScaleFactor x h, Zienkiewicz-Zhu energy-norm estimate, Gmsh remesh with adapt_size_field.pos and adapt_size_grid.dat (never coarser than the preset field at h); the adapted mesh replaces the uniform h/1.5 convergence mesh."
+      },
       "AnalysisType": {
         "Kind": "Native",
         "Native": [

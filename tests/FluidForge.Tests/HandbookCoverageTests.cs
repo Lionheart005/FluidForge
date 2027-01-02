@@ -53,6 +53,7 @@ namespace FluidForge.Tests
             new object[] { typeof(OpenFoamOptions), "solvers/openfoam.json" },
             new object[] { typeof(FemOptions), "solvers/fem.json" },
             new object[] { typeof(FemMaterialOptions), "solvers/fem.json (Material)" },
+            new object[] { typeof(FemAdaptationOptions), "solvers/fem.json (Adaptation)" },
             new object[] { typeof(FemBoundaryConditionSpec), "solvers/fem.json (BoundaryConditions)" },
             new object[] { typeof(ProjectConfigDto), "project.json" },
         };

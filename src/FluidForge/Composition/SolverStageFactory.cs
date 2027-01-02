@@ -126,7 +126,8 @@ namespace FluidForge.Composition
                 presetOverride: dto.Preset);
             foreach (string warning in options.Validate())
                 ReportOnce(warning);
-            return new SolverStage(new GmshFemMesher(options), new CalculixSolver(options));
+            var femMesher = new GmshFemMesher(options);
+            return new SolverStage(femMesher, new CalculixSolver(options) { AdaptiveRemesher = femMesher });
         }
 
         private static SolverStage BuildOpenFoamStage(ProjectContext context, StageConfigDto dto)

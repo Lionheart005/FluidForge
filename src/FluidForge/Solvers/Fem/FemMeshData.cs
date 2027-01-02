@@ -86,6 +86,12 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Effective <c>CharacteristicLengthMax</c>.</summary>
         public double EffectiveMaxMm => MaxMm > 0 ? MaxMm : TargetMm;
+
+        /// <summary>
+        /// WP 7.5-FEM.4: <see cref="SizeFieldPos"/> holds two views (0 = surface triangles, 1 = adapted volume tetrahedra),
+        /// combined with the <see cref="SizeGridFile"/> grid by a Gmsh <c>Min</c> field.
+        /// </summary>
+        public bool AdaptiveViews { get; init; }
     }
 
     /// <summary>Element-quality distribution of a tetrahedral mesh (Phase 5.1 WP2).</summary>
@@ -165,6 +171,24 @@ namespace FluidForge.Solvers.Fem
 
         /// <summary>Relative path of the WP2.5 convergence mesh (h / 1.5), or null when the check is off.</summary>
         public string? ConvergenceMeshInp { get; set; }
+
+        /// <summary>WP 7.5-FEM.4: true when this case runs error-driven adaptive refinement (Pass 1 is the coarse mesh).</summary>
+        public bool AdaptationEnabled { get; set; }
+
+        /// <summary>WP 7.5-FEM.4: 0 = primary (coarse Pass 1) mesh, n = mesh of adaptation pass n (sub-folder <c>amr&lt;n&gt;</c>).</summary>
+        public int AmrPass { get; set; }
+
+        /// <summary>WP 7.5-FEM.4: h_coarse / h of the Pass 1 mesh (<see cref="FemAdaptationOptions.CoarseScaleFactor"/>).</summary>
+        public double AmrCoarseScaleFactor { get; set; }
+
+        /// <summary>WP 7.5-FEM.4: preset target size h (mm) that bounds the adapted field from above (geometry field).</summary>
+        public double AmrReferenceTargetMm { get; set; }
+
+        /// <summary>
+        /// WP 7.5-FEM.4: local-field element estimate of the uniform mesh the preset reports without adaptation (h/1.5 with
+        /// the mesh-convergence check, else h); calibrated with the measured Pass 1 count for <c>Fem_AmrElementReductionRatio</c>.
+        /// </summary>
+        public long AmrUniformReferenceEstimatedElements { get; set; }
 
         /// <summary>
         /// Consistent nodal area vectors (mm²) of Pressure zones: node → Σ_faces ∫N_i dA · n_out

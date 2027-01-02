@@ -703,6 +703,7 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `MeshConvergenceCheck` | `bool` | `false` | WP2.5 / WP 7.5-FEM.3A: solves a second mesh at $h/1.5$ (on in `StandardFine`), reports `Fem_MeshDeltaCompliance`, `Fem_MeshDeltaDisplacement`, `Fem_MeshDeltaPeakStress`, `Fem_MeshConverged`, reports the finer mesh, and enables stress-singularity detection. Inside `StandardFine` optimization loops with `ChampionVerification` active, deferred to Top-K Champions (`Fem_MeshConvergenceDeferred = 1`) while standalone runs always execute $h$ vs. $h/1.5$ immediately. |
 | `MeshConvergenceTolerance` | `double` | `0.02` | Maximum relative change of compliance and max displacement between $h$ and $h/1.5$ for `Fem_MeshConverged = 1`. |
 | `SingularityGrowthThreshold` | `double` | `0.10` | Relative growth of the local von Mises stress between $h$ and $h/1.5$ (with converged compliance) above which a node is flagged as a non-converging stress singularity (re-entrant 90° corner ≈ +20 %, clamped free edge ≈ +12 %, resolved concentrations a few %). |
+| `Adaptation` | `FemAdaptationOptions` | `{ "Enabled": false }` | WP 7.5-FEM.4 error-driven FEM-AMR (opt-in; see section 8.5). |
 | `StressPNormExponent` | `double` | `8.0` | Exponent $p$ of the volume-normalised p-mean aggregate `Fem_VonMisesPNormMPa`. |
 | `Material` | `FemMaterialOptions` | `{}` | Material specification (see section 8.1). |
 | `BoundaryConditions` | `FemBoundaryConditionSpec[]` | `[]` | List of structural boundary conditions bound to named `BoundaryZoneSpec` zones (see section 8.2). |
@@ -772,3 +773,16 @@ Structural FEM solver settings for **CalculiX (`ccx`) + Gmsh** (`Solvers/Fem`). 
 | `BoundaryConditions` | `FemBoundaryConditionSpec[]` | `[]` | Complete list of supports and loads for this load case (supports are not inherited across load cases). |
 | `GravityMmS2` | `double[]?` | `null` | Optional gravity acceleration vector `[gx, gy, gz]` in mm/s² for this load case. |
 | `Centrifugal` | `FemCentrifugalSpec?` | `null` | Optional centrifugal body load (`FemCentrifugalSpec`) for this load case. |
+
+### 8.5 `Adaptation` (`FemAdaptationOptions`)
+WP 7.5-FEM.4 Stage A: error-driven adaptive mesh refinement (Zienkiewicz–Zhu energy-norm estimator, Gmsh `.pos` background field). Opt-in; requires `ElementOrder = 2` (`C3D10`) and a static stress field (`StaticLinear` / `Buckling`). Optimization-loop evaluations with a deferred convergence check keep the single production mesh $h$; standalone runs and `ChampionVerification` run the adaptive passes. See [FEM guide §5.1](fem-guide.md#51-error-driven-adaptive-refinement-stage-a-gmshpos).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `Enabled` | `bool` | `false` | Turns FEM-AMR on. Pass 1 is meshed at $h_{coarse}$ = `CoarseScaleFactor` $\cdot h$; the adapted mesh replaces the uniform $h/1.5$ convergence mesh. Publishes `Fem_AmrPasses`, `Fem_AmrEstimatedError`, `Fem_AmrElementReductionRatio` (adapted / uniform reference element count) and `Fem_AmrSingularityCappedElements`. |
+| `MaxPasses` | `int` | `1` | Adaptation cycles (estimate → remesh `amr<n>/` → solve) after Pass 1, `1..3`. Stops early once $\eta \le$ `TargetRelativeError`. |
+| `TargetRelativeError` | `double` | `0.02` | Target relative energy-norm error $\eta_{target}$ in $(0, 1)$; sets the element error level $\bar e = \eta_{target}\sqrt{\sum_K(\lVert u\rVert_K^2+\lVert e\rVert_K^2)/N}$. |
+| `MinElementSizeMm` | `double?` | `null` | Hard lower bound $h_{min}$ (mm, $> 0$). `null` = $\min(h_{min,preset}, h_{coarse}/8)$. |
+| `MaxRefinementRatioPerPass` | `double` | `2.5` | Largest refinement $h_K / h_{adapt,K}$ per pass, `[1.2, 4.0]` (coarsening is limited to 1.5). |
+| `Backend` | `string` | `"GmshPos"` | Remeshing backend. Only `"GmshPos"` (3D `SS(...)` background view `adapt_size_field_*.pos` over the Pass-1 tetrahedra) is implemented; `"Mmg3d"` (Stage B) is rejected with a `[CONFIG]` error. |
+| `CoarseScaleFactor` | `double` | `1.5` | Pass 1 size factor $h_{coarse}/h$, `[1.0, 3.0]`. |

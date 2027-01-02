@@ -451,6 +451,78 @@ namespace FluidForge.Solvers.Fem
     }
 
     /// <summary>
+    /// WP 7.5-FEM.4 (Stage A): error-driven FEM adaptive mesh refinement (<c>solvers/fem.json</c> → <c>Adaptation</c>).
+    /// Pass 1 solves a cheap coarse mesh (<see cref="CoarseScaleFactor"/> × h), <see cref="FemErrorEstimator"/> computes the
+    /// Zienkiewicz–Zhu energy-norm error, and Gmsh remeshes with the adapted size field (<c>adapt_size_field.pos</c> +
+    /// <c>adapt_size_grid.dat</c>, intersected with the preset geometry field at h). The adapted mesh replaces the uniform
+    /// h/1.5 mesh of the mesh-convergence check. Opt-in; off by default.
+    /// </summary>
+    public sealed class FemAdaptationOptions
+    {
+        /// <summary>The only implemented remeshing backend (Stage A): Gmsh background field from <c>.pos</c> views.</summary>
+        public const string GmshPosBackend = "GmshPos";
+
+        /// <summary>Lowest and highest allowed <see cref="MaxPasses"/>.</summary>
+        public const int MinPasses = 1, MaxAllowedPasses = 3;
+
+        /// <summary>Opt-in switch (default <c>false</c>).</summary>
+        public bool Enabled { get; set; } = false;
+
+        /// <summary>Adaptation cycles (estimate + remesh + solve) after the coarse Pass 1, 1..3 (default 1).</summary>
+        public int MaxPasses { get; set; } = 1;
+
+        /// <summary>Target relative energy-norm error η (default 0.02 = 2 %).</summary>
+        public double TargetRelativeError { get; set; } = 0.02;
+
+        /// <summary>
+        /// Hard lower bound h_min of the adapted size field in mm. Null = derived: min(h_min of the preset, h_coarse / 8),
+        /// where h_coarse = <see cref="CoarseScaleFactor"/> × h is the Pass 1 target size.
+        /// </summary>
+        public double? MinElementSizeMm { get; set; }
+
+        /// <summary>Largest refinement h_K / h_new of one element per pass (1.2..4.0, default 2.5).</summary>
+        public double MaxRefinementRatioPerPass { get; set; } = 2.5;
+
+        /// <summary>Remeshing backend: only <c>"GmshPos"</c> (Stage A) is implemented.</summary>
+        public string Backend { get; set; } = GmshPosBackend;
+
+        /// <summary>Pass 1 target size h_coarse = CoarseScaleFactor × h (1.0..3.0, default 1.5).</summary>
+        public double CoarseScaleFactor { get; set; } = 1.5;
+
+        /// <summary>Throws a <c>[CONFIG]</c> error for invalid adaptation settings (only checked when <see cref="Enabled"/>).</summary>
+        public void Validate(FemOptions owner)
+        {
+            ArgumentNullException.ThrowIfNull(owner);
+            if (!Enabled) return;
+
+            if (!string.Equals(Backend?.Trim(), GmshPosBackend, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"[CONFIG] FEM Adaptation.Backend = '{Backend}' is not implemented. Only Stage A \"{GmshPosBackend}\" (Gmsh .pos background field) "
+                    + "is available; the Mmg3d backend (Stage B) is not part of WP 7.5-FEM.4 Stage A. Set Adaptation.Backend to \"GmshPos\".");
+            }
+            if (MaxPasses < MinPasses || MaxPasses > MaxAllowedPasses)
+                throw new InvalidOperationException($"[CONFIG] FEM Adaptation.MaxPasses must be in [{MinPasses}, {MaxAllowedPasses}] (got {MaxPasses}).");
+            if (!double.IsFinite(TargetRelativeError) || TargetRelativeError <= 0.0 || TargetRelativeError >= 1.0)
+                throw new InvalidOperationException(FormattableString.Invariant($"[CONFIG] FEM Adaptation.TargetRelativeError must be in (0, 1) (got {TargetRelativeError})."));
+            if (MinElementSizeMm is double hMin && (!double.IsFinite(hMin) || hMin <= 0.0))
+                throw new InvalidOperationException(FormattableString.Invariant($"[CONFIG] FEM Adaptation.MinElementSizeMm must be finite and > 0 mm when set (got {hMin})."));
+            if (!double.IsFinite(MaxRefinementRatioPerPass) || MaxRefinementRatioPerPass < 1.2 || MaxRefinementRatioPerPass > 4.0)
+                throw new InvalidOperationException(FormattableString.Invariant($"[CONFIG] FEM Adaptation.MaxRefinementRatioPerPass must be in [1.2, 4.0] (got {MaxRefinementRatioPerPass})."));
+            if (!double.IsFinite(CoarseScaleFactor) || CoarseScaleFactor < 1.0 || CoarseScaleFactor > 3.0)
+                throw new InvalidOperationException(FormattableString.Invariant($"[CONFIG] FEM Adaptation.CoarseScaleFactor must be in [1.0, 3.0] (got {CoarseScaleFactor})."));
+            if (owner.AnalysisType == FemAnalysisType.Frequency)
+            {
+                throw new InvalidOperationException(
+                    "[CONFIG] FEM Adaptation needs a static stress field (AnalysisType StaticLinear or Buckling); "
+                    + "a standalone Frequency analysis has no stresses to estimate the error from. Disable Adaptation.");
+            }
+            if (owner.ElementOrder != 2)
+                throw new InvalidOperationException("[CONFIG] FEM Adaptation requires quadratic C3D10 elements (ElementOrder = 2).");
+        }
+    }
+
+    /// <summary>
     /// Configuration options for the CalculiX + Gmsh structural FEM solver (<c>solvers/fem.json</c>).
     /// Uses consistent SI-mm units: length in mm, force in N, stress/pressure in MPa (N/mm²),
     /// density in tonne/mm³ (converted internally from <see cref="FemMaterialOptions.DensityKgM3"/>).
@@ -650,6 +722,13 @@ namespace FluidForge.Solvers.Fem
         [Setting(SettingKind.FluidForgeOnly, "Stress growth between h and h/1.5 above which a node is flagged as a singularity.")]
         public double SingularityGrowthThreshold { get; set; } = 0.10;
 
+        /// <summary>
+        /// WP 7.5-FEM.4 (Stage A): error-driven adaptive mesh refinement (Zienkiewicz–Zhu estimator, Gmsh .pos background
+        /// field). Off by default; see <see cref="FemAdaptationOptions"/>.
+        /// </summary>
+        [Setting(SettingKind.FluidForgeOnly, "Error-driven FEM-AMR (opt-in): coarse Pass 1 at CoarseScaleFactor x h, Zienkiewicz-Zhu energy-norm estimate, Gmsh remesh with adapt_size_field.pos and adapt_size_grid.dat (never coarser than the preset field at h); the adapted mesh replaces the uniform h/1.5 convergence mesh.")]
+        public FemAdaptationOptions Adaptation { get; set; } = new();
+
         /// <summary>Exponent p of the volume-normalized p-mean stress aggregate <c>Fem_VonMisesPNormMPa</c>.</summary>
         [Setting(SettingKind.FluidForgeOnly, "Exponent of the p-mean stress metric Fem_VonMisesPNormMPa.")]
         public double StressPNormExponent { get; set; } = 8.0;
@@ -796,6 +875,9 @@ namespace FluidForge.Solvers.Fem
                 throw new InvalidOperationException(
                     FormattableString.Invariant($"[CONFIG] FEM SizeFieldGradation must be in (0, 2] (got {SizeFieldGradation})."));
             }
+
+            Adaptation ??= new FemAdaptationOptions();
+            Adaptation.Validate(this);
 
             if (ElementOrder == 1)
             {

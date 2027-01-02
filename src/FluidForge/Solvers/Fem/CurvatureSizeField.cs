@@ -671,6 +671,33 @@ namespace FluidForge.Solvers.Fem
                 }
         }
 
+        /// <summary>
+        /// WP 7.5-FEM.4: grid over the box [<paramref name="min"/>, <paramref name="max"/>] (one cell margin, same layout as
+        /// <see cref="Build"/>) whose node values come from <paramref name="valueAt"/>, clamped to [<paramref name="hMin"/>, <paramref name="outside"/>].
+        /// </summary>
+        internal static VolumeSizeGrid FromFunction(Vector3 min, Vector3 max, int cells, double hMin, double outside, Func<Vector3, double> valueAt)
+        {
+            ArgumentNullException.ThrowIfNull(valueAt);
+            Vector3 size = Vector3.Max(max - min, new Vector3(1e-6f));
+            double longest = Math.Max(size.X, Math.Max(size.Y, size.Z));
+            double cell = longest / Math.Max(4, cells);
+            Vector3 origin = min - new Vector3((float)cell);
+            int nx = (int)Math.Ceiling(size.X / cell) + 3;
+            int ny = (int)Math.Ceiling(size.Y / cell) + 3;
+            int nz = (int)Math.Ceiling(size.Z / cell) + 3;
+            var val = new float[nx * ny * nz];
+            double lo = Math.Min(hMin, outside);
+            for (int i = 0; i < nx; i++)
+                for (int j = 0; j < ny; j++)
+                    for (int k = 0; k < nz; k++)
+                    {
+                        var p = new Vector3((float)(origin.X + i * cell), (float)(origin.Y + j * cell), (float)(origin.Z + k * cell));
+                        double v = valueAt(p);
+                        val[(i * ny + j) * nz + k] = (float)Math.Clamp(double.IsFinite(v) ? v : outside, lo, outside);
+                    }
+            return new VolumeSizeGrid(origin, cell, nx, ny, nz, val, outside);
+        }
+
         internal static VolumeSizeGrid Build(Vector3[] vertices, double[] vertexSize, LocalThicknessField? thickness,
             double cap, double hMin, double g, double nT, double scale, int cells)
         {

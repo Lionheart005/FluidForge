@@ -53,7 +53,10 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Result of the last <see cref="Solve"/> (reported mesh), for verification tests and post-processing.</summary>
         public FemCaseResult? LastResult { get; private set; }
 
-        /// <summary>Result of the coarse (primary) mesh when the WP2.5 convergence check ran; otherwise null.</summary>
+        /// <summary>WP 7.5-FEM.4: remesher of the adaptive passes (the stage's <see cref="GmshFemMesher"/>); required when Adaptation is enabled.</summary>
+        public IFemAdaptiveRemesher? AdaptiveRemesher { get; set; }
+
+        /// <summary>Result of the coarse (primary) mesh when the WP2.5 convergence check or FEM-AMR ran; otherwise null.</summary>
         public FemCaseResult? LastCoarseResult { get; private set; }
 
         public void Solve(
@@ -72,12 +75,27 @@ namespace FluidForge.Solvers.Fem
             FemCaseResult reported = primary;
             FemConvergenceReport? convergence = null;
             FemSingularityReport? singularity = null;
+            AmrOutcome? amr = null;
+            FemCaseResult? comparisonFine = null;
 
-            // WP2.5: mesh-convergence check (h vs. h / 1.5). The finer mesh is reported; the change is the evidence.
-            if (!string.IsNullOrWhiteSpace(primary.Meta.ConvergenceMeshInp))
+            if (primary.Meta.AdaptationEnabled)
+            {
+                // WP 7.5-FEM.4: coarse Pass 1 -> ZZ estimate -> adapted remesh/solve. With the mesh-convergence check,
+                // Pass 1 vs. the final adapted pass replaces the uniform h / h/1.5 pair.
+                amr = RunAdaptation(primary, record, workingDirectory, fieldCache);
+                reported = amr.Final;
+                if (_options.MeshConvergenceCheck && amr.Passes > 0) comparisonFine = amr.Final;
+            }
+            else if (!string.IsNullOrWhiteSpace(primary.Meta.ConvergenceMeshInp))
             {
                 string fineMesh = Path.Combine(primary.CaseDirectory, primary.Meta.ConvergenceMeshInp);
-                FemCaseResult fine = SolveCase(fineMesh, record.Artifacts, workingDirectory, fieldCache);
+                comparisonFine = SolveCase(fineMesh, record.Artifacts, workingDirectory, fieldCache);
+            }
+
+            // WP2.5: mesh-convergence check (h vs. h / 1.5). The finer mesh is reported; the change is the evidence.
+            if (comparisonFine != null)
+            {
+                FemCaseResult fine = comparisonFine;
                 LastCoarseResult = primary;
                 // Several load cases: the envelope metrics of both meshes are compared
                 convergence = FemConvergenceReport.Compare(primary, fine, _options.MeshConvergenceTolerance);
@@ -94,7 +112,7 @@ namespace FluidForge.Solvers.Fem
             }
             else
             {
-                LastCoarseResult = null;
+                LastCoarseResult = amr != null ? primary : null;
             }
 
             LastResult = reported;
@@ -198,6 +216,15 @@ namespace FluidForge.Solvers.Fem
                     summary["Fem_StressSingularityGrowth"] = singularity.MaxGrowth;
                 }
             }
+            if (amr != null)
+            {
+                summary["Fem_AmrPasses"] = amr.Passes;
+                summary["Fem_AmrEstimatedError"] = amr.EstimatedError;
+                summary["Fem_AmrElementReductionRatio"] = amr.ElementReductionRatio;
+                summary["Fem_AmrSingularityCappedElements"] = amr.SingularityCappedElements;
+                summary["Fem_AmrPass1Elements"] = primary.Meta.ElementCount;
+                summary["Fem_AmrPass1EstimatedError"] = amr.Pass1EstimatedError;
+            }
             if (reported.LoadCases.Count > 1)
             {
                 summary["Fem_LoadCaseCount"] = reported.LoadCases.Count;
@@ -285,6 +312,20 @@ namespace FluidForge.Solvers.Fem
             record.PassiveParameters["Fem_BudgetScaleFactor"] = (float)primary.Meta.BudgetScaleFactor;
             record.PassiveParameters["Fem_UsedSurfaceRemesh"] = (meta.UsedSurfaceRemesh || primary.Meta.UsedSurfaceRemesh) ? 1f : 0f;
             record.PassiveParameters["Fem_SurfaceRemeshMaxDevMm"] = (float)Math.Max(primary.Meta.SurfaceRemeshMaxDevMm, meta.SurfaceRemeshMaxDevMm);
+            if (amr != null)
+            {
+                record.PassiveParameters["Fem_AmrPasses"] = amr.Passes;
+                record.PassiveParameters["Fem_AmrEstimatedError"] = (float)amr.EstimatedError;
+                record.PassiveParameters["Fem_AmrElementReductionRatio"] = (float)amr.ElementReductionRatio;
+                record.PassiveParameters["Fem_AmrSingularityCappedElements"] = amr.SingularityCappedElements;
+            }
+            else
+            {
+                record.PassiveParameters.Remove("Fem_AmrPasses");
+                record.PassiveParameters.Remove("Fem_AmrEstimatedError");
+                record.PassiveParameters.Remove("Fem_AmrElementReductionRatio");
+                record.PassiveParameters.Remove("Fem_AmrSingularityCappedElements");
+            }
             // WP 7.5-FEM.3A: loop candidate on the single production mesh -> no Fem_MeshConverged before ChampionVerification
             if (primary.Meta.ConvergenceDeferred && convergence == null)
                 record.PassiveParameters["Fem_MeshConvergenceDeferred"] = 1f;
@@ -402,6 +443,8 @@ namespace FluidForge.Solvers.Fem
             var dirs = new List<string> { caseDir };
             string refined = Path.Combine(caseDir, "refined");
             if (Directory.Exists(refined)) dirs.Add(refined);
+            // WP 7.5-FEM.4: adaptive passes amr1..amr3
+            dirs.AddRange(Directory.EnumerateDirectories(caseDir, "amr*").OrderBy(d => d, StringComparer.Ordinal));
 
             int deleted = 0;
             foreach (string dir in dirs)
@@ -433,9 +476,11 @@ namespace FluidForge.Solvers.Fem
             if (string.Equals(fileName, "mesh.msh", StringComparison.OrdinalIgnoreCase)) return true;
             if (string.Equals(ext, ".geo", StringComparison.OrdinalIgnoreCase)) return true;
             // WP 7.5-FEM.3B: size_grid_*.dat is the volumetric part of the same size field
-            return (fileName.StartsWith("size_field_", StringComparison.OrdinalIgnoreCase)
+            // WP 7.5-FEM.4: adapt_size_field*.pos / adapt_size_grid*.dat of the adaptive passes
+            if (fileName.StartsWith("adapt_size_", StringComparison.OrdinalIgnoreCase)) fileName = fileName["adapt_".Length..];
+            return (fileName.StartsWith("size_field", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(ext, ".pos", StringComparison.OrdinalIgnoreCase))
-                   || (fileName.StartsWith("size_grid_", StringComparison.OrdinalIgnoreCase)
+                   || (fileName.StartsWith("size_grid", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(ext, ".dat", StringComparison.OrdinalIgnoreCase));
         }
 
@@ -443,6 +488,81 @@ namespace FluidForge.Solvers.Fem
         /// Detects stress singularities in every load case of the mesh pair and excludes them from its peak stress.
         /// Returns the fine result with the updated envelope and the report of the most highly stressed affected load case.
         /// </summary>
+        /// <summary>WP 7.5-FEM.4: outcome of the adaptive passes (Final = reported mesh; Pass 1 itself when no remesh was needed).</summary>
+        private sealed record AmrOutcome(FemCaseResult Final, int Passes, double EstimatedError, double Pass1EstimatedError,
+            double ElementReductionRatio, int SingularityCappedElements);
+
+        /// <summary>
+        /// WP 7.5-FEM.4 Stage A: up to <see cref="FemAdaptationOptions.MaxPasses"/> cycles of ZZ estimate → adapted Gmsh
+        /// remesh (<c>amr&lt;n&gt;/</c>) → CalculiX solve (all physics gates of <see cref="SolveCase"/>). Stops as soon as the
+        /// estimated relative energy-norm error meets <see cref="FemAdaptationOptions.TargetRelativeError"/>.
+        /// </summary>
+        private AmrOutcome RunAdaptation(FemCaseResult primary, ModelRecord record, string workingDirectory, Dictionary<string, SurfacePressureField> fieldCache)
+        {
+            IFemAdaptiveRemesher remesher = AdaptiveRemesher
+                ?? throw new FemSolveException(
+                    "FEM Adaptation is enabled but the solver has no adaptive remesher (construct the stage with the GmshFemMesher as CalculixSolver.AdaptiveRemesher).",
+                    "FemAdaptationNoRemesher");
+            FemAdaptationOptions a = _options.Adaptation;
+            string caseDir = primary.CaseDirectory;
+            double hCoarse = primary.Meta.EffectiveTargetElementSizeMm;
+            double hMin = a.MinElementSizeMm ?? Math.Min(remesher.ReferenceMinSizeMm(caseDir), hCoarse / 8.0);
+            // Uniform far fields stay at h_coarse: upper bound max(h_preset, h_coarse).
+            double hRef = primary.Meta.AmrReferenceTargetMm > 0 ? primary.Meta.AmrReferenceTargetMm : hCoarse;
+            double coarseRatio = Math.Max(1.0, hCoarse / hRef);
+            double hMax = remesher.ReferenceGlobalSizeMm(caseDir) * coarseRatio;
+            // h_global raised to h_coarse only; curvature/thickness refinement stays unscaled at the preset
+            Func<System.Numerics.Vector3, double> geometry = remesher.GeometrySizeAt(caseDir, coarseRatio);
+
+            FemErrorEstimate EstimateOn(FemCaseResult result, IReadOnlySet<int>? singular) => FemErrorEstimator.Estimate(result, new FemErrorEstimatorOptions
+            {
+                TargetRelativeError = a.TargetRelativeError,
+                MinSizeMm = hMin,
+                MaxSizeMm = hMax,
+                MaxRefinementRatioPerPass = a.MaxRefinementRatioPerPass,
+                CoarseSizeMm = hCoarse,
+                GeometrySizeAt = geometry,
+                SingularNodes = singular
+            });
+
+            FemCaseResult current = primary;
+            HashSet<int>? singularNodes = null;
+            FemErrorEstimate estimate = EstimateOn(current, null);
+            double pass1Eta = estimate.EstimatedRelativeError;
+            int passes = 0, capped = 0;
+            for (int pass = 1; pass <= a.MaxPasses; pass++)
+            {
+                Console.WriteLine(FormattableString.Invariant(
+                    $"[FEM] AMR estimate on {(pass == 1 ? "Pass 1" : $"pass {pass - 1}")}: eta = {estimate.EstimatedRelativeError:P3} (target {a.TargetRelativeError:P2}), ")
+                    + FormattableString.Invariant($"{estimate.SingularityCappedElements} singularity-capped element(s), h_adapt in [{estimate.MinTargetSizeMm:G4}, {estimate.MaxTargetSizeMm:G4}] mm."));
+                bool needsPass = estimate.EstimatedRelativeError > a.TargetRelativeError
+                                 || estimate.PeakRegionRelativeError > 0.5 * a.TargetRelativeError
+                                 || (pass == 1 && _options.MeshConvergenceCheck && estimate.EstimatedRelativeError > 1e-6);
+                if (!needsPass) break;
+                capped = Math.Max(capped, estimate.SingularityCappedElements);
+                var field = new AdaptedSizeField(estimate, hMin, hMax, geometry);
+                string mesh = remesher.GenerateAdaptedMesh(caseDir, pass, field);
+                FemCaseResult next = SolveCase(mesh, record.Artifacts, workingDirectory, fieldCache);
+                passes = pass;
+                if (_run.AnalysisType != FemAnalysisType.Frequency)
+                {
+                    bool converged = FemConvergenceReport.Compare(current, next, _options.MeshConvergenceTolerance).Converged;
+                    FemSingularityReport rep = FemSingularityDetector.Detect(current, next, _options.SingularityGrowthThreshold, converged);
+                    singularNodes = rep.Detected ? rep.ExcludedNodes : null;
+                }
+                current = next;
+                estimate = EstimateOn(current, singularNodes);
+            }
+
+            double calibration = primary.Meta.EstimatedElements > 0 ? (double)primary.Meta.ElementCount / primary.Meta.EstimatedElements : 1.0;
+            double uniform = primary.Meta.AmrUniformReferenceEstimatedElements * calibration;
+            double ratio = uniform > 0 ? current.Meta.ElementCount / uniform : 1.0;
+            Console.WriteLine(FormattableString.Invariant(
+                $"[FEM] AMR: {passes} adaptive pass(es), final {current.Meta.ElementCount:N0} elements (Pass 1: {primary.Meta.ElementCount:N0}, uniform reference ~{uniform:N0}), ")
+                + FormattableString.Invariant($"eta = {estimate.EstimatedRelativeError:P3}, Fem_AmrElementReductionRatio = {ratio:G4}."));
+            return new AmrOutcome(current, passes, estimate.EstimatedRelativeError, pass1Eta, ratio, capped);
+        }
+
         private (FemCaseResult Fine, FemSingularityReport Singularity) ExcludeSingularities(FemCaseResult coarse, FemCaseResult fine)
         {
             var reports = new List<FemSingularityReport>();
