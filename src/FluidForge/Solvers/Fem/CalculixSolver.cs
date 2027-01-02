@@ -566,11 +566,12 @@ namespace FluidForge.Solvers.Fem
             Console.WriteLine(FormattableString.Invariant(
                 $"[FEM] AMR: {passes} adaptive pass(es), final {current.Meta.ElementCount:N0} elements (Pass 1: {primary.Meta.ElementCount:N0}, uniform reference ~{uniform:N0}), ")
                 + FormattableString.Invariant($"eta = {estimate.EstimatedRelativeError:P3}, Fem_AmrElementReductionRatio = {ratio:G4}."));
-            bool notReached = passes >= a.MaxPasses && estimate.EstimatedRelativeError > a.TargetRelativeError;
+            bool notReached = passes >= a.MaxPasses
+                && (estimate.EstimatedRelativeError > a.TargetRelativeError || estimate.PeakRegionRelativeError > a.TargetRelativeError);
             if (notReached)
             {
                 SimulationLog.Warning(FormattableString.Invariant(
-                    $"{OutputConventions.SolverTag} FEM-AMR target not reached: eta = {estimate.EstimatedRelativeError:P3} > {a.TargetRelativeError:P2} after MaxPasses = {a.MaxPasses} ")
+                    $"{OutputConventions.SolverTag} FEM-AMR target not reached: eta = {estimate.EstimatedRelativeError:P3}, peakEta = {estimate.PeakRegionRelativeError:P3} > {a.TargetRelativeError:P2} after MaxPasses = {a.MaxPasses} ")
                     + "(Fem_AmrTargetNotReached = 1, graded Exploration). Raise Adaptation.MaxPasses or MaxRefinementRatioPerPass, or check for unguarded singularities.");
             }
             return new AmrOutcome(current, passes, estimate.EstimatedRelativeError, pass1Eta, ratio, capped, notReached);

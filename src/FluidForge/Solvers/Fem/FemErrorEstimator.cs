@@ -376,7 +376,6 @@ namespace FluidForge.Solvers.Fem
                 sumTotal += Math.Max(0, uk) + errSq[k];
             }
             var errNorm = errSq.Select(Math.Sqrt).ToArray();
-            double eBar = options.TargetRelativeError * Math.Sqrt(sumTotal / ne);
             double hMin = options.MinSizeMm > 0 ? options.MinSizeMm : 0;
             double hMax = double.IsFinite(options.MaxSizeMm) && options.MaxSizeMm > 0 ? options.MaxSizeMm : hK.Max() * options.MaxCoarseningRatio;
 
@@ -416,6 +415,9 @@ namespace FluidForge.Solvers.Fem
                 peakVm = Math.Max(peakVm, vmK[k]);
             }
             bool anyRegular = flagged.Count < ne;
+            double eBar = anyRegular
+                ? options.TargetRelativeError * Math.Sqrt(nsTotal / (ne - flagged.Count))
+                : options.TargetRelativeError * Math.Sqrt(sumTotal / ne);
             double eta = anyRegular
                 ? Math.Sqrt(nsErr / Math.Max(nsTotal, 1e-30))
                 : Math.Sqrt(sumErr / Math.Max(sumTotal, 1e-30));
