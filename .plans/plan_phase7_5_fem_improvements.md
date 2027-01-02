@@ -209,7 +209,7 @@ $$\tilde g_j(x) = c_j + \sum_e \Big[\frac{p_{je}}{U_e - x_e} + \frac{q_{je}}{x_e
 - Self-weight is always on. It is usually small (TwoTierRing: about 17 N next to 300 N installation load and 16 bar pressure), but without it an unloaded region has no mechanical reason to be attached.
 - Hard check without parameters: flood fill over the solid voxels. Disconnected parts reject the design (`TopoOpt_ConnectedComponents` must be 1).
 
-**C.8 Really different forms (Design Freedom 5)**
+**C.8 Really different forms (Design Freedom 4–5)**
 
 Different starting patterns gave nearly the same shape (79–93 % overlap). A distinct form needs repulsion: $\mu > 0$ in C.1 makes material more expensive wherever an earlier solution already has it. $\mu = 3$ gave a feasible, clearly different shape (10 % overlap) that needed 44 % instead of 31 % material. $\mu = 1$ had not met the limits after 48 iterations. Start with $\mu = 3$ and always compare alternatives by their real material use, without the repulsion term. Growing many variants coarsely and refining only the best is a later option **[not prototyped]**.
 

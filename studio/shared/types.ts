@@ -132,7 +132,7 @@ export interface ProjectBrief {
   Notes?: string | null;
   UpdatedUtc?: string | null;
   Attachments?: BriefAttachment[];
-  /** WP 7.5.2: design freedom 1..5 (null/absent = 5). Agent guidance only, never part of the lock. */
+  /** WP 7.5.2: design freedom 1..5 (null/absent = 4, default). Agent guidance only, never part of the lock. */
   DesignFreedom?: number | null;
   /**
    * WP 7.5.4: optional printer settings (absent = printer-independent). Values are copied from a preset, so later preset

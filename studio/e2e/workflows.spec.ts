@@ -261,6 +261,10 @@ test("WP 7.5.4: brief info tips open as accessible dialogs and the optional prin
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/#/DemoManifold/brief");
   await expect(page.getByTestId("brief-view")).toBeVisible();
+  const freedom = page.getByTestId("design-freedom");
+  await expect(freedom).toHaveValue("4");
+  await expect(freedom.locator("option[value='4']")).toHaveText("4 — Open exploration (default)");
+  await expect(freedom.locator("option[value='5']")).toHaveText("5 — Wild exploration");
   await page.getByTestId("brief-view").getByTestId("infotip").first().click();
   await expect(page.getByTestId("infotip-popover")).toBeVisible();
   expect(await designViolations(page)).toEqual([]);

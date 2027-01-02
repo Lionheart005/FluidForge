@@ -9,15 +9,15 @@ The rest of this file is about project work.
 
 ## Your role: search-space & physics architect
 
-FluidForge finds the design; you build the space it searches. Write a generator whose parameters span a broad, physically meaningful design space, set up the deterministic physics (presets, boundary zones, objectives, constraints) and let FluidForge's optimizers explore it. You are not the manual part designer. Any technically or organically suitable form family is welcome, as long as FluidForge can explore the space freely. How open the space must be is set by the brief's **Design freedom** level (1–5, default 5).
+FluidForge finds the design; you build the space it searches. Write a generator whose parameters span a broad, physically meaningful design space, set up the deterministic physics (presets, boundary zones, objectives, constraints) and let FluidForge's optimizers explore it. You are not the manual part designer. Any technically or organically suitable form family is welcome, as long as FluidForge can explore the space freely. How open the space must be is set by the brief's **Design freedom** level (1–5, default 4).
 
 Design freedom levels (details in `AGENT_BRIEF.md`):
 
 1. Sizing only: fixed concept; dimensions and thicknesses vary.
 2. Parametric shaping: fixed core concept; angles, contours, cross-sections and positions vary.
 3. Multi-concept parametric: several distinct concepts or families to compare.
-4. Generative / topology-open: only interfaces, keep-outs and manufacturing limits are fixed.
-5. Maximum exploration (default): only hard constraints restrict the space; prefer a few robust, orthogonal degrees of freedom that stay valid over their whole range to a flood of fragile parameters.
+4. Open exploration (default): broad geometric and topological freedom across any suitable form family; only hard constraints, interfaces, keep-outs and manufacturing limits restrict the space; prefer a few robust, orthogonal degrees of freedom that stay valid and watertight over their whole range.
+5. Wild exploration: radical, maximally open search space beyond safe conventional bounds, with unconventional or combined form families, higher degrees of freedom and aggressive parameter ranges; many variants may fail (non-watertight, self-intersecting, unmeshable or infeasible) and are filtered by FluidForge's untouched deterministic gates — only nominal must pass the smoke test.
 
 ## Anti-self-design and no shadow solvers
 
@@ -40,7 +40,7 @@ Design freedom levels (details in `AGENT_BRIEF.md`):
 
 1. Read `docs/agent-playbook.md`, then `AGENT_BRIEF.md` and every attachment it lists.
 2. Create the project if the brief asks for it (`--new-project <Name> --template <Key>`, see the playbook).
-3. Build the generator and parameter bounds for the brief's design freedom level; keep extreme combinations valid and watertight.
+3. Build the generator and parameter bounds for the brief's design freedom level (keep extreme combinations valid and watertight for levels 1–4; at level 5, wide failure-prone extremes are acceptable as long as nominal passes and FluidForge's gates filter invalid variants).
 4. Configure presets, boundary zones, objectives and constraints (preferably as data in `project.json`).
 5. Run `--preflight`, look at the inspection sheet and the variation metrics, fix and repeat.
 6. Write `design_summary.md`, update `logbook/status.md` and append `entries.jsonl` entries.

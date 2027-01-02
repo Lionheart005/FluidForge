@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkLock, emptyBrief, lockHash, readBrief, readLock, renderAgentBrief, renderPrinter, semanticProblems, signOff, writeBrief } from "../src/brief.js";
+import { DEFAULT_DESIGN_FREEDOM, designFreedomLevel } from "../../shared/designFreedom.js";
 import { PRINTER_CATALOG, printerFromPreset } from "../../shared/printers.js";
 import { templateFor } from "../../shared/templates.js";
 import { SchemaRegistry } from "../src/schemas.js";
@@ -80,14 +81,18 @@ describe("project brief, AGENT_BRIEF.md and sign-off (6B.2, 6B.1 lock verificati
   });
 
   describe("DesignFreedom (WP 7.5.2)", () => {
-    it("defaults new briefs to 5 and validates whole numbers 1..5", () => {
-      expect(emptyBrief("NewPart").DesignFreedom).toBe(5);
+    it("defaults new briefs to 4 and validates whole numbers 1..5", () => {
+      expect(DEFAULT_DESIGN_FREEDOM).toBe(4);
+      expect(emptyBrief("NewPart").DesignFreedom).toBe(4);
+      expect(designFreedomLevel(null)).toMatchObject({ level: 4, title: "Open exploration" });
+      expect(designFreedomLevel(4).allowFailingExtremes).toBeFalsy();
+      expect(designFreedomLevel(5)).toMatchObject({ level: 5, title: "Wild exploration", allowFailingExtremes: true });
       const base = { ...emptyBrief("NewPart"), ProblemStatement: "Duct" };
       for (const ok of [1, 2, 3, 4, 5, null, undefined]) expect(semanticProblems({ ...base, DesignFreedom: ok })).toEqual([]);
       for (const bad of [0, 6, 2.5, -1]) expect(semanticProblems({ ...base, DesignFreedom: bad })).toEqual([expect.stringMatching(/^DesignFreedom:/)]);
     });
 
-    it("renders the level into AGENT_BRIEF.md and writes it schema-valid", () => {
+    it("renders level 2 and level 5 (wild exploration) into AGENT_BRIEF.md and writes them schema-valid", () => {
       const t = makeTestRepo(); cleanup = t.cleanup;
       const schemas = new SchemaRegistry(t.cfg.schemasDir);
       const res = writeBrief(t.cfg, schemas, "DemoManifold", { ...readBrief(t.cfg, "DemoManifold")!, DesignFreedom: 2 });
@@ -98,9 +103,16 @@ describe("project brief, AGENT_BRIEF.md and sign-off (6B.2, 6B.1 lock verificati
       expect(md).toContain("--preflight");
       expect(md).not.toMatch(/\{\{/);
       expect(readBrief(t.cfg, "DemoManifold")!.DesignFreedom).toBe(2);
+
+      const wild = writeBrief(t.cfg, schemas, "DemoManifold", { ...readBrief(t.cfg, "DemoManifold")!, DesignFreedom: 5 });
+      expect(wild.problems).toEqual([]);
+      const wildMd = fs.readFileSync(path.join(t.root, "src/projects/DemoManifold/.control-room/AGENT_BRIEF.md"), "utf8");
+      expect(wildMd).toContain("**Level 5 of 5 — Wild exploration.**");
+      expect(wildMd).toContain("Higher failure and abort rates are explicitly acceptable");
+      expect(readBrief(t.cfg, "DemoManifold")!.DesignFreedom).toBe(5);
     });
 
-    it("treats an old brief without DesignFreedom as 5 in memory and never rewrites it (BriefSha256 stays valid)", async () => {
+    it("treats an old brief without DesignFreedom as 4 (default) in memory and never rewrites it (BriefSha256 stays valid)", async () => {
       const t = makeTestRepo(); cleanup = t.cleanup;
       const schemas = new SchemaRegistry(t.cfg.schemasDir);
       const briefPath = path.join(t.root, "src/projects/DemoManifold/.control-room/project_brief.json");
@@ -111,7 +123,7 @@ describe("project brief, AGENT_BRIEF.md and sign-off (6B.2, 6B.1 lock verificati
       expect(lock).not.toHaveProperty("DesignFreedom");
       const old = readBrief(t.cfg, "DemoManifold")!;
       expect(old.DesignFreedom).toBeUndefined();
-      expect(renderAgentBrief(t.cfg, old)).toContain("**Level 5 of 5 — Maximum exploration.**");
+      expect(renderAgentBrief(t.cfg, old)).toContain("**Level 4 of 5 — Open exploration.**");
       expect(fs.readFileSync(briefPath, "utf8")).toBe(before);
       expect(checkLock(t.cfg, "DemoManifold", null, null).briefChangedSinceSignOff).toBe(false);
     });

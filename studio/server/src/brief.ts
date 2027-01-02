@@ -118,12 +118,12 @@ export function semanticProblems(b: ProjectBrief): string[] {
   if (b.Baseline.MinSignificantImprovement != null && !(b.Baseline.MinSignificantImprovement >= 0 && b.Baseline.MinSignificantImprovement < 1))
     p.push("Baseline.MinSignificantImprovement: relative value between 0 and 1 (e.g. 0.03 = 3 %)");
   if (b.DesignFreedom != null && !(Number.isInteger(b.DesignFreedom) && b.DesignFreedom >= 1 && b.DesignFreedom <= 5))
-    p.push("DesignFreedom: whole number from 1 (sizing only) to 5 (maximum exploration)");
+    p.push("DesignFreedom: whole number from 1 (sizing only) to 5 (wild exploration)");
   p.push(...printerProblems(b.Printer));
   return p;
 }
 
-/** AGENT_BRIEF.md text of the design freedom level; a brief without the field means 5 (never written back). */
+/** AGENT_BRIEF.md text of the design freedom level; a brief without the field means 4 (default, never written back). */
 export function renderDesignFreedom(value: number | null | undefined): string {
   const l = designFreedomLevel(value);
   return `**Level ${l.level} of 5 — ${l.title}.** ${l.guidance}`;

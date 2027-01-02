@@ -174,6 +174,13 @@ namespace FluidForge.Tests
             Assert.Equal(2, v.ExtremeTotalCount);
             Assert.False(v.PerParameter[0].MaxWatertight);
             Assert.Equal(PreflightCommand.Outcome.Warn, PreflightCommand.VariationItem(v).Outcome);
+            Assert.Equal(PreflightCommand.Outcome.Warn, PreflightCommand.VariationItem(v, designFreedom: 4).Outcome);
+            PreflightCommand.Item wildPartial = PreflightCommand.VariationItem(v, designFreedom: 5);
+            Assert.Equal(PreflightCommand.Outcome.Pass, wildPartial.Outcome);
+            Assert.Contains("acceptable at freedom level 5", wildPartial.Detail);
+
+            DesignVariation allOpen = DesignVariationAnalyzer.Analyze(Cube(10), new[] { new VariationRow("WallMm", open, open) });
+            Assert.Equal(PreflightCommand.Outcome.Warn, PreflightCommand.VariationItem(allOpen, designFreedom: 5).Outcome);
         }
 
         [Fact]

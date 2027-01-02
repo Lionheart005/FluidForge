@@ -66,27 +66,36 @@ interface Variation {
   EffectiveSpreadPct: number; ExtremeWatertightCount: number; ExtremeTotalCount: number;
 }
 
-/** WP 7.5.2: informative warnings only (never a blocker): small spread for the chosen design freedom, non-watertight extremes. */
+/** WP 7.5.2: informative warnings only (never a blocker): small spread for the chosen design freedom, non-watertight extremes (acceptable in part at level 5). */
 export function variationWarnings(v: Variation | null | undefined, designFreedom: number | null | undefined): string[] {
   if (!v) return [];
   const warnings: string[] = [];
   const level = designFreedomLevel(designFreedom);
   if (level.minEffectiveSpreadPct != null && v.EffectiveSpreadPct < level.minEffectiveSpreadPct)
     warnings.push(`Small design-space variation for freedom level ${level.level} (${fmt(v.EffectiveSpreadPct)} % < ${level.minEffectiveSpreadPct} %)`);
-  if (v.ExtremeWatertightCount < v.ExtremeTotalCount)
-    warnings.push(`${v.ExtremeTotalCount - v.ExtremeWatertightCount} of ${v.ExtremeTotalCount} parameter extremes not watertight`);
+  if (v.ExtremeWatertightCount < v.ExtremeTotalCount) {
+    if (!level.allowFailingExtremes)
+      warnings.push(`${v.ExtremeTotalCount - v.ExtremeWatertightCount} of ${v.ExtremeTotalCount} parameter extremes not watertight`);
+    else if (v.ExtremeTotalCount > 0 && v.ExtremeWatertightCount === 0)
+      warnings.push(`All ${v.ExtremeTotalCount} parameter extremes not watertight (even at freedom level ${level.level}, keep some valid extremes)`);
+  }
   return warnings;
 }
 
 function VariationBlock({ v, designFreedom }: { v: Variation; designFreedom?: number }) {
+  const level = designFreedomLevel(designFreedom);
   const warnings = variationWarnings(v, designFreedom);
+  const failedExtremes = v.ExtremeTotalCount - v.ExtremeWatertightCount;
+  const watertightText = failedExtremes > 0 && level.allowFailingExtremes && v.ExtremeWatertightCount > 0
+    ? `${v.ExtremeWatertightCount} / ${v.ExtremeTotalCount} (failures acceptable at level ${level.level})`
+    : `${v.ExtremeWatertightCount} / ${v.ExtremeTotalCount}`;
   return (
     <div className="mt-2 border-t border-border pt-2" data-testid="variation">
-      <div className="mb-1 text-xs text-fg-2">Design-space variation (Min / Nominal / Max, {v.SampleCount} samples, freedom level {designFreedomLevel(designFreedom).level})</div>
+      <div className="mb-1 text-xs text-fg-2">Design-space variation (Min / Nominal / Max, {v.SampleCount} samples, freedom level {level.level})</div>
       <KV k="Effective spread" v={fmt(v.EffectiveSpreadPct)} unit="%" />
       <KV k="Volume / area / bbox spread" v={`${fmt(v.VolumeSpreadPct)} / ${fmt(v.SurfaceAreaSpreadPct)} / ${fmt(v.BBoxVolumeSpreadPct)}`} unit="%" />
       <KV k="Shape deviation" v={fmt(v.ShapeDeviationPct)} unit="%" />
-      <KV k="Watertight extremes" v={`${v.ExtremeWatertightCount} / ${v.ExtremeTotalCount}`} />
+      <KV k="Watertight extremes" v={watertightText} />
       {warnings.map(w => <div key={w} className="mt-1" data-testid="variation-warning"><Marker tone="warn" label={w} title="Informative only; never blocks a run" /></div>)}
     </div>
   );

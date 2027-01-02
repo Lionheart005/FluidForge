@@ -122,6 +122,7 @@ describe("Control Room API (createApp against a temporary fixture repository)", 
     const app = createApp(t.cfg);
     const dir = path.join(t.root, "results/DemoManifold/inspection");
     const legacy = await json(await app.request("/api/projects/DemoManifold/preflight"));
+    expect(legacy.body.designFreedom).toBe(4);
     expect(legacy.body.inspection.sheet).toBe("inspection/inspection-sheet.png");
     expect(legacy.body.inspection.views).toEqual([]);
     expect(legacy.body.inspection.parameterStrips).toEqual([]);

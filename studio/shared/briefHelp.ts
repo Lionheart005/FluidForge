@@ -72,7 +72,7 @@ export const BRIEF_HELP: Record<BriefHelpKey, HelpEntry> = {
   PhysicsIntent: { title: "Workflow intent",
     text: "Which physics FluidForge simulates: flow, structure, or both. It selects the project template and the tested presets the agent starts from. The stored value is a code name; only the label is translated here." },
   DesignFreedom: { title: "Design freedom (1-5)",
-    text: "How open the search space is. Low levels only size a fixed concept (fast, predictable); high levels let topology and form change (slower, more surprising results). The agent builds the generator for this level and Pre-Flight checks the measured variation against it." },
+    text: "How open the search space is. Low levels only size or shape a fixed concept (fast, predictable); level 4 (default) opens broad topology-free exploration with robust geometry; level 5 goes wild with unconventional, aggressive ranges where many variants may fail and are filtered by FluidForge's gates. The agent builds the generator for this level and Pre-Flight checks the measured variation against it." },
   Attachments: { title: "Attachments",
     text: "Documents, drawings and images the agent must read. Mark an attachment as binding when it states requirements. Files stay local: never in git, never copied to a server." },
   Presets: { title: "Tested presets",

@@ -21,6 +21,7 @@ import { initialBuildPrompt, refinementPrompt } from "./prompts.js";
 import { createProject } from "./newProject.js";
 import { allPrinters, deleteOwnPrinter, printerNotices, saveOwnPrinter } from "./printers.js";
 import { PROJECT_TEMPLATES, TEMPLATE_FOR_INTENT } from "../../shared/templates.js";
+import { DEFAULT_DESIGN_FREEDOM } from "../../shared/designFreedom.js";
 import { isFormerPresetName, TOPOOPT_PRESETS } from "../../shared/presets.js";
 import { listRunDirs, loadNativeValues, loadPipeline, loadRunData, runDirPath } from "./runs.js";
 import { runStatus, startRun, stopRun } from "./runControl.js";
@@ -529,7 +530,7 @@ export function createApp(cfg: StudioConfig) {
         views: inspectionViews(inspection, summary),
         parameterStrips: inspectionParameterStrips(inspection, summary)
       },
-      designFreedom: brief?.DesignFreedom ?? 5, // read-only: an old brief is never rewritten
+      designFreedom: brief?.DesignFreedom ?? DEFAULT_DESIGN_FREEDOM, // read-only: an old brief is never rewritten
       printer: brief?.Printer ?? null,
       printerNotices: printerNotices(brief?.Printer, summary, readJson<Record<string, unknown>>(path.join(dir, "workflow.json"))),
       command: `dotnet run --project src/FluidForge -- ${p} --preflight`

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using FluidForge.Core;
+using FluidForge.Core.ControlRoom;
 
 namespace FluidForge.Cli
 {
@@ -50,6 +51,9 @@ namespace FluidForge.Cli
                 ? new Item(Outcome.Pass, "workflow-graph", JsonConfigLoader.Label(graph))
                 : new Item(Outcome.Warn, "workflow-graph", "workflow-graph.json was not written"));
 
+            string projectDir = ProjectDirectory(context);
+            int? designFreedom = TryReadDesignFreedom(projectDir);
+
             Console.WriteLine("[PREFLIGHT] 3/4 --smoke-test + inspection + design-space variation");
             InspectionCommand.PreflightInspection inspection = InspectionCommand.RunPreflight(definition, context);
             if (!inspection.SmokePassed)
@@ -61,13 +65,18 @@ namespace FluidForge.Cli
             items.Add(inspection.Rendered
                 ? new Item(Outcome.Pass, "inspection", "inspection sheet rendered")
                 : new Item(Outcome.Warn, "inspection", inspection.RenderProblem ?? "inspection sheet not rendered"));
-            items.Add(VariationItem(inspection.Variation));
+            items.Add(VariationItem(inspection.Variation, designFreedom));
 
             Console.WriteLine("[PREFLIGHT] 4/4 hand-over documents");
-            string projectDir = ProjectDirectory(context);
             items.Add(CheckDocument("design_summary.md", Path.Combine(projectDir, "design_summary.md")));
             items.Add(CheckDocument("logbook/status.md", Path.Combine(projectDir, ".control-room", "logbook", "status.md")));
             return Finish(items);
+        }
+
+        private static int? TryReadDesignFreedom(string projectDir)
+        {
+            try { return ControlRoomFiles.TryReadBrief(projectDir)?.DesignFreedom; }
+            catch (InvalidOperationException) { return null; }
         }
 
         private static string ProjectDirectory(ProjectContext context)
@@ -77,14 +86,18 @@ namespace FluidForge.Cli
                    ?? Path.Combine(ProjectPaths.ResolveRepositoryRoot() ?? Directory.GetCurrentDirectory(), "src", "projects", context.Name);
         }
 
-        internal static Item VariationItem(DesignVariation? v)
+        internal static Item VariationItem(DesignVariation? v, int? designFreedom = null)
         {
             if (v == null) return new Item(Outcome.Warn, "variation", "no design-space variation measured");
             string detail = string.Create(CultureInfo.InvariantCulture,
                 $"effective spread {v.EffectiveSpreadPct:0.##} % over {v.SampleCount} samples, {v.ExtremeWatertightCount}/{v.ExtremeTotalCount} extremes watertight");
-            return v.ExtremeWatertightCount < v.ExtremeTotalCount
-                ? new Item(Outcome.Warn, "variation", detail)
-                : new Item(Outcome.Pass, "variation", detail);
+            if (v.ExtremeWatertightCount < v.ExtremeTotalCount)
+            {
+                if (designFreedom == 5 && v.ExtremeWatertightCount > 0)
+                    return new Item(Outcome.Pass, "variation", detail + " (non-watertight extremes acceptable at freedom level 5)");
+                return new Item(Outcome.Warn, "variation", detail);
+            }
+            return new Item(Outcome.Pass, "variation", detail);
         }
 
         /// <summary>Exists, not empty and no template placeholder left.</summary>

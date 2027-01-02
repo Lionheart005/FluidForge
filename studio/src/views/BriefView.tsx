@@ -1,7 +1,7 @@
 import { cloneElement, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import type { AttachmentChange, BriefAttachment, BriefConstraint, BriefObjective, BriefPrinter, ConstraintsLock, ProjectBrief } from "../../shared/types";
 import { isProductionPreset } from "../../shared/presets";
-import { DESIGN_FREEDOM_LEVELS, designFreedomLevel } from "../../shared/designFreedom";
+import { DEFAULT_DESIGN_FREEDOM, DESIGN_FREEDOM_LEVELS, designFreedomLevel } from "../../shared/designFreedom";
 import {
   BRIEF_HELP, CONSTRAINT_KIND_LABELS, designFreedomHelp, INTENT_HELP, intentLabel, LOCAL_TARGET, presetHelp,
   SPEC_CHANGE_POLICY_OPTIONS, type HelpEntry
@@ -200,9 +200,9 @@ export function BriefView({ ctx }: { ctx: AppCtx }) {
             </Field>
             <Field className="col-span-2" text="Design freedom (1–5)" help={BRIEF_HELP.DesignFreedom}
               extra={(() => { const h = designFreedomHelp(brief.DesignFreedom); return <><span className="text-fg">{h.title}.</span> {h.text}</>; })()}>
-              <select className={field} data-testid="design-freedom" value={brief.DesignFreedom ?? designFreedomLevel(null).level}
+              <select className={field} data-testid="design-freedom" value={brief.DesignFreedom ?? DEFAULT_DESIGN_FREEDOM}
                 onChange={e => set({ DesignFreedom: Number(e.target.value) })}>
-                {DESIGN_FREEDOM_LEVELS.map(l => <option key={l.level} value={l.level}>{l.level} — {l.title}{l.level === 5 ? " (default)" : ""}</option>)}
+                {DESIGN_FREEDOM_LEVELS.map(l => <option key={l.level} value={l.level}>{l.level} — {l.title}{l.level === DEFAULT_DESIGN_FREEDOM ? " (default)" : ""}</option>)}
               </select>
             </Field>
             <span className="col-span-2 -mt-2 text-xs text-fg-3">{designFreedomLevel(brief.DesignFreedom).summary}</span>

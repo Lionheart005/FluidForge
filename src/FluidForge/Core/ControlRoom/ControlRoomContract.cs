@@ -212,9 +212,10 @@ namespace FluidForge.Core.ControlRoom
 
         /// <summary>
         /// Design freedom level <c>1..5</c> handed to the agent (WP 7.5.2): 1 = sizing only, 2 = parametric shaping,
-        /// 3 = multi-concept parametric, 4 = generative / topology-open, 5 = maximum exploration. <c>null</c> (older
-        /// briefs) means the default <c>5</c>. Guidance for the agent only: deliberately not part of
-        /// <see cref="ConstraintsLock"/>.
+        /// 3 = multi-concept parametric, 4 = open exploration (default; broad topology-free space with robust watertight
+        /// bounds), 5 = wild exploration (radical space where many failing/non-watertight variants are acceptable and
+        /// filtered by deterministic gates). <c>null</c> (older briefs) means the default <c>4</c>. Guidance for the
+        /// agent only: deliberately not part of <see cref="ConstraintsLock"/>.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? DesignFreedom { get; set; }
