@@ -59,7 +59,7 @@ namespace FluidForge.Solvers.Fem
         /// <summary>Re-entrant edges whose void-side angle is below this value (deg) are treated as Williams singularities.</summary>
         public double ConcaveEdgeAngleDeg { get; init; } = 135.0;
 
-        /// <summary>Outlier factor: e_K above this × the median of its neighbours at a feature edge is capped.</summary>
+        /// <summary>Obsolete (kept for compatibility): the outlier heuristic at convex feature edges was removed; it flagged real hole-rim concentrations.</summary>
         public double OutlierFactor { get; init; } = 5.0;
     }
 
@@ -293,7 +293,6 @@ namespace FluidForge.Solvers.Fem
             // --- pass 1: element Gauss-point stresses σ_h (material frame), weights, linear-fit corner values ---
             var sigmaGp = new double[ne][][];
             var weights = new double[ne][];
-            var dNdxAll = new double[ne][][,];
             var volume = new double[ne];
             var centroid = new Vector3[ne];
             var hK = new double[ne];
@@ -313,14 +312,12 @@ namespace FluidForge.Solvers.Fem
                 }
                 sigmaGp[k] = new double[4][];
                 weights[k] = new double[4];
-                dNdxAll[k] = new double[4][,];
                 for (int g = 0; g < 4; g++)
                 {
                     double[] l = GaussBary(g);
                     (double[,] dNdx, double detJ) = ShapeDerivatives(l, x);
                     weights[k][g] = Math.Abs(detJ) / 24.0;
                     volume[k] += weights[k][g];
-                    dNdxAll[k][g] = dNdx;
                     sigmaGp[k][g] = Mul(d, StrainVoigt(dNdx, u, rot));
                 }
                 Vector3 c = Vector3.Zero;
@@ -378,15 +375,58 @@ namespace FluidForge.Solvers.Fem
                 sumErr += errSq[k];
                 sumTotal += Math.Max(0, uk) + errSq[k];
             }
-            double eta = Math.Sqrt(sumErr / Math.Max(sumTotal, 1e-30));
+            var errNorm = errSq.Select(Math.Sqrt).ToArray();
+            double eBar = options.TargetRelativeError * Math.Sqrt(sumTotal / ne);
+            double hMin = options.MinSizeMm > 0 ? options.MinSizeMm : 0;
+            double hMax = double.IsFinite(options.MaxSizeMm) && options.MaxSizeMm > 0 ? options.MaxSizeMm : hK.Max() * options.MaxCoarseningRatio;
+
+            // --- Williams singularity guard (before every error metric: a capped corner must not dominate them) ---
+            var nodeElems = new Dictionary<int, List<int>>();
+            for (int k = 0; k < ne; k++)
+                for (int a = 0; a < 4; a++)
+                {
+                    int id = elements[k].Nodes[a];
+                    if (!nodeElems.TryGetValue(id, out var list)) nodeElems[id] = list = new List<int>(24);
+                    list.Add(k);
+                }
+            // Singular = confirmed by FemSingularityDetector (SingularNodes, also BC singularities) OR touching a sharp
+            // re-entrant edge. Convex feature edges (hole/plate rims) carry real stress concentrations and are never
+            // flagged by an outlier heuristic (OutlierFactor is kept for compatibility but no longer used).
+            (HashSet<int> concaveNodes, _) = FeatureEdgeNodes(result.Nodes, elements, options.ConcaveEdgeAngleDeg);
+            var isSingular = new bool[ne];
+            var flagged = new List<int>();
+            for (int k = 0; k < ne; k++)
+            {
+                int[] n = elements[k].Nodes;
+                bool singular = false;
+                for (int a = 0; a < 10 && !singular; a++)
+                    singular = options.SingularNodes?.Contains(n[a]) == true || (a < 4 && concaveNodes.Contains(n[a]));
+                isSingular[k] = singular;
+                if (singular) flagged.Add(k);
+            }
+
+            // --- global / peak-region error over the non-singular elements ---
+            double nsErr = 0, nsTotal = 0, nsVolume = 0, peakVm = 0;
+            for (int k = 0; k < ne; k++)
+            {
+                if (isSingular[k]) continue;
+                nsErr += errSq[k];
+                nsTotal += uSq[k] + errSq[k];
+                nsVolume += volume[k];
+                peakVm = Math.Max(peakVm, vmK[k]);
+            }
+            bool anyRegular = flagged.Count < ne;
+            double eta = anyRegular
+                ? Math.Sqrt(nsErr / Math.Max(nsTotal, 1e-30))
+                : Math.Sqrt(sumErr / Math.Max(sumTotal, 1e-30));
 
             // Loaded / peak regions: a globally small η can hide an under-resolved notch (uniform far field with e ≈ 0).
-            double peakVm = vmK.Max();
-            double meanDensity = sumTotal / Math.Max(volume.Sum(), 1e-300);
+            double meanDensity = nsTotal / Math.Max(nsVolume, 1e-300);
             var loaded = new bool[ne];
             double peakErr = 0, peakTotal = 0;
             for (int k = 0; k < ne; k++)
             {
+                if (isSingular[k]) continue;
                 double density = (uSq[k] + errSq[k]) / Math.Max(volume[k], 1e-300);
                 loaded[k] = peakVm > 0 && (density >= 0.05 * meanDensity || vmK[k] >= 0.25 * peakVm);
                 if (peakVm > 0 && vmK[k] >= 0.5 * peakVm)
@@ -398,10 +438,8 @@ namespace FluidForge.Solvers.Fem
             double peakEta = Math.Sqrt(peakErr / Math.Max(peakTotal, 1e-30));
 
             // --- target sizes ---
-            double eBar = options.TargetRelativeError * Math.Sqrt(sumTotal / ne);
-            double hMin = options.MinSizeMm > 0 ? options.MinSizeMm : 0;
-            double hMax = double.IsFinite(options.MaxSizeMm) && options.MaxSizeMm > 0 ? options.MaxSizeMm : hK.Max() * options.MaxCoarseningRatio;
-            var errNorm = errSq.Select(Math.Sqrt).ToArray();
+            double floor = Math.Max(hMin, options.CoarseSizeMm > 0 ? options.CoarseSizeMm / 2.0 : hMin);
+            int capped = 0;
             var target = new double[ne];
             for (int k = 0; k < ne; k++)
             {
@@ -418,40 +456,7 @@ namespace FluidForge.Solvers.Fem
                 double h = hK[k] / ratio;
                 if (options.GeometrySizeAt != null) h = Math.Min(h, options.GeometrySizeAt(centroid[k]));
                 target[k] = Math.Clamp(h, hMin, Math.Max(hMin, hMax));
-            }
-
-            // --- Williams singularity guard ---
-            var nodeElems = new Dictionary<int, List<int>>();
-            for (int k = 0; k < ne; k++)
-                for (int a = 0; a < 4; a++)
-                {
-                    int id = elements[k].Nodes[a];
-                    if (!nodeElems.TryGetValue(id, out var list)) nodeElems[id] = list = new List<int>(24);
-                    list.Add(k);
-                }
-            (HashSet<int> concaveNodes, HashSet<int> featureNodes) = FeatureEdgeNodes(result.Nodes, elements, options.ConcaveEdgeAngleDeg);
-            double floor = Math.Max(hMin, options.CoarseSizeMm > 0 ? options.CoarseSizeMm / 2.0 : hMin);
-            int capped = 0;
-            var flagged = new List<int>();
-            for (int k = 0; k < ne; k++)
-            {
-                int[] n = elements[k].Nodes;
-                bool singular = false;
-                for (int a = 0; a < 10 && !singular; a++)
-                    singular = options.SingularNodes?.Contains(n[a]) == true || (a < 4 && concaveNodes.Contains(n[a]));
-                if (!singular && errNorm[k] > eBar && Enumerable.Range(0, 4).Any(a => featureNodes.Contains(n[a])))
-                {
-                    var neighbours = new SortedSet<int>();
-                    for (int a = 0; a < 4; a++) foreach (int j in nodeElems[n[a]]) if (j != k) neighbours.Add(j);
-                    if (neighbours.Count > 0)
-                    {
-                        double[] e = neighbours.Select(j => errNorm[j]).OrderBy(v => v).ToArray();
-                        double median = e.Length % 2 == 1 ? e[e.Length / 2] : 0.5 * (e[e.Length / 2 - 1] + e[e.Length / 2]);
-                        singular = errNorm[k] > options.OutlierFactor * Math.Max(median, 1e-300);
-                    }
-                }
-                if (singular) flagged.Add(k);
-                if (singular && target[k] < floor)
+                if (isSingular[k] && target[k] < floor)
                 {
                     target[k] = Math.Min(floor, Math.Max(hMin, hMax));
                     capped++;

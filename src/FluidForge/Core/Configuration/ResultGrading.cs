@@ -104,6 +104,8 @@ namespace FluidForge.Core
                     reasons.Add($"{kv.Key} = 1 (optimization-loop candidate on the single production mesh; h vs. h/1.5 check deferred to ChampionVerification)");
                 if (kv.Key.EndsWith(BudgetCappedKey, StringComparison.Ordinal) && kv.Value >= 0.5f && !StageConverged(metrics, kv.Key))
                     reasons.Add($"{kv.Key} = 1 (FEM mesh coarsened to the element budget without a passed convergence check)");
+                if (kv.Key.EndsWith(AmrTargetNotReachedMetric, StringComparison.Ordinal) && kv.Value >= 0.5f)
+                    reasons.Add($"{kv.Key} = 1 (FEM-AMR exhausted MaxPasses above the target relative energy-norm error)");
                 if (kv.Key.EndsWith(LaminarRegimeExceededMetric, StringComparison.Ordinal) && kv.Value >= 0.5f)
                     reasons.Add($"{kv.Key} = 1 (laminar CHT with estimated Re > 2000; design kept, Exploration only)");
                 if (kv.Key.EndsWith(ReynoldsUnknownMetric, StringComparison.Ordinal) && kv.Value >= 0.5f)
@@ -120,6 +122,9 @@ namespace FluidForge.Core
         /// match). Such a candidate stays Exploration; only a ChampionVerification with a passed h vs. h/1.5 check is Final.
         /// </summary>
         public const string MeshConvergenceDeferredMetric = "Fem_MeshConvergenceDeferred";
+
+        /// <summary>WP 7.5-FEM.4: 1 when FEM-AMR used all <c>MaxPasses</c> and the estimated error is still above the target (Exploration).</summary>
+        public const string AmrTargetNotReachedMetric = "Fem_AmrTargetNotReached";
 
         /// <summary>O7: flag metric written by the CHT post-processor when a laminar fluid region exceeds Re 2000 (suffix match).</summary>
         public const string LaminarRegimeExceededMetric = "Cht_LaminarRegimeExceeded";

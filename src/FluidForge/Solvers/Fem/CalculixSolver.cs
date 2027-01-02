@@ -222,6 +222,7 @@ namespace FluidForge.Solvers.Fem
                 summary["Fem_AmrEstimatedError"] = amr.EstimatedError;
                 summary["Fem_AmrElementReductionRatio"] = amr.ElementReductionRatio;
                 summary["Fem_AmrSingularityCappedElements"] = amr.SingularityCappedElements;
+                if (amr.TargetNotReached) summary[ResultGrading.AmrTargetNotReachedMetric] = 1;
                 summary["Fem_AmrPass1Elements"] = primary.Meta.ElementCount;
                 summary["Fem_AmrPass1EstimatedError"] = amr.Pass1EstimatedError;
             }
@@ -318,6 +319,10 @@ namespace FluidForge.Solvers.Fem
                 record.PassiveParameters["Fem_AmrEstimatedError"] = (float)amr.EstimatedError;
                 record.PassiveParameters["Fem_AmrElementReductionRatio"] = (float)amr.ElementReductionRatio;
                 record.PassiveParameters["Fem_AmrSingularityCappedElements"] = amr.SingularityCappedElements;
+                if (amr.TargetNotReached)
+                    record.PassiveParameters[ResultGrading.AmrTargetNotReachedMetric] = 1f;
+                else
+                    record.PassiveParameters.Remove(ResultGrading.AmrTargetNotReachedMetric);
             }
             else
             {
@@ -325,6 +330,7 @@ namespace FluidForge.Solvers.Fem
                 record.PassiveParameters.Remove("Fem_AmrEstimatedError");
                 record.PassiveParameters.Remove("Fem_AmrElementReductionRatio");
                 record.PassiveParameters.Remove("Fem_AmrSingularityCappedElements");
+                record.PassiveParameters.Remove(ResultGrading.AmrTargetNotReachedMetric);
             }
             // WP 7.5-FEM.3A: loop candidate on the single production mesh -> no Fem_MeshConverged before ChampionVerification
             if (primary.Meta.ConvergenceDeferred && convergence == null)
@@ -490,7 +496,7 @@ namespace FluidForge.Solvers.Fem
         /// </summary>
         /// <summary>WP 7.5-FEM.4: outcome of the adaptive passes (Final = reported mesh; Pass 1 itself when no remesh was needed).</summary>
         private sealed record AmrOutcome(FemCaseResult Final, int Passes, double EstimatedError, double Pass1EstimatedError,
-            double ElementReductionRatio, int SingularityCappedElements);
+            double ElementReductionRatio, int SingularityCappedElements, bool TargetNotReached);
 
         /// <summary>
         /// WP 7.5-FEM.4 Stage A: up to <see cref="FemAdaptationOptions.MaxPasses"/> cycles of ZZ estimate → adapted Gmsh
@@ -536,7 +542,7 @@ namespace FluidForge.Solvers.Fem
                     $"[FEM] AMR estimate on {(pass == 1 ? "Pass 1" : $"pass {pass - 1}")}: eta = {estimate.EstimatedRelativeError:P3} (target {a.TargetRelativeError:P2}), ")
                     + FormattableString.Invariant($"{estimate.SingularityCappedElements} singularity-capped element(s), h_adapt in [{estimate.MinTargetSizeMm:G4}, {estimate.MaxTargetSizeMm:G4}] mm."));
                 bool needsPass = estimate.EstimatedRelativeError > a.TargetRelativeError
-                                 || estimate.PeakRegionRelativeError > 0.5 * a.TargetRelativeError
+                                 || estimate.PeakRegionRelativeError > a.TargetRelativeError
                                  || (pass == 1 && _options.MeshConvergenceCheck && estimate.EstimatedRelativeError > 1e-6);
                 if (!needsPass) break;
                 capped = Math.Max(capped, estimate.SingularityCappedElements);
@@ -560,7 +566,14 @@ namespace FluidForge.Solvers.Fem
             Console.WriteLine(FormattableString.Invariant(
                 $"[FEM] AMR: {passes} adaptive pass(es), final {current.Meta.ElementCount:N0} elements (Pass 1: {primary.Meta.ElementCount:N0}, uniform reference ~{uniform:N0}), ")
                 + FormattableString.Invariant($"eta = {estimate.EstimatedRelativeError:P3}, Fem_AmrElementReductionRatio = {ratio:G4}."));
-            return new AmrOutcome(current, passes, estimate.EstimatedRelativeError, pass1Eta, ratio, capped);
+            bool notReached = passes >= a.MaxPasses && estimate.EstimatedRelativeError > a.TargetRelativeError;
+            if (notReached)
+            {
+                SimulationLog.Warning(FormattableString.Invariant(
+                    $"{OutputConventions.SolverTag} FEM-AMR target not reached: eta = {estimate.EstimatedRelativeError:P3} > {a.TargetRelativeError:P2} after MaxPasses = {a.MaxPasses} ")
+                    + "(Fem_AmrTargetNotReached = 1, graded Exploration). Raise Adaptation.MaxPasses or MaxRefinementRatioPerPass, or check for unguarded singularities.");
+            }
+            return new AmrOutcome(current, passes, estimate.EstimatedRelativeError, pass1Eta, ratio, capped, notReached);
         }
 
         private (FemCaseResult Fine, FemSingularityReport Singularity) ExcludeSingularities(FemCaseResult coarse, FemCaseResult fine)
